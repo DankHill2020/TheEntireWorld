@@ -1,16 +1,15 @@
-"""Universal Live Link 3D Transform & Asset Synchronization Service for Tech Connector.
-
-Streams real-time 3D object transforms (Translate, Rotate, Scale), camera FOV/lens specs,
-light intensity/color, and skeletal poses bi-directionally between Maya, Blender,
-Houdini, MotionBuilder, Unreal Engine 5, and Unity.
-"""
+"""Apply approved Live Link transform updates to explicitly enabled editor sessions."""
 
 from __future__ import annotations
 
-import json
 import logging
+import math
 from dataclasses import dataclass, field
+from threading import RLock
 from typing import Any
+
+from tech_connector.bridges.session_discovery import parse_session_output
+from tech_connector.bridges.session_preferences import preferred_session_port
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +42,217 @@ class TransformEnvelope:
         }
 
 
+# Run the same read-only identity query on connection and immediately before
+# each write. A reopened project on a reused port must not inherit the link.
+_SCENE_QUERIES = {
+    "maya": """import maya.cmds as cmds
+scene = [cmds.file(q=True, sceneName=True) or ""]""",
+    "blender": """import bpy
+scene = [bpy.data.filepath or "", bpy.context.scene.name]""",
+    "houdini": """import hou
+scene = [hou.hipFile.path()]""",
+    "motionbuilder": """from pyfbsdk import FBApplication, FBSystem, FBModel, FBVector3d
+scene = [str(FBApplication().FBXFileName or "")]""",
+    "unreal": """import unreal
+scene = [unreal.Paths.get_project_file_path(), unreal.EditorLevelLibrary.get_editor_world().get_path_name()]""",
+}
+
+# Keep the original coordinate conventions. Each adapter must read back the
+# values from the edited object. A transport acknowledgement is insufficient.
+_TRANSFORMS = {
+    "maya": """
+matches = [path for path in (cmds.ls(name, long=True, objectsOnly=True) or [])
+           if name in (path, path.rsplit("|", 1)[-1])]
+if len(matches) != 1:
+    raise ValueError("Expected one matching Maya object")
+channels = [matches[0] + "." + attr for attr in ("translate", "rotate", "scale")]
+if not all(cmds.getAttr(path, settable=True) for path in channels):
+    raise ValueError("The Maya transform is locked or driven")
+for path, values in zip(channels, (position, rotation, scale)):
+    cmds.setAttr(path, *values, type="double3")
+observed = [cmds.getAttr(path)[0] for path in channels]
+""",
+    "blender": """
+import math
+obj = bpy.context.scene.objects.get(name)
+if obj is None:
+    raise ValueError("Object missing from active Blender scene")
+if obj.rotation_mode in ("QUATERNION", "AXIS_ANGLE"):
+    raise ValueError("Live Link requires an Euler rotation mode")
+obj.location = position
+obj.rotation_euler = tuple(map(math.radians, rotation))
+obj.scale = scale
+observed = [list(obj.location), list(map(math.degrees, obj.rotation_euler)), list(obj.scale)]
+""",
+    "houdini": """
+path = name if name.startswith("/obj/") else "/obj/" + name
+if any(part in ("", ".", "..") for part in path[5:].split("/")):
+    raise ValueError("Expected a node under /obj")
+node = hou.node(path)
+if node is None:
+    raise ValueError("Houdini object not found")
+channels = [node.parmTuple(attr) for attr in ("t", "r", "s")]
+if not all(channels):
+    raise ValueError("Houdini node has no complete transform")
+for channel, values in zip(channels, (position, rotation, scale)):
+    channel.set(values)
+observed = [channel.eval() for channel in channels]
+""",
+    "motionbuilder": """
+models = [m for m in FBSystem().Scene.Components
+          if isinstance(m, FBModel) and name in (m.Name, m.LongName)]
+if len(models) != 1:
+    raise ValueError("Expected one matching MotionBuilder model")
+model = models[0]
+model.Translation = FBVector3d(*position)
+model.Rotation = FBVector3d(*rotation)
+model.Scaling = FBVector3d(*scale)
+observed = [[v[i] for i in range(3)] for v in (model.Translation, model.Rotation, model.Scaling)]
+""",
+    "unreal": """
+actors = [a for a in unreal.EditorLevelLibrary.get_all_level_actors()
+          if name in (a.get_actor_label(), a.get_path_name())]
+if len(actors) != 1:
+    raise ValueError("Expected one matching level actor")
+actor = actors[0]
+actor.set_actor_location(unreal.Vector(*position), False, False)
+actor.set_actor_rotation(unreal.Rotator(roll=rotation[0], pitch=rotation[1], yaw=rotation[2]), False)
+actor.set_actor_scale3d(unreal.Vector(*scale))
+t, r, s = actor.get_actor_location(), actor.get_actor_rotation(), actor.get_actor_scale3d()
+observed = [[t.x, t.y, t.z], [r.roll, r.pitch, r.yaw], [s.x, s.y, s.z]]
+""",
+}
+
+
+def _host_name(name: str) -> str:
+    key = name.lower().strip()
+    return "unreal" if key == "ue5" else key
+
+
+def _vector(values) -> tuple[float, float, float]:
+    if not isinstance(values, (tuple, list)) or len(values) != 3:
+        raise ValueError("Each transform vector needs exactly three numbers.")
+    if any(isinstance(value, bool) for value in values):
+        raise ValueError("Transform values must be numbers.")
+    x, y, z = map(float, values)
+    if not all(map(math.isfinite, (x, y, z))):
+        raise ValueError("Transform values must be finite.")
+    return x, y, z
+
+
+def _verify_transform(result: dict, expected: tuple) -> None:
+    observed = result.get("observed")
+    if not isinstance(observed, list) or len(observed) != 3:
+        raise ValueError("The editor returned no transform readback.")
+    for index, (vector, requested) in enumerate(zip(observed, expected)):
+        for actual, wanted in zip(_vector(vector), requested):
+            if index == 1:
+                # Editor Euler angles may wrap around the ±180 degree boundary.
+                actual = math.remainder(actual - wanted, 360)
+                wanted = 0.0
+            if not math.isclose(actual, wanted, rel_tol=1e-6, abs_tol=1e-4):
+                raise ValueError("The editor transform did not match the requested values.")
+
+
+@dataclass
+class _EditorLink:
+    host: str
+    port: int
+    bridge: Any
+    identity: dict = field(default_factory=dict)
+
+    def run_python(self, source: str) -> dict:
+        if self.host == "unreal":
+            reply = self.bridge.execute_python(source, timeout=5, reset_globals=True)
+            if reply.get("ok") is not True or reply.get("python_ok") is False:
+                raise RuntimeError(reply.get("error") or "Unreal rejected the transform request.")
+            return parse_session_output(reply.get("data"))
+        ok, response = self.bridge.execute_on_port(source, port=self.port, timeout=5)
+        if not ok:
+            raise RuntimeError(response)
+        return parse_session_output(response)
+
+    def inspect_session(self) -> None:
+        if self.host == "unity":
+            info = self.bridge.session_info(port=self.port)
+            if info.get("ok") is not True or info.get("active_port") != self.port:
+                raise RuntimeError(info.get("error") or "Unexpected Unity session.")
+            if not info.get("process_id") or not info.get("scene_handle") or "scene" not in info:
+                raise RuntimeError("Reload the Unity editor bridge to enable Live Link.")
+            self.identity = {
+                "expected_process_id": info["process_id"],
+                "expected_scene_handle": info["scene_handle"],
+                "source_path": info["scene"],
+            }
+            return
+        info = self.run_python(self._probe() + "\nprint(json.dumps(identity))")
+        if not info.get("pid") or not isinstance(info.get("scene"), list) or not info["scene"]:
+            raise RuntimeError("The editor did not identify the active scene.")
+        self.identity = {"pid": info["pid"], "scene": info["scene"]}
+
+    def _probe(self) -> str:
+        return (
+            "import json, os\n" + _SCENE_QUERIES[self.host]
+            + "\nidentity = {'pid': os.getpid(), 'scene': scene}\n"
+        )
+
+    def apply(self, name: str, vectors: tuple) -> None:
+        position, rotation, scale = vectors
+        if self.host == "unity":
+            ok, raw = self.bridge.execute_command(
+                "scene.live_link_transform",
+                {**self.identity, "gameobject_name": name, "position": position,
+                 "rotation": rotation, "scale": scale},
+                port=self.port, timeout=5,
+            )
+            if not ok:
+                raise RuntimeError(raw)
+            result = parse_session_output(raw)
+            if (result.get("verified") is not True or result.get("name") != name
+                    or result.get("scene_handle") != self.identity["expected_scene_handle"]):
+                raise RuntimeError("Unity did not confirm the requested transform.")
+            return
+
+        source = (
+            self._probe()
+            + f"if identity != {self.identity!r}:\n"
+            + "    raise RuntimeError('The editor or scene changed. Reconnect Live Link.')\n"
+            + f"name = {name!r}\nposition, rotation, scale = {vectors!r}\n"
+            + _TRANSFORMS[self.host]
+            + "\nprint(json.dumps({'name': name, 'observed': observed}))"
+        )
+        result = self.run_python(source)
+        if result.get("name") != name:
+            raise RuntimeError("The editor did not confirm the requested object.")
+        _verify_transform(result, vectors)
+
+
+def _connect(host: str, preferred: int | None) -> _EditorLink:
+    from tech_connector.game_engine.integration.dcc_host_qualification_service import bridge_for_host
+
+    if host != "unity" and host not in _SCENE_QUERIES:
+        raise ValueError(f"Unsupported Live Link host {host!r}.")
+    bridge = bridge_for_host(host)
+    ports = bridge.find_ports()
+    if preferred:
+        if preferred not in ports:
+            raise ConnectionError("The chosen editor session is unavailable.")
+        port = preferred
+    elif len(ports) == 1:
+        port = ports[0]
+    elif not ports:
+        raise ConnectionError("No active editor bridge.")
+    else:
+        raise RuntimeError("Choose an editor session before starting Live Link.")
+    if host == "unreal":
+        bridge = type(bridge)(forced_port=port)
+    link = _EditorLink(host, port, bridge)
+    link.inspect_session()
+    return link
+
+
 class LiveLinkTransformService:
-    """Orchestrates high-frequency 3D transform sync across all running DCCs and Game Engines."""
+    """Bind each enabled target to one editor and scene until explicitly disconnected."""
 
     _instance: "LiveLinkTransformService" | None = None
 
@@ -55,103 +263,46 @@ class LiveLinkTransformService:
         return cls._instance
 
     def __init__(self):
-        self.active_targets: set[str] = set()  # maya, blender, houdini, motionbuilder, unreal, unity
+        self.active_targets: set[str] = set()
+        self._links: dict[str, _EditorLink] = {}
+        self._lock = RLock()
 
     def enable_target(self, app_name: str, enabled: bool = True):
-        app_key = app_name.lower().strip()
-        if enabled:
-            self.active_targets.add(app_key)
-        else:
-            self.active_targets.discard(app_key)
+        app_key = _host_name(app_name)
+        with self._lock:
+            if enabled:
+                self.active_targets.add(app_key)
+            else:
+                self.active_targets.discard(app_key)
+                self._links.pop(app_key, None)
 
     def broadcast_transform(self, envelope: TransformEnvelope, source_app: str = "studio"):
-        """Broadcast 3D transform update to all active DCC and Game Engine targets."""
-        for target in self.active_targets:
-            if target == source_app.lower():
-                continue
-            self._dispatch_to_app(target, envelope)
-
-    def _dispatch_to_app(self, app_name: str, envelope: TransformEnvelope):
-        px, py, pz = envelope.position
-        rx, ry, rz = envelope.rotation
-        sx, sy, sz = envelope.scale
-        obj = envelope.object_name
-
-        try:
-            if app_name == "maya":
-                from tech_connector.bridges.dcc_websocket_bridge import dcc_bridge
-                code = f"""
-import maya.cmds as cmds
-if cmds.objExists('{obj}'):
-    cmds.setAttr('{obj}.translate', {px}, {py}, {pz})
-    cmds.setAttr('{obj}.rotate', {rx}, {ry}, {rz})
-    cmds.setAttr('{obj}.scale', {sx}, {sy}, {sz})
-"""
-                dcc_bridge.execute_in_dcc("maya", code)
-
-            elif app_name == "blender":
-                from tech_connector.bridges.dcc_websocket_bridge import dcc_bridge
-                code = f"""
-import bpy, math
-obj = bpy.data.objects.get('{obj}')
-if obj:
-    obj.location = ({px}, {py}, {pz})
-    obj.rotation_euler = (math.radians({rx}), math.radians({ry}), math.radians({rz}))
-    obj.scale = ({sx}, {sy}, {sz})
-"""
-                dcc_bridge.execute_in_dcc("blender", code)
-
-            elif app_name == "houdini":
-                from tech_connector.bridges.dcc_websocket_bridge import dcc_bridge
-                code = f"""
-import hou
-node = hou.node('/obj/{obj}')
-if node:
-    node.parmTuple('t').set(({px}, {py}, {pz}))
-    node.parmTuple('r').set(({rx}, {ry}, {rz}))
-    node.parmTuple('s').set(({sx}, {sy}, {sz}))
-"""
-                dcc_bridge.execute_in_dcc("houdini", code)
-
-            elif app_name == "motionbuilder":
-                from tech_connector.bridges.dcc_websocket_bridge import dcc_bridge
-                code = f"""
-from pyfbsdk import FBFindModelByLabel, FBVector3d
-m = FBFindModelByLabel('{obj}')
-if m:
-    m.Translation = FBVector3d({px}, {py}, {pz})
-    m.Rotation = FBVector3d({rx}, {ry}, {rz})
-    m.Scaling = FBVector3d({sx}, {sy}, {sz})
-"""
-                dcc_bridge.execute_in_dcc("motionbuilder", code)
-
-            elif app_name in {"unreal", "ue5"}:
-                from tech_connector.bridges.unreal.unreal_bridge import execute_unreal_python
-                code = f"""
-import unreal
-actor = unreal.EditorLevelLibrary.get_all_level_actors()
-target = next((a for a in actor if a.get_actor_label() == '{obj}'), None)
-if target:
-    target.set_actor_location(unreal.Vector({px}, {py}, {pz}), False, False)
-    target.set_actor_rotation(unreal.Rotator({rx}, {ry}, {rz}), False)
-    target.set_actor_scale_3d(unreal.Vector({sx}, {sy}, {sz}))
-"""
-                execute_unreal_python(code)
-
-            elif app_name == "unity":
-                from tech_connector.bridges.unity.unity_bridge import execute_unity_command
-                code = f"""
-var go = GameObject.Find("{obj}");
-if (go != null) {{
-    go.transform.position = new Vector3({px}f, {py}f, {pz}f);
-    go.transform.eulerAngles = new Vector3({rx}f, {ry}f, {rz}f);
-    go.transform.localScale = new Vector3({sx}f, {sy}f, {sz}f);
-}}
-"""
-                execute_unity_command(code)
-
-        except Exception as exc:
-            logger.debug(f"Live Link transform dispatch to {app_name} failed: {exc}")
+        """Send once per target and surface partial failures without replaying successful edits."""
+        name = str(envelope.object_name) if isinstance(envelope.object_name, str) else ""
+        if not name.strip() or "\0" in name:
+            raise ValueError("Live Link needs an object name.")
+        vectors = tuple(_vector(v) for v in (envelope.position, envelope.rotation, envelope.scale))
+        with self._lock:
+            targets = sorted(self.active_targets - {_host_name(source_app)})
+            if not targets:
+                raise RuntimeError("Enable a destination editor for Live Link first.")
+            errors, applied = {}, []
+            for host in targets:
+                try:
+                    preferred = preferred_session_port(host)
+                    link = self._links.get(host)
+                    if link is None:
+                        link = self._links[host] = _connect(host, preferred)
+                    elif preferred and preferred != link.port:
+                        raise RuntimeError("The preferred editor changed. Reconnect Live Link.")
+                    link.apply(name, vectors)
+                except Exception as exc:
+                    # Isolate host-specific errors, including those raised by plug-ins.
+                    errors[host] = str(exc) or type(exc).__name__
+                    logger.debug("Live Link transform failed for %s: %s", host, errors[host])
+                else:
+                    applied.append(host)
+        return {"applied": applied, "errors": errors}
 
 
 transform_livelink = LiveLinkTransformService.get_instance()

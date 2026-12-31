@@ -65,7 +65,9 @@ def _object_path(value):
 def scan_blueprint(asset_path, include_graphs=True, include_defaults=True):
     """Inspect a Blueprint without compiling, saving, or changing editor state."""
     import unreal
+    from unreal_tools.assets import validate_asset_reference
 
+    asset_path = validate_asset_reference(asset_path)
     asset = unreal.EditorAssetLibrary.load_asset(asset_path)
     if not asset:
         raise ValueError("Blueprint asset not found: " + str(asset_path))
@@ -258,10 +260,60 @@ def scan_blueprint(asset_path, include_graphs=True, include_defaults=True):
     return json.dumps(result, indent=2, default=str)
 
 
-def _resolve_blueprint_path(unreal, target):
+def _blueprint_name_matches(registry, text, *, from_query=False):
+    """Resolve exact asset/display names from registry metadata, never fuzzy edits."""
+    generic = {"character", "player", "hero", "enemy", "actor", "component", "ability",
+               "abilities", "manager", "controller", "animation", "blueprint", "base"}
+    exact, aliases = [], []
+    for data in registry.get_assets_by_path("/Game", recursive=True) or []:
+        try:
+            class_name = str(data.asset_class_path.asset_name)
+        except Exception:
+            class_name = str(getattr(data, "asset_class", ""))
+        if class_name not in {"Blueprint", "AnimBlueprint"}:
+            continue
+        name, path = str(data.asset_name), str(data.package_name)
+        alias = re.sub(r"^(?:BP|BPC|ABP)_", "", name, flags=re.I)
+        if not from_query:
+            if name.casefold() == text.casefold():
+                exact.append(path)
+            elif alias.casefold() == text.casefold():
+                aliases.append(path)
+            continue
+        # Named characters such as LesterPhoenix outrank an unrelated selection.
+        # Ordinary role words ("our character") must keep contextual resolution.
+        for candidate in (name, alias):
+            if len(candidate) < 3 or candidate.casefold() in generic:
+                continue
+            for match in re.finditer(r"(?<![\w/])" + re.escape(candidate) + r"(?!\w)", text, re.I):
+                before, after = text[:match.start()], text[match.end():]
+                explicit = candidate.casefold() == name.casefold() and name.casefold() != alias.casefold()
+                target_clause = re.search(
+                    r"\b(?:in|on|for|of|within|inspect|assess|explain|edit|improve|update|fix|review)\s+"
+                    r"(?:(?:the|our|my|character|blueprint|named)\s+)*$", before, re.I)
+                if explicit or target_clause or re.match(r"['’]s\b", after, re.I):
+                    aliases.append(path)
+                    break
+            else:
+                continue
+            break
+    return list(dict.fromkeys(exact or aliases))
+
+
+def _resolve_blueprint_path(unreal, target, *, prefer_character=False, query=""):
     target = str(target or "").strip()
+    from unreal_tools.assets import validate_asset_reference
+    target = validate_asset_reference(target)
     if target.startswith("/"):
         return target.split(".", 1)[0]
+    registry = None
+    if not target and query:
+        registry = unreal.AssetRegistryHelpers.get_asset_registry()
+        named = _blueprint_name_matches(registry, str(query), from_query=True)
+        if len(named) == 1:
+            return named[0]
+        if named:
+            raise ValueError("Multiple named Blueprints match the request; choose the target: " + ", ".join(named))
     if not target:
         selected = list(unreal.EditorUtilityLibrary.get_selected_assets() or [])
         blueprint_paths = []
@@ -272,6 +324,14 @@ def _resolve_blueprint_path(unreal, target):
             except Exception:
                 continue
             if class_name in {"Blueprint", "AnimBlueprint"}:
+                if prefer_character:
+                    try:
+                        parent = unreal.BlueprintEditorLibrary.get_blueprint_parent_class(asset)
+                        if not unreal.MathLibrary.class_is_child_of(parent, unreal.Pawn.static_class()):
+                            continue
+                    except Exception:
+                        # An unverified component must not become "our character".
+                        continue
                 blueprint_paths.append(path)
         if len(blueprint_paths) == 1:
             return blueprint_paths[0]
@@ -284,6 +344,8 @@ def _resolve_blueprint_path(unreal, target):
             selected_actors = []
         for actor in selected_actors:
             try:
+                if prefer_character and not unreal.MathLibrary.class_is_child_of(actor.get_class(), unreal.Pawn.static_class()):
+                    continue
                 class_path = str(actor.get_class().get_path_name())
             except Exception:
                 continue
@@ -322,18 +384,8 @@ def _resolve_blueprint_path(unreal, target):
                 return pawn_package
         except Exception:
             pass
-    matches = []
-    registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    for data in registry.get_assets_by_path("/Game", recursive=True):
-        try:
-            class_name = str(data.asset_class_path.asset_name)
-        except Exception:
-            class_name = str(getattr(data, "asset_class", ""))
-        if class_name not in {"Blueprint", "AnimBlueprint"}:
-            continue
-        name = str(data.asset_name)
-        if name.lower() == target.lower():
-            matches.append(str(data.package_name))
+    registry = registry or unreal.AssetRegistryHelpers.get_asset_registry()
+    matches = _blueprint_name_matches(registry, target)
     if len(matches) != 1:
         raise ValueError(
             "Expected one Blueprint named %s, found %s" % (target, len(matches))
@@ -352,135 +404,39 @@ def scan_blueprint_by_query(asset_path="", include_graphs=True, include_defaults
     )
 
 
-def assess_blueprint_features(asset_path="", feature_query="", max_related_blueprints=8):
-    """Trace read-only Blueprint graph evidence for feature/ability assessments.
+def assess_blueprint_features(asset_path="", feature_query="", max_related_blueprints=12):
+    """Assess actual activation contracts through the shared context collector."""
+    from .unreal_development_context import collect_blueprint_development_context
 
-    The selected Blueprint may only contain presentation logic while gameplay
-    bindings live in a Blueprint parent or a referenced manager.  This bounded
-    traversal follows those relationships without compiling or saving assets.
-    """
-    import unreal
-
-    target_path = _resolve_blueprint_path(unreal, asset_path)
-    registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    result = {
-        "asset_path": target_path,
-        "feature_query": str(feature_query or ""),
-        "inspected_blueprints": [],
-        "abilities": [],
-        "warnings": [],
-        "errors": [],
-        "read_only": True,
-    }
-    ability_evidence = {}
-    queue = [(target_path, "target")]
-    queued = {target_path}
-
-    def package_from_class(value):
-        text = _object_path(value)
-        package = text.split(".", 1)[0]
-        return package if package.startswith("/Game/") else ""
-
-    def find_blueprint_package(name):
-        wanted = str(name or "").lower()
-        matches = []
-        for data in registry.get_assets_by_path("/Game", recursive=True) or []:
-            try:
-                class_name = str(data.asset_class_path.asset_name)
-            except Exception:
-                class_name = str(getattr(data, "asset_class", ""))
-            if class_name not in {"Blueprint", "AnimBlueprint"}:
-                continue
-            if str(data.asset_name).lower() == wanted:
-                matches.append(str(data.package_name))
-        return matches[0] if len(matches) == 1 else ""
-
-    while queue and len(result["inspected_blueprints"]) < max(1, int(max_related_blueprints or 8)):
-        package_path, relationship = queue.pop(0)
-        asset = unreal.EditorAssetLibrary.load_asset(package_path)
-        if not asset:
-            result["warnings"].append("Could not load related Blueprint: " + package_path)
-            continue
-        row = {
-            "asset_path": package_path,
-            "relationship": relationship,
-            "parent_blueprint": "",
-            "graph_count": 0,
-            "node_count": 0,
-            "errors": [],
-        }
-        try:
-            parent_class = unreal.BlueprintEditorLibrary.get_blueprint_parent_class(asset)
-            parent_package = package_from_class(parent_class)
-            if parent_package and parent_package != package_path:
-                row["parent_blueprint"] = parent_package
-                if parent_package not in queued:
-                    queued.add(parent_package)
-                    queue.append((parent_package, "parent"))
-        except Exception as exc:
-            row["errors"].append("parent: " + str(exc))
-        try:
-            graphs = list(unreal.BlueprintEditorLibrary.list_graphs(asset) or [])
-        except Exception as exc:
-            graphs = []
-            row["errors"].append("graphs: " + str(exc))
-        row["graph_count"] = len(graphs)
-        for graph in graphs:
-            graph_name = str(graph.get_name())
-            try:
-                editor = unreal.BlueprintGraphEditor.get_graph_editor_by_name(asset, graph_name)
-                nodes = list(editor.list_all_nodes() or []) if editor else []
-            except Exception as exc:
-                row["errors"].append(graph_name + ": " + str(exc))
-                nodes = []
-            row["node_count"] += len(nodes)
-            for node in nodes:
-                try:
-                    title = str(unreal.BlueprintEditorLibrary.get_node_title(node))
-                except Exception:
-                    title = str(node.get_name())
-                evidence_text = [title, str(node.get_name())]
-                try:
-                    pins = list(unreal.BlueprintEditorLibrary.list_all_pins(node) or [])
-                except Exception:
-                    pins = []
-                for pin in pins:
-                    try:
-                        evidence_text.append(str(unreal.BlueprintGraphPinLibrary.get_pin_name(pin)))
-                    except Exception:
-                        pass
-                    try:
-                        evidence_text.append(str(unreal.BlueprintGraphPinLibrary.get_pin_value(pin)))
-                    except Exception:
-                        pass
-                blob = " ".join(evidence_text)
-                for ability_name in re.findall(r"\bBP_Ability[A-Za-z0-9_]+\b", blob):
-                    evidence = {
-                        "blueprint": package_path,
-                        "graph": graph_name,
-                        "node": title,
-                    }
-                    ability_evidence.setdefault(ability_name, [])
-                    if evidence not in ability_evidence[ability_name]:
-                        ability_evidence[ability_name].append(evidence)
-                if "BP_TemporalSlotManager" in blob:
-                    manager_path = find_blueprint_package("BP_TemporalSlotManager")
-                    if manager_path and manager_path not in queued:
-                        queued.add(manager_path)
-                        queue.append((manager_path, "referenced_manager"))
-        result["inspected_blueprints"].append(row)
-
-    result["abilities"] = [
-        {"name": name, "evidence": evidence}
-        for name, evidence in sorted(ability_evidence.items())
-    ]
-    result["ability_count"] = len(result["abilities"])
-    result["sufficient"] = bool(result["abilities"]) and not result["errors"]
-    if not result["abilities"]:
-        result["warnings"].append(
-            "No BP_Ability bindings were visible in the target, Blueprint parents, or referenced managers."
-        )
-    return json.dumps(result, indent=2, default=str)
+    context = collect_blueprint_development_context(asset_path=asset_path, query=feature_query,
+        max_assets=max_related_blueprints)
+    inspected, abilities = [], []
+    for asset in context.get("assets") or []:
+        path = asset["asset_path"]
+        links = [row for row in context.get("relationships") or [] if row["to"] == path]
+        inspected.append({"asset_path": path,
+            "relationship": "target" if path == context["target_asset"] else links[0]["via"] if links else "related",
+            "graph_count": len(asset.get("graphs") or []),
+            "node_count": sum(graph["node_count"] for graph in asset.get("graphs") or []),
+            "errors": asset.get("errors") or []})
+        names = [re.sub(r"[^a-z0-9]", "", graph["name"].lower()) for graph in asset.get("graphs") or []]
+        can_activate = any("canactivate" in name for name in names)
+        activate = any("activate" in name and "canactivate" not in name and "deactivate" not in name for name in names)
+        deactivate = any("deactivate" in name for name in names)
+        # Classify from implemented behavior and ancestry, never BP_Ability or
+        # a particular manager's name. Interface declarations have no parent.
+        contract = bool(asset.get("parent_class") and can_activate and activate and deactivate)
+        gameplay_ability = "GameplayAbility" in asset.get("parent_class", "")
+        if contract or gameplay_ability:
+            abilities.append({"name": path.rsplit("/", 1)[-1], "asset_path": path,
+                "classification": "activation_contract" if contract else "gameplay_ability_ancestry",
+                "evidence": [{"blueprint": path, "graph": graph["name"], "node": "implemented activation contract"}
+                             for graph in asset.get("graphs") or [] if "activate" in graph["name"].lower()]})
+    return json.dumps({"ok": context["ok"], "asset_path": context["target_asset"], "feature_query": feature_query,
+        "abilities": abilities, "ability_count": len(abilities), "inspected_blueprints": inspected,
+        "read_only": True, "sufficient": context["ok"], "coverage_partial": context["truncated"],
+        "warnings": ["This is a bounded live relationship trace, not proof of every possible ability or gameplay behavior."],
+        "errors": context["errors"], "development_context": context}, indent=2, default=str)
 
 
 def inspect_feature_context(target_asset, feature_query=""):

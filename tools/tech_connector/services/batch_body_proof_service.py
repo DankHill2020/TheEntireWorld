@@ -98,7 +98,7 @@ def scaffold_body_batch(response: str, specifications: dict[str, dict[str, Any]]
     :return: Executable combined module or an explicit protocol error.
     """
     from tech_connector.services.single_body_proof_service import scaffold_test_body
-    from tech_connector.services.project_edit_workflow_part_06 import _merge_ephemeral_harness_sources
+    from tech_connector.services.project_edit.proof.authoring import _merge_ephemeral_harness_sources
     try:payload=json.loads(response)
     except (ValueError,TypeError):return '__TECH_CONNECTOR_PROOF_ERROR__: Return the schema JSON with executable bodies.'
     bodies=payload.get('bodies') if isinstance(payload,dict) and set(payload)=={'bodies'} else None

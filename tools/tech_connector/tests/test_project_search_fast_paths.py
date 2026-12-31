@@ -46,3 +46,43 @@ def test_exact_callers_prefers_indexed_definition_over_repository_scan(
 
     assert "consumer.py:7" in answer
     assert "build_project_edit_agent_request(prompt)" in answer
+
+
+def test_short_domain_nouns_outweigh_generic_construction_verbs():
+    score = project_search_service._function_location_score
+    for noun, source in (("uv", "geometry"), ("lod", "mesh"), ("ik", "controls")):
+        terms = ["build", noun, source]
+        converter = {"name": f"create_{noun}_from_{source}", "kind": "function"}
+        source_builder = {"name": f"build_{source}", "kind": "function"}
+        assert score(converter, terms) > score(source_builder, terms)
+        assert score(source_builder, ["build", source]) > score(converter, ["build", source])
+        full = {"name": f"create_full_{noun}", "kind": "function"}
+        helper = {"name": f"create_{noun}_preview", "kind": "function"}
+        assert score(full, ["create", noun]) > score(helper, ["create", noun])
+
+
+def test_temporary_workspaces_do_not_beat_the_project_source():
+    for directory in ("acceptance", "qualification"):
+        path = f"C:/project/.tech_connector/{directory}/trial/thing.py"
+        assert not project_search_service._is_user_source_row({"path": path})
+    assert project_search_service._is_user_source_row({"path": "C:/project/qualification/thing.py"})
+
+
+def test_maya_window_search_checks_all_base_classes_and_ignores_body_mentions(monkeypatch):
+    from tech_connector.knowledge import search
+    from tech_connector.services import maya_window_search as windows
+
+    path = "D:/show/maya_tools/ui/pose.py"
+    candidates = [
+        {"path": path, "name": "PoseWindow", "start_line": 1,
+         "source": "class PoseWindow(\n    UndoSupport,\n    QtWidgets.QMainWindow,\n):\n    pass"},
+        {"path": path, "name": "History", "start_line": 7,
+         "source": "class History:\n    window = QtWidgets.QMainWindow()"},
+    ]
+    monkeypatch.setattr(search, "search_index_classes", lambda **kwargs: candidates)
+    monkeypatch.setattr(search, "search_index_symbols", lambda *args, **kwargs: [])
+    monkeypatch.setattr(windows.FileIndexService, "find_python_declaration_candidates",
+                        lambda *args, **kwargs: [])
+    rows = windows._maya_qt_ui_evidence_rows(project_roots=["D:/show"])
+    assert [row["name"] for row in rows] == ["PoseWindow"]
+    assert "QtWidgets.QMainWindow" in rows[0]["base_class"]

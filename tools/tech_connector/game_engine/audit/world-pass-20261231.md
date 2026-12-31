@@ -1,0 +1,72 @@
+# Garden world building and streaming · 31 December 2026
+
+**The first release gate should be an editable route across a cell boundary.** In fresh tests an unloaded wall still blocked navigation, a teleport requested a remote cell before the landing zone, a zero-strength brush changed the landscape and the asset partition builder grouped unrelated content in one cell. Each result has a control below. The fixes need to preserve placement, surface shape and active state across authoring and Play.
+
+This pass used isolated temporary assets, a fresh SQLite asset database, Python 3.9.7 and a CPU-only Windows x64 MSVC Release build of the maintained runtime core with the player disabled. The [focused native streaming suite](../native/tests/tc_world_streaming_tests.cpp#L24) passed 1/1 in CTest. Separate small probes exercised cases outside that suite. No GPU, desktop editor, installed package or external host ran for these probes. **Core** denotes [native/src/tc_runtime_core.cpp](../native/src/tc_runtime_core.cpp). Further tests and targets are recommendations.
+
+## 1. Navigation can outlive an unloaded wall · P0
+
+A native runtime manifest assigned a wall to a cell and a mission layer. The test registered it as a navigation obstacle and added a box collider with half-extents (0.5, 1, 6). A walker of radius 0.3 traveled toward x = 3 from x = −3, with a 0.25-unit grid covering −5 to 5 on both horizontal axes. Each run advanced 360 ticks at 60 Hz with speed 1.5 and arrival tolerance 0.05. The goal remained unchanged. An independent physics ray crossed the lane.
+
+| Layer and obstacle | Wall resident at end | Physics ray hit | Navigation blocked at origin | Result |
+|---|---|---|---|---|
+| Activated, registered | Yes | Yes | Yes | Stopped at −3 |
+| Unloaded from start, registered | No | No | Yes | Stopped at −3 |
+| Activated, unloaded after 15 ticks, registered | No | No | Yes | Stopped at −3 with only one plan |
+| Unloaded from start, registration omitted | No | No | No | Arrived at 2.95 |
+
+[Core 13777–86](../native/src/tc_runtime_core.cpp#L13777) rejects inactive ray targets. [Point blocking 294–300](../native/src/tc_runtime_core.cpp#L294), [grid refresh 409–15](../native/src/tc_runtime_core.cpp#L409), [crowd footprints 6918–23](../native/src/tc_runtime_core.cpp#L6918) and [obstacle-based environment queries 7711–17](../native/src/tc_runtime_core.cpp#L7711) check transforms and colliders without the equivalent activity filter. Ordinary ground support already checks activity at 6960–64.
+
+Use one active-obstacle predicate. On activation changes invalidate both old and new footprint tiles, cached failed paths and crossing reservations. Preserve a separate rule for unknown terrain so absence of loaded ground does not authorize walking into a void. Repeat the four cases, a reactivation and an opening followed by a second closure. Require physics and navigation to agree within a tick, one new plan after the opening, arrival within tolerance and no crossing after closure.
+
+## 2. The asset partition builder collapses ordinary IDs · P0
+
+[New identifiers](../assets/asset_metadata_service.py#L23) and [stable identifiers](../assets/asset_database_service.py#L90) both begin with `tc.asset.`. The [partition builder 197–220](../assets/world_build_service.py#L197) uses only the first eight encoded bytes. In 1,000 fresh IDs this was always `tc.asset`. The resulting integer gives coordinates (6,8) in the builder's 17×17 fallback grid. The path does not use instance transforms. Hashing more bytes would still fail to represent placement.
+
+In the temporary project two distinct terrain assets in one initially unloaded layer with two actor paths produced only `cell:6:8`, bounds [60,80,70,90] at cell size 10. The member rows contain a layer ID. The manifest lacks top-level layer definitions and per-cell layer lists. The [editor open path](../assets/editor_python_api.py#L2066) passes this artifact to [from_manifest 76–102](../runtime/world_streaming_runtime_service.py#L76). The runtime had an empty layer dictionary and activating the authored layer raised `KeyError`.
+
+The [player writer 77–158](../runtime/player_world_records.py#L77) separately accepts named entities, sources and cell layer references. [Procedural partitioning 139–165](../runtime/procedural_runtime_service.py#L139) already uses actual instance positions. Unify these paths around placed identities, explicit global objects, transformed bounds, overlaps, dependencies, initial states and resource estimates. Split mixed-layer cells where per-object activation differs. Test three placements of one asset across positive, negative and boundary coordinates. Move just one, rebuild and reopen. Require exact actor membership, preserved layer state and identical editor/player decisions.
+
+The [December 1 world qualification](../../../.tech_connector/qualification/world_production/world_production_qualification.json) reported passed. The [streaming check 117–122](../integration/world_production_qualification_service.py#L117) picks the first generated cell and places a source at its reported centre. That verifies loads, budget accounting, retention and unloading even if the cell is in the wrong location.
+
+## 3. Terrain sculpting, collision and route generation disagree · P0
+
+| Fresh case | Observed result | Source of discrepancy |
+|---|---|---|
+| Flat 129×129 painted field at height 123, spacing 1, noise octaves 1 and erosion off | High desktop mesh spanned 128×128 at height 123. Low desktop mesh spanned 64×64, heights −1661.84 to −518.87. Low desktop field cook still emitted 129×129 at 123. With collision disabled the high geometry artifact still contained 8,192 collision triangles. | [Mesh and collision 69–96](../assets/world_build_service.py#L69) and [quality caps 234–237](../assets/world_build_service.py#L234) differ from [field cook 273–282](../assets/world_asset_service.py#L273). [Height selection 761–782](../assets/world_asset_service.py#L761) keeps the original spacing and substitutes generated noise when the capped sample count differs. Collision payload presence alone says nothing about runtime activation. |
+| Painted 17×17 field, centre 100, all other values 0, default thermal erosion, zero-strength raise at UV (0,0), radius 0.04 | Comparing previews before and after the stroke, 46 samples changed. Centre fell from 26.1704 to 11.8630. With erosion off, zero samples changed. | [Brush 460–506](../assets/world_asset_service.py#L460) stores an already eroded field as editable heights. [Rebuilding 772–794](../assets/world_asset_service.py#L772) runs erosion again over that result. |
+| 9×9 field, spacing 1, centre 1,000, all other values 0, erosion off, tile size 1 and blocked cell (0,0) | Validation returned no issues. Agents with radii 0.1 and 3, both limited to 10°, each received 60 quads including two spanning a 1,000-unit rise marked 0°. The preview blocked (0,0) and the built polygons retained it. | [Navigation build 99–143](../assets/world_build_service.py#L99) samples one corner's [central differences](../authoring/procedural_spatial_service.py#L78) and filters by slope and area. Radius, height, step and [preview blocked cells](../assets/world_asset_service.py#L570) do not filter this output. The native route planner is separate. |
+
+Keep a canonical surface plus explicit sculpt and erosion operations. Resample in world space, preserve boundaries, reject malformed heights and honor collision settings. Test each emitted triangle against the agent profile, clearance and obstruction mask. Require constant bounds, unchanged flat heights across qualities, identical output after no-op strokes, no forbidden triangle and an agreed route between preview, cooked geometry and native gameplay.
+
+## 4. Prediction can skip the destination · P0
+
+Both the standalone native scheduler and Python runtime produced the same sequence. Three cells covered x = 0–10, 100–110 and 2200–2210, with z = 0–10. A single source at z = 5 used range 2, one slot and zero hysteresis. After jumping from x = 5 to 105 in 1/60 s, the implied velocity was 6,000 units/s. At the default 0.35 s lookahead the planner selected x = 2205. The landing cell was **not requested** until the stationary next tick. Setting lookahead to zero gave the correct destination immediately.
+
+[Core 4916–44](../native/src/tc_runtime_core.cpp#L4916) estimates velocity by differencing positions. [Native selection 75–108](../native/src/tc_world_streaming.cpp#L75) and [Python selection 104–124](../runtime/world_streaming_runtime_service.py#L104) rank only the predicted point. Prioritize the current location, clamp discontinuities and prefetch a swept corridor within spare budget. Hold player transfer until destination collision is ready. Test forward and reverse jumps, camera cuts, ordinary high-speed movement, cold reads and a competing cinematic source. Require zero missed current cells under a one-cell budget and zero simulation ticks without required destination support.
+
+## 5. Streaming performance and memory · P1
+
+**Stationary scheduling already costs time.** Standalone MSVC C++20 `/O2` linked directly to `tc_world_streaming.cpp`. Cells of 100×100 units occupied 100 columns with 4 MB declared per cell. A stationary source at (4500,500) used range 850 and default budgets. Four processes each discarded five warm-up calls then timed 50 calls per size using a steady clock. Values show the full range across runs, with nearest-rank p95. They exclude asset I/O, rendering, gameplay and editor work.
+
+| Cells | Median ms | p95 ms |
+|---:|---:|---:|
+| 1,000 | 0.090–0.094 | 0.105–0.210 |
+| 10,000 | 0.417–0.428 | 0.436–0.595 |
+| 50,000 | 1.924–4.397 | 3.804–7.958 |
+
+[Native scheduler 71–194](../native/src/tc_world_streaming.cpp#L71) scans all cells for ranking, retention and reporting. [Core 4997–5012](../native/src/tc_runtime_core.cpp#L4997) walks them again. Index bounds spatially, maintain explicit resident and pending sets and skip unchanged queries while advancing expiry and outstanding work. Compare every decision against the current deterministic order. Proposed target at 50,000 cells is stationary p95 below 1 ms and at least 50% lower moving-source p95 in paired tests.
+
+**Resident MB measures declared cost.** [Core 4945–4995](../native/src/tc_runtime_core.cpp#L4945) performs real background reads through a 64 KiB temporary buffer and counts bytes. The read loop discards the data. Completion changes readiness flags. Unloading clears flags and cancels pending jobs. [Core 5008](../native/src/tc_runtime_core.cpp#L5008) sums the declared cell costs. The [large-world qualification 71–107](../integration/production_large_world_qualification_service.py#L71) assigns 4 MB to every synthetic cell and checks that sum. [Renderer 2130–39](../native/src/tc_gpu_renderer.cpp#L2130) explicitly drops inactive terrain draw entries. The separate [mesh and texture cache flush 620–670](../native/src/tc_gpu_renderer.cpp#L620) depends on changes to the asset, binding and morph signature. Cell eviction alone does not demonstrate reclaimed mesh or texture memory.
+
+Across the latest [Current](../../../.tech_connector/qualification/garden_audit_20261231/current-frames.jsonl.gz), [Third Person](../../../.tech_connector/qualification/garden_audit_20261231/third-frames.jsonl.gz) and [HD D3D11](../../../.tech_connector/qualification/garden_audit_20261231/hd-d3d11-frames.jsonl.gz) traces I counted 8,500 JSON frame records. Peak resident cell count and streaming I/O bytes were both zero. These traces leave cold streaming and reclamation untested.
+
+Add per-resource references, pending/decoded/uploaded/ready states and fenced release. Measure physical bytes read, peak pending buffers, CPU private memory, GPU allocations, file opens and time to first valid collision and draw. Traverse 20 cycles of unique meshes plus shared assets, cancel half the in-flight jobs, reverse travel and wait for release. Require no stale activation, no duplicate reads for shared pending resources, no scene-owned live allocations after teardown and an explicit bounded cache plateau.
+
+## 6. Procedural identity and coordinates · P1
+
+**Tiled vegetation.** Two adjacent flat 9×9 heightfields, spacing 1, origins x = 0 and 8, used biome name `Biome`, seed 1337, one species, density 1, one sample per cell and minimum spacing 0.8. Each independently scattered 41 instances. All 41 IDs collided across tiles. Three cross-border pairs violated spacing, nearest 0.4987. One continuous 17×9 field produced 75 instances and zero spacing violations. [Scatter 288–340, 367–375](../authoring/procedural_biome_service.py#L288) keys random choices and IDs by tile-local coordinates and keeps spacing history within a single call. [Biome builder 797–827](../assets/world_asset_service.py#L797) uses a constant biome name. Use persistent biome identity, global lattice coordinates and deterministic shared-border conflict resolution. Require the same IDs and placements for whole, split and reverse-order builds, with no spacing violations.
+
+**Procedural execution.** Calling the [portable rule-set handler 217–224](../runtime/world_product_runtime_service.py#L217) with an empty graph and again with an unknown node referencing a nonexistent input returned `succeeded` and the same declared trees output. This direct call bypasses asset validation. The [separate graph qualification 123–137](../integration/world_production_qualification_service.py#L123) checks a real sphere, subdivision and normals pipeline. Distinguish output declarations from evaluated geometry. Require rejected invalid graphs and measured instance IDs or mesh changes for supported rules.
+
+**Large coordinates.** [Camera-relative geometry 3798–3807](../native/src/tc_gpu_renderer.cpp#L3798) subtracts the origin before conversion to float. The [layer mask upload 1686](../native/src/tc_gpu_renderer.cpp#L1686) and [world-coordinate shader inputs 1042–1069](../native/src/tc_runtime_shaders.h#L1042) add a float origin back. CPU float32 arithmetic collapsed a 0.01-unit offset at 1,000,000 and a 1-unit offset at 100,000,000. This estimates precision loss for absolute-coordinate mask operations. GPU appearance remains unmeasured. Preserve local precision with a tile origin and local offset or a split coordinate. Compare repeated near and distant copies across a rebase, checking material boundaries, contacts, picks and navigation against the same world landmarks.

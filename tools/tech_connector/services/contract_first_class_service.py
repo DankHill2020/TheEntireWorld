@@ -21,8 +21,8 @@ def generate_initial_class(files: list[tuple[str,str,str]], plan: dict,
     :param timeout: Existing per-call ceiling, never extended.
     :return: Scoped proposed files, measured calls and structural rejection errors.
     """
-    from tech_connector.services.project_edit_agent_part_02 import build_project_edit_class_set_repair_stage
-    from tech_connector.services.project_edit_agent_part_04 import apply_project_edit_generated_class_set_repair
+    from tech_connector.services.project_edit.repair.prompts import build_project_edit_class_set_repair_stage
+    from tech_connector.services.project_edit.repair.symbols import apply_project_edit_generated_class_set_repair
     chunks=[c for c in plan.get('chunks') or [] if c.get('kind')=='class']
     if len(chunks)!=1:
         return files,[],[]

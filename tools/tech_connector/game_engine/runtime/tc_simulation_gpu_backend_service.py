@@ -117,6 +117,11 @@ def gpu_backend_support(world: Any) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     if getattr(getattr(world, "interactions", None), "enabled", False):
         reasons.append("GPU long/short-range particle interaction kernels are not installed")
+    # The installed device kernel updates fixed cells only. Do not silently drop transport.
+    if any(volume.bounds is not None or any(
+            any(cell.velocity) or (cell.temperature > 20.0 and volume.buoyancy)
+            for cell in volume.cells.values()) for volume in world.volumes.values()):
+        reasons.append("GPU sparse volume advection requires CPU execution")
     if world.volume_constraints:
         reasons.append("GPU ragged volume-constraint kernel is not installed")
     if any(item.plastic_yield > 0.0 or item.reformable for item in world.constraints):
@@ -153,10 +158,8 @@ def execute_gpu_compute(compiled: Any, world: Any, dt: float, *, provider_id: st
     if not provider.status.available or not supported:
         if not provider.status.available:
             reasons.insert(0, provider.status.reason or f"{provider_id} is unavailable")
-        from tech_connector.game_engine.runtime.tc_simulation_native_backend_service import execute_native_cpu
-        receipt = dict(execute_native_cpu(compiled, world, dt))
-        receipt.setdefault("fallback_reasons", []).extend(reasons)
-        return receipt
+        from .tc_simulation_ir_service import execute_simulation_fallback
+        return execute_simulation_fallback(compiled, world, dt, "gpu_compute", reasons)
 
     from tech_connector.game_engine.runtime.tc_effect_system_service import finish_effect_step, prepare_effect_step
 

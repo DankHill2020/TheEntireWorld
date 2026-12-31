@@ -152,6 +152,7 @@ class ConversationWorkspace:
     primary_entities: dict[str, str] = field(default_factory=dict)
     selected_entity_sets: dict[str, list[str]] = field(default_factory=dict)
     diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    cleared_selections: list[str] = field(default_factory=list)
     max_result_frames: int = 32
     updated_at: str = field(default_factory=lambda: _utc_now())
 
@@ -171,6 +172,7 @@ class ConversationWorkspace:
             "primary_entities": dict(self.primary_entities),
             "selected_entity_sets": {key: list(value) for key, value in self.selected_entity_sets.items()},
             "diagnostics": list(self.diagnostics),
+            "cleared_selections": list(self.cleared_selections),
             "max_result_frames": self.max_result_frames,
             "updated_at": self.updated_at,
         }
@@ -190,6 +192,7 @@ def workspace_from_dict(data: dict[str, Any] | ConversationWorkspace | None) -> 
         primary_entities={str(k): str(v) for k, v in dict(raw.get("primary_entities") or {}).items() if v},
         selected_entity_sets={str(k): [str(x) for x in v or []] for k, v in dict(raw.get("selected_entity_sets") or {}).items()},
         diagnostics=list(raw.get("diagnostics") or []),
+        cleared_selections=list(raw.get("cleared_selections") or []),
         max_result_frames=int(raw.get("max_result_frames") or 32),
         updated_at=str(raw.get("updated_at") or _utc_now()),
     )
@@ -248,9 +251,6 @@ def merge_workspace_update(
                 normalized.confidence = max(existing.confidence, normalized.confidence)
             current.entities[normalized.entity_id] = normalized
             selected_ids.append(normalized.entity_id)
-            kind = normalized.kind
-            if normalized.entity_id in _as_list(update.get("primary_entity_ids")) or not current.primary_entities.get(kind):
-                current.primary_entities[kind] = normalized.entity_id
             if normalized.package:
                 package_ids.append(normalized.package)
                 package = current.packages.get(normalized.package) or WorkspacePackage(
@@ -319,9 +319,6 @@ def merge_workspace_update(
         if entity_id:
             current.primary_entities[str(kind)] = str(entity_id)
             primary_ids.append(str(entity_id))
-    for kind, ids in dict(update.get("selected_entity_sets") or {}).items():
-        current.selected_entity_sets[str(kind)] = _dedupe([str(x) for x in ids or [] if x])
-
     for entity_id in primary_ids:
         entity = current.entities.get(entity_id)
         if entity:
@@ -331,8 +328,25 @@ def merge_workspace_update(
         entity = current.entities.get(entity_id)
         if entity:
             by_kind.setdefault(entity.kind, []).append(entity_id)
+    # A new ranked selection supersedes a stale primary of its own kind.
+    # An explicit clear must survive serialization and suppress historical fallback.
+    for kind in ("file", "asset", "actor", "component"):
+        if update.get("selected_" + kind + "s") == []:
+            by_kind.setdefault(kind, [])
+    for kind, ids in (update.get("selected_entity_sets") or {}).items():
+        by_kind[kind] = [i for i in ids or [] if i in current.entities and current.entities[i].kind == kind]
+    cleared = set(current.cleared_selections)
     for kind, ids in by_kind.items():
         current.selected_entity_sets[kind] = _dedupe(ids)
+        if ids:
+            cleared.discard(kind)
+            primary = current.primary_entities.get(kind)
+            if primary not in primary_ids or primary not in ids:
+                current.primary_entities[kind] = ids[0]
+        else:
+            cleared.add(kind)
+            current.primary_entities.pop(kind, None)
+    current.cleared_selections = sorted(cleared)
 
     frame_needed = bool(update.get("result_summary") or selected_ids or primary_ids or relationship_ids or edit_ids)
     if frame_needed:
@@ -358,8 +372,31 @@ def merge_workspace_update(
     return current.to_dict()
 
 
+def unconfirmed_execution(metadata: dict[str, Any]) -> str:
+    """Only promote executed results with positive evidence. Plain lookup metadata is separate."""
+    from .execution_acceptance import acceptance
+    report = metadata.get("execution_report") or (metadata.get("supervised_result") or {}).get("execution_report")
+    if isinstance(report, dict) and report:
+        if (not acceptance(report)["verified"] or (report.get("acceptance") or {}).get("verified") is False):
+            return "reconciliation_required" if acceptance(report)["requires_inspection"] else "unverified"
+    # The dispatch service can also supply a reduced execution envelope.
+    outcome = metadata.get("outcome") or {}
+    if isinstance(outcome, dict) and outcome:
+        state = outcome.get("state")
+        if state == "reconciliation_required" or outcome.get("reconcile"):
+            return "reconciliation_required"
+        if state and state != "checks_passed":
+            return "unverified"
+    if metadata.get("ok") is False or metadata.get("status") in {
+            "rejected", "failed", "partial_failure", "executed_unverified", "blocked", "dry_run", "cancelled"}:
+        return "unverified"
+    return ""
+
+
 def workspace_update_from_legacy_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
     metadata = dict(metadata or {})
+    if unconfirmed_execution(metadata):
+        return {}
     update = dict(metadata.get("workspace_update") or {})
     if update:
         return update
@@ -375,6 +412,9 @@ def workspace_update_from_legacy_metadata(metadata: dict[str, Any] | None) -> di
         entities.append(unreal_entity_payload(actor, kind="actor", source=str(metadata.get("engine_path") or "result_metadata")))
     return {
         "entities": entities,
+        "selected_entity_sets": {kind: [] for kind in ("file", "asset", "actor", "component")
+                                 if metadata.get("selected_" + kind + "s") == []
+                                 and not any(e["kind"] == kind for e in entities)},
         "primary_entity_ids": [],
         "selected_entity_ids": [],
         "result_summary": str(metadata.get("result_summary") or metadata.get("result_type") or ""),
@@ -415,15 +455,17 @@ def resolve_reference(
     wanted_kind = _kind_from_text(lower, kind)
     plural = bool(re.search(r"\b(those|these|files|assets|actors|changes)\b", lower))
     other = bool(re.search(r"\bother\b", lower))
-    previous = bool(re.search(r"\b(previous|last)\b", lower))
-
-    if "change" in lower or "edit" in lower:
+    # Only an explicit reference to a past edit may select its affected files.
+    # Imperative edit verbs and words like "editor" describe the new request.
+    if re.search(r"\b(?:last|recent|previous|that|those|latest)\s+(?:edits?|changes?)\b", lower):
         if current.recent_edits:
-            edit = current.recent_edits[-1 if previous else -1]
+            edit = current.recent_edits[-1]
             ids = list(edit.file_entity_ids)
             return ReferenceResolution("resolved", "recent edits", "edit", ids, "recent_edits", 0.96)
         return ReferenceResolution("unresolved", "recent edits", "edit", [], "recent_edits", 0.0, "No recent edits in workspace.")
 
+    if wanted_kind in current.cleared_selections:
+        return ReferenceResolution("unresolved", text, wanted_kind, reason="Selection cleared.")
     ids = list(current.selected_entity_sets.get(wanted_kind, []))
     selected_count = len(ids)
     ordinal = _ordinal_from_text(lower, len(ids))
@@ -699,7 +741,7 @@ def _as_list(value: Any) -> list[Any]:
     if value is None or value == "":
         return []
     if isinstance(value, list):
-        return value
+        return list(value)
     if isinstance(value, tuple):
         return list(value)
     if isinstance(value, set):

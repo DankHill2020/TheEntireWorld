@@ -53,27 +53,39 @@ def _percentile(values: list[float], percentile: float) -> float:
 def _memory_stability(profile: Path) -> dict[str, Any]:
     samples: list[tuple[int, int, int]] = []
     if profile.is_file():
-        for line in profile.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not line.startswith("{"): continue
-            try: row = json.loads(line)
-            except json.JSONDecodeError: continue
-            if not isinstance(row, Mapping): continue
-            private = row.get("private_bytes"); working = row.get("working_set_bytes")
-            if isinstance(private, int) and isinstance(working, int) and private > 0 and working > 0:
-                samples.append((int(row.get("frame") or 0), private, working))
+        with profile.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                if not line.startswith("{"):
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, Mapping) or row.get("type") != "frame":
+                    continue
+                private, working = row.get("private_bytes"), row.get("working_set_bytes")
+                frame = row.get("frame")
+                if all(type(v) is int and v > 0 for v in (private, working)) and type(frame) is int:
+                    samples.append((frame, private, working))
     third = max(1, len(samples) // 3)
     early = [float(row[1]) for row in samples[:third]]
     late = [float(row[1]) for row in samples[-third:]]
     early_p95 = _percentile(early, 95.0); late_p95 = _percentile(late, 95.0)
     growth = max(0.0, late_p95 - early_p95)
     ratio = late_p95 / early_p95 if early_p95 > 0.0 else float("inf")
+    ordered = all(a[0] < b[0] for a, b in zip(samples, samples[1:]))
+    peak = max((row[1] for row in samples), default=0)
+    # Gate temporary spikes separately from retained heap growth. Neither
+    # measurement alone proves a leak.
+    spike = peak > max(early_p95 * 1.25, early_p95 + 128 * 1024 * 1024)
     return {
+        "ordered_samples": ordered, "private_peak_over_budget": spike,
         "sample_count": len(samples), "private_bytes_p95_early": early_p95,
         "private_bytes_p95_late": late_p95, "private_growth_bytes": growth,
         "private_growth_ratio": ratio,
-        "peak_private_bytes": max((row[1] for row in samples), default=0),
+        "peak_private_bytes": peak,
         "peak_working_set_bytes": max((row[2] for row in samples), default=0),
-        "stable": len(samples) >= 6 and ratio <= 1.25 and growth <= 128 * 1024 * 1024,
+        "stable": ordered and not spike and len(samples) >= 6 and ratio <= 1.25 and growth <= 128 * 1024 * 1024,
     }
 
 

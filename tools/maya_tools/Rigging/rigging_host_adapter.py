@@ -41,7 +41,7 @@ def reload_dependencies() -> str:
     from maya_tools.Rigging import create_rig_core
     from maya_tools.Rigging import create_rig_modules
     from maya_tools.Rigging import enum_attrs
-    from maya_tools.Rigging import joint_placement_regression
+    from maya_tools.Rigging import joint_placement_regression, joint_placement_topology, joint_placement_reference_builder
     from maya_tools.Rigging import rig_template
     from maya_tools.Rigging import skinning_utils
     from maya_tools.Rigging import unreal_skeletal_export
@@ -56,11 +56,16 @@ def reload_dependencies() -> str:
             dag,
             rig_template,
             vehicle_rig,
+            joint_placement_topology,
+            joint_placement_reference_builder,
+            setup_hik,
+            *getattr(create_rig_core, "_RIG_MODULES", ()),
+            create_rig_core,
+            *getattr(create_rig, "_RIG_BUILD_MODULES", ()),
+            *getattr(joint_placer, "_PLACEMENT_MODULES", ()),
             joint_placer,
             joint_placement_regression,
             unreal_skeletal_export,
-            setup_hik,
-            create_rig_core,
     ):
         importlib.reload(module)
 
@@ -217,21 +222,26 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Maya joint placement requires a mesh or mesh selection.")
     landmark_points = payload.get("landmark_points")
     landmark_report: dict[str, Any] = {}
-    landmark_views = payload.get("landmark_views") or []
-    if not landmark_points and landmark_views:
+    landmark_views = payload.get("landmark_views")
+    calibrated = not landmark_points and landmark_views is not None
+    solver = str(payload.get("solver") or "production")
+    if calibrated:
         from tech_connector.services.multiview_landmark_service import (
             detect_and_triangulate_landmarks,
             triangulate_multiview_landmarks,
         )
 
-        maximum_ray_error = payload.get("maximum_landmark_ray_error")
+        if solver.strip().lower() not in {"production", "hybrid", "volume", "ml_hybrid"}:
+            raise ValueError("Calibrated landmarks require the production Maya placement solver.")
+        if not isinstance(landmark_views, (list, tuple)) or len(landmark_views) < 2 or not all(
+            isinstance(view, dict) for view in landmark_views
+        ):
+            raise ValueError("Supply at least two calibrated landmark views.")
         landmark_options = {
-            "minimum_confidence": float(payload.get("minimum_landmark_confidence", 0.35)),
-            "maximum_ray_error": (
-                float(maximum_ray_error) if maximum_ray_error is not None else None
-            ),
+            "minimum_confidence": payload.get("minimum_landmark_confidence", 0.35),
+            "maximum_ray_error": payload.get("maximum_landmark_ray_error"),
         }
-        if any((view or {}).get("image_path") for view in landmark_views):
+        if any(view.get("image_path") for view in landmark_views):
             landmark_points, landmark_report = detect_and_triangulate_landmarks(
                 landmark_views,
                 model=str(payload.get("landmark_model") or ""),
@@ -242,13 +252,21 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
                 landmark_views,
                 **landmark_options,
             )
+        # Triangulation is generic. A model may return perfectly consistent
+        # detections for names the body solver would silently ignore.
+        for role in list(landmark_points):
+            if role not in joint_placer.BUILD_ORDER or role == "origin":
+                del landmark_points[role]
+                landmark_report["accepted"].pop(role, None)
+                landmark_report["rejected"][role] = "Unsupported Maya biped landmark."
         if not landmark_points:
             raise ValueError(
-                "Multi-view image detection did not produce any mutually consistent landmarks."
+                "Multi-view detection did not produce any consistent Maya biped landmarks."
             )
+    template = payload.get("template_path")
     options = {
-        "solver": str(payload.get("solver") or "production"),
-        "template_path": str(payload.get("template_path") or joint_placer.DEFAULT_PLACEMENT_TEMPLATE),
+        "solver": solver,
+        "template_path": joint_placer.DEFAULT_PLACEMENT_TEMPLATE if template is None else str(template),
         "create_guides": bool(payload.get("create_guides", False)),
         "joint_map": payload.get("joint_map"),
         # A vision service can triangulate calibrated front/three-quarter/side
@@ -267,6 +285,9 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
         )
     result = joint_placer.build_basic_biped_skeleton(
         mesh,
+        # Consistent image rays can still invert a limb. Check the actual
+        # post-mapping preview and enforce this before skeleton writes.
+        require_review_free=calibrated,
         solver=options["solver"],
         template_path=options["template_path"],
         create_guides=options["create_guides"],

@@ -60,7 +60,10 @@ def test_garden_material_descriptor_recognizes_character_surfaces():
 
 
 def test_native_character_shader_has_distinct_surface_paths():
-    source = (ROOT / "game_engine" / "native" / "src" / "tc_gpu_renderer.cpp").read_text(encoding="utf-8")
+    native = ROOT / "game_engine" / "native" / "src"
+    source = "\n".join((native / file).read_text(encoding="utf-8") for file in (
+        "tc_gpu_renderer.cpp", "tc_runtime_shaders.h",
+    ))
     runtime_header = (ROOT / "game_engine" / "native" / "include" / "tc_runtime_core.h").read_text(encoding="utf-8")
 
     for model in ("subsurface", "subsurface_profile", "eye", "eye_cornea", "clear_coat", "cloth", "hair", "unlit"):

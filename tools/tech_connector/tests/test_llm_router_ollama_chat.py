@@ -21,6 +21,7 @@ class _StreamResponse:
                         "message": {"content": " now"},
                         "done": True,
                         "prompt_eval_count": 4,
+                        "prompt_eval_cached_count": 3,
                         "eval_count": 2,
                     }
                 ).encode("utf-8")
@@ -68,6 +69,9 @@ def test_ollama_router_uses_streamed_chat_endpoint(monkeypatch):
     )
 
     assert result == "ready now"
+    from tech_connector.services.llm_router_service import pop_last_inference_metrics
+    metrics = pop_last_inference_metrics()
+    assert metrics["processed_prompt_tokens"] == 1 and metrics["cached_prompt_tokens"] == 3
     assert opener.request.full_url.endswith("/api/chat")
     payload = json.loads(opener.request.data.decode("utf-8"))
     assert payload["messages"] == [

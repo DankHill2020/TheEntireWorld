@@ -93,20 +93,19 @@ class RegisteredRuntimeContractTests(unittest.TestCase):
         )
 
     def test_verified_task_contract_proves_complete_requirement_ledger(self) -> None:
-        """A complete task verifier should source-hash every approved requirement."""
+        """Credit only measured obligations, including both IDs when both have proof."""
+        from tech_connector.services.project_edit_truth_service import EditEvidence
 
         ledger = [
             {"requirement_id": "R1"},
             {"requirement_id": "R2"},
             {"requirement_id": "R2"},
         ]
-        self.assertEqual(
-            ("R1", "R2"),
-            runtime._registered_contract_proven_requirement_ids(
-                ledger,
-                ("event-journal",),
-            ),
-        )
+        verified = EditEvidence(requirement_tests={"R2": ["case_b"], "other": ["case_x"]})
+        self.assertEqual(("R2",), runtime._registered_contract_proven_requirement_ids(ledger, verified))
+        verified.requirement_tests["R1"] = ["case_a"]
+        self.assertEqual(("R1", "R2"), runtime._registered_contract_proven_requirement_ids(ledger, verified))
+        self.assertEqual((), runtime._registered_contract_proven_requirement_ids(ledger, ("event-journal",)))
         self.assertEqual(
             (),
             runtime._registered_contract_proven_requirement_ids(ledger, ()),

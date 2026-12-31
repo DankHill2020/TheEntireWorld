@@ -136,8 +136,9 @@ def reconstruct_niagara_payload(
             timeout=float(timeout), retry_safe=False, operation=request["operation"],
         )
         decoded = _decode(raw)
-        receipts.append({"operation": request["operation"], "ok": bool(ok), "result": decoded})
-        if not ok or isinstance(decoded, dict) and decoded.get("ok") is False:
+        applied = bool(ok and not (isinstance(decoded, dict) and decoded.get("ok") is False))
+        receipts.append({"operation": request["operation"], "ok": applied, "result": decoded})
+        if not applied:
             rollback = _restore_backup(bridge, str(backup_data.get("backup_asset") or ""), target_asset, timeout)
             return {
                 "ok": False, "status": "apply_failed", "reconstructed": False,
@@ -150,7 +151,10 @@ def reconstruct_niagara_payload(
         timeout=float(timeout), retry_safe=True, operation="niagara.inspect_system",
     )
     readback = _decode(raw)
-    verified = bool(ok and not (isinstance(readback, dict) and readback.get("ok") is False))
+    verified = bool(
+        ok and isinstance(readback, dict) and readback.get("ok") is True
+        and (readback.get("asset_path") or readback.get("asset")) == target_asset
+    )
     result = {
         "ok": verified,
         "status": "reconstructed" if verified else "readback_failed",
@@ -409,6 +413,10 @@ def _unwrap(value: Any) -> Any:
 def _decode(value: Any) -> Any:
     if not isinstance(value, str):
         return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
 
 
 def _restore_backup(bridge: Any, backup_asset: str, target_asset: str, timeout: float) -> dict[str, Any]:
@@ -417,10 +425,6 @@ def _restore_backup(bridge: Any, backup_asset: str, target_asset: str, timeout: 
         return {"ok": False, "status": "rollback_adapter_unavailable"}
     result = restore(backup_asset, target_asset, timeout=min(float(timeout), 60.0))
     return result if isinstance(result, dict) else {"ok": bool(result), "result": result}
-    try:
-        return json.loads(value)
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return value
 
 
 __all__ = [

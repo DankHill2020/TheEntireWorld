@@ -540,8 +540,21 @@ class NativeFbxAsset:
             "frame": sampled_frame,
             "pose_source": "baked_exact" if used_baked_cache else "local_graph",
             "skeletons": skeleton_poses,
-            "objects": [],
+            "objects": _geometry_poses(binding),
         }
+
+
+def _geometry_poses(binding, world=None):
+    """Native FBX skeleton clips keep geometry at bind placement unless explicitly driven."""
+    objects = []
+    for mesh in binding.get("meshes") or ():
+        key = mesh.get("native_id")
+        matrix = (world or {}).get(key)
+        if matrix is None and binding.get("provider_id") == "native_fbx":
+            matrix = mesh.get("bind_geometry_matrix")
+        if key and matrix is not None:
+            objects.append({"native_id": key, "world_matrix": list(matrix)})
+    return objects
 
 
 def build_native_fbx_deformation_pose(
@@ -570,7 +583,7 @@ def build_native_fbx_deformation_pose(
     return {
         "provider_id": str(binding.get("provider_id") or "native_fbx"),
         "skeletons": skeletons,
-        "objects": [],
+        "objects": _geometry_poses(binding, evaluated.world_matrices),
     }
 
 
@@ -728,8 +741,8 @@ def apply_native_joint_matrix_override(
             raise ValueError("Joint scale values must be greater than zero.")
         matrix[:3, :3] = factors[:, None] * matrix[:3, :3]
     values = matrix.reshape(-1).tolist()
+    graph.set_node_attribute(str(joint_id), "matrix", values)
     joint["local_matrix"] = values
-    node.setdefault("attributes", {})["matrix"] = values
     return values
 
 

@@ -5,6 +5,7 @@ on:
     branches: [codex/release-prep-core-tools]
     paths:
       - '.github/workflows/windows-beta-download.yml'
+      - '.github/windows-evaluation.json'
       - 'tools/tech_connector/**'
       - 'tools/blender_tools/**'
       - 'tools/houdini_tools/**'
@@ -21,7 +22,7 @@ on:
       version:
         description: Beta version without a leading v
         required: true
-        default: 6.7-beta.21
+        default: 6.7-beta.22
         type: string
       publish_prerelease:
         description: Publish or update the public GitHub prerelease
@@ -37,7 +38,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.21' }}
+  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.22' }}
 
 jobs:
   build-beta-installer:
@@ -58,11 +59,13 @@ jobs:
         shell: pwsh
         run: >-
           tools/tech_connector/packaging/windows/build_windows_package.ps1
+          -Python (Get-Command python.exe).Source
           -Tier combined
           -Mode beta-installer
           -Version '${{ env.RELEASE_VERSION }}'
           -BetaCandidate
           -DesktopOnlyBeta
+          -WindowsEvaluation
       - name: Microsoft Defender scan
         shell: pwsh
         run: |
@@ -93,12 +96,15 @@ jobs:
           $notes = @"
           Tech Connector ${{ env.RELEASE_VERSION }} Windows desktop beta.
 
-          This is an unsigned, desktop-only evaluation build—not a production-signed release. Verify the accompanying SHA-256 checksum before installation. Licensing and account activation are still required.
+          Windows desktop evaluation only. Live DCC, non-Windows devices, physical XR and fresh model benchmarks are outside this qualification.
+
+          This build is an unsigned Windows evaluation. Verify the accompanying SHA-256 checksum before installation. Licensing and account activation are still required.
           "@
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $installer $checksum --clobber
+            throw "This version is already published. Bump the version before rebuilding."
           } else {
             gh release create $tag $installer $checksum --prerelease --title "Tech Connector ${{ env.RELEASE_VERSION }} Windows Beta" --notes $notes --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "GitHub release creation failed." }
           }
 

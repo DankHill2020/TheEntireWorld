@@ -838,6 +838,22 @@ for _definition in (
         authorities=("local", "owner", "server"), keywords=("move", "velocity", "actor"),
     ),
     GraphOperationDefinition(
+        "event.impact", "Send Surface Impact", "Send a hit at a world position with the contacted surface and strength.", "Events",
+        (
+            _property("event", "Event", "Name observed by Present Event Feedback.", "str", required=True),
+            _property("source", "Source", "Object responsible for the hit.", "str", ""),
+            _property("target", "Receiver", "Object that was hit.", "str", ""),
+            _property("surface", "Surface", "Surface type at contact.", "str", ""),
+            _property("material", "Material", "Material at contact.", "str", ""),
+            *(_property(key, label, "World position of the impact.", "float", 0.0)
+              for key, label in (("x", "X"), ("y", "Y"), ("z", "Z"))),
+            *(_property("normal_" + key, "Normal " + key.upper(), "Surface normal at the impact.", "float",
+                        1.0 if key == "y" else 0.0) for key in "xyz"),
+            _property("impulse", "Impulse", "Magnitude of the impact impulse.", "float", 0.0),
+        ), "", "None", graph_kinds=("gameplay", "world_ai", "effects", "animation"),
+        required_capabilities=("events",), keywords=("collision", "impact", "damage", "debris"),
+    ),
+    GraphOperationDefinition(
         "event.emit", "Send Gameplay Event", "Send a named gameplay event with an optional payload.", "Events",
         (
             _property("event", "Event", "The readable gameplay event name to send.", "str", required=True, aliases=("event_name", "name")),
@@ -863,6 +879,11 @@ for _definition in (
             _property("threshold", "Threshold", "Value the variable must exceed.", "float", 0.0),
             _property("event", "True Event", "Optional event emitted when the test succeeds.", "str", ""),
         ), "result", "bool", graph_kinds=("gameplay", "ui", "world_ai"), keywords=("if", "condition", "compare"),
+    ),
+    GraphOperationDefinition(
+        "logic.boolean_gate", "Boolean Gate", "Combine Boolean variables into a condition.", "Flow",
+        (_property("expression", "Expression", "Use Boolean variable names with and, or, not and parentheses.", "str", required=True),),
+        "result", "bool", graph_kinds=("gameplay", "ui", "world_ai"), required_capabilities=("variables",), keywords=("boolean", "and", "or", "not", "gate"),
     ),
     GraphOperationDefinition(
         "entity.spawn", "Spawn Entity", "Create a runtime entity at a world position.", "World",
@@ -897,17 +918,17 @@ for _definition in (
     ),
     GraphOperationDefinition(
         "presentation.event_fx", "Present Event Feedback",
-        "Play packaged sound and spawn a short native visual burst when a runtime event occurs.", "Effects",
+        "Play an effect for every matching event at its impact point or the target actor.", "Effects",
         (
             _property("event_prefix", "Event Prefix", "Native event prefix to observe.", "str", required=True),
-            _property("audio_asset", "Audio Asset", "Packaged WAV source.", "str", required=True),
+            _property("audio_asset", "Audio Asset", "Optional WAV played with each match.", "str", ""),
             _property("effect_asset", "Effect Asset", "Packaged effect-system source.", "str", required=True),
             _property("target", "Target", "Entity used as the burst origin.", "Entity", "Player"),
             _property("red", "Red", "Burst red channel.", "float", 1.0),
             _property("green", "Green", "Burst green channel.", "float", 1.0),
             _property("blue", "Blue", "Burst blue channel.", "float", 1.0),
-            _property("duration", "Duration", "Burst lifetime in seconds.", "float", 0.4),
-            _property("size", "Size", "Burst particle size.", "float", 0.18),
+            _property("duration", "Duration", "Emission window for a looping effect in seconds. One-shots use their authored timing.", "float", 0.4),
+            _property("size", "Size", "Scales authored particle widths. 0.18 preserves the original width.", "float", 0.18),
         ),
         "", "None", graph_kinds=("gameplay", "world_ai"),
         required_capabilities=("audio", "effects"), keywords=("vfx", "feedback", "event", "particles"),

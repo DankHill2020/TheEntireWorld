@@ -206,9 +206,10 @@ def window_application_selection(window, context: AppContext | None = None) -> d
     if garden is None:
         return {}
     provider = str(getattr(garden, "active_dcc_view_provider", "") or "")
+    project_root = str(getattr(garden, "project_root", "") or "")
     selected_provider = getattr(garden, "selected_level_actor_proxies", None)
     if not callable(selected_provider):
-        return {"application": (context.id if context else provider), "provider": provider}
+        return {"application": (context.id if context else provider), "provider": provider, "project_root":project_root}
     try:
         selected = list(selected_provider() or [])[:25]
     except Exception:
@@ -235,6 +236,7 @@ def window_application_selection(window, context: AppContext | None = None) -> d
     return {
         "application": context.id if context else provider,
         "provider": provider,
+        "project_root":project_root,
         "selected_objects": objects,
         "selection_count": len(objects),
         "source": "cached_garden_workspace",

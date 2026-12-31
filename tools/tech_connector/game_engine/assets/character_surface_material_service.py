@@ -233,6 +233,15 @@ def compile_character_surface_bindings(plan: Mapping[str, Any]) -> bytes:
     return json.dumps(dict(plan), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 
 
+SURFACE_PRESETS = {
+    "skin": "production_skin", "eye_sclera": "eye_sclera",
+    "eye_iris": "eye_iris", "eye_cornea": "eye_cornea",
+    "tearline": "tearline", "eye_occlusion": "eye_occlusion", "eye_caruncle": "eye_caruncle",
+    "teeth": "teeth", "tongue": "tongue", "gums": "gums", "saliva": "saliva",
+    "hair": "hair", "eyelashes": "eyelashes", "eyebrows": "eyebrows",
+}
+
+
 def default_character_surface_material_set(*, quality: str = "cinematic") -> dict[str, Any]:
     """Return editable physical profiles for the complete visible character surface."""
 

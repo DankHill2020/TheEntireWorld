@@ -1,0 +1,1153 @@
+{
+  "description": "Garden foundation verification on this Windows workspace. Local evidence, scoped to the tests and files listed below.",
+  "started": "2026-12-28T03:12:58.638390-05:00",
+  "environment": {
+    "python": "3.14.7",
+    "qt": "offscreen",
+    "blocked": [
+      "model inference",
+      "external network",
+      "live host launches"
+    ],
+    "native_compute": "D3D11",
+    "excluded": [
+      "packaged frame comparison",
+      "real driver removal",
+      "third party DCCs",
+      "hardware matrix",
+      "accessibility with users",
+      "signing and deployment"
+    ]
+  },
+  "suite": {
+    "tests": 494,
+    "errors": 0,
+    "skipped": 0,
+    "failures": 0,
+    "passed": 494,
+    "module_count": 59,
+    "pytest_summary": "494 passed, 1 warning in 157.69s (0:02:37)",
+    "junit_seconds": 157.641,
+    "passed_by_module": {
+      "tech_connector/tests/test_ui_specialist_ux.py": [
+        "test_dcc_driver_prioritizes_connection_state_and_relevant_setup",
+        "test_image_editor_uses_stable_modes_and_exclusive_visual_tool_state",
+        "test_mesh_painter_exposes_fx_and_fluids_as_primary_workflows",
+        "test_timeline_uses_clear_playback_and_onion_skin_states",
+        "test_fx_properties_exposes_quality_emitters_and_live_module_values"
+      ],
+      "tech_connector/benchmarks/tests/test_simulation_foundation_assets.py": [
+        "test_authored_effect_asset_builds_the_garden_runtime_world",
+        "test_cache_cook_is_deterministic_and_hot_edits_skip_closure",
+        "test_dcc_ingestion_preserves_native_and_explicit_cache_fallbacks",
+        "test_every_simulation_product_has_schema_editor_and_api_path",
+        "test_garden_runtime_step_skips_duplicate_particle_transport",
+        "test_gpu_capability_contract_exposes_material_kernels_and_limits",
+        "test_mudslide_gpu_path_covers_contact_adhesion",
+        "test_native_gpu_eligibility_uses_required_state_not_only_profile_label",
+        "test_realtime_jello_uses_stable_low_latency_solve",
+        "test_runtime_health_separates_backend_work_from_orchestration"
+      ],
+      "tech_connector/tests/test_scene_document_lifecycle.py": [
+        "test_lifecycle_tracks_dirty_state_and_recovery_paths",
+        "test_adaptive_command_policy_marks_uncheckpointed_mutations_once",
+        "test_read_only_adaptive_command_does_not_dirty_document",
+        "test_viewer_autosaves_dirty_scene_and_manual_save_clears_recovery",
+        "test_close_cancel_keeps_dirty_viewer_open",
+        "test_nonfatal_diagnostics_are_retained_and_can_surface_status"
+      ],
+      "tech_connector/tests/test_capability_maturity_service.py": [
+        "test_existing_implemented_flag_does_not_imply_production_readiness",
+        "test_qualification_requires_native_performance_recovery_golden_stress_and_platform_evidence",
+        "test_command_catalog_and_audit_expose_verified_maturity",
+        "test_group_defaults_do_not_overwrite_specific_reviews",
+        "test_missing_evidence_stays_at_contract_maturity"
+      ],
+      "tech_connector/tests/test_dcc_scene_restoration_service.py": [
+        "test_launch_commands_cover_all_ten_external_host_profiles",
+        "test_custom_executable_hint_is_honored_outside_default_install_roots",
+        "test_unity_project_directories_are_restorable_sources",
+        "test_directory_sources_fingerprint_and_reconcile_for_launch",
+        "test_restore_launches_missing_3dsmax_session_and_captures_readback",
+        "test_per_source_session_state_round_trips_for_two_maya_scenes",
+        "test_restore_applies_each_session_state_before_fresh_snapshot_capture",
+        "test_saved_session_state_without_adapter_is_reported_as_partial_restoration",
+        "test_session_state_code_uses_ui_camera_routes_without_changing_timeline_rate"
+      ],
+      "tech_connector/tests/test_fx_gpu_compute.py": [
+        "test_native_gpu_integration_matches_reference_solver",
+        "test_native_gpu_dispatches_large_array_in_workgroups",
+        "test_resident_gpu_step_defers_cpu_readback",
+        "test_gpu_plane_collision_matches_reference_solver",
+        "test_gpu_sessions_keep_multiple_worlds_isolated",
+        "test_gpu_sphere_collision_matches_reference_solver",
+        "test_gpu_eligibility_fails_closed_for_unqualified_constraints",
+        "test_gpu_eligibility_rejects_incompatible_material_responses",
+        "test_compiled_gpu_and_reference_handoff_preserve_motion[False]",
+        "test_compiled_gpu_and_reference_handoff_preserve_motion[True]",
+        "test_gpu_decline_respects_fallback_chain_and_emits_once",
+        "test_resident_checkpoint_readback_and_restore_keep_authoritative_motion"
+      ],
+      "tech_connector/examples/tests/test_tc_simulation_ir_service.py": [
+        "test_compiles_cloth_to_valid_staged_native_ir",
+        "test_requested_unavailable_gpu_backend_falls_back_explicitly",
+        "test_reference_execution_uses_profile_without_mutating_author_settings",
+        "test_effect_stateless_analysis_and_art_direction_profiles",
+        "test_fabric_uv_axes_compile_to_different_material_response",
+        "test_transfer_manifest_embeds_compiled_ir_receipt"
+      ],
+      "tech_connector/examples/tests/test_tc_simulation_runtime_service.py": [
+        "test_runtime_advances_effects_at_a_fixed_tick_independent_of_render_chunks",
+        "test_runtime_emits_renderer_packets_without_an_editor_or_qt",
+        "test_runtime_commands_apply_on_deterministic_tick_boundaries",
+        "test_runtime_rolls_back_and_replays_deterministically",
+        "test_runtime_quality_recompiles_profile_and_limits_hitches",
+        "test_every_effect_preset_compiles_for_headless_runtime_deployment",
+        "test_runtime_backend_executor_is_replaceable_without_changing_the_asset",
+        "test_runtime_replays_parameter_commands_after_rollback"
+      ],
+      "tech_connector/examples/tests/test_engine_runtime_experience_service.py": [
+        "test_desktop_effect_setup_exposes_only_relevant_runtime_controls",
+        "test_mobile_cloth_plan_makes_topology_fallback_visible",
+        "test_web_volume_uses_a_visible_baked_fallback",
+        "test_runtime_setup_options_are_stable_for_ui_and_chat",
+        "test_code_api_uses_the_same_adaptive_runtime_plan_as_manual_and_chat",
+        "test_runtime_plan_rejects_unknown_quality",
+        "test_runtime_plan_rejects_unknown_backend"
+      ],
+      "tech_connector/examples/tests/test_tc_effect_system_service.py": [
+        "test_all_effect_presets_spawn_deterministically_and_honor_quality",
+        "test_effect_parameters_events_renderers_electric_arcs_and_bakes_are_editable",
+        "test_effect_emitters_support_weighted_jiggle_secondary_motion",
+        "test_reactive_surfaces_support_prints_penetration_recovery_and_conductivity",
+        "test_moving_mesh_collider_transfers_tangential_motion",
+        "test_gpu_viewport_streams_live_effect_geometry"
+      ],
+      "tech_connector/examples/tests/test_federated_scene_service.py": [
+        "test_deformation_binding_becomes_editable_rig_and_binary_sidecars",
+        "test_deformer_stack_preserves_order_and_reports_source_evaluation",
+        "test_dependency_cycles_are_reported_without_invalidating_source_rigs",
+        "test_editable_rig_prevents_cycles_and_normalizes_weight_edits",
+        "test_local_evaluator_reports_unimplemented_solver_without_approximation",
+        "test_local_point_constraint_blends_source_translation",
+        "test_local_rig_evaluator_propagates_math_into_transform_hierarchy",
+        "test_local_rig_evaluator_samples_driven_key_curve",
+        "test_matrix_node_accepts_one_flat_matrix_value",
+        "test_native_fbx_and_local_rig_elements_remain_fully_editable",
+        "test_native_motion_path_uses_arc_length_and_orients_the_target",
+        "test_native_ribbon_attachment_samples_uv_surface",
+        "test_native_rig_nodes_are_authorable_and_prevent_dag_cycles",
+        "test_native_rotate_plane_ik_reaches_target_and_preserves_bone_lengths",
+        "test_parent_orient_and_scale_constraints_preserve_matrix_channels",
+        "test_reconcile_prefers_matching_file_over_old_port",
+        "test_rig_topology_preserves_dag_order_and_attribute_connections",
+        "test_source_proxy_nodes_explicitly_require_source_evaluation",
+        "test_tcscene_compresses_json_blobs_but_stores_binary_buffers",
+        "test_tcscene_roundtrip_preserves_restoration_manifest_and_cached_source",
+        "test_tcscene_roundtrip_preserves_sources_rig_and_binary_blobs"
+      ],
+      "tech_connector/examples/tests/test_viewer_simulation.py": [
+        "test_chat_creates_steps_displays_and_transfers_viewer_simulation",
+        "test_effect_bake_runs_off_the_qt_thread_and_installs_cache",
+        "test_emission_source_map_round_trips_through_tcscene"
+      ],
+      "tech_connector/examples/tests/test_tc_simulation_service.py": [
+        "test_cloth_grid_stays_constrained_and_collides_with_floor",
+        "test_water_goo_and_gravy_presets_create_colliding_fluid_particles",
+        "test_sparse_fire_plasma_and_cache_contracts_are_deterministic",
+        "test_quad_geometry_emitter_collision_gravity_attachment_and_burning",
+        "test_geometry_emitter_uses_painted_source_density_and_transfers_the_map",
+        "test_zero_painted_geometry_emitter_does_not_emit",
+        "test_transfer_manifest_prefers_live_target_features_and_keeps_baked_fallbacks",
+        "test_quad_geometry_converts_to_pinned_tearable_cloth_without_losing_faces",
+        "test_jello_preserves_closed_mesh_volume_and_soup_fills_its_interior",
+        "test_curve_flow_fractures_glass_and_heat_melts_metal_without_losing_mass_constraint",
+        "test_playdoh_is_volumetric_plastic_tearable_and_reformable"
+      ],
+      "tech_connector/tests/test_fx_debugger_service.py": [
+        "test_fx_debug_session_uses_runtime_particles_events_and_profile_overlay",
+        "test_fx_debug_breakpoint_stops_on_exact_runtime_metric",
+        "test_fx_particle_inspection_filters_emitter_and_attributes",
+        "test_fx_debugger_rejects_unbounded_or_unknown_breakpoint_contracts",
+        "test_public_and_editor_apis_expose_same_fx_debugger_contract",
+        "test_fx_properties_debug_tab_emits_bounded_capture_and_displays_result"
+      ],
+      "tech_connector/tests/test_fx_workflow_service.py": [
+        "test_all_major_fx_domains_have_authoring_controls_and_stages",
+        "test_realflow_style_liquid_pipeline_separates_secondary_and_meshing",
+        "test_specialist_presets_receive_sensible_solver_profiles",
+        "test_effect_workflow_and_performance_contract_are_live_editable",
+        "test_viscous_controls_reach_runtime_material_and_spawned_particles",
+        "test_performance_contract_normalizes_unsafe_values",
+        "test_compiled_ir_contains_secondary_surface_cache_and_truthful_fallback",
+        "test_effect_bake_records_resumable_stage_checkpoint",
+        "test_simulation_enforces_particle_contract_and_reports_pressure",
+        "test_audit_explains_backend_fallback_and_stateless_opportunity",
+        "test_auto_honors_artist_choice_and_per_runtime_override",
+        "test_unsupported_domains_skip_installed_provider",
+        "test_failed_tick_cannot_reuse_previous_success_or_repeat_work",
+        "test_custom_order_survives_unavailable_first_provider",
+        "test_live_solver_change_and_rollback_restore_the_right_policy"
+      ],
+      "tech_connector/tests/test_fx_data_channels.py": [
+        "test_typed_channel_validates_payload_and_uses_bounded_overflow",
+        "test_effect_events_publish_into_shared_impact_channel",
+        "test_subgraph_validation_catches_types_and_cycles",
+        "test_compiler_declares_channel_resources_and_subgraphs",
+        "test_runtime_channel_commands_are_tick_deterministic_and_profiled",
+        "test_shared_channel_consumer_spawns_one_listener_system_for_many_impacts",
+        "test_shared_channel_delivers_each_impact_once_to_all_listeners_in_order",
+        "test_shared_channel_budget_uses_listener_order_and_skips_disabled_emitters"
+      ],
+      "tech_connector/tests/test_garden_persistence_contract.py": [
+        "test_legacy_scene_open_is_stable_and_roundtrip_preserves_extensions",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides0-schema]",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides1-scene_id]",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides2-schema]",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides3-Duplicate]",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides4-invalid id]",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides5-Duplicate]",
+        "test_incompatible_manifest_is_rejected_without_silent_repair[overrides6-schema]",
+        "test_bad_entity_links_leave_existing_archive_intact[entities0-Duplicate]",
+        "test_bad_entity_links_leave_existing_archive_intact[entities1-missing actor parent]",
+        "test_bad_entity_links_leave_existing_archive_intact[entities2-cyclic]",
+        "test_save_preflights_rig_identity_references_and_blob_aliases",
+        "test_broken_links_never_publish_defaults_or_replace_an_existing_settings_asset",
+        "test_settings_cannot_rewrite_a_mismatched_or_newer_document[overrides0]",
+        "test_settings_cannot_rewrite_a_mismatched_or_newer_document[overrides1]",
+        "test_settings_cannot_rewrite_a_mismatched_or_newer_document[overrides2]",
+        "test_settings_cannot_rewrite_a_mismatched_or_newer_document[overrides3]",
+        "test_settings_preserve_nested_extensions_and_accept_unversioned_legacy_assets"
+      ],
+      "tech_connector/tests/test_native_simulation_backend.py": [
+        "test_native_cpu_backend_is_installed_and_reports_real_host_residency",
+        "test_native_particle_result_matches_reference_for_supported_world",
+        "test_native_buffers_persist_without_reallocation_at_stable_capacity",
+        "test_unsupported_native_constraint_world_falls_back_truthfully",
+        "test_pinned_fabric_keeps_its_shape_across_constraint_batch_sizes[3]",
+        "test_pinned_fabric_keeps_its_shape_across_constraint_batch_sizes[5]",
+        "test_pinned_fabric_keeps_its_shape_across_constraint_batch_sizes[6]",
+        "test_native_cpu_20k_particle_stress_tick_stays_bounded",
+        "test_compute_provider_boundary_has_truthful_gpu_probe_and_persistent_cpu_buffer",
+        "test_explicit_resident_output_reuses_buffers_until_requested_readback"
+      ],
+      "tech_connector/tests/test_simulation_debug_contacts.py": [
+        "test_simulation_records_bounded_particle_and_collider_contacts"
+      ],
+      "tech_connector/tests/test_fx_authoring_qualification.py": [
+        "test_fx_authoring_qualification_executes_debug_and_profiling_pipeline",
+        "test_fx_authoring_qualification_is_exposed_through_public_and_editor_apis"
+      ],
+      "tech_connector/tests/test_game_distribution_preflight.py": [
+        "test_review_is_read_only_and_matches_existing_shipping_digest",
+        "test_review_detects_drift_in_package_and_policy",
+        "test_invalid_policy_cannot_be_complete[target-web-policy_target]",
+        "test_invalid_policy_cannot_be_complete[reviewed_by-False-reviewer_missing]",
+        "test_invalid_policy_cannot_be_complete[runtime_distribution_reference--runtime_terms_missing]",
+        "test_invalid_policy_cannot_be_complete[artifacts-bad-policy_artifacts]",
+        "test_invalid_policy_cannot_be_complete[schema-other-policy_schema]",
+        "test_mixed_artifact_needs_all_sources_and_only_packaged_notice",
+        "test_renamed_pose_uses_actual_credit_and_checks_notice_contents[True]",
+        "test_renamed_pose_uses_actual_credit_and_checks_notice_contents[False]",
+        "test_unsafe_folder_and_target_mismatch",
+        "test_credit_policy_covers_new_third_party_assets_without_builtin_names",
+        "test_empty_inventory_and_invalid_envelope_do_not_pass",
+        "test_preflight_is_discoverable_and_read_only_through_editor_dispatch"
+      ],
+      "tech_connector/tests/test_garden_command_palette.py": [
+        "test_search_all_shortcuts_and_keep_keyboard_focus",
+        "test_disabled_action_rechecked_before_dispatch_and_on_recovery",
+        "test_palette_includes_toolbar_tools_once_and_explains_missing_context",
+        "test_palette_changes_mode_and_explains_why_play_is_unavailable",
+        "test_garden_timeline_and_game_launch_are_distinct",
+        "test_removed_action_does_not_dispatch_a_different_command"
+      ],
+      "tech_connector/tests/test_native_journal_reconciliation.py": [
+        "test_undo_checks_both_database_and_files_before_removing_creations[payload]",
+        "test_undo_checks_both_database_and_files_before_removing_creations[sidecar]",
+        "test_undo_checks_both_database_and_files_before_removing_creations[metadata]",
+        "test_undo_checks_both_database_and_files_before_removing_creations[dependency]",
+        "test_undo_checks_both_database_and_files_before_removing_creations[tampered_copy]",
+        "test_redo_does_not_overwrite_unregistered_replacement",
+        "test_interrupt_between_content_and_sidecar_only_finishes_remaining_steps[False]",
+        "test_interrupt_between_content_and_sidecar_only_finishes_remaining_steps[True]",
+        "test_rename_undo_is_scoped_and_preflights_whole_batch",
+        "test_foreign_registration_cannot_become_our_creation",
+        "test_automatic_rollback_cannot_be_replayed_as_redo",
+        "test_interruption_after_commit_resumes_without_changing_revision",
+        "test_read_only_recovery_snapshot_never_creates_assets_or_journal",
+        "test_registration_proof_rejects_foreign_changes_before_checkpoint[metadata]",
+        "test_registration_proof_rejects_foreign_changes_before_checkpoint[dependencies]",
+        "test_concurrent_file_recreation_after_database_commit_is_preserved",
+        "test_unregistered_foreign_changes_are_preserved_on_failure[asset_replacement]",
+        "test_unregistered_foreign_changes_are_preserved_on_failure[sidecar]",
+        "test_direct_native_dispatch_recovers_from_plausible_but_wrong_effect",
+        "test_unobserved_success_message_does_not_prove_an_edit",
+        "test_asset_set_blocks_implicit_binding_before_any_write[create_character_surface_materials]",
+        "test_asset_set_blocks_implicit_binding_before_any_write[create_starter_character]",
+        "test_asset_set_accepts_explicit_consumer_without_claiming_an_earlier_asset",
+        "test_grouped_starter_source_follows_undo_redo_and_failure_rollback[False]",
+        "test_grouped_starter_source_follows_undo_redo_and_failure_rollback[True]",
+        "test_sequence_rejects_changed_or_reclaimed_sources[replaced]",
+        "test_sequence_rejects_changed_or_reclaimed_sources[duplicate]",
+        "test_registered_level_alone_cannot_verify_a_multi_asset_project",
+        "test_identical_file_replacement_does_not_transfer_registration_ownership[False]",
+        "test_identical_file_replacement_does_not_transfer_registration_ownership[True]",
+        "test_character_source_publication_only_owns_its_new_files[different]",
+        "test_character_source_publication_only_owns_its_new_files[owner]",
+        "test_character_source_publication_only_owns_its_new_files[concurrent]",
+        "test_character_source_publication_only_owns_its_new_files[interrupted]",
+        "test_character_source_publication_only_owns_its_new_files[reused]",
+        "test_template_handles_interrupted_level_registration[False]",
+        "test_template_handles_interrupted_level_registration[True]"
+      ],
+      "tech_connector/tests/test_editor_session_and_retarget_recovery.py": [
+        "test_failed_peer_stop_cannot_pass_or_disturb_an_open_session",
+        "test_peer_startup_error_survives_cleanup_error_after_attach",
+        "test_replaced_session_is_preserved_even_on_retry",
+        "test_retry_finishes_a_stop_that_failed_after_registry_detach",
+        "test_partial_retarget_restores_only_reserved_outputs_and_retries_once",
+        "test_commit_without_reply_is_identified_without_deleting_finished_assets",
+        "test_retarget_undo_preserves_whole_set_after_same_content_replacement",
+        "test_interrupted_retarget_surfaces_unfinished_cleanup_and_respects_edits[True]",
+        "test_interrupted_retarget_surfaces_unfinished_cleanup_and_respects_edits[False]"
+      ],
+      "tech_connector/tests/test_fx_performance.py": [
+        "test_sprite_effects_do_not_allocate_unused_trail_history",
+        "test_expired_effect_particles_are_compacted_periodically",
+        "test_effect_compaction_preserves_indexed_physics_worlds",
+        "test_completed_one_shot_effect_releases_small_dead_batches",
+        "test_per_emitter_particle_cap_limits_long_running_fx",
+        "test_per_emitter_update_divisor_throttles_expensive_modules",
+        "test_gpu_stream_culls_distant_particles_before_upload",
+        "test_interactive_burst_emitter_keeps_emitting_while_manipulated",
+        "test_moving_beam_emitter_preserves_shape_and_translates_spatial_modules",
+        "test_emitter_drag_can_carry_existing_particles_and_trails"
+      ],
+      "tech_connector/tests/test_presentation_profile_service.py": [
+        "test_8bit_presentation_does_not_reduce_realistic_simulation",
+        "test_friendly_controls_are_plain_described_and_update_the_profile",
+        "test_hyperreal_and_retro_are_both_first_class_and_profiles_round_trip"
+      ],
+      "tech_connector/tests/test_world_streaming_runtime.py": [
+        "test_editor_world_streaming_matches_native_data_layer_and_hlod_states",
+        "test_editor_world_streaming_preserves_source_priority_and_motion_prediction",
+        "test_hysteresis_never_spends_the_incoming_cell_budget"
+      ],
+      "tech_connector/tests/test_world_product_runtime.py": [
+        "test_level_template_spline_and_landscape_products_execute",
+        "test_water_sky_navigation_and_streaming_products_execute",
+        "test_spawn_registry_and_procedural_rules_are_deterministic",
+        "test_world_runtime_is_prompt_and_api_accessible"
+      ],
+      "tech_connector/tests/test_world_collaboration_service.py": [
+        "test_world_collaboration_merges_disjoint_edits_and_rejects_conflicts",
+        "test_world_collaboration_locks_undo_and_checkpoint_are_safe",
+        "test_world_collaboration_serializes_concurrent_editors",
+        "test_world_collaboration_is_available_to_editor_prompts"
+      ],
+      "tech_connector/tests/test_world_intelligence_runtime_service.py": [
+        "test_perception_respects_fov_occlusion_and_creates_expiring_beliefs",
+        "test_navigation_is_deterministic_and_honors_traversal_requirements",
+        "test_smart_object_reservations_enforce_capacity_tags_expiry_and_ownership",
+        "test_behavior_dialogue_group_and_authority_remain_authored_and_explainable",
+        "test_crowd_steering_and_world_intelligence_round_trip_deterministically"
+      ],
+      "tech_connector/tests/test_gameplay_system_runtime.py": [
+        "test_item_and_inventory_convenience_api_authors_runtime_ready_equipment",
+        "test_inventory_loadout_assigns_and_swaps_items_and_abilities",
+        "test_inventory_loadout_rejects_incompatible_slot_assignment",
+        "test_behavior_tree_executes_decorators_blackboard_and_selector_trace",
+        "test_state_tree_takes_highest_priority_valid_transition_deterministically",
+        "test_eqs_scores_filters_and_breaks_ties_stably",
+        "test_perception_filters_affiliation_range_angle_and_age",
+        "test_ability_resolves_cost_cooldown_and_effects_through_asset_dependencies",
+        "test_ability_fails_with_explicit_activation_reason",
+        "test_invalid_ai_graphs_fail_validation_before_cook",
+        "test_gameplay_runtime_is_prompt_accessible_as_one_shared_operation",
+        "test_utility_behavior_selects_highest_scoring_existing_action_kind",
+        "test_dialogue_quest_and_localization_execute_as_runtime_assets",
+        "test_loot_save_difficulty_and_interaction_are_deterministic",
+        "test_item_camera_and_damage_type_execute_without_editor_only_paths"
+      ],
+      "tech_connector/tests/test_audio_production_runtime.py": [
+        "test_audio_production_catalog_executes_and_routes"
+      ],
+      "tech_connector/tests/test_audio_ui_runtime_tools.py": [
+        "test_audio_mix_applies_hierarchy_snapshot_solo_and_limiter",
+        "test_spatial_audio_tracks_distance_side_reverb_and_occlusion",
+        "test_accessible_focus_order_hides_nonresponsive_controls",
+        "test_audio_ui_prompts_resolve_to_the_user_facing_tools[Preview this audio mix with the combat snapshot-native.preview_audio_mix]",
+        "test_audio_ui_prompts_resolve_to_the_user_facing_tools[Show the spatial sound falloff and occlusion here-native.preview_spatial_audio]",
+        "test_audio_ui_prompts_resolve_to_the_user_facing_tools[What is the gamepad focus order for this menu?-native.ui_focus_order]",
+        "test_audio_ui_prompts_resolve_to_the_user_facing_tools[Preview this UI at a responsive mobile viewport-native.preview_ui_document]"
+      ],
+      "tech_connector/tests/test_cinematic_production_runtime.py": [
+        "test_cinematic_products_execute_and_remain_deterministic"
+      ],
+      "tech_connector/tests/test_level_sequence_render_service.py": [
+        "test_native_level_sequence_render_executes_renderer_and_commits_validated_frames"
+      ],
+      "tech_connector/tests/test_ui_document_runtime.py": [
+        "test_ui_document_executes_bindings_and_focus_activation",
+        "test_ui_document_executes_pointer_activation",
+        "test_ui_document_runtime_is_public_and_prompt_routed"
+      ],
+      "tech_connector/tests/test_ui_2d_asset_runtime.py": [
+        "test_ui_component_theme_and_animation_have_semantic_runtime_previews",
+        "test_localization_tiles_accessibility_and_glyphs_resolve_runtime_state"
+      ],
+      "tech_connector/tests/test_asset_database_service.py": [
+        "test_asset_database_invalidates_dependency_closed_derived_data",
+        "test_asset_database_rejects_dependency_cycles",
+        "test_asset_watch_service_emits_changes_off_thread",
+        "test_prompt_context_finds_assets_beyond_first_page_and_keeps_dependencies"
+      ],
+      "tech_connector/tests/test_asset_json_persistence.py": [
+        "test_overlapping_saves_do_not_share_staging_files",
+        "test_failed_replace_keeps_original_and_removes_only_own_staging[_atomic_json]",
+        "test_failed_replace_keeps_original_and_removes_only_own_staging[_atomic_json_write0]",
+        "test_failed_replace_keeps_original_and_removes_only_own_staging[_atomic_json_write1]",
+        "test_metadata_still_syncs_and_recovers_from_transient_lock"
+      ],
+      "tech_connector/tests/test_asset_link_recovery.py": [
+        "test_dependency_mismatch[True]",
+        "test_dependency_mismatch[False]",
+        "test_unreal_contract[asset.delete]",
+        "test_unreal_contract[asset.array_add_object_reference]",
+        "test_unreal_contract[asset.array_remove_object_reference]",
+        "test_unreal_observed_membership"
+      ],
+      "tech_connector/tests/test_sequence_edit_recovery.py": [
+        "test_sequence_edits_need_the_exact_reserved_rows[False-duplicate_sequence_section]",
+        "test_sequence_edits_need_the_exact_reserved_rows[False-split_sequence_section]",
+        "test_sequence_edits_need_the_exact_reserved_rows[False-add_sequence_binding]",
+        "test_sequence_edits_need_the_exact_reserved_rows[False-author_sequence_camera_cuts]",
+        "test_sequence_edits_need_the_exact_reserved_rows[True-duplicate_sequence_section]",
+        "test_sequence_edits_need_the_exact_reserved_rows[True-split_sequence_section]",
+        "test_sequence_edits_need_the_exact_reserved_rows[True-add_sequence_binding]",
+        "test_sequence_edits_need_the_exact_reserved_rows[True-author_sequence_camera_cuts]",
+        "test_competing_or_incomplete_edit_never_clobbers_the_source[noop]",
+        "test_competing_or_incomplete_edit_never_clobbers_the_source[wrong_offset]",
+        "test_competing_or_incomplete_edit_never_clobbers_the_source[extra_id]",
+        "test_competing_or_incomplete_edit_never_clobbers_the_source[protected]",
+        "test_competing_or_incomplete_edit_never_clobbers_the_source[source]",
+        "test_competing_or_incomplete_edit_never_clobbers_the_source[sidecar]",
+        "test_registration_failure_never_undoes_a_competing_edit[interrupt]",
+        "test_registration_failure_never_undoes_a_competing_edit[substitute]",
+        "test_concurrent_camera_revision_invalidates_saved_cut_evidence",
+        "test_reviewed_camera_removed_before_write_preserves_timeline"
+      ],
+      "tech_connector/tests/test_physics_product_runtime.py": [
+        "test_all_physics_products_execute_through_api_and_prompts"
+      ],
+      "tech_connector/tests/test_simulation_product_runtime.py": [
+        "test_particle_modules_parameters_and_caches_execute",
+        "test_physics_fluids_destruction_crowds_and_fields_execute",
+        "test_baked_fx_procedural_graph_and_prompt_surface_execute"
+      ],
+      "tech_connector/tests/test_physics_joint_authoring_service.py": [
+        "test_joint_presets_are_editable_and_replace_by_stable_id",
+        "test_joint_authoring_rejects_invalid_contracts",
+        "test_joint_authoring_normalizes_axes_and_limit_order"
+      ],
+      "tech_connector/tests/test_ragdoll_network_service.py": [
+        "test_server_owns_ragdoll_and_client_applies_ordered_state",
+        "test_client_cannot_author_or_accept_tampered_ragdoll_state",
+        "test_recovery_replication_includes_clip_alignment_and_unlock"
+      ],
+      "tech_connector/tests/test_animation_production_runtime.py": [
+        "test_montage_evaluates_resolved_clip_timeline_and_local_time",
+        "test_animation_notifies_emit_begin_active_and_end_phases",
+        "test_curve_and_trajectory_sampling_interpolate_authored_values",
+        "test_root_motion_profile_masks_axes_and_pose_asset_blends",
+        "test_motion_matching_search_honors_state_tag_and_stable_lowest_cost",
+        "test_motion_matching_rejects_feature_cardinality_mismatch",
+        "test_animation_runtime_documents_fail_validation_before_cook",
+        "test_animation_runtime_is_prompt_accessible",
+        "test_animation_take_layers_and_additive_channels_execute",
+        "test_sync_markers_resolve_neighboring_markers_and_phase"
+      ],
+      "tech_connector/tests/test_character_rendering_shader.py": [
+        "test_skin_and_hair_presets_expose_runtime_character_controls",
+        "test_runtime_manifest_preserves_character_surface_contract",
+        "test_garden_material_descriptor_recognizes_character_surfaces",
+        "test_native_character_shader_has_distinct_surface_paths"
+      ],
+      "tech_connector/tests/test_material_contract.py": [
+        "test_normalizes_openpbr_parameters_and_legacy_aliases",
+        "test_texture_roles_get_explicit_color_spaces_and_canonical_channels",
+        "test_source_graph_and_unsupported_nodes_survive_viewer_approximation",
+        "test_optional_sdk_absence_never_disables_portable_contract",
+        "test_provider_capture_profiles_distinguish_dcc_roles_and_fidelity",
+        "test_maya_snapshot_records_honest_object_level_lookdev_and_texture_evidence",
+        "test_blender_face_assignments_and_uv_sets_survive_normalization",
+        "test_unity_texture_binding_lists_normalize_without_host_specific_routing",
+        "test_max_houdini_unreal_and_painter_fixtures_share_one_lookdev_contract",
+        "test_texture_embedding_is_bounded_and_archive_round_trips_lookdev",
+        "test_scene_snapshot_viewer_keeps_multi_material_face_colors"
+      ],
+      "tech_connector/tests/test_fx_emitter_interaction.py": [
+        "test_screen_space_emitter_drag_updates_live_and_reset_worlds"
+      ],
+      "tech_connector/tests/test_native_editor_accessibility_qualification.py": [
+        "test_editor_accessibility_and_latency_qualify_fail_closed_gate",
+        "test_editor_accessibility_qualification_is_exposed_by_public_api"
+      ],
+      "tech_connector/tests/test_native_editor_operation_surface.py": [
+        "test_every_native_editor_api_method_has_an_exact_prompt_route_and_safety_contract",
+        "test_natural_native_editor_prompts_choose_unique_typed_operations",
+        "test_native_editor_operation_preview_confirmation_execution_and_active_asset_context",
+        "test_direct_unreal_native_editor_parity_map_references_routable_operations",
+        "test_native_editor_operation_restores_locked_asset_when_execution_fails",
+        "test_native_editor_operations_persist_undo_across_api_instances",
+        "test_native_editor_undo_restores_modified_asset_bytes",
+        "test_natural_native_undo_prompt_requires_confirmation_and_executes",
+        "test_native_confirmation_locks_asset_when_active_tab_changes",
+        "test_native_operation_sequence_confirms_once_carries_outputs_and_rolls_back_failure",
+        "test_native_animation_controller_prompt_operations_cover_state_machine_authoring",
+        "test_native_physics_prompt_operations_author_bodies_constraints_and_profiles",
+        "test_typed_unreal_inspect_parity_operations_return_domain_specific_context",
+        "test_native_play_prompt_operations_start_inject_inspect_validate_and_stop",
+        "test_native_control_rig_prompt_operations_author_hierarchy_graph_and_defaults",
+        "test_native_animation_prompt_operations_cover_events_slots_and_compatibility",
+        "test_native_retarget_prompt_operations_author_chains_mappings_profiles_and_root_settings",
+        "test_semantic_rig_and_asset_listing_parity_uses_dedicated_native_operations",
+        "test_native_effect_prompt_operations_author_emitters_modules_renderers_and_parameters",
+        "test_native_gameplay_prompt_operations_cover_components_graph_specs_replication_and_actions",
+        "test_native_procedural_audio_prompt_operations_create_validated_sound_graphs",
+        "test_native_motion_matching_prompt_operations_cover_schema_database_membership_and_tags",
+        "test_native_gameplay_feature_prompt_operations_create_integrate_and_validate_stamina",
+        "test_native_project_context_prompt_operations_find_rename_debug_snapshot_and_logs",
+        "test_native_level_context_prompts_select_collide_and_place_editable_effects",
+        "test_native_validation_world_creates_isolated_level_with_actor_and_test_evidence",
+        "test_native_level_actor_placement_and_snapped_multi_transform_are_shared_prompt_operations",
+        "test_native_level_grid_snap_rounds_final_world_position",
+        "test_native_asset_array_reference_prompts_preserve_identity_and_dependencies",
+        "test_native_sequence_camera_cut_prompt_authors_bindings_tracks_keys_and_validation",
+        "test_native_level_sequence_interchange_preflights_and_imports_without_partial_writes",
+        "test_native_level_sequence_retry_imports_only_previously_failed_rows",
+        "test_native_imported_animation_pipeline_inspects_retargets_only_mismatches_and_reports",
+        "test_native_animation_target_resolution_links_mesh_skeleton_and_controller",
+        "test_native_behavior_tree_prompts_author_wait_and_blackboard_task_graphs",
+        "test_native_network_and_runtime_prompts_observe_authority_peers_and_montages",
+        "test_native_editor_navigation_prompts_queue_verified_live_workspace_handoffs",
+        "test_native_navigation_bounds_prompt_places_validated_level_volume",
+        "test_semantic_material_prompts_create_verified_native_graphs",
+        "test_semantic_input_prompts_create_actions_and_idempotent_bindings",
+        "test_semantic_blueprint_prompts_add_events_and_imported_curve_variables"
+      ],
+      "tech_connector/tests/test_runtime_platform_matrix.py": [
+        "test_build_profiles_distinguish_selectable_targets_from_shipped_platforms",
+        "test_runtime_capabilities_fail_closed_for_every_unimplemented_target",
+        "test_web_player_builder_packages_all_browser_artifacts",
+        "test_web_browser_matrix_keeps_cross_engine_coverage_fail_closed",
+        "test_matching_unix_hosts_expose_real_headless_package_builders_only",
+        "test_android_toolchain_discovery_selects_complete_newest_ndk",
+        "test_android_headless_bundle_is_elf_validated_but_never_device_qualified",
+        "test_android_runtime_qualification_distinguishes_emulator_from_hardware",
+        "test_android_apk_lifecycle_qualification_requires_runtime_and_lifecycle_evidence",
+        "test_linux_headless_package_uses_shared_runtime_manifest_and_native_binary",
+        "test_platform_matrix_qualifies_windows_without_promoting_other_targets",
+        "test_complete_reference_matrix_emits_scorecard_evidence",
+        "test_platform_matrix_records_linux_headless_evidence_without_claiming_windowed_parity",
+        "test_platform_matrix_records_android_emulator_without_claiming_hardware_parity",
+        "test_platform_matrix_records_chromium_web_runtime_without_claiming_browser_matrix",
+        "test_platform_matrix_combines_hardware_runtime_and_cross_engine_browser_evidence",
+        "test_platform_matrix_records_android_apk_lifecycle_without_claiming_renderer",
+        "test_platform_matrix_records_android_emulator_renderer_without_claiming_hardware",
+        "test_platform_matrix_records_deployed_aab_without_claiming_play_store",
+        "test_platform_matrix_is_prompt_accessible_and_read_only",
+        "test_platform_build_and_qualification_are_public_api_operations"
+      ],
+      "tech_connector/tests/test_playable_world_recovery.py": [
+        "test_template_follow_up_survives_a_lost_reply_and_detects_unrelated_changes",
+        "test_verified_patch_needs_exact_persisted_changes[stored]",
+        "test_verified_patch_needs_exact_persisted_changes[ignored]",
+        "test_verified_patch_needs_exact_persisted_changes[collateral]",
+        "test_compilation_cannot_overwrite_a_concurrent_level_save",
+        "test_locked_transform_is_atomic_and_legacy_world_does_not_gain_ids_on_read",
+        "test_direct_native_command_checks_the_saved_level[False]",
+        "test_direct_native_command_checks_the_saved_level[True]",
+        "test_replay_button_schema_and_runtime_record_agree"
+      ],
+      "tech_connector/benchmarks/tests/test_garden_viewport_and_asset_structure.py": [
+        "test_animation_and_physics_workflows_are_discoverable_from_top_level_menus",
+        "test_async_scene_apply_returns_to_the_qt_ui_thread",
+        "test_authoring_context_switch_is_idempotent_and_preserves_dock_visibility",
+        "test_content_inventory_scans_project_assets_not_vendor_trees",
+        "test_control_rig_opens_linked_skeleton_structure",
+        "test_effect_geometry_consumes_one_shared_render_stream",
+        "test_effect_preview_uses_existing_garden_viewport_without_placing_placeholder",
+        "test_embedded_garden_does_not_auto_present_recovery_surface",
+        "test_feature_migration_report_is_machine_checkable",
+        "test_former_garden_features_are_present_in_the_single_world_editor",
+        "test_game_home_suspends_covered_viewport_and_level_view_resumes_it",
+        "test_game_template_runtime_level_replaces_stale_scene_proxies",
+        "test_garden_opens_with_clear_template_view_and_play_choices",
+        "test_garden_playback_configuration_and_engine_aliases_share_one_runtime",
+        "test_hidden_garden_defers_native_gpu_surface_until_first_show",
+        "test_hidden_or_stale_frame_samples_do_not_become_viewport_latency",
+        "test_home_view_level_and_play_use_the_authoritative_garden_level",
+        "test_legacy_runtime_actor_ids_survive_reopen_and_duplicate_names",
+        "test_multilayer_scene_uses_authored_transforms_and_does_not_rewrite_asset_records",
+        "test_native_level_materializes_runtime_actors_and_uses_its_active_camera",
+        "test_playable_character_preview_stays_upright_grounded_and_uses_round_pickups",
+        "test_recovery_discovery_is_deferred_and_prunes_generated_trees",
+        "test_scene_load_rejects_late_apply_and_reports_apply_exceptions_once",
+        "test_short_embedded_layout_collapses_and_restores_content_browser",
+        "test_simulation_cache_capture_is_explicit_and_preserved_after_stop",
+        "test_software_viewport_keeps_floor_spanning_the_near_plane",
+        "test_structure_projects_components_and_authored_transforms",
+        "test_viewport_has_space_and_focus_restores_prior_docks"
+      ],
+      "tech_connector/benchmarks/tests/test_game_template_dialog.py": [
+        "test_template_dialog_chooses_a_collision_free_default_name",
+        "test_template_creation_runs_off_ui_thread_and_finishes_safely",
+        "test_template_collision_race_is_recovered_inline_without_an_error_dialog",
+        "test_non_name_file_collision_reports_the_real_resource_error",
+        "test_catalog_preview_is_the_same_read_only_world_for_tools_and_the_picker",
+        "test_filter_retains_user_style_and_recovers_from_empty_results",
+        "test_play_is_bound_to_one_load_and_returns_to_edit_on_player_exit",
+        "test_stop_cancels_pending_play_and_dirty_edits_survive_cancelled_open",
+        "test_stop_during_launch_closes_only_the_new_session"
+      ],
+      "tech_connector/benchmarks/tests/test_audio_production_foundation_assets.py": [
+        "test_complete_wave_has_schema_editor_api_and_ux",
+        "test_concurrency_music_and_dialogue_previews",
+        "test_hot_edit_skips_dependency_closure",
+        "test_routing_dependencies_and_deterministic_production_cook"
+      ],
+      "tech_connector/benchmarks/tests/test_ragdoll_runtime_contracts.py": [
+        "test_ragdoll_operations_are_packaged_runtime_operations",
+        "test_ragdoll_graph_arguments_have_stable_authoring_defaults",
+        "test_ragdoll_nodes_are_discoverable_and_previewable"
+      ],
+      "tech_connector/benchmarks/tests/test_sequence_editor_layout.py": [
+        "test_large_sequence_draws_only_visible_frames",
+        "test_level_transition_controls_preserve_streaming_policy",
+        "test_long_timeline_scrolls_and_keeps_playhead_visible",
+        "test_sequence_dock_does_not_widen_garden"
+      ],
+      "tech_connector/benchmarks/tests/test_asset_editor_workflow_ux.py": [
+        "test_blend_shape_editor_exposes_corrective_transfer_action",
+        "test_effect_emitters_expose_and_preserve_a_renderer_stack",
+        "test_effect_modules_have_editable_structured_parameters",
+        "test_effect_timeline_controls_target_live_garden_playback",
+        "test_every_declared_editor_page_has_actionable_guidance",
+        "test_every_registered_asset_type_has_plain_language_workflow",
+        "test_every_rig_asset_has_relationship_viewport_with_frameable_content",
+        "test_imported_and_read_only_assets_explain_ownership",
+        "test_inventory_loadout_has_structured_item_and_ability_slot_editor",
+        "test_rig_editor_uses_structured_rows_instead_of_raw_json_as_primary_control"
+      ]
+    }
+  },
+  "solver_observations": {
+    "tick_seconds": 0.016666666666666666,
+    "gpu": [
+      {
+        "tick": 1,
+        "resident_output": false,
+        "backend": "d3d11",
+        "device": "D3D11 hardware compute ready (feature level 11.1).",
+        "particle_count": 2,
+        "workgroups": 12,
+        "upload_bytes": 64,
+        "readback_bytes": 64,
+        "max_position_distance": 8.953286915251359e-08,
+        "max_velocity_distance": 2.6098892466645442e-08
+      },
+      {
+        "tick": 1,
+        "resident_output": true,
+        "backend": "d3d11",
+        "device": "D3D11 hardware compute ready (feature level 11.1).",
+        "particle_count": 2,
+        "workgroups": 12,
+        "upload_bytes": 64,
+        "readback_bytes": 0
+      },
+      {
+        "tick": 2,
+        "resident_output": true,
+        "backend": "d3d11",
+        "device": "D3D11 hardware compute ready (feature level 11.1).",
+        "particle_count": 2,
+        "workgroups": 12,
+        "upload_bytes": 0,
+        "readback_bytes": 0
+      }
+    ],
+    "cloth": [
+      {
+        "grid_width": 3,
+        "tick": 1,
+        "max_length_over_rest": 1.0028462503497124,
+        "max_position_distance": 0.00041804276920030017,
+        "max_velocity_distance": 0.009647538850764114
+      },
+      {
+        "grid_width": 3,
+        "tick": 2,
+        "max_length_over_rest": 1.0028547905035674,
+        "max_position_distance": 0.0003702331398333751,
+        "max_velocity_distance": 0.004621681325716381
+      },
+      {
+        "grid_width": 3,
+        "tick": 3,
+        "max_length_over_rest": 1.002837952562322,
+        "max_position_distance": 0.00037351058744658223,
+        "max_velocity_distance": 0.002413900563162787
+      },
+      {
+        "grid_width": 3,
+        "tick": 4,
+        "max_length_over_rest": 1.0027874066115614,
+        "max_position_distance": 0.00036478543365762734,
+        "max_velocity_distance": 0.003915809279361943
+      },
+      {
+        "grid_width": 3,
+        "tick": 5,
+        "max_length_over_rest": 1.0026518327216256,
+        "max_position_distance": 0.00035309986136538603,
+        "max_velocity_distance": 0.001694217522232591
+      },
+      {
+        "grid_width": 3,
+        "tick": 6,
+        "max_length_over_rest": 1.0027603083750405,
+        "max_position_distance": 0.0003620931989370054,
+        "max_velocity_distance": 0.0029093816308287503
+      },
+      {
+        "grid_width": 5,
+        "tick": 1,
+        "max_length_over_rest": 1.0067820645763725,
+        "max_position_distance": 0.0010322381189577547,
+        "max_velocity_distance": 0.12798332076908123
+      },
+      {
+        "grid_width": 5,
+        "tick": 2,
+        "max_length_over_rest": 1.0109697880047697,
+        "max_position_distance": 0.002306529866345542,
+        "max_velocity_distance": 0.013478822681306431
+      },
+      {
+        "grid_width": 5,
+        "tick": 3,
+        "max_length_over_rest": 1.0071060691904596,
+        "max_position_distance": 0.0012156392491308708,
+        "max_velocity_distance": 0.06642462800089445
+      },
+      {
+        "grid_width": 5,
+        "tick": 4,
+        "max_length_over_rest": 1.0073578766281321,
+        "max_position_distance": 0.0012782902525081154,
+        "max_velocity_distance": 0.03864217008555901
+      },
+      {
+        "grid_width": 5,
+        "tick": 5,
+        "max_length_over_rest": 1.0091630152789328,
+        "max_position_distance": 0.0017410528839665155,
+        "max_velocity_distance": 0.00817160966427457
+      },
+      {
+        "grid_width": 5,
+        "tick": 6,
+        "max_length_over_rest": 1.007829501955055,
+        "max_position_distance": 0.0014324365067948143,
+        "max_velocity_distance": 0.015053131907500902
+      },
+      {
+        "grid_width": 6,
+        "tick": 1,
+        "max_length_over_rest": 1.0043384641402577,
+        "max_position_distance": 0.0002447590271597838,
+        "max_velocity_distance": 0.01309696817504638
+      },
+      {
+        "grid_width": 6,
+        "tick": 2,
+        "max_length_over_rest": 1.0037945141933187,
+        "max_position_distance": 0.00023358284630331625,
+        "max_velocity_distance": 0.006955136201048732
+      },
+      {
+        "grid_width": 6,
+        "tick": 3,
+        "max_length_over_rest": 1.0028622521391273,
+        "max_position_distance": 0.00019398130281197482,
+        "max_velocity_distance": 0.0005910912602877203
+      },
+      {
+        "grid_width": 6,
+        "tick": 4,
+        "max_length_over_rest": 1.0036492530538645,
+        "max_position_distance": 0.0002215313500979326,
+        "max_velocity_distance": 0.003002532846250975
+      },
+      {
+        "grid_width": 6,
+        "tick": 5,
+        "max_length_over_rest": 1.0032656959094812,
+        "max_position_distance": 0.00021337462673908644,
+        "max_velocity_distance": 0.0010444258955693184
+      },
+      {
+        "grid_width": 6,
+        "tick": 6,
+        "max_length_over_rest": 1.003125491651239,
+        "max_position_distance": 0.00019982440701795908,
+        "max_velocity_distance": 0.00043190333592228286
+      }
+    ],
+    "simulated_executor_removal": {
+      "tick": 3,
+      "backend": "reference_cpu",
+      "max_position_distance": 1.6261006520332046e-07,
+      "max_velocity_distance": 6.138130576444379e-08
+    }
+  },
+  "capability_label_changes_before_after": {
+    "characters.create": [
+      "production",
+      "interactive"
+    ],
+    "characters.set_parameter": [
+      "production",
+      "interactive"
+    ],
+    "characters.add_rule": [
+      "production",
+      "interactive"
+    ],
+    "characters.add_objective": [
+      "production",
+      "interactive"
+    ],
+    "characters.set_relationship": [
+      "production",
+      "interactive"
+    ],
+    "characters.record_memory": [
+      "production",
+      "interactive"
+    ],
+    "characters.choose_action": [
+      "production",
+      "interactive"
+    ],
+    "narrative.set_world_fact": [
+      "production",
+      "interactive"
+    ],
+    "narrative.add_beat": [
+      "production",
+      "interactive"
+    ],
+    "narrative.select_beat": [
+      "production",
+      "interactive"
+    ],
+    "procedural.erode_terrain": [
+      "production",
+      "interactive"
+    ],
+    "simulation.paint_emission_source": [
+      "production",
+      "interactive"
+    ],
+    "simulation.start_cache_capture": [
+      "contract",
+      "interactive"
+    ],
+    "simulation.stop_cache_capture": [
+      "contract",
+      "interactive"
+    ],
+    "engine.audit_capability_maturity": [
+      "production",
+      "interactive"
+    ]
+  },
+  "source_check": {
+    "python_files": 44,
+    "separate_imports": 29,
+    "hash_algorithm": "sha256",
+    "parse39": "Syntax only. No embedded Python 3.9 runtime test.",
+    "files": {
+      "tech_connector/api.py": {
+        "hash": "a722f461730d98050a41bd5cd2b125d004b2554c5a0008f532b42b96662d823b",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 608
+      },
+      "tech_connector/examples/tests/test_engine_runtime_experience_service.py": {
+        "hash": "a702923e002b4a0f047ea08dd06debcf8a4c1c39015f42a2845ea4c2b4e795bd",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/examples/tests/test_tc_simulation_ir_service.py": {
+        "hash": "4e6be65937e4dbb413793de72d0ef20f42956311a37f0fc60638d5e2262c7d71",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/examples/tests/test_tc_simulation_runtime_service.py": {
+        "hash": "e58a4c20ff1a420f586db8fc9945cfdb9ca5cb53018dbd6d5261a7159a228553",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/examples/tests/test_viewer_simulation.py": {
+        "hash": "31012bf5a341d7e8b30540c87fd9d647305a044dd77cb3c7f3f3768401b8a795",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/game_engine/assets/_editor_animation_import.py": {
+        "hash": "359ea4519cf62f321e04b9c64c8c59a7e8d7162561a19c348e7e75f4eb10e12c",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 45
+      },
+      "tech_connector/game_engine/assets/_editor_play_validation.py": {
+        "hash": "8f72678a4ccbc30263abaea3d75976ef4324bca1d16a73007f571b071cdd90d8",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 10
+      },
+      "tech_connector/game_engine/assets/editor_python_api.py": {
+        "hash": "4d130d2c446be88edc05ff7128c6ea192be41fe08c1fad7acc018a58a0590cfe",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 1547
+      },
+      "tech_connector/game_engine/assets/gameplay_foundation_service.py": {
+        "hash": "ad8d9e3505648e398a5b620fcd8f1ce9341cc182c6c15cb3e0b7ab04d6654ce1",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 156
+      },
+      "tech_connector/game_engine/integration/adaptive_scene_command_service.py": {
+        "hash": "94b598374f3c1da7297a5f666a4656e2562dcc0247e5dbe74b8cdc30e027231c",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 39
+      },
+      "tech_connector/game_engine/integration/capability_maturity_service.py": {
+        "hash": "97e4b4191ac1f08ab812be377e149c27c4ed7de2bd15edccc0558788da4c5a50",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 32
+      },
+      "tech_connector/game_engine/integration/game_distribution_preflight.py": {
+        "hash": "f269f7233dbe5b4c0690a04ccc684723c7b94d6611a96faf69793539f94ec62e",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 22
+      },
+      "tech_connector/game_engine/runtime/engine_runtime_experience_service.py": {
+        "hash": "456958c0d43912a3dca524597ad5fc2dce8a6e7a398c61a6bc2f9af12c3f4f1c",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 23
+      },
+      "tech_connector/game_engine/runtime/tc_effect_system_service.py": {
+        "hash": "5f8cb1b1cd49d80eec9bbd3eb0ae566f15b1968dd59d85e5c4bb60e20ffece58",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 203
+      },
+      "tech_connector/game_engine/runtime/tc_fx_debugger_service.py": {
+        "hash": "6ebd2561bf2cae7f5b4b1e02eca51f61887636193d3231acd40667a37fd59ef0",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 40
+      },
+      "tech_connector/game_engine/runtime/tc_fx_workflow_service.py": {
+        "hash": "99ae5c9f1bc1d7edc2330f693f6ab25b54b2a358de001151c073071be45a6c80",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 51
+      },
+      "tech_connector/game_engine/runtime/tc_gpu_compute_service.py": {
+        "hash": "fef2d1bbd4a0aab7f23ab94da7f9918cc4bb5429db2675b0b1ed2ecfc6fcfe1b",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 81
+      },
+      "tech_connector/game_engine/runtime/tc_simulation_gpu_backend_service.py": {
+        "hash": "029c7737c74a13b7f20202d6099dd5156275b3af8d0433df635b4108fa8cdc61",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 43
+      },
+      "tech_connector/game_engine/runtime/tc_simulation_ir_service.py": {
+        "hash": "555f9aafc99f9ce51727e4e06fc6c113e97febc80cb3e48abf4b4fe3be5cc5b6",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 62
+      },
+      "tech_connector/game_engine/runtime/tc_simulation_native_backend_service.py": {
+        "hash": "1bdb38deb7d13f86a1c9723341ca77a3ff5b45c974818a3ea0eb1e10253752ad",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 42
+      },
+      "tech_connector/game_engine/runtime/tc_simulation_native_constraints_service.py": {
+        "hash": "94687b02f2abe70fe99f34aab4afad306aa3097d1edc1302cdab681a67a1cf11",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 28
+      },
+      "tech_connector/game_engine/runtime/tc_simulation_runtime_service.py": {
+        "hash": "cc6ccf549f221fd3d12a9dcfad31c7270ed4536f34cec4f00a741c32c2f84af3",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 100
+      },
+      "tech_connector/game_engine/scene/federated_scene_service.py": {
+        "hash": "2696476d7717f73d1d30ca03c21c767ecbd8bd16a40c5843e29debcc71db9d30",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 92
+      },
+      "tech_connector/services/engine_editor_operation_service.py": {
+        "hash": "d25e61612c4641ab8078933760460726edaf31651905612f1fd5527a92bc7e7e",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 39
+      },
+      "tech_connector/tests/test_capability_maturity_service.py": {
+        "hash": "8e64e526f39dab48cd8e645af2b9f7e1d1c212ca46afb928e22912760e59822c",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_editor_session_and_retarget_recovery.py": {
+        "hash": "40bffe8f5296cf62de7ed6b3b8031f833fbeb1066021a907043d514ca66d2dea",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_fx_data_channels.py": {
+        "hash": "b5792732a8022b36e38ec8acf1d1b9ec3abb533d1c9417dd5e0327df83bbb17c",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_fx_debugger_service.py": {
+        "hash": "6471144c92ec8e3ae8e1d7af13c424895c49e7634710fa2a44956c82cb590e4e",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_fx_gpu_compute.py": {
+        "hash": "f8381549ecf83b9c349c9209fdb31c61983a8354e25beb6019c16cef421471e7",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_fx_workflow_service.py": {
+        "hash": "b552c9ffc059be67a7ae77afb9e84bf6a8104977e8837a6792ead2401309c175",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_game_distribution_preflight.py": {
+        "hash": "65da0873962d40692143e4763714a2e17f9ad86e9f8922c992fc4f0d9b46f60d",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_garden_command_palette.py": {
+        "hash": "8ef09e83d7a6e93445ca3d5b371f3bdf1836cec5f2966976e83cc317c9cdcd29",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_garden_persistence_contract.py": {
+        "hash": "39788036c3a11d59d18cc684d284024a9f8338c2eef3d566d0ce913ae64f75ae",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_native_simulation_backend.py": {
+        "hash": "fa4aa1c7f57cadc2a2893e4d2e4901da7024cd5dc761d3fa7bd7a6d49783fbcc",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/tests/test_ui_specialist_ux.py": {
+        "hash": "b3e30b08ca51e0ab040bc8d8d228305f261a9e909736c0cd4965a71208282d16",
+        "compile": true,
+        "parse39": true
+      },
+      "tech_connector/ui/dcc_viewer/mesh_painter/simulation_playback.py": {
+        "hash": "90d40a00d18502908da0869e20ffa5eaf0e449e9f1ea3b95fe01a56b5b3913ec",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 44
+      },
+      "tech_connector/ui/dcc_viewer/mesh_painter/viewport_mixin_01.py": {
+        "hash": "87520def1c9e3dba32141776ffe407ba73720f0d3384b76afdb1f5d498304033",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 686
+      },
+      "tech_connector/ui/dcc_viewer/mesh_painter/viewport_mixin_02.py": {
+        "hash": "ec117a4075a0c6a6dd5667ae2b18fadacee8e46b95ec0999c5bbc2c58aeb7046",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 616
+      },
+      "tech_connector/ui/dcc_viewer/mesh_painter/viewport_mixin_03.py": {
+        "hash": "24db251a05e66daf4bf7f172eb0c630784ecf0cbb38f4715edd0e006be4148e0",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 660
+      },
+      "tech_connector/ui/dcc_viewer/mesh_painter/viewport_mixin_05.py": {
+        "hash": "7e28420161bfe5f1a74bc9c465d22a80bd1382baade75a7c86cf08e707c77a50",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 717
+      },
+      "tech_connector/ui/dcc_viewer/scene_document_controller.py": {
+        "hash": "b5b95919e5cf0a602f6c3642eed3a555085959a6ecb09b441cfe3099b425dec5",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 15
+      },
+      "tech_connector/ui/game_engine/engine_workspace.py": {
+        "hash": "1cd090282a61491e34b3ab1837a46b5e18c0c3ec7b0a6b5e726d10dc79bd87c0",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 791
+      },
+      "tech_connector/ui/game_engine/fx_properties.py": {
+        "hash": "6e8d1ee7911497f893e44f7b9ea5fc8b5de3b8dc112a53b83f8a47529548383a",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 88
+      },
+      "tech_connector/ui/game_engine/simulation_runtime_setup.py": {
+        "hash": "5ae202b34d14ff27e9c53f0f053ead90d898f6c678fed128b3594e9fb5ad4dac",
+        "compile": true,
+        "parse39": true,
+        "imported_symbols": 42
+      }
+    }
+  },
+  "index": {
+    "updated": 44,
+    "source_delta": 0,
+    "registry_legacy_test_entries_retired": 26,
+    "catalog_matches": true,
+    "cumulative_checked_set": {
+      "db_check": 2,
+      "symbols": 60522,
+      "chunks": 45745,
+      "checked_symbols": 11768,
+      "checked_caps": 11758,
+      "files": 415
+    },
+    "ast_mismatches": 0,
+    "registry_mismatches": 0,
+    "comparison": "The registry is compared per qualified name. More than one definition may have the same qualified name."
+  }
+}

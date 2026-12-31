@@ -417,3 +417,310 @@ def test_existing_native_and_dcc_catalogs_bootstrap_into_canonical_registry(tmp_
     assert suggestions
     assert suggestions[0]["host"] == "maya"
     assert suggestions[0]["trust"] == "verified_internal"
+
+
+def test_registry_releases_handles_after_reads_writes_and_failed_batches(tmp_path, monkeypatch):
+    import sqlite3
+    from tech_connector.services.capability_platform.registry import CanonicalCapabilityRegistry
+
+    opened = []
+    connect = CanonicalCapabilityRegistry._connect
+
+    def record_connection(self):
+        db = connect(self)
+        opened.append(db)
+        return db
+
+    monkeypatch.setattr(CanonicalCapabilityRegistry, "_connect", record_connection)
+    registry = CanonicalCapabilityRegistry(tmp_path / "registry.sqlite3")
+    assert registry.upsert(_add_spec())
+    assert registry.get("math.add") is not None
+
+    def broken_batch():
+        yield replace(_add_spec(), id="math.other")
+        raise ValueError("interrupted batch")
+
+    with pytest.raises(ValueError, match="interrupted batch"):
+        registry.upsert_many(broken_batch())
+    assert registry.get("math.other") is None
+    assert opened
+    for connection in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
+
+
+def _program_with_write(tmp_path):
+    platform = CapabilityPlatform(tmp_path)
+    platform.registry.upsert(_add_spec())
+    write = CapabilitySpec(
+        id="asset.save", name="Save", entrypoint="tests.fake:save",
+        inputs=(CapabilityPort("data", "object"),), effects=("filesystem_write",),
+        outputs=(CapabilityPort("path", "string"),),
+    )
+    platform.registry.upsert(write)
+    calls = []
+    platform.bind("math.add", lambda left, right: left + right)
+    platform.bind(write.id, lambda data: calls.append(data) or {"path": "saved"})
+    return platform, calls
+
+
+def _save_step(name="save", **extra):
+    return {"id": name, "capability_id": "asset.save", "arguments": {"data": {}}, **extra}
+
+
+def test_compiler_preserves_order_and_infers_nested_dependencies(tmp_path):
+    platform, calls = _program_with_write(tmp_path)
+    total = {"id": "total", "capability_id": "math.add", "arguments": {"left": 3, "right": 4}}
+    steps = [_save_step("z"), _save_step("y", depends_on=["z"]), _save_step("a"),
+             _save_step("export", arguments={"data": {"ids": ["$steps.total.value"]}}), total]
+    plan = platform.compile({"steps": steps})
+    assert [step.id for step in plan.ordered_steps] == ["z", "y", "a", "total", "export"]
+    assert plan.ordered_steps[-1].depends_on == ("total",)
+    result = platform.execute({"steps": steps}, approval_granted=True)
+    assert result.status == "completed" and calls == [{}, {}, {}, {"ids": [7]}]
+
+
+@pytest.mark.parametrize("reference", ["$steps.missing.path", "$steps.a.unknown", "$steps.b.path", "$steps.a"])
+def test_unresolvable_nested_references_block_before_writes(tmp_path, reference):
+    platform, calls = _program_with_write(tmp_path)
+    steps = [_save_step("a"), _save_step("b", arguments={"data": {"ids": [reference]}})]
+    with pytest.raises(CapabilityCompileError):
+        platform.execute({"steps": steps}, approval_granted=True)
+    assert calls == []
+
+
+@pytest.mark.parametrize("value", [False, True, "false", 1])
+def test_condition_uses_only_actual_boolean_results(tmp_path, value):
+    platform, calls = _program_with_write(tmp_path)
+    platform.registry.upsert(replace(_add_spec(), outputs=(CapabilityPort("value"),)))
+    platform.bind("math.add", lambda **_: value)
+    steps = [_save_step(when="$steps.ready.value"),
+             {"id": "ready", "capability_id": "math.add", "arguments": {"left": 1, "right": 2}}]
+    result = platform.execute({"steps": steps}, approval_granted=True)
+    assert result.results[0]["step_id"] == "ready"
+    assert (result.status == "completed") is (value is True)
+    assert len(calls) == int(value is True)
+
+
+def test_false_condition_is_never_an_unconditional_write(tmp_path):
+    platform, calls = _program_with_write(tmp_path)
+    steps = [_save_step(when=False)]
+    composed = CapabilityConfigurationComposer(platform.registry).compose("review", steps)
+    for program in (composed, {"steps": steps}):
+        assert platform.execute(program, approval_granted=True).status == "condition_not_met"
+    with pytest.raises(CapabilityCompileError):
+        platform.execute({"steps": [_save_step("a"), _save_step(when="run()")]}, approval_granted=True)
+    assert not calls
+
+
+@pytest.mark.parametrize("raw", [
+    False, None, {"ok": "false"}, {"verified": False}, {"status": "queued"},
+    {"ok": True, "result": {"success": False}}, {"ok": True, "preview_only": True},
+    {"ok": True}, {"ok": True, "path": 3}, {"error": "write failed"},
+])
+def test_failed_or_ambiguous_writes_keep_evidence_and_block_dependents(tmp_path, raw):
+    platform, calls = _program_with_write(tmp_path)
+    if isinstance(raw, dict):
+        raw = {"undo_token": "restore", **raw}
+    platform.bind("asset.save", lambda data: calls.append(data) or raw)
+    steps = [_save_step("a"), _save_step("b", depends_on=["a"])]
+    result = platform.execute({"steps": steps}, approval_granted=True)
+    assert len(calls) == len(result.results) == 1 and result.status != "completed"
+    assert result.results[0]["requires_reconciliation"] and not result.results[0]["retryable"]
+    if isinstance(raw, dict):
+        assert result.undo[0]["token"] == "restore"
+
+
+def test_preflight_rejects_approval_strings_and_missing_validators_before_first_write(tmp_path):
+    platform, calls = _program_with_write(tmp_path)
+    assert platform.execute({"steps": [_save_step()]}, approval_granted="false").status == "approval_required"
+    platform.registry.upsert(replace(_add_spec(), validators=("check_sum",)))
+    steps = [_save_step(), {"id": "sum", "capability_id": "math.add", "arguments": {"left": 1, "right": 2}}]
+    assert platform.execute({"steps": steps}, approval_granted=True).status == "validation_failed"
+    assert not calls
+
+
+@pytest.mark.parametrize("check", [None, {"ok": False}, {"ok": True, "result": {"ok": False}}])
+def test_validator_requires_positive_evidence(tmp_path, check):
+    platform, calls = _program_with_write(tmp_path)
+    platform.registry.upsert(replace(_add_spec(), validators=("check_sum",)))
+    platform.bind_validator("check_sum", lambda _: check)
+    steps = [{"id": "sum", "capability_id": "math.add", "arguments": {"left": 1, "right": 2}}, _save_step()]
+    assert platform.execute({"steps": steps}, approval_granted=True).status == "validation_failed"
+    assert not calls
+
+
+def test_missing_optional_reference_preserves_prior_receipts_even_if_observer_fails(tmp_path):
+    platform, calls = _program_with_write(tmp_path)
+    platform.registry.upsert(replace(_add_spec(), outputs=(CapabilityPort("value", required=False),)))
+    platform.bind("math.add", lambda **_: {})
+    steps = [_save_step("one"), {"id": "sum", "capability_id": "math.add", "arguments": {"left": 1, "right": 2}},
+             _save_step("two", arguments={"data": {"id": "$steps.sum.value"}})]
+
+    def broken_callback(_):
+        raise RuntimeError("window closed")
+
+    result = platform.execute({"steps": steps}, approval_granted=True, progress=broken_callback)
+    assert [row["ok"] for row in result.results] == [True, True, False]
+    assert "$steps.sum.value" in result.results[-1]["error"]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("wrong", [False, "2", float("inf")])
+def test_number_ports_reject_non_numeric_and_non_finite_inputs_before_writes(tmp_path, wrong):
+    platform, calls = _program_with_write(tmp_path)
+    steps = [_save_step(), {"id": "sum", "capability_id": "math.add", "arguments": {"left": wrong, "right": 2}}]
+    with pytest.raises(CapabilityCompileError):
+        platform.execute({"steps": steps}, approval_granted=True)
+    assert not calls
+
+
+def test_reviewed_program_rejects_contract_drift_before_mutation(tmp_path):
+    platform, calls = _program_with_write(tmp_path)
+    dispatch = PromptDispatchService()
+    decision = {"route": "chat", "execution_route": "llm.chat"}
+    context = RequestContext(text="Save the selected asset", project_roots=(str(tmp_path),),
+                             extras={"capability_platform": platform, "capability_preview_only": True,
+                                     "capability_program": {"steps": [_save_step()]}})
+    preview = dispatch.dispatch(dict(decision), context, lambda _: None)
+    program = preview.metadata["capability_program"]
+    apply = replace(context, extras={"capability_platform": platform, "capability_program": program,
+                                     "capability_approval_granted": True})
+    spec = platform.registry.get("asset.save")
+    platform.registry.upsert(replace(spec, permissions=("other.write",)))
+    blocked = dispatch.dispatch(dict(decision), apply, lambda _: None)
+    assert blocked.metadata["capability_receipt"]["status"] == "contract_changed"
+    assert calls == []
+    platform.registry.upsert(spec)
+    executed = dispatch.dispatch(dict(decision), apply, lambda _: None)
+    assert executed.metadata["capability_receipt"]["status"] == "completed"
+    assert executed.metadata["execution_verified"] is False
+    assert calls == [{}]
+
+
+@pytest.mark.parametrize("edge", [{"when": "$steps.sum.value"}, {"arguments": {"data": "$steps.sum.value"}}])
+def test_incompatible_declared_dependencies_prevent_earlier_writes(tmp_path, edge):
+    platform, calls = _program_with_write(tmp_path)
+    steps = [_save_step("first"), _save_step("second", **edge),
+             {"id": "sum", "capability_id": "math.add", "arguments": {"left": 1, "right": 2}}]
+    with pytest.raises(CapabilityCompileError, match="supplies number"):
+        platform.execute({"steps": steps}, approval_granted=True)
+    assert calls == []
+
+
+@pytest.mark.parametrize("replacement", ["operation", "guard", "validator", "different_tool"])
+def test_approval_pins_only_the_registered_handlers_that_were_reviewed(tmp_path, replacement):
+    platform, calls = _program_with_write(tmp_path)
+    spec = replace(platform.registry.get("asset.save"), preconditions=("ready",), validators=("checked",))
+    platform.registry.upsert(spec)
+    platform.bind_precondition("ready", lambda _: True)
+    platform.bind_validator("checked", lambda _: True)
+    dispatch = PromptDispatchService()
+    context = RequestContext(text="Save", project_roots=(str(tmp_path),), extras={
+        "capability_platform": platform, "capability_program": {"steps": [_save_step()]},
+        "capability_preview_only": True,
+    })
+    decision = {"route": "chat", "execution_route": "llm.chat"}
+    preview = dispatch.dispatch(dict(decision), context, lambda _: None)
+    program = preview.metadata["capability_program"]
+    if replacement == "operation":
+        platform.bind("asset.save", lambda data: calls.append("changed") or {"path": "elsewhere"})
+    elif replacement == "guard":
+        platform.bind_precondition("ready", lambda _: True)
+    elif replacement == "validator":
+        platform.bind_validator("checked", lambda _: True)
+    else:
+        platform.bind("unrelated", lambda: None)
+    apply = replace(context, extras={"capability_platform": platform, "capability_program": program,
+                                     "capability_approval_granted": True})
+    result = dispatch.dispatch(dict(decision), apply, lambda _: None)
+    unchanged = replacement == "different_tool"
+    assert result.metadata["capability_receipt"]["status"] == ("completed" if unchanged else "binding_changed")
+    assert calls == ([{}] if unchanged else [])
+
+
+def test_execution_keeps_the_same_checks_after_progress_callback(tmp_path):
+    platform, calls = _program_with_write(tmp_path)
+    spec = replace(platform.registry.get("asset.save"), preconditions=("ready",), validators=("checked",))
+    platform.registry.upsert(spec)
+    platform.bind_precondition("ready", lambda _: True)
+    platform.bind_validator("checked", lambda _: False)
+
+    def during_execution(event):
+        platform.bind_precondition("ready", lambda _: False)
+        platform.bind_validator("checked", lambda _: True)
+
+    result = platform.execute({"steps": [_save_step()]}, approval_granted=True, progress=during_execution)
+    assert result.status == "validation_failed" and calls == [{}]
+
+
+@pytest.mark.parametrize("change", ["same", "database", "project", "implementation"])
+def test_native_review_allows_fresh_adapter_only_for_same_operation_and_database(tmp_path, monkeypatch, change):
+    from tech_connector.game_engine.integration import native_editor_operation_service as native
+    from tech_connector.services.capability_platform import bind_native_catalog_runtime
+
+    platform, calls = _program_with_write(tmp_path)
+    monkeypatch.setattr(native, "native_editor_operation_catalog", lambda: {"asset.save": object()})
+
+    def save(root, database, key, arguments):
+        calls.append((root, database, key, arguments))
+        return {"path": "saved"}
+
+    monkeypatch.setattr(native, "execute_native_editor_operation", save)
+    database = type("Database", (), {})()
+    root = str(tmp_path)
+    program = {"steps": [_save_step()]}
+    bind_native_catalog_runtime(platform, root, database)
+    program["metadata"] = {"reviewed_bindings": platform.runtime.review_bindings(platform.compile(program))}
+    platform = CapabilityPlatform(tmp_path)
+    if change == "implementation":
+        monkeypatch.setattr(native, "execute_native_editor_operation", lambda *args: save(*args))
+    bind_native_catalog_runtime(platform, root + ("-other" if change == "project" else ""),
+                                object() if change == "database" else database)
+    result = platform.execute(program, approval_granted=True)
+    assert result.status == ("completed" if change == "same" else "binding_changed")
+    assert calls == ([(root, database, "asset.save", {"data": {}})] if change == "same" else [])
+
+
+def test_loaded_entrypoint_change_blocks_reviewed_call(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    platform = CapabilityPlatform(tmp_path)
+    spec = replace(_add_spec(), entrypoint="loaded_plugin:add", effects=("project_write",))
+    platform.registry.upsert(spec)
+    plugin = ModuleType("loaded_plugin")
+    plugin.add = lambda left, right: left + right
+    monkeypatch.setitem(sys.modules, plugin.__name__, plugin)
+    program = {"steps": [{"id": "sum", "capability_id": spec.id, "arguments": {"left": 1, "right": 2}}]}
+    program["metadata"] = {"reviewed_bindings": platform.runtime.review_bindings(platform.compile(program))}
+    plugin.add = lambda left, right: left - right
+    assert platform.execute(program, approval_granted=True).status == "binding_changed"
+
+
+def test_opaque_binding_stays_valid_without_pinning_a_project(tmp_path):
+    import weakref
+    import gc
+
+    class Callback:
+        __slots__ = ()
+
+        def __call__(self, data):
+            return {"path": "saved"}
+
+    platform, calls = _program_with_write(tmp_path)
+    callback = Callback()
+    platform.bind("asset.save", callback)
+    program = {"steps": [_save_step()]}
+    program["metadata"] = {"reviewed_bindings": platform.runtime.review_bindings(platform.compile(program))}
+    platform.bind("asset.save", callback)
+    assert platform.execute(program, approval_granted=True).status == "completed"
+    handler = lambda data: {"path": "alternate"}
+    reference = weakref.ref(handler)
+    platform.bind("asset.save", handler)
+    platform.runtime.review_bindings(platform.compile(program))
+    platform.bind("asset.save", callback)
+    del handler
+    gc.collect()
+    assert reference() is None
+    assert platform.execute(program, approval_granted=True).status == "binding_changed"

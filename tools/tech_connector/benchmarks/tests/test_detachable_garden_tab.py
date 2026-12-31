@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QEvent, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
@@ -23,11 +24,45 @@ class DetachableGardenTabTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
 
+    @contextmanager
+    def _temporary_garden(self, tabs):
+        project = TemporaryDirectory()
+        try:
+            garden = EngineWorkspaceWindow(Path(project.name), parent=tabs, embedded=True)
+            tabs.addTab(garden, "The Garden")
+            try:
+                yield garden
+            finally:
+                # The asset inventory can still own SQLite after a tab closes.
+                # Drain only this project, after all the timing assertions.
+                try:
+                    deadline = time.monotonic() + 10
+                    while garden.asset_browser._asset_scan_in_progress:
+                        self.assertLess(time.monotonic(), deadline, "Asset scan did not finish")
+                        self.app.processEvents()
+                        time.sleep(0.01)  # Yield the GIL to the inventory worker.
+                finally:
+                    host = tabs.window()
+                    host.close()
+                    host.deleteLater()
+                    self.app.sendPostedEvents(host, QEvent.Type.DeferredDelete)
+        finally:
+            # Closing a detached window queues Qt cleanup. A temporary Windows
+            # sharing violation can outlive the scan completion signal.
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    project.cleanup()
+                    break
+                except PermissionError as error:
+                    if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                        raise
+                    self.app.processEvents()
+                    time.sleep(0.02)
+
     def test_drag_outside_defers_detach_until_mouse_event_has_returned(self) -> None:
         tabs = DetachableTabWidget(tab_type="feature")
-        with TemporaryDirectory() as directory:
-            garden = EngineWorkspaceWindow(Path(directory), parent=tabs, embedded=True)
-            tabs.addTab(garden, "The Garden")
+        with self._temporary_garden(tabs) as garden:
             tabs.resize(900, 600)
             tabs.show()
             self.app.processEvents()
@@ -43,15 +78,12 @@ class DetachableGardenTabTests(unittest.TestCase):
             self.assertEqual(1, len(tabs._detached_windows))
             self.assertTrue(garden.updatesEnabled())
             self.assertFalse(garden._tab_reparent_in_progress)
-            tabs.close()
 
     def test_garden_detaches_and_reattaches_without_losing_workspace(self) -> None:
-        with TemporaryDirectory() as directory:
-            host = QMainWindow()
-            tabs = DetachableTabWidget(host, tab_type="feature")
-            host.setCentralWidget(tabs)
-            garden = EngineWorkspaceWindow(Path(directory), parent=tabs, embedded=True)
-            tabs.addTab(garden, "The Garden")
+        host = QMainWindow()
+        tabs = DetachableTabWidget(host, tab_type="feature")
+        host.setCentralWidget(tabs)
+        with self._temporary_garden(tabs) as garden:
             host.resize(1200, 760)
             host.show()
             self.app.processEvents()
@@ -87,7 +119,6 @@ class DetachableGardenTabTests(unittest.TestCase):
                 else:
                     self.assertIsNot(gpu_viewport, garden.viewport.gpu_viewport)
                 gpu_viewport = garden.viewport.gpu_viewport
-            host.close()
 
 
 if __name__ == "__main__":

@@ -138,7 +138,17 @@ class CustomizationPanel(QDialog):
         self.load_values()
 
     def setup_ui(self, active_tab: int = 0):
-        # Premium dark styling
+        self._apply_panel_style()
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+        main_layout.setSpacing(15)
+
+        self._add_settings_heading(main_layout)
+        self._add_settings_tabs(main_layout, active_tab)
+        self._add_validation_and_save_controls(main_layout)
+
+    def _apply_panel_style(self) -> None:
         self.setStyleSheet("""
             QDialog {
                 background-color: #121212;
@@ -258,11 +268,7 @@ class CustomizationPanel(QDialog):
             }
         """)
 
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        main_layout.setSpacing(15)
-
-        # Header Title
+    def _add_settings_heading(self, main_layout) -> None:
         title_label = QLabel("SYSTEM CUSTOMIZATION PANEL")
         title_label.setFont(QFont("Segoe UI", 16, QFont.Bold))
         title_label.setStyleSheet("color: #00aaff; letter-spacing: 1px;")
@@ -272,38 +278,33 @@ class CustomizationPanel(QDialog):
         sub_label.setStyleSheet("color: #777777; margin-bottom: 5px;")
         main_layout.addWidget(sub_label)
 
-        # Tab Widget
+    def _add_settings_tabs(self, main_layout, active_tab) -> None:
         self.tabs = QTabWidget()
         main_layout.addWidget(self.tabs)
 
-        # Tab 1: Models
         self.tab_models = QWidget()
         self.setup_models_tab()
         self.tabs.addTab(self.tab_models, "Local Models")
 
-        # Tab 2: Cloud AI
         self.tab_cloud = QWidget()
         self.setup_cloud_tab()
         self.tabs.addTab(self.tab_cloud, "Cloud AI Options")
 
-        # Tab 3: Connected Accounts & 1-Click Sign-Ins
         self.tab_integrations = QWidget()
         self.setup_integrations_tab()
         self.tabs.addTab(self.tab_integrations, "🔑 Connected Accounts & Logins")
 
-        # Tab 4: Workflow Services
         self.tab_services = QWidget()
         self.setup_services_tab()
         self.tabs.addTab(self.tab_services, "Backend Services")
 
-        # Tab 4: Extensibility & Bridges
         self.tab_ext = QWidget()
         self.setup_ext_tab()
         self.tabs.addTab(self.tab_ext, "Environment & Bridges")
 
-        # Set index
         self.tabs.setCurrentIndex(active_tab)
 
+    def _add_validation_and_save_controls(self, main_layout) -> None:
         # Status & Validation Console
         self.console_label = QLabel("Status: Ready")
         self.console_label.setStyleSheet("""

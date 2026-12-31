@@ -413,7 +413,7 @@ def scaffold_fixture_probes(response: str, specifications: dict[str,dict[str,Any
         # A bad model fixture belongs to one clause, not every sibling proof.
         # Keep it as an explicit failing method so ordinary preflight can salvage
         # valid methods without inventing corrected inputs or passing assertions.
-        from tech_connector.services.project_edit_workflow_part_06 import _merge_ephemeral_harness_sources
+        from tech_connector.services.project_edit.proof.authoring import _merge_ephemeral_harness_sources
         fragments=[]
         for name,spec in specifications.items():
             fragment=scaffold_fixture_probes(json.dumps({'probes':{name:probes[name]}}),{name:spec})

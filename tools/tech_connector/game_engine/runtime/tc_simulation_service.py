@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from itertools import product as cartesian_product
 import math
 import random
 from typing import Any, Iterable, Sequence
@@ -384,6 +385,10 @@ def _force_falloff(force: ForceField, distance: float) -> float:
     return amount ** max(0.01, float(force.falloff_power))
 
 
+# Only trim roundoff-sized residue. A visible density threshold destroys transported mass.
+_VOLUME_EPSILON = 1.0e-15
+
+
 @dataclass
 class SparseVolumeCell:
     density: float = 0.0
@@ -403,16 +408,70 @@ class SparseVolume:
     buoyancy: float = 1.0
     pressure_iterations: int = 0
     projection_strength: float = 1.0
+    # Inclusive grid indices. Omit for free expansion, or clamp to closed domain walls.
+    bounds: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None
+
+    def transport_scale(self, dt: float) -> float:
+        """Displacement in cells per unit velocity for both CPU solvers."""
+        if not math.isfinite(self.voxel_size) or self.voxel_size <= 0:
+            raise ValueError("Volume voxel size must be positive and finite.")
+        if not math.isfinite(dt) or dt < 0 or not math.isfinite(dt / self.voxel_size):
+            raise ValueError("Volume time step must be finite, nonnegative and representable.")
+        if self.bounds is not None:
+            if (len(self.bounds) != 2 or any(len(point) != 3 for point in self.bounds)
+                    or any(not isinstance(value, int) for point in self.bounds for value in point)
+                    or any(lo > hi for lo, hi in zip(*self.bounds))):
+                raise ValueError("Volume bounds require ordered minimum and maximum voxel indices.")
+        return dt / self.voxel_size
+
+    def _advect(self, scale: float) -> dict[tuple[int, int, int], SparseVolumeCell]:
+        """Conservatively deposit material into each moving voxel's trilinear footprint."""
+        if self.bounds is None and not any(any(cell.velocity) for cell in self.cells.values()):
+            return self.cells
+        totals: dict[tuple[int, int, int], list[float]] = {}
+        for key, cell in self.cells.items():
+            carrier = cell.density if cell.density > _VOLUME_EPSILON else max(cell.fuel, cell.flame, cell.emission)
+            if carrier <= _VOLUME_EPSILON:
+                continue
+            axes = []
+            for axis, velocity in enumerate(cell.velocity):
+                position = key[axis] + velocity * scale
+                if not math.isfinite(position):
+                    raise ValueError("Non-finite sparse volume displacement.")
+                if self.bounds is not None:
+                    position = min(self.bounds[1][axis], max(self.bounds[0][axis], position))
+                if abs(position) >= 2**53:
+                    raise ValueError("Sparse volume coordinates exceed exact floating-point voxel indices.")
+                base = math.floor(position)
+                fraction = position - base
+                axes.append(((base, 1.0 - fraction), (base + 1, fraction)) if fraction else ((base, 1.0),))
+            # Transport extensive fields directly. Mix heat and momentum by carrier weight.
+            values = (cell.density, cell.fuel, cell.flame, cell.emission, carrier,
+                      cell.temperature * carrier, *(v * carrier for v in cell.velocity))
+            for (x, wx), (y, wy), (z, wz) in cartesian_product(*axes):
+                weight = wx * wy * wz
+                sums = totals.setdefault((x, y, z), [0.0] * len(values))
+                for i, value in enumerate(values):
+                    sums[i] += value * weight
+        return {
+            key: SparseVolumeCell(
+                density=density, fuel=fuel, flame=flame, emission=emission,
+                temperature=heat / carrier, velocity=(px / carrier, py / carrier, pz / carrier),
+            )
+            for key, (density, fuel, flame, emission, carrier, heat, px, py, pz) in totals.items()
+            if carrier > _VOLUME_EPSILON
+        }
 
     def step(self, dt: float) -> None:
         retained: dict[tuple[int, int, int], SparseVolumeCell] = {}
-        for key, cell in self.cells.items():
+        transported = self._advect(self.transport_scale(dt))
+        for key, cell in transported.items():
             cell.density *= max(0.0, 1.0 - self.dissipation * dt)
             cell.fuel = max(0.0, cell.fuel - cell.flame * dt)
             cell.flame = max(0.0, min(1.0, cell.flame + cell.fuel * dt - self.cooling * dt))
             cell.temperature += (20.0 - cell.temperature) * min(1.0, self.cooling * dt)
             cell.velocity = (cell.velocity[0], cell.velocity[1] + self.buoyancy * max(0.0, cell.temperature - 20.0) * 0.001 * dt, cell.velocity[2])
-            if cell.density > 1.0e-4 or cell.flame > 1.0e-4 or cell.emission > 1.0e-4:
+            if max(cell.density, cell.fuel, cell.flame, cell.emission) > _VOLUME_EPSILON:
                 retained[key] = cell
         self.cells = retained
         if self.pressure_iterations > 0 and self.cells:
@@ -676,6 +735,12 @@ class SimulationWorld:
                 continue
             particle.velocity = _add(particle.velocity, _scale(acceleration, dt))
             particle.position = _add(particle.position, _scale(particle.velocity, dt))
+
+    def interaction_accelerations(self, uniform: Vec3 = (0., 0., 0.)) -> list[Vec3]:
+        """Sample inter-particle forces without advancing positions, velocities or simulation time."""
+        accelerations = [uniform] * len(self.particles)
+        self._accumulate_particle_interactions(accelerations)
+        return accelerations
 
     def _accumulate_particle_interactions(self, accelerations: list[Vec3]) -> None:
         settings = self.interactions
@@ -2038,12 +2103,20 @@ def signed_mesh_volume(vertices: Iterable[Vec3], faces: Iterable[tuple[int, ...]
     return _signed_mesh_volume(points, _triangulate_polygons(faces))
 
 
+def _triangle_points(
+    vertices: list[Vec3], faces: Iterable[tuple[int, int, int]]
+) -> Iterable[tuple[Vec3, Vec3, Vec3]]:
+    """Skip incomplete triangles consistently for both volume and containment queries."""
+    count = len(vertices)
+    for first, second, third in faces:
+        if 0 <= first < count and 0 <= second < count and 0 <= third < count:
+            yield vertices[first], vertices[second], vertices[third]
+
+
 def _signed_mesh_volume(vertices: list[Vec3], faces: Iterable[tuple[int, int, int]]) -> float:
     volume = 0.0
-    for first, second, third in faces:
-        if min(first, second, third) < 0 or max(first, second, third) >= len(vertices):
-            continue
-        volume += _dot(vertices[first], _cross(vertices[second], vertices[third])) / 6.0
+    for first, second, third in _triangle_points(vertices, faces):
+        volume += _dot(first, _cross(second, third)) / 6.0
     return volume
 
 
@@ -2051,10 +2124,8 @@ def _point_inside_closed_mesh(point: Vec3, vertices: list[Vec3], faces: Iterable
     # A skew ray avoids the common vertex/edge degeneracies of an axis-aligned cast.
     direction = _normalize((1.0, 0.371390676, 0.173205081), (1.0, 0.0, 0.0))
     intersections = 0
-    for first, second, third in faces:
-        if min(first, second, third) < 0 or max(first, second, third) >= len(vertices):
-            continue
-        distance = _ray_triangle_distance(point, direction, vertices[first], vertices[second], vertices[third])
+    for first, second, third in _triangle_points(vertices, faces):
+        distance = _ray_triangle_distance(point, direction, first, second, third)
         if distance is not None and distance > 1.0e-8:
             intersections += 1
     return intersections % 2 == 1

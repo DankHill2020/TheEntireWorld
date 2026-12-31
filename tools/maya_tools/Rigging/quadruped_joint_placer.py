@@ -794,6 +794,93 @@ def set_quadruped_neutral_pose(mapping=None, preview=False) -> dict:
     return report
 
 
+def _segment_lengths(chains):
+    values = {}
+    for chain in chains:
+        for start, end in zip(chain, chain[1:]):
+            if not (start and end and cmds.objExists(start) and cmds.objExists(end)):
+                continue
+            delta = om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
+            values[(start, end)] = float(delta.length())
+    return values
+
+
+def _orient_joint_from_axes(joint, position, axes, temporary_suffix):
+    """Apply world axes through a temporary constraint without moving the joint."""
+    target_node = cmds.createNode("transform", name=_leaf(joint) + temporary_suffix)
+    try:
+        cmds.xform(target_node, worldSpace=True, matrix=[
+            axes[0].x, axes[0].y, axes[0].z, 0.0,
+            axes[1].x, axes[1].y, axes[1].z, 0.0,
+            axes[2].x, axes[2].y, axes[2].z, 0.0,
+            position[0], position[1], position[2], 1.0,
+        ])
+        constraint = cmds.orientConstraint(
+            target_node, joint, maintainOffset=False
+        )[0]
+        cmds.delete(constraint)
+    finally:
+        if cmds.objExists(target_node):
+            cmds.delete(target_node)
+
+
+def _rotate_vector_to(joint, current_direction, target_direction):
+    """Rotate a joint in world space without changing its authored frame."""
+    current = om.MVector(*current_direction)
+    target = om.MVector(*target_direction)
+    if current.length() <= 1.0e-8 or target.length() <= 1.0e-8:
+        raise RuntimeError("Cannot pose zero-length joint segment: {}".format(joint))
+    current.normalize()
+    target.normalize()
+    rotation = current.rotateTo(target)
+    matrix = cmds.xform(joint, query=True, worldSpace=True, matrix=True)
+    axes = [
+        om.MVector(*matrix[0:3]).rotateBy(rotation),
+        om.MVector(*matrix[4:7]).rotateBy(rotation),
+        om.MVector(*matrix[8:11]).rotateBy(rotation),
+    ]
+    position = _world_position(joint)
+    _orient_joint_from_axes(joint, position, axes, "_quadrupedHikPoseTemp")
+
+
+def _level_head_at_current_position(joint, world_matrix):
+    """Give the upright neck a level, roll-free forward-facing head."""
+    position = _world_position(joint)
+    forward = om.MVector(*world_matrix[0:3])
+    forward.y = 0.0
+    if forward.length() <= 1.0e-8:
+        forward = om.MVector(*world_matrix[8:11])
+        forward.y = 0.0
+    if forward.length() <= 1.0e-8:
+        forward = om.MVector(0.0, 0.0, 1.0)
+    forward.normalize()
+    world_up = om.MVector(0.0, 1.0, 0.0)
+    side_axis = forward ^ world_up
+    side_axis.normalize()
+    world_up = side_axis ^ forward
+    world_up.normalize()
+    _orient_joint_from_axes(
+        joint, position, (forward, world_up, side_axis), "_quadrupedHeadFacingTemp"
+    )
+
+
+def _straighten_chain(chain, direction, allow_zero_length=False):
+    rotated = []
+    skipped = []
+    for start, end in zip(chain, chain[1:]):
+        before = om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
+        if before.length() <= 1.0e-8:
+            if allow_zero_length:
+                skipped.append(start)
+                continue
+            raise RuntimeError(
+                "Cannot pose zero-length joint segment: {}".format(start)
+            )
+        _rotate_vector_to(start, (before.x, before.y, before.z), direction)
+        rotated.append(start)
+    return rotated, skipped
+
+
 def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
     """Explicitly pose a quadruped for HumanIK characterization.
 
@@ -833,18 +920,12 @@ def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
         "preview": bool(preview),
         "mapped_slot_count": len(hik_slots),
     }
+    spine_slots = ("Hips", "Spine", "Spine1", "Spine2", "Spine3")
+    neck_slots = ("Neck", "Neck1", "Head")
     if preview:
         report.update({
-            "spine_joints": [
-                _leaf(hik_slots[slot])
-                for slot in ("Hips", "Spine", "Spine1", "Spine2", "Spine3")
-                if hik_slots.get(slot)
-            ],
-            "neck_joints": [
-                _leaf(hik_slots[slot])
-                for slot in ("Neck", "Neck1", "Head")
-                if hik_slots.get(slot)
-            ],
+            "spine_joints": [_leaf(hik_slots[slot]) for slot in spine_slots if hik_slots.get(slot)],
+            "neck_joints": [_leaf(hik_slots[slot]) for slot in neck_slots if hik_slots.get(slot)],
             "ground_height": 0.0,
             "preserves_segment_lengths": True,
             "preserves_scale": True,
@@ -856,102 +937,8 @@ def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
         return [hik_slots[name] for name in names
                 if hik_slots.get(name) and cmds.objExists(hik_slots[name])]
 
-    def _segment_lengths(chains):
-        values = {}
-        for chain in chains:
-            for start, end in zip(chain, chain[1:]):
-                if not (start and end and cmds.objExists(start) and cmds.objExists(end)):
-                    continue
-                delta = om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
-                values[(start, end)] = float(delta.length())
-        return values
-
-    def _rotate_vector_to(joint, current_direction, target_direction):
-        """Rotate a joint in world space without changing its authored frame."""
-        current = om.MVector(*current_direction)
-        target = om.MVector(*target_direction)
-        if current.length() <= 1.0e-8 or target.length() <= 1.0e-8:
-            raise RuntimeError("Cannot pose zero-length joint segment: {}".format(joint))
-        current.normalize()
-        target.normalize()
-        rotation = current.rotateTo(target)
-        matrix = cmds.xform(joint, query=True, worldSpace=True, matrix=True)
-        axes = [
-            om.MVector(*matrix[0:3]).rotateBy(rotation),
-            om.MVector(*matrix[4:7]).rotateBy(rotation),
-            om.MVector(*matrix[8:11]).rotateBy(rotation),
-        ]
-        position = _world_position(joint)
-        target_node = cmds.createNode(
-            "transform", name=_leaf(joint) + "_quadrupedHikPoseTemp"
-        )
-        try:
-            cmds.xform(target_node, worldSpace=True, matrix=[
-                axes[0].x, axes[0].y, axes[0].z, 0.0,
-                axes[1].x, axes[1].y, axes[1].z, 0.0,
-                axes[2].x, axes[2].y, axes[2].z, 0.0,
-                position[0], position[1], position[2], 1.0,
-            ])
-            constraint = cmds.orientConstraint(
-                target_node, joint, maintainOffset=False
-            )[0]
-            cmds.delete(constraint)
-        finally:
-            if cmds.objExists(target_node):
-                cmds.delete(target_node)
-
-    def _level_head_at_current_position(joint, world_matrix):
-        """Give the upright neck a level, roll-free forward-facing head."""
-        position = _world_position(joint)
-        forward = om.MVector(*world_matrix[0:3])
-        forward.y = 0.0
-        if forward.length() <= 1.0e-8:
-            forward = om.MVector(*world_matrix[8:11])
-            forward.y = 0.0
-        if forward.length() <= 1.0e-8:
-            forward = om.MVector(0.0, 0.0, 1.0)
-        forward.normalize()
-        world_up = om.MVector(0.0, 1.0, 0.0)
-        side_axis = forward ^ world_up
-        side_axis.normalize()
-        world_up = side_axis ^ forward
-        world_up.normalize()
-        target_node = cmds.createNode(
-            "transform", name=_leaf(joint) + "_quadrupedHeadFacingTemp"
-        )
-        try:
-            cmds.xform(target_node, worldSpace=True, matrix=[
-                forward.x, forward.y, forward.z, 0.0,
-                world_up.x, world_up.y, world_up.z, 0.0,
-                side_axis.x, side_axis.y, side_axis.z, 0.0,
-                position[0], position[1], position[2], 1.0,
-            ])
-            constraint = cmds.orientConstraint(
-                target_node, joint, maintainOffset=False
-            )[0]
-            cmds.delete(constraint)
-        finally:
-            if cmds.objExists(target_node):
-                cmds.delete(target_node)
-
-    def _straighten_chain(chain, direction, allow_zero_length=False):
-        rotated = []
-        skipped = []
-        for start, end in zip(chain, chain[1:]):
-            before = om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
-            if before.length() <= 1.0e-8:
-                if allow_zero_length:
-                    skipped.append(start)
-                    continue
-                raise RuntimeError(
-                    "Cannot pose zero-length joint segment: {}".format(start)
-                )
-            _rotate_vector_to(start, (before.x, before.y, before.z), direction)
-            rotated.append(start)
-        return rotated, skipped
-
-    spine_chain = _existing_slots(("Hips", "Spine", "Spine1", "Spine2", "Spine3"))
-    neck_chain = _existing_slots(("Neck", "Neck1", "Head"))
+    spine_chain = _existing_slots(spine_slots)
+    neck_chain = _existing_slots(neck_slots)
     front_chains = [
         _existing_slots(("LeftArm", "LeftForeArm", "LeftHand")),
         _existing_slots(("RightArm", "RightForeArm", "RightHand")),

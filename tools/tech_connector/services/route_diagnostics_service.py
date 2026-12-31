@@ -129,6 +129,88 @@ def render_route_diagnostics(report: RouteDiagnosticReport | dict[str, Any], *, 
     return "\n".join(lines)
 
 
+
+def _plan_review_summary(plan):
+    """Report review evidence without copying generated code, arguments or provider errors."""
+    review = plan.get("request_plan_verification")
+    if not isinstance(review, dict):
+        review = {}
+    completion = review.get("plan_completion")
+    if not isinstance(completion, dict):
+        completion = {}
+    diagnosis = completion.get("diagnosis")
+    status = "blocked" if plan.get("planning_failure") else review.get("status")
+    if not status and not completion:
+        return {}
+    attempts = completion.get("attempts")
+    unresolved = completion.get("unresolved_clause_ids")
+    return {
+        "status": status or completion.get("status"),
+        "cause": diagnosis.get("cause") if isinstance(diagnosis, dict) else None,
+        "repairs": len(attempts) if isinstance(attempts, list) else 0,
+        "outstanding": [key for key in unresolved if isinstance(key, str)] if isinstance(unresolved, list) else [],
+        "elapsed_ms": completion.get("elapsed_ms"),
+    }
+
+
+def build_routing_inspector(request: str, decision: dict[str, Any], *, selected: str = "", conflicts=()):
+    """Explain the selected handler without logging file contents or tool arguments."""
+    execution = decision.get("execution_context") or {}
+    contract = execution.get("semantic_execution_contract") or decision.get("semantic_execution_contract") or {}
+    understood = execution.get("request_understanding") or decision.get("request_understanding") or {}
+    intent = contract.get("request_intent") or {}
+    plan = execution.get("planning_result") or {}
+    route = decision.get("route", "")
+    alternatives = list(decision.get("rejected_routes") or [])
+    alternatives += [row.get("route") for row in (
+        *(decision.get("route_candidates") or []), *(decision.get("alternatives") or []))
+        if isinstance(row, dict)]
+    issues = list(conflicts)
+    for phase, candidate in (("Understanding", understood.get("primary_route")),
+                             ("Planning", plan.get("primary_route")), ("Classification", selected)):
+        if candidate and candidate != route:
+            alternatives.append(candidate)
+            issues.append(f"{phase} suggested {candidate}. Selected {route}.")
+    context = []
+    for field_name in ("context_candidates", "resolved_references"):
+        records = execution.get(field_name) or {}
+        if isinstance(records, dict):
+            context.extend({"kind": str(k), "source": field_name} for k, v in records.items() if v)
+        else:
+            context.extend({"kind": row.get("kind") or row.get("type") or "context",
+                            "source": row.get("source") or field_name}
+                           for row in records if isinstance(row, dict))
+    context.extend({"kind": str(k), "source": "required by handler"}
+                   for k in decision.get("required_context") or [])
+    files = list(dict.fromkeys(str(value) for value in (
+        decision.get("resolved_target_file"), understood.get("target_file"),
+        decision.get("target_identifier") if decision.get("target_type") == "code" else "",
+    ) if value))
+    stages = intent.get("stages") or [
+        {"id": row.get("task_id") or row.get("goal_id"), "action": row.get("action"),
+         "text": row.get("objective"), "depends_on": row.get("depends_on"), "status": "planned"}
+        for row in understood.get("tasks") or [] if isinstance(row, dict)]
+    return {
+        "request": request, "objective": intent.get("objective") or decision.get("primary_goal") or request,
+        "deliverable": intent.get("kind") or contract.get("deliverable_type") or decision.get("intent_category"),
+        "target": {"host": decision.get("host") or intent.get("host"), "files": files,
+                   "project": decision.get("project_root"), "symbols": understood.get("target_symbol"),
+                   "objects": contract.get("target_entities") or understood.get("target_references")},
+        "permissions": {"read": True,
+                        "write": "review required" if decision.get("requires_confirmation") else
+                                 "no" if decision.get("mutation_scope") == "read_only" else "unspecified",
+                        "execute": decision.get("operation_mode") or "unspecified"},
+        "constraints": intent.get("constraints") or contract.get("constraints") or [],
+        "ambiguities": intent.get("ambiguities") or [], "verification": contract.get("evidence_required") or [],
+        "context": context, "stages": stages, "selected_route": selected or route,
+        "plan_review": _plan_review_summary(plan),
+        "alternatives": list(dict.fromkeys(a for a in alternatives if a and a != route)),
+        "conflicts": issues, "reasons": list(decision.get("reasons") or []),
+        "dispatch": decision.get("execution_route", ""),
+    }
+
+
+
 def _metrics_path(project_root: str | None = None) -> Path:
     if project_root:
         return Path(project_root).resolve() / ".ai_studio" / "routing_metrics.jsonl"

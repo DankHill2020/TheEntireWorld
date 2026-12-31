@@ -144,8 +144,9 @@ def create_symbol_manifest(
         "symbols": rows,
         "upload": {"attempted": False, "requires_explicit_destination": True},
     }
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from .manifest_readback import publish
+
+    publish(target, manifest)
     return {**manifest, "manifest_path": str(target)}
 
 

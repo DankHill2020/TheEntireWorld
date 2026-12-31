@@ -13,7 +13,7 @@ TOOLS_ROOT = Path(__file__).resolve().parents[2]
 
 def _definition_line(path: Path, symbol_name: str) -> int:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="replace"))
     except (OSError, SyntaxError):
         return 1
     candidates = [
@@ -37,9 +37,19 @@ def _callable_source(function_path: str, roots: list[Path]) -> dict[str, Any] | 
             root.joinpath(*module_parts, "__init__.py"),
         ):
             if candidate.is_file():
+                line = _definition_line(candidate, symbol_name)
+                if line == 1:
+                    # Follow explicit exports without importing a DCC or executing project code.
+                    from tech_connector.services.tool_discovery_service import extract_symbols_from_file
+
+                    for binding in extract_symbols_from_file(candidate):
+                        if binding.get("reexported") and binding.get("qualified_name") == symbol_name:
+                            candidate = Path(binding["implementation_file_path"])
+                            line = binding["lineno"]
+                            break
                 return {
                     "file_path": str(candidate.resolve()),
-                    "start_line": _definition_line(candidate, symbol_name),
+                    "start_line": line,
                     "source_kind": "callable_definition",
                 }
     return None
@@ -51,18 +61,20 @@ def _operation_source(host: str, operation: str) -> dict[str, Any] | None:
     candidates = []
     if host == "unreal":
         candidates.append(TOOLS_ROOT / "tech_connector" / "services" / "unreal" / "unreal_operation_service.py")
+    elif host in {"maya", "blender"}:
+        candidates.append(TOOLS_ROOT / "tech_connector" / "bridges" / host / "operation_code.py")
     candidates.append(
         TOOLS_ROOT / "tech_connector" / "game_engine" / "integration" / "dcc_operation_service.py"
     )
     patterns = (
-        re.compile(rf"^\s*elif\s+operation\s*==\s*['\"]{re.escape(operation)}['\"]\s*:", re.MULTILINE),
-        re.compile(rf"^\s*['\"]{re.escape(operation)}['\"]\s*:\s*DccOperation\(", re.MULTILINE),
-        re.compile(rf"^\s*key\s*=\s*['\"]{re.escape(operation)}['\"]", re.MULTILINE),
+        re.compile(rf"^[ \t]*(?:if|elif)\s+operation\s*==\s*['\"]{re.escape(operation)}['\"]\s*:", re.MULTILINE),
+        re.compile(rf"^[ \t]*['\"]{re.escape(operation)}['\"]\s*:\s*DccOperation\(", re.MULTILINE),
+        re.compile(rf"^[ \t]*key\s*=\s*['\"]{re.escape(operation)}['\"]", re.MULTILINE),
     )
     for candidate in candidates:
         if not candidate.is_file():
             continue
-        text = candidate.read_text(encoding="utf-8", errors="replace")
+        text = candidate.read_text(encoding="utf-8-sig", errors="replace")
         for pattern in patterns:
             match = pattern.search(text)
             if match:

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import re
 from pathlib import Path
 from typing import Any
+
+from tech_connector.services.project_edit.publication import PublishedWriteError, RecoveryRequired, write_reviewed_file
 
 
 PLUGIN_NAME = "AIStudioBridge"
@@ -25,7 +28,10 @@ def _canonical_plugin_text(relative_path: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _canonical_library_implementation_text() -> str:
+def _canonical_library_implementation_text(files: dict[Path, str] | None = None) -> str:
+    if files is not None:
+        return "\n".join(text for path, text in files.items() if path.suffix in {".cpp", ".inl"})
+
     from tech_connector.services.unreal.plugin_source_service import read_plugin_implementation
 
     return read_plugin_implementation(_canonical_plugin_root())
@@ -45,6 +51,8 @@ class WrapperPlan:
     warnings: list[str]
     progress_phases: list[dict[str, Any]]
     functional_body_contract: dict[str, Any]
+    review_signature: str = ""
+    requires_reconciliation: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +68,8 @@ class WrapperPlan:
             "warnings": self.warnings,
             "progress_phases": self.progress_phases,
             "functional_body_contract": self.functional_body_contract,
+            "review_signature": self.review_signature,
+            "requires_reconciliation": self.requires_reconciliation,
         }
 
 
@@ -453,10 +463,54 @@ def _manifest_text(spec: dict[str, str], python_call: str) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
+def _read_destination(path: Path) -> str | None:
+    if path.is_symlink() or path.resolve() != path:
+        raise OSError(f"Refusing a redirected destination: {path}")
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _review_signature(request: str, before: dict, after: dict) -> str:
+    # Include the entire batch, even files that need no change. Expose no source text to MCP.
+    contents = [(str(path), before[path], text) for path, text in after.items()]
+    return sha256(json.dumps([request, contents], separators=(",", ":")).encode()).hexdigest()
+
+
+def _publish_wrapper_files(before: dict, after: dict) -> None:
+    written = []
+    try:
+        for path, content in after.items():
+            if before[path] == content:
+                continue
+            try:
+                write_reviewed_file(path, before[path], content)
+            except PublishedWriteError:
+                written.append(path)
+                raise
+            written.append(path)
+        for path, content in after.items():
+            if _read_destination(path) != content:
+                raise OSError(f"Wrapper file changed during publication: {path}")
+    except (OSError, UnicodeError) as exc:
+        conflicts = []
+        for path in reversed(written):
+            try:
+                write_reviewed_file(path, after[path], before[path])
+            except (OSError, UnicodeError) as rollback:
+                conflicts.append(f"{path}: {rollback}")
+        if conflicts:
+            raise PublishedWriteError(f"{exc}. Review incomplete rollback: " + ", ".join(conflicts)) from exc
+        raise
+
+
 def create_unreal_cpp_wrapper_plan(
     project_root: str | Path,
     request_text: str,
     apply: bool = False,
+    *,
+    review_signature: str = "",
 ) -> WrapperPlan:
     root = _find_project_root(project_root)
     spec = _infer_capability(request_text)
@@ -476,21 +530,21 @@ def create_unreal_cpp_wrapper_plan(
         private_root / "AIStudioBridgeLibrary.cpp": _library_cpp_text(),
         plugin_root / "AIStudioBridgeCapabilities.json": _manifest_text(spec, python_call),
     }
+    # The canonical library includes split translation units and private headers.
+    # Validate exactly the implementation this batch will publish.
+    module = _canonical_plugin_root() / "Source" / MODULE_NAME
+    for folder in ("Private", "Public"):
+        for source in sorted((module / folder).glob(f"{MODULE_NAME}*")):
+            destination = source_root / folder / source.name
+            if source.suffix in {".cpp", ".h", ".inl"} and destination not in file_map and source.is_file():
+                file_map[destination] = source.read_text(encoding="utf-8")
     body_contract = _function_body_contract(
-        _canonical_library_implementation_text()
-        or file_map[private_root / "AIStudioBridgeLibrary.cpp"],
+        _canonical_library_implementation_text(file_map),
         spec,
         python_call,
     )
 
     blocked = not body_contract["ok"]
-    files = [
-        {
-            "path": str(path),
-            "action": "blocked" if apply and blocked else "write" if apply else "preview",
-        }
-        for path in file_map
-    ]
     warnings: list[str] = []
     if domain_coverage and domain_coverage.get("decision") == "implement_python_first":
         warnings.append(
@@ -522,16 +576,41 @@ def create_unreal_cpp_wrapper_plan(
             + ", ".join(body_contract.get("failures") or [body_contract.get("status", "unknown")])
         )
 
-    if apply and not blocked:
-        for path, content in file_map.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists() and path.read_text(encoding="utf-8", errors="replace") == content:
-                continue
-            path.write_text(content, encoding="utf-8")
+    before = {}
+    signature = ""
+    problem = ""
+    reconciliation = False
+    try:
+        before = {path: _read_destination(path) for path in file_map}
+        signature = _review_signature(request_text, before, file_map)
+        if apply and not blocked:
+            if apply is not True or not any(root.glob("*.uproject")):
+                raise OSError("Choose an Unreal project and explicitly approve the wrapper.")
+            if review_signature and review_signature != signature:
+                raise OSError("Wrapper sources or destinations have changed. Review a fresh preview.")
+            if not review_signature and any(old is not None and old != file_map[path] for path, old in before.items()):
+                raise OSError("Updating existing files requires the review_signature from a fresh preview.")
+            _publish_wrapper_files(before, file_map)
+    except (OSError, UnicodeError) as exc:
+        blocked = True
+        reconciliation = isinstance(exc, (PublishedWriteError, RecoveryRequired))
+        problem = f"Unreal wrapper blocked. {exc}"
+        warnings.append(problem)
+    files = [
+        {
+            "path": str(path),
+            "action": "blocked" if blocked else "write" if apply else "preview",
+            "change": "unknown" if path not in before else "create" if before[path] is None
+                      else "unchanged" if before[path] == content else "update",
+        }
+        for path, content in file_map.items()
+    ]
 
     return WrapperPlan(
         ok=not blocked,
-        message=(
+        review_signature=signature if not blocked else "",
+        requires_reconciliation=reconciliation,
+        message=problem or (
             "Generated Unreal reflected C++ bridge wrapper files."
             if apply and not blocked
             else "Blocked Unreal C++ wrapper write because the target body is not functional."
@@ -797,11 +876,19 @@ def set_unreal_plugin_enabled_transactionally(
     engine_root: str | Path | None = None,
     apply: bool = False,
     plugin_name: str = PLUGIN_NAME,
+    review_signature: str = "",
 ) -> dict[str, Any]:
     """Update the project descriptor only after all enablement gates pass."""
 
     root = _find_project_root(project_root)
-    project_file = _project_descriptor(root)
+    selected = Path(project_root).expanduser().absolute()
+    descriptors = sorted(root.glob("*.uproject"))
+    if selected.suffix.lower() == ".uproject":
+        project_file = selected if selected in descriptors else None
+    elif len(descriptors) > 1:
+        return {"ok": False, "changed": False, "error": "Choose one .uproject descriptor."}
+    else:
+        project_file = next(iter(descriptors), None)
     diagnostic = diagnose_unreal_cpp_build_environment(
         root,
         engine_root=engine_root,
@@ -809,6 +896,9 @@ def set_unreal_plugin_enabled_transactionally(
     )
     if not project_file:
         return {"ok": False, "changed": False, "error": "No .uproject descriptor was found.", "diagnostic": diagnostic}
+    diagnostic["project_file"] = str(project_file)
+    if type(enabled) is not bool or type(apply) is not bool:
+        return {"ok": False, "changed": False, "error": "Enabled and apply must be Boolean values.", "diagnostic": diagnostic}
     if enabled and not diagnostic["gates"]["safe_to_enable"]:
         return {
             "ok": False,
@@ -817,35 +907,38 @@ def set_unreal_plugin_enabled_transactionally(
             "diagnostic": diagnostic,
         }
 
+    published = False
     try:
-        data = json.loads(project_file.read_text(encoding="utf-8") or "{}")
+        before = _read_destination(project_file)
+        if before is None:
+            raise OSError("Project descriptor disappeared.")
+        data = json.loads(before.lstrip("\ufeff"))
+        plugins = data.get("Plugins", []) if isinstance(data, dict) else None
+        if not isinstance(plugins, list) or not all(isinstance(item, dict) for item in plugins):
+            raise ValueError("Invalid Unreal plugin list.")
+        matches = [entry for entry in plugins if str(entry.get("Name", "")).casefold() == plugin_name.casefold()]
+        if len(matches) > 1:
+            raise ValueError("Multiple plugin entries match the requested name.")
+        existing = matches[0] if matches else None
+        changed = existing is None or existing.get("Enabled") is not enabled
+        if existing is None:
+            plugins.append({"Name": plugin_name, "Enabled": enabled})
+        else:
+            existing["Enabled"] = enabled
+        data["Plugins"] = plugins
+        after = json.dumps(data, indent=2) + "\n" if changed else before
+        signature = _review_signature(plugin_name, {project_file: before}, {project_file: after})
+        if apply and review_signature and review_signature != signature:
+            raise OSError("Project descriptor changed. Review a fresh preview.")
+        if apply and changed:
+            write_reviewed_file(project_file, before, after)
+            published = True
+            if _read_destination(project_file) != after:
+                raise PublishedWriteError("Descriptor changed after publication. Inspect the current file.")
     except (OSError, ValueError) as exc:
-        return {"ok": False, "changed": False, "error": f"Could not read project descriptor: {exc}", "diagnostic": diagnostic}
-
-    plugins = list(data.get("Plugins") or [])
-    existing = next((item for item in plugins if str(item.get("Name") or "") == plugin_name), None)
-    previous = bool(existing.get("Enabled")) if existing else False
-    if existing is None:
-        existing = {"Name": plugin_name, "Enabled": enabled}
-        plugins.append(existing)
-    else:
-        existing["Enabled"] = enabled
-    changed = previous != enabled
-    if not apply:
-        return {"ok": True, "changed": changed, "applied": False, "diagnostic": diagnostic}
-
-    data["Plugins"] = plugins
-    temporary = project_file.with_suffix(project_file.suffix + ".aistudio.tmp")
-    try:
-        temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(project_file)
-    except OSError as exc:
-        try:
-            temporary.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return {"ok": False, "changed": False, "error": f"Could not update project descriptor: {exc}", "diagnostic": diagnostic}
-    return {"ok": True, "changed": changed, "applied": True, "diagnostic": diagnostic}
+        return {"ok": False, "changed": False, "error": f"Could not update project descriptor: {exc}",
+                "requires_reconciliation": published or isinstance(exc, (PublishedWriteError, RecoveryRequired)), "diagnostic": diagnostic}
+    return {"ok": True, "changed": changed, "applied": apply, "diagnostic": diagnostic, "review_signature": signature}
 
 
 def _python_method_name(cpp_name: str) -> str:

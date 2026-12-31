@@ -454,27 +454,32 @@ def _argument_bindings(
     return None
 
 
-def _links_from_tree(
-    tree: ast.AST,
-    steps: list[dict[str, Any]],
-    aliases: list[set[str]],
-    path: Path,
-) -> list[dict[str, Any]]:
-    class _OwnedVisitor(ast.NodeVisitor):
-        def __init__(self) -> None:
-            self.nodes: list[ast.AST] = []
+class _ScopeVisitor(ast.NodeVisitor):
+    """Collect nodes in statement order without crossing into nested scopes."""
 
-        def visit_FunctionDef(self, node):  # noqa: N802 - ast visitor API
-            return
+    def __init__(self) -> None:
+        self.nodes: list[ast.AST] = []
 
-        visit_AsyncFunctionDef = visit_FunctionDef
-        visit_ClassDef = visit_FunctionDef
-        visit_Lambda = visit_FunctionDef
+    def visit_FunctionDef(self, node):  # noqa: N802 - ast visitor API
+        return
 
-        def generic_visit(self, node):
-            self.nodes.append(node)
-            super().generic_visit(node)
+    visit_AsyncFunctionDef = visit_FunctionDef
+    visit_ClassDef = visit_FunctionDef
+    visit_Lambda = visit_FunctionDef
 
+    def generic_visit(self, node):
+        self.nodes.append(node)
+        super().generic_visit(node)
+
+
+def _scope_nodes(body: list[ast.stmt]) -> list[ast.AST]:
+    visitor = _ScopeVisitor()
+    for statement in body:
+        visitor.visit(statement)
+    return visitor.nodes
+
+
+def _usage_scopes(tree: ast.AST) -> list[list[ast.stmt]]:
     scopes: list[list[ast.stmt]] = []
     if isinstance(tree, ast.Module):
         scopes.append(list(tree.body))
@@ -483,15 +488,20 @@ def _links_from_tree(
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     )
+    return scopes
+
+
+def _links_from_tree(
+    tree: ast.AST,
+    steps: list[dict[str, Any]],
+    aliases: list[set[str]],
+    path: Path,
+) -> list[dict[str, Any]]:
+    scopes = _usage_scopes(tree)
     all_links: list[dict[str, Any]] = []
     import_aliases = _import_aliases(tree)
     for body in scopes:
-        visitor = _OwnedVisitor()
-        for statement in body:
-            if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            visitor.visit(statement)
-        owned_nodes = visitor.nodes
+        owned_nodes = _scope_nodes(body)
         assignments: dict[str, tuple[int, str, int]] = {}
         calls = sorted(
             (node for node in owned_nodes if isinstance(node, ast.Call)),
@@ -619,33 +629,8 @@ def _usage_values_from_tree(
 ) -> list[dict[str, Any]]:
     import_aliases = _import_aliases(tree)
     observations: list[dict[str, Any]] = []
-    scopes: list[list[ast.stmt]] = []
-    if isinstance(tree, ast.Module):
-        scopes.append(list(tree.body))
-    scopes.extend(
-        list(node.body)
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    )
-    for body in scopes:
-        owned: list[ast.AST] = []
-
-        class _ScopeVisitor(ast.NodeVisitor):
-            def visit_FunctionDef(self, node):  # noqa: N802
-                return
-
-            visit_AsyncFunctionDef = visit_FunctionDef
-            visit_ClassDef = visit_FunctionDef
-            visit_Lambda = visit_FunctionDef
-
-            def generic_visit(self, node):
-                owned.append(node)
-                super().generic_visit(node)
-
-        visitor = _ScopeVisitor()
-        for statement in body:
-            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                visitor.visit(statement)
+    for body in _usage_scopes(tree):
+        owned = _scope_nodes(body)
         assigned: dict[str, list[tuple[int, ast.AST]]] = {}
         for node in owned:
             if not isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -923,23 +908,7 @@ def enrich_symbols_with_project_usage(
                 ),
                 None,
             )
-            owned_nodes: list[ast.AST] = []
-
-            class ScopeVisitor(ast.NodeVisitor):
-                def visit_FunctionDef(self, node):  # noqa: N802
-                    return
-
-                visit_AsyncFunctionDef = visit_FunctionDef
-                visit_ClassDef = visit_FunctionDef
-                visit_Lambda = visit_FunctionDef
-
-                def generic_visit(self, node):
-                    owned_nodes.append(node)
-                    super().generic_visit(node)
-
-            visitor = ScopeVisitor()
-            for statement in scope.body:
-                visitor.visit(statement)
+            owned_nodes = _scope_nodes(scope.body)
             calls = sorted(
                 (node for node in owned_nodes if isinstance(node, ast.Call)),
                 key=lambda node: (int(getattr(node, "lineno", 0) or 0), int(getattr(node, "col_offset", 0) or 0)),
@@ -1144,6 +1113,20 @@ def enrich_symbols_with_project_usage(
     return rows
 
 
+def _preferred_usage_links(found_links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Prefer the latest producer per input and count observations of the selected output."""
+    by_target: dict[tuple[int, str], dict[str, Any]] = {}
+    for link in found_links:
+        key = (int(link["to_step"]), str(link["to_input"]))
+        current = by_target.get(key)
+        if current is None or int(link["from_step"]) > int(current["from_step"]):
+            link["evidence_count"] = 1
+            by_target[key] = link
+        elif int(link["from_step"]) == int(current["from_step"]) and link["from_output"] == current["from_output"]:
+            current["evidence_count"] = int(current.get("evidence_count") or 1) + 1
+    return sorted(by_target.values(), key=lambda row: (row["to_step"], row["to_input"]))
+
+
 def infer_project_usage_context(
     steps: list[dict[str, Any]],
     project_roots: list[str] | tuple[str, ...],
@@ -1192,17 +1175,8 @@ def infer_project_usage_context(
                 found_links.extend(_links_from_tree(tree, steps, aliases, path))
             found_values.extend(_usage_values_from_tree(tree, steps, aliases, path))
 
-    by_target: dict[tuple[int, str], dict[str, Any]] = {}
-    for link in found_links:
-        key = (int(link["to_step"]), str(link["to_input"]))
-        current = by_target.get(key)
-        if current is None or int(link["from_step"]) > int(current["from_step"]):
-            link["evidence_count"] = 1
-            by_target[key] = link
-        elif int(link["from_step"]) == int(current["from_step"]) and link["from_output"] == current["from_output"]:
-            current["evidence_count"] = int(current.get("evidence_count") or 1) + 1
     return {
-        "links": sorted(by_target.values(), key=lambda row: (row["to_step"], row["to_input"])),
+        "links": _preferred_usage_links(found_links),
         "values": _consensus_usage_values(found_values),
         "scanned_files": scanned,
     }

@@ -159,11 +159,15 @@ SEARCH_JS = '''(() => {
     'engine editor': ['engine', 'Garden'],
     'engine runtime': ['engine', 'Garden'],
     'kingdom': ['engine', 'Garden'],
-    'garden': ['garden', 'Garden'], 'garden commands': ['garden', 'Garden'],
+    'garden': ['engine', 'Garden'], 'garden commands': ['engine', 'Garden'],
+    'engine entry points': ['engine', 'Garden'], 'editor entry points': ['engine', 'Garden'],
+    'configured runtime': ['engine', 'Garden'], 'scene viewer': ['engine', 'Garden'],
+    'viewer commands': ['engine', 'Garden'], 'rigging commands': ['engine', 'Garden'],
+    'godot': ['godot', 'Godot'], 'desktop': ['desktop', 'Desktop'],
     'ophanim': ['ophanim', 'Ophanim'], 'ophanim ui': ['ophanim', 'Ophanim'],
     'ophanim actions': ['ophanim', 'Ophanim']
   };
-  for (const key of ['ai', 'core', 'dcc', 'dcc host', 'features', 'integrations', 'reasoning', 'ui']) {
+  for (const key of ['module', 'result', 'dcc caller', 'ai', 'core', 'dcc', 'dcc host', 'features', 'integrations', 'reasoning', 'ui']) {
     groups[key] = ['tech_connector', 'Tech Connector API'];
   }
   const groupFor = value => groups[normalized(value)] || [normalized(value), value];
@@ -181,7 +185,12 @@ SEARCH_JS = '''(() => {
     status.textContent = `${matches.length} matching reference${matches.length === 1 ? '' : 's'}${matches.length > 60 ? '; showing the first 60' : ''}${nativeLoading ? ' · loading official API names' : ''}.`;
     for (const item of matches.slice(0, 60)) {
       const li = document.createElement('li');
-      const link = document.createElement('a'); link.href = item.href; link.textContent = item.title;
+      const link = document.createElement('a');
+      const local = /^([a-z0-9_-]+)\\.html(#.*)?$/i.exec(item.href);
+      link.href = local && document.querySelector('base[href="/wp-content/dist/tech-connector-guide/"]')
+        ? '/tech-connector-guide/' + (local[1] === 'index' ? '' : local[1].replaceAll('_', '-') + '/') + (local[2] || '')
+        : item.href;
+      link.textContent = item.title;
       if (new URL(link.href, location.href).origin !== location.origin) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
       const detail = document.createElement('small'); detail.textContent = `${groupFor(item.host)[1] || 'Guide'} · ${item.detail || ''}`;
       link.append(detail); li.append(link); results.append(li);
@@ -241,6 +250,21 @@ def _render_markdown(source: Path, destinations: dict[Path, str]) -> str:
         # The generated catalog contains developer-machine source links. Keep
         # their visible file/line labels without publishing broken local URLs.
         markdown = re.sub(r"\[([^\]]+)\]\(C:/depot/tools/[^)]+\)", r"\1", markdown)
+    # Internal engineering notes are outside the site. Keep their captions,
+    # while still rejecting broken or accidentally omitted public guide links.
+    if source.name == "HEADLESS_API.md":
+        def internal_caption(match: re.Match[str]) -> str:
+            target = (source.parent / urlsplit(match[2]).path).resolve()
+            if target in destinations:
+                return match[0]
+            if not target.is_relative_to(DOCS.parents[1]) or not target.is_file():
+                raise ValueError(f"Missing internal reference: {source}: {match[2]}")
+            return match[1]
+
+        markdown = re.sub(
+            r"\[([^\]]+)\]\(((?:\.\./game_engine/|\.\./\.\./plugins/)[^)]*\.md(?:#[^)]*)?)\)",
+            internal_caption, markdown,
+        )
     content = MarkdownIt("commonmark", {"html": False}).enable("table").render(markdown)
     used_slugs: dict[str, int] = {}
 
@@ -339,6 +363,8 @@ def _garden_command_reference() -> tuple[str, list[dict]]:
     for item in commands:
         key = str(item["key"])
         ident = _function_id(key)
+        subjects = ", ".join(item.get("subjects") or ())
+        components = ", ".join(item.get("component_types") or ())
         gates = ", ".join(str(gate) for gate in item.get("missing_qualification_gates") or [])
         hosts = ", ".join(str(host) for host in item.get("preferred_hosts") or [])
         sections.append(f'<section class="api-operation" id="{ident}"><h2>{html.escape(str(item["label"]))}</h2>'
@@ -346,6 +372,9 @@ def _garden_command_reference() -> tuple[str, list[dict]]:
                         f'<p>{html.escape(str(item.get("notes") or ""))}</p>'
                         f'<p>Preferred hosts: {html.escape(hosts or "not specified")}. '
                         f'Native implementation: {html.escape(str(item.get("tc_native_status") or "unknown"))}.</p>'
+                        + (f'<p>Subjects: {html.escape(subjects)}.</p>' if subjects else '')
+                        + (f'<p>Components: {html.escape(components)}.</p>' if components else '')
+                        + ('<p>Requires import into the engine.</p>' if item.get("engine_import_required") else '')
                         + (f'<p>Outstanding qualification: {html.escape(gates)}.</p>' if gates else '')
                         + '</section>')
         entries.append({"host": "Garden commands", "title": key, "target": key,
@@ -358,8 +387,23 @@ def _garden_command_reference() -> tuple[str, list[dict]]:
             'to check a specific target. Registration and a native implementation do not prove a particular host route, asset edit, '
             'or platform qualification. Check each operation’s outstanding gates.</p>'
             + SEARCH_WIDGET + ''.join(sections))
-    return body, entries
+    from tech_connector.game_engine.authoring.rigging_workspace_service import list_rigging_capabilities
 
+    body += ('<h2 id="rigging">Rigging commands</h2><p>Use <code>from tech_connector import rigging_cmds</code>. '
+             'Choose a controller with <code>controller = rigging_cmds.session(host)</code>. '
+             'Check <code>rigging_cmds.capabilities(host)</code> for actual host availability.</p>')
+    for row in list_rigging_capabilities():
+        key = row["key"]
+        ident = _function_id("rigging." + key)
+        required = ", ".join(row["required_inputs"]) or "none"
+        optional = ", ".join(row["optional_inputs"]) or "none"
+        detail = f'Required inputs: {required}. Optional inputs: {optional}. Transfer: {row["engine_transfer"]}.'
+        body += (f'<section class="api-operation" id="{ident}"><h3>{html.escape(row["label"])}</h3>'
+                 f'<code>rigging_cmds.run(controller, "{html.escape(key)}", **payload)</code>'
+                 f'<p>{html.escape(detail)}</p></section>')
+        entries.append({"host": "rigging commands", "title": key, "target": row["label"],
+                        "detail": detail, "href": f"garden-commands.html#{ident}"})
+    return body, entries
 
 def _host_links(catalog: dict, source_counts: dict[str, int], operation_counts: dict[str, int]) -> str:
     links = []
@@ -428,16 +472,32 @@ def _host_reference(host: str, functions: list[dict], tools_root: Path, operatio
         ident = _function_id(f"{host}.operation.{key}")
         mode = str(getattr(operation, "execution_mode", "host_native"))
         required = ", ".join(getattr(operation, "required", ()) or ()) or "none"
+        optional = ", ".join(getattr(operation, "optional", ()) or ()) or "none"
         operation_sections.append(
             f'<section class="api-operation" id="{ident}"><h3>{html.escape(str(operation.label))}</h3>'
             f'<p><code>{html.escape(str(key))}</code> · {html.escape(mode)} · '
             f'{"changes project" if operation.mutates_project else "read-only or UI action"}</p>'
             f'<p>{html.escape(str(operation.description or "No description provided."))}</p>'
-            f'<p>Required inputs: {html.escape(required)}.</p></section>'
+            f'<p>Required inputs: {html.escape(required)}. Optional inputs: {html.escape(optional)}.</p></section>'
         )
         entries.append({"host": host, "title": f"{host} · {key}", "target": str(operation.function),
                         "detail": f"Registered operation · {mode} · {operation.description}",
                         "href": f"api-{host}.html#{ident}"})
+    from tech_connector.game_engine.integration.dcc_production_workflow_service import PRODUCTION_WORKFLOWS
+
+    for workflow in PRODUCTION_WORKFLOWS.values():
+        if workflow.host != host:
+            continue
+        ident = _function_id(f"workflow.{workflow.key}")
+        steps = "".join(f'<li>{html.escape(step.label)} · <code>{html.escape(step.operation)}</code></li>'
+                        for step in workflow.steps)
+        operation_sections.append(
+            f'<section id="{ident}"><h3>{html.escape(workflow.label)}</h3>'
+            f'<p>Workflow key <code>{html.escape(workflow.key)}</code>. {html.escape(workflow.role)}.</p>'
+            f'<ol>{steps}</ol></section>'
+        )
+        entries.append({"host": host, "title": workflow.key, "target": workflow.label,
+                        "detail": "Production workflow · " + workflow.role, "href": f"api-{host}.html#{ident}"})
     status = ('<p><strong>Development-only:</strong> The Photoshop UXP bridge is disabled in production '
               'until entitlement-derived pairing is available. These registered operations are not a claim '
               'of a working production connection.</p>' if host == "photoshop" else '')
@@ -453,6 +513,44 @@ def _host_reference(host: str, functions: list[dict], tools_root: Path, operatio
     return body, entries
 
 
+def _public_functions(source: Path) -> dict:
+    """Read module functions and explicit service re-exports without starting any hosts."""
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    functions = {}
+    allowed = None
+    for statement in tree.body:
+        if (isinstance(statement, ast.Assign)
+                and any(isinstance(key, ast.Name) and key.id == "__all__" for key in statement.targets)):
+            allowed = set(ast.literal_eval(statement.value))
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not statement.name.startswith("_"):
+                functions[statement.name] = (statement, source)
+        elif isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Name):
+            # A public alias such as reason = run_reasoning keeps its own call
+            # spelling even though it shares the implementation and signature.
+            original = functions.get(statement.value.id)
+            if original:
+                for target in statement.targets:
+                    if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                        functions[target.id] = original
+        elif (isinstance(statement, ast.ImportFrom) and statement.module
+              and statement.module.startswith("tech_connector.services._api_")):
+            module = source.parent / "services" / (statement.module.split(".")[-1] + ".py")
+            targets = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            definitions = {node.name: node for node in targets.body
+                           if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            for item in statement.names:
+                name = item.asname or item.name
+                if name.startswith("_"):
+                    continue
+                if item.name not in definitions:
+                    raise ValueError(f"Unresolved API export {name} from {module.name}")
+                functions[name] = (definitions[item.name], module)
+    if allowed is not None:
+        functions = {name: row for name, row in functions.items() if name in allowed}
+    return functions
+
+
 def _python_reference(tools_root: Path) -> tuple[str, list[dict]]:
     api_source = tools_root / "tech_connector" / "api.py"
     editor_source = tools_root / "tech_connector" / "game_engine" / "assets" / "editor_python_api.py"
@@ -461,8 +559,32 @@ def _python_reference(tools_root: Path) -> tuple[str, list[dict]]:
     for source in (api_source, editor_source, engine_source):
         tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
         classes.update({node.name: (node, source) for node in tree.body if isinstance(node, ast.ClassDef)})
+    from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+    from tech_connector.game_engine.integration.native_editor_operation_service import native_editor_operation_catalog
+
+    from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+    local_methods = set(TCEditorAPI.capability_contract()["in_process_methods"])
+    planner = dcc_operation_registry("tech_connector")
+    transport = {entry.method: key for key, entry in native_editor_operation_catalog().items()}
+    modules = {
+        "module": api_source,
+        "editor entry points": editor_source,
+        "engine entry points": engine_source,
+        "viewer commands": api_source.parent / "game_engine/integration/viewer_commands.py",
+        "rigging commands": api_source.parent / "rigging_cmds.py",
+    }
     namespaces = {
+        "module": ("", "tc"),
         "core": ("TechConnectorHeadlessAPI", "api"),
+        "result": ("APIResult", "result"),
+        "dcc caller": ("DccFunctionCaller", "api.call_dcc_function"),
+        "scene viewer": ("SceneViewerAPINamespace", "api.scene_viewer"),
+        "viewer commands": ("", "tech_connector.viewer_cmds"),
+        "rigging commands": ("", "tech_connector.rigging_cmds"),
+        "editor entry points": ("", "tech_connector.game_engine.assets.editor_python_api"),
+        "engine entry points": ("", "tech_connector.game_engine.runtime.tc_engine_api"),
+        "configured runtime": ("ConfiguredRuntime", "configured_runtime"),
         "ai": ("AIAPINamespace", "api.ai"),
         "reasoning": ("ReasoningRuntimeNamespace", "api.reasoning"),
         "features": ("APIFeatureNamespace", "api.features"),
@@ -470,40 +592,53 @@ def _python_reference(tools_root: Path) -> tuple[str, list[dict]]:
         "dcc": ("DccAPINamespace", "api.dcc"),
         "dcc host": ("DccHostAPINamespace", "api.dcc.<host>"),
         "kingdom": ("GameEngineAPINamespace", "api.kingdom"),
-        "garden": ("SceneViewerAPINamespace", "api.garden"),
+        "garden": ("UnifiedGardenAPINamespace", "api.garden"),
         "ophanim": ("ImageEditorAPINamespace", "api.ophanim"),
         "ui": ("UiAPINamespace", "api.ui"),
         "engine runtime": ("TCEngineAPI", "TCEngineAPI"),
         "engine editor": ("TCEditorAPI", "editor"),
     }
-    excluded = {"attach_window", "feature_handlers", "active_viewer_payload"}
-    core_methods = {
-        "verify_license", "entitlement_status", "capabilities", "describe", "surface",
-        "llm_queue_status", "cancel_llm_request", "plan_prompt", "plan_prompt_chain",
-        "execute_action_graph", "execute_prompt_chain", "generate_pipeline_from_prompt",
-        "call_function", "dry_run_prompt",
-    }
+    # Match the public call surface. UI attachment hooks require Python objects
+    # from the desktop process and cannot be invoked by API clients.
+    excluded = {"attach_window", "attach_ui_window", "feature_handlers", "active_viewer_payload"}
     sections = []
     entries = []
     for namespace, (class_name, prefix) in namespaces.items():
-        class_node, source = classes[class_name]
-        methods = []
-        for method in class_node.body:
-            if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            if method.name.startswith("_") or method.name in excluded:
-                continue
-            if namespace == "core" and method.name not in core_methods:
-                continue
-            if any(isinstance(decorator, ast.Name) and decorator.id == "property" for decorator in method.decorator_list):
-                continue
-            methods.append(method)
+        # UnifiedGardenAPINamespace.__getattr__ delegates editor first, then
+        # viewport. Keep the compatibility namespace and stable old anchors.
+        providers = [class_name] if class_name else []
+        if namespace == "garden":
+            providers.extend(("GameEngineAPINamespace", "SceneViewerAPINamespace"))
+        methods = _public_functions(modules[namespace]) if namespace in modules else {}
+        for provider in providers:
+            class_node, source = classes[provider]
+            for method in class_node.body:
+                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if method.name == "__call__" and provider == "DccFunctionCaller":
+                    methods[""] = (method, source)
+                    continue
+                if method.name.startswith("_") or method.name in excluded:
+                    continue
+                if any(isinstance(item, ast.Name) and item.id == "property" for item in method.decorator_list):
+                    continue
+                methods.setdefault(method.name, (method, source))
         if not methods:
             continue
         heading = namespace.title()
-        sections.append(f'<h2 id="namespace-{namespace}">{heading}</h2><p>{len(methods)} public methods.</p>')
+        sections.append(f'<h2 id="namespace-{_slug(namespace)}">{heading}</h2>')
+        if namespace == "module":
+            sections.append(f'<p>{len(methods)} module functions. Call these using '
+                            '<code>from tech_connector import api as tc</code>. '
+                            'Use <code>api = tc.create_api(...)</code> for the client namespaces below.</p>')
+        elif namespace in modules:
+            sections.append(f'<p>{len(methods)} public functions in <code>{prefix}</code>.</p>')
+        else:
+            sections.append(f'<p>{len(methods)} public methods.</p>')
         if namespace == "garden":
-            sections.append('<p>The Garden method count covers the high-level facade. '
+            sections.append('<p>Garden combines editor and viewport methods. Use <code>api.garden.editor_capabilities()</code> '
+                            'to check which editor methods can run through <code>editor_call</code>. '
+                            '<a href="#namespace-engine-editor">Browse direct editor methods</a>. '
                             '<a href="garden-commands.html">Browse all registered scene commands</a>. '
                             'Use <code>api.garden.search()</code> and <code>api.garden.describe()</code> '
                             'to discover them; live execution requires an active viewer.</p>')
@@ -518,25 +653,39 @@ def _python_reference(tools_root: Path) -> tuple[str, list[dict]]:
                             'those tools are not individual headless API methods.</p>')
         toc = []
         content = []
-        for method in sorted(methods, key=lambda item: item.name):
-            path = f"{prefix}.{method.name}"
+        for name, (method, source) in sorted(methods.items()):
+            path = f"{prefix}.{name}" if name else prefix
+            shortcuts = []
+            if namespace == "engine editor":
+                if name in transport:
+                    shortcuts.append(transport[name])
+                if f"editor.{name}" in planner:
+                    shortcuts.append(f"editor.{name}")
+            if namespace == "engine editor" and name in local_methods:
+                shortcuts.append("Python only · returns raw bytes in this process")
+            short_names = " · ".join(shortcuts)
+            keys = f'<p>Registered keys <code>{html.escape(short_names)}</code></p>' if shortcuts else ""
             ident = _function_id(path)
             args = ast.unparse(method.args)
-            args = re.sub(r"^self(?:,\s*)?", "", args)
+            if namespace not in modules:
+                args = re.sub(r"^(?:self|cls)\b(?:,\s*)?", "", args)
             signature = f"{path}({args})"
             if method.returns:
                 signature += f" -> {ast.unparse(method.returns)}"
             doc = (ast.get_docstring(method) or "").strip()
-            toc.append(f'<li><a href="#{ident}">{html.escape(method.name)}</a></li>')
+            toc.append(f'<li><a href="#{ident}">{html.escape(name or prefix)}</a></li>')
             content.append(f'<section class="api-operation" id="{ident}"><h2>{html.escape(path)}</h2>'
-                           f'<pre><code>{html.escape(signature)}</code></pre>'
+                           f'<pre><code>{html.escape(signature)}</code></pre>{keys}'
                            + (f'<p>{html.escape(doc)}</p>' if doc else '<p>No method description is available in the source.</p>')
                            + f'<p><small>Source: <code>{html.escape(source.relative_to(tools_root).as_posix())}:{method.lineno}</code></small></p></section>')
             entries.append({"host": namespace, "title": path, "target": path,
-                            "detail": (signature + " " + " ".join(doc.split())[:140]).strip(),
+                            "detail": (signature + " " + short_names + " " + " ".join(doc.split())[:140]).strip(),
                             "href": f"python-api.html#{ident}"})
         sections.append(f'<ol class="api-toc">{"".join(toc)}</ol>' + ''.join(content))
-    body = ('<h1>Python API methods</h1><p>Public methods exposed by the current Tech Connector Python API, engine runtime API, and asset editor API. '
+    body = ('<h1>Python API methods</h1><p>Development reference. New features can precede the downloadable build. '
+            'This page covers the Python module, client namespaces, engine runtime and asset editor. '
+            'The aliases <code>api.game_engine</code>, <code>api.runtime</code> and <code>api.image_editor</code> '
+            'share the Kingdom, Reasoning and Ophanim methods respectively. '
             'Use <code>api.surface()</code> in your installed build for the live signature inventory; access may depend on your license and configuration.</p>'
             '<p>Engine entries use <code>TCEngineAPI</code> from <code>tech_connector.game_engine.runtime.tc_engine_api</code> '
             'and <code>editor = TCEditorAPI(project_root)</code> from <code>tech_connector.game_engine.assets.editor_python_api</code>.</p>'
@@ -544,15 +693,93 @@ def _python_reference(tools_root: Path) -> tuple[str, list[dict]]:
     return body, entries
 
 
-def export(output: Path, *, include_source_inventory: bool = False) -> None:
+def _retain_catalog_links(body: str, host: str, entries: list[dict], previous: list[dict]) -> str:
+    """Keep old wrapper bookmarks after source moves, without advertising retired calls."""
+    page = f"api-{host}.html#"
+    by_title: dict[str, list[str]] = {}
+    anchors = set()
+    for item in entries:
+        anchor = item["href"].split("#")[-1]
+        anchors.add(anchor)
+        by_title.setdefault(item["title"], []).append(anchor)
+    for item in previous:
+        page_link = item.get("href", "")
+        if item.get("host") != host or not page_link.startswith(page):
+            continue
+        old = page_link[len(page):]
+        if old in anchors or not re.fullmatch(r"fn-[a-z0-9-]+", old):
+            continue
+        anchors.add(old)
+        matches = by_title.get(item["title"], [])
+        if len(matches) == 1:
+            section = f'<section class="api-operation" id="{matches[0]}">'
+            if section in body:
+                body = body.replace(section, section + f'<span id="{old}"></span>', 1)
+                continue
+        body += (f'<p id="{old}">The previous entry for <code>{html.escape(item["title"])}</code> '
+                 'has no unique match in the current build. Check the current operation list before calling it.</p>')
+    return body
+
+
+def _check_search_links(output: Path, index: list[dict]) -> None:
+    """Reject broken deep links before an exported guide can replace a working one."""
+    pages: dict[str, set[str]] = {}
+    for item in index:
+        page, _, target = item["href"].partition("#")
+        if page not in pages:
+            markup = (output / page).read_text(encoding="utf-8")
+            ids = re.findall(r'\sid="([^"]+)"', markup)
+            pages[page] = set(ids)
+            if len(ids) != len(pages[page]):
+                raise ValueError(f"Duplicate reference anchor on {page}")
+        if target and target not in pages[page]:
+            raise ValueError(f"Missing API reference anchor {page}#{target}")
+
+
+def _website_page(page: str, filename: str) -> str:
+    """Match the public guide's WordPress routes while keeping static search and images accessible."""
+    root = "/tech-connector-guide/"
+    route = root if filename == "index.html" else root + Path(filename).stem.replace("_", "-") + "/"
+
+    def public_link(match: re.Match[str]) -> str:
+        target = urlsplit(match[1])
+        if target.scheme or target.netloc or target.path.startswith("/") or target.query:
+            return match[0]
+        if not target.path:
+            path = route
+        elif target.path == "../issues.html":
+            path = "/mission/"
+        elif target.path.startswith("../") and target.path.endswith(".html"):
+            path = "/" if target.path == "../index.html" else f"/{Path(target.path).stem}/"
+        elif target.path.endswith(".html"):
+            path = root if target.path == "index.html" else root + Path(target.path).stem.replace("_", "-") + "/"
+        else:
+            return match[0]
+        return 'href="' + path + ("#" + target.fragment if target.fragment else "") + '"'
+
+    page = re.sub(r'href="([^"]+)"', public_link, page)
+    page = page.replace('href="/mission/">Issues</a>', 'href="/mission/">Mission</a>')
+    # WordPress injects the base and canonical metadata for each mapped page.
+    return page
+
+
+def export(output: Path, *, include_source_inventory: bool = False, prior_search: Path | None = None,
+           website: bool = False) -> None:
     tools_root = Path(__file__).resolve().parents[2]
     if str(tools_root) not in sys.path:
         sys.path.insert(0, str(tools_root))
     from tech_connector.api import DCC_API_ALIASES, OPHANIM_EDITOR_ACTIONS
     from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+    from tech_connector.game_engine.integration.dcc_host_qualification_service import HOST_ROLE_PROFILES
     from tech_connector.services.api_catalog_service import discover_dcc_api_catalog
 
     catalog = discover_dcc_api_catalog(aliases=DCC_API_ALIASES)
+    # Include operation-only integrations, without mutating the shared wrapper catalog.
+    hosts = {host: [] for host in HOST_ROLE_PROFILES}
+    # WordPress routes are provisioned separately. New operation-only hosts
+    # must remain reachable without provisioning another page on the server.
+    inline_hosts = (set(hosts) | {"desktop"}) - set(catalog["hosts"]) if website else set()
+    catalog = {**catalog, "hosts": {**hosts, "desktop": [], **catalog["hosts"]}}
     operations = {host: dcc_operation_registry(host) for host in catalog["hosts"]}
     operation_counts = {host: len(items) for host, items in operations.items()}
     official_snapshot = json.loads(OFFICIAL_INDEX.read_text(encoding="utf-8"))
@@ -609,11 +836,11 @@ def export(output: Path, *, include_source_inventory: bool = False) -> None:
     images = output / "images"
     images.mkdir(exist_ok=True)
     for source in (DOCS / "assets" / "ui").glob("*.png"):
-        shutil.copy2(source, images / source.name)
+        shutil.copyfile(source, images / source.name)
     examples = output / "examples"
     examples.mkdir(exist_ok=True)
     for source in EXAMPLES.glob("*.py"):
-        shutil.copy2(source, examples / source.name)
+        shutil.copyfile(source, examples / source.name)
     (output / "guide.css").write_text(CSS.strip() + "\n", encoding="utf-8")
     (output / "api-search.js").write_text(SEARCH_JS + "\n", encoding="utf-8")
     (output / "official-api-search.json").write_text(
@@ -652,10 +879,15 @@ def export(output: Path, *, include_source_inventory: bool = False) -> None:
 <main class="main"><div class="eyebrow">Product documentation · Current desktop UI</div><article>{body}</article>
 <p class="footer">Screenshots show actual Tech Connector widgets with sample labels. A screenshot or saved graph does not prove a live DCC run.</p>
 <p class="footer">© 2026 The Entire World, LLC. Tech Connector software and original documentation. All rights reserved. Third-party names and marks belong to their respective owners. <a href="../license-selection.html">License options</a>.</p></main></div></body></html>'''
+        if website:
+            page = _website_page(page, target_name)
         (output / target_name).write_text(page, encoding="utf-8")
         print(output / target_name)
 
+    prior = prior_search or output / "api-search.json"
+    previous = json.loads(prior.read_text(encoding="utf-8")) if prior.is_file() else []
     ophanim_entries = []
+    embedded_entries = []
     for source_name, target_name, title in PAGES:
         if target_name == "dcc-function-catalog.html":
             total = sum(len(items) for items in catalog["hosts"].values())
@@ -663,6 +895,15 @@ def export(output: Path, *, include_source_inventory: bool = False) -> None:
                     'These counts do not include Maya, Unreal, or other hosts’ native APIs. Installed packages and connected hosts may differ.</p>'
                     + SEARCH_WIDGET + ('<p><a href="source-functions.html">Browse DCC source definitions</a></p>' if include_source_inventory else '') + '<h2>Browse by host</h2>' + _host_links(catalog, source_counts, operation_counts)
                     + '<p><strong>RealFlow:</strong> No bridge, bundled wrapper, or registered operation is present in this build. The catalog does not claim RealFlow support.</p>')
+            for host in sorted(inline_hosts):
+                page_name = f"api-{host}.html"
+                body = body.replace(f'href="{page_name}"', f'href="#host-{host}"')
+                section, records = _host_reference(host, [], catalog_root, operations[host])
+                section = section.replace(SEARCH_WIDGET, "").replace("<h1>", "<h2>").replace("</h1>", "</h2>")
+                body += f'<section id="host-{host}">{section}</section>'
+                for record in records:
+                    record["href"] = record["href"].replace(page_name, target_name)
+                    embedded_entries.append(record)
             write_page(target_name, title, body, searchable=True)
             continue
         source = (DOCS / source_name).resolve()
@@ -704,13 +945,15 @@ def export(output: Path, *, include_source_inventory: bool = False) -> None:
             body += '<h2>Scriptable actions on an open editor</h2><p>Call these through <code>api.ophanim.invoke(action, ...)</code>. Some actions show dialogs or require an active layer or selection.</p><ol>' + ''.join(actions) + '</ol>'
         if target_name == "api.html":
             source_link = ' · <a href="source-functions.html">Browse engine and DCC source functions</a>' if include_source_inventory else ''
-            body = body.replace("</h1>", "</h1>" + SEARCH_WIDGET + '<p>Choose the reference that matches your task: <a href="python-api.html">public Python methods</a> · <a href="dcc-function-catalog.html">bundled DCC wrappers and host counts</a> · <a href="native-dcc-api.html">native vendor API names</a> · <a href="garden-commands.html">Garden scene commands</a> · <a href="ophanim-tools.html">Ophanim actions</a>' + source_link + ' · <a href="integrations.html">connected services</a>.</p><p>Host counts live in the DCC catalog so this overview does not repeat a potentially stale copy. A reference name, source definition, and registered operation each describe a different level of availability.</p>', 1)
+            body = body.replace("</h1>", "</h1>" + SEARCH_WIDGET + '<p>Choose the reference that matches your task: <a href="python-api.html">public Python methods</a> · <a href="dcc-function-catalog.html">bundled DCC wrappers and host counts</a> · <a href="native-dcc-api.html">native vendor API names</a> · <a href="garden-commands.html">Garden scene and rigging commands</a> · <a href="ophanim-tools.html">Ophanim actions</a>' + source_link + ' · <a href="integrations.html">connected services</a>.</p><p>Host counts live in the DCC catalog so this overview does not repeat a potentially stale copy. A reference name, source definition, and registered operation each describe a different level of availability.</p>', 1)
         write_page(target_name, title, body, searchable=target_name in {"api.html", "native-dcc-api.html"})
 
-    index = []
-    index.extend(ophanim_entries)
+    index = [*ophanim_entries, *embedded_entries]
     for host, functions in sorted(catalog["hosts"].items()):
+        if host in inline_hosts:
+            continue
         body, entries = _host_reference(host, functions, catalog_root, operations[host])
+        body = _retain_catalog_links(body, host, entries, previous)
         write_page(f"api-{host}.html", f"{host.replace('_', ' ').title()} API", body, searchable=True)
         index.extend(entries)
     python_body, python_entries = _python_reference(tools_root)
@@ -746,6 +989,7 @@ def export(output: Path, *, include_source_inventory: bool = False) -> None:
                 index.append({"host": native_host, "title": heading, "target": title,
                               "detail": ("Native host API · " + detail) if native_host else title,
                               "href": f"{target_name}#{match.group(2)}"})
+    _check_search_links(output, index)
     (output / "api-search.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Indexed {len(index)} API and guide references")
 
@@ -755,5 +999,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--include-source-inventory", action="store_true",
                         help="Generate source definition pages for an explicitly approved public inventory.")
+    parser.add_argument("--prior-search", type=Path, help="Previously published API search JSON for bookmark migration.")
+    parser.add_argument("--website", action="store_true", help="Use public WordPress links instead of local file URLs.")
     args = parser.parse_args()
-    export(args.output.resolve(), include_source_inventory=args.include_source_inventory)
+    export(args.output.resolve(), include_source_inventory=args.include_source_inventory, prior_search=args.prior_search, website=args.website)

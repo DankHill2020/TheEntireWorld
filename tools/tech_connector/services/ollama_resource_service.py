@@ -70,6 +70,23 @@ def build_ollama_options(
     return options
 
 
+def apply_runtime_placement(model: str, options, settings=None) -> dict[str, Any]:
+    """Share GPU and thread policy between warmup and queued generation."""
+    result = dict(options or {})
+    settings = settings or {}
+    threads = _positive_int(settings.get("ollama_num_thread"))
+    if threads is not None:
+        result.setdefault("num_thread", threads)
+    layers = _optional_int(settings.get("ollama_num_gpu"))
+    if layers is not None:
+        result.setdefault("num_gpu", layers)
+    elif "num_gpu" not in result and settings.get("ollama_adaptive_placement", True):
+        from .ollama_placement import automatic_layers
+        target = automatic_layers(model, result)
+        if target is not None:
+            result["num_gpu"] = target
+    return result
+
 
 def choose_semantic_understanding_budget(
     *,

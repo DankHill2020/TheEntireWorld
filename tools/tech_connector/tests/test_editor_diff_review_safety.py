@@ -51,38 +51,33 @@ def test_reviewed_diff_applies_valid_change_and_saves_undo(monkeypatch, tmp_path
     assert Path(result.change_session_path).is_file()
 
 
-def test_focused_hik_preview_applies_without_broad_revalidation(monkeypatch, tmp_path):
+def test_legacy_validation_profile_cannot_bypass_review(monkeypatch, tmp_path):
     _isolated_change_history(monkeypatch, tmp_path)
-    from tech_connector.services.project_edit_workflow_part_10 import (
-        _render_hik_quadruped_t_pose_function,
-    )
-    import tech_connector.services.project_edit_agent_part_06 as agent
+    from tech_connector.services.project_edit import apply as agent
 
-    path = tmp_path / "setup_hik.py"
-    before = "from maya import cmds\n"
-    after = before + "\n\n" + _render_hik_quadruped_t_pose_function() + "\n"
+    path = tmp_path / "feature.py"
+    before = "value = 1\n"
+    after = "value = 2\n"
     path.write_text(before, encoding="utf-8")
     pending = _pending(path, before, after)
     pending[str(path)]["validation_profile"] = "deterministic_hik_quadruped"
-    monkeypatch.setattr(
-        agent,
-        "_validate_candidate_changes",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("focused preview must not rerun broad validation")
-        ),
-    )
 
+    def reject(changes, *, project_root, request_prompt, behavioral_proof_deferred):
+        assert not behavioral_proof_deferred
+        assert request_prompt == "Change value to two."
+        return [{"ok": False, "check": "scope", "message": "Out of scope"}]
+
+    monkeypatch.setattr(agent, "_validate_candidate_changes", reject)
     result = apply_reviewed_project_changes(
         pending,
         project_root=str(tmp_path),
-        request_prompt=(
-            "Create set_t_pose_quadruped with body_mapping using Maya's HIK UI."
-        ),
+        request_prompt="Change value to two.",
     )
 
-    assert result.ok is True, result.errors
-    assert result.status == "applied"
-    assert path.read_text(encoding="utf-8") == after
+    assert result.ok is False
+    assert result.status == "validation_failed_before_apply"
+    assert "Out of scope" in result.errors
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_reviewed_diff_refuses_stale_source_without_overwriting(monkeypatch, tmp_path):
@@ -167,7 +162,7 @@ def test_reviewed_multifile_write_failure_rolls_back(monkeypatch, tmp_path):
     first.write_text("value = 1\n", encoding="utf-8")
     second.write_text("value = 10\n", encoding="utf-8")
 
-    import tech_connector.services.project_edit_agent_part_06 as agent
+    from tech_connector.services.project_edit import apply as agent
 
     real_write = agent._write_text_atomically
     calls = []

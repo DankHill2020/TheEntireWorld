@@ -86,11 +86,13 @@ def _signature_from_symbol(symbol: dict[str, Any]) -> str:
 def _param_doc(param: dict[str, Any]) -> str:
     text = f"`{param.get('name', '')}`"
     annotation = str(param.get("annotation") or "").strip()
-    default = str(param.get("default") or "").strip()
     if annotation:
         text += f" ({annotation})"
-    if default:
+    if param.get("has_default", "default" in param):
+        default = param.get("default_expression") or repr(param.get("default"))
         text += f", default `{default}`"
+    elif str(param.get("name") or "").startswith("*"):
+        text += ", variadic"
     else:
         text += ", required"
     return text
@@ -139,15 +141,32 @@ def _api_call_for_item(item: dict[str, Any]) -> str:
     return f"{namespace}.call({item['entry_point']!r}, ...)"
 
 
-def _is_module_level_function(symbol: dict[str, Any]) -> bool:
+def _is_module_level_function(
+    symbol: dict[str, Any],
+    *,
+    declarations: dict[Path, frozenset[int]] | None = None,
+) -> bool:
     try:
+        # A re-export retains the implementation's line number. The same line in
+        # the importing module can belong to an entirely different function.
+        if symbol.get("reexported"):
+            return False
         path = Path(str(symbol.get("file_path") or ""))
         lineno = int(symbol.get("lineno") or 0)
         if lineno <= 0:
             return False
-        line = path.read_text(encoding="utf-8", errors="replace").splitlines()[lineno - 1]
-        stripped = line.lstrip()
-        return line == stripped and (stripped.startswith("def ") or stripped.startswith("async def "))
+        if declarations is None:
+            declarations = {}
+        if path not in declarations:
+            # One source read per discovery pass, rather than one per symbol.
+            # Retain only declaration line numbers; do not cache source text
+            # across passes or bypass the extractor's revision checks.
+            declarations[path] = frozenset(
+                index for index, line in enumerate(
+                    path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+                ) if line.startswith(("def ", "async def "))
+            )
+        return lineno in declarations[path]
     except Exception:
         return False
 
@@ -166,6 +185,7 @@ def discover_dcc_api_catalog(
         normalized = str(selected or "").strip().casefold()
         selected_hosts.add("3dsmax" if normalized == "max" else normalized)
     host_catalogs: dict[str, list[dict[str, Any]]] = {}
+    declarations: dict[Path, frozenset[int]] = {}
 
     for host, packages in DCC_HOST_PACKAGES.items():
         if host not in selected_hosts:
@@ -181,7 +201,7 @@ def discover_dcc_api_catalog(
                 for symbol in extract_symbols_from_file(path):
                     if symbol.get("kind") != "function":
                         continue
-                    if not _is_module_level_function(symbol):
+                    if not _is_module_level_function(symbol, declarations=declarations):
                         continue
                     name = str(symbol.get("name") or "")
                     if not name or name.startswith("_"):
@@ -364,7 +384,7 @@ def render_api_function_catalog_markdown(catalog: dict[str, Any], *, max_functio
                     )
             doc = str(item.get("docstring") or "").strip()
             if doc:
-                first = " ".join(doc.split())[:500]
+                first = " ".join(doc.split())[:500].rstrip()
                 lines.append(f"- Description: {first}")
             source_ref = f"{item.get('file_path', '')}:{item.get('line', 0)}"
             lines.append(f"- Source: {_markdown_file_link(source_ref)}")

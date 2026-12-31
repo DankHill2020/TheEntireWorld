@@ -8,10 +8,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import re
+import shutil as shutil  # Keep the existing import surface for embedded hosts.
+import tempfile
 from typing import Any, Callable, Mapping, Sequence
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -28,6 +30,14 @@ SOURCE_ASSET_TYPES = frozenset({
 INGESTIBLE_SOURCE_TYPES = SOURCE_ASSET_TYPES - {
     "tc.dcc_reference", "tc.dependency_manifest", "tc.asset_variant_set", "tc.dcc_publish_package",
 }
+
+
+def wrapper_extension(descriptor) -> str:
+    """Use the registered document extension even if a raw source suffix sorts first."""
+    extensions = [suffix for suffix in descriptor.extensions if suffix.endswith(".tcasset")]
+    if len(extensions) != 1:
+        raise ValueError("A managed source type needs one unambiguous wrapper extension.")
+    return extensions[0]
 
 
 @dataclass(frozen=True)
@@ -107,38 +117,69 @@ class SourceAssetService:
         if resolved_type not in INGESTIBLE_SOURCE_TYPES:
             raise ValueError(f"{resolved_type or 'Unknown type'} is not an ingestible source asset type.")
         resolved_provider = str(provider or infer_source_provider(source)).strip().casefold() or "unknown"
+        from tech_connector.services.state_inspection import _file_identity
+
+        supplied = deepcopy(dict(properties or {}))
+        protected = {"provider", "managed_source_path", "original_source_path", "source_hash",
+                     "source_size", "source_modified_ns", "source_format"}
+        if protected.intersection(supplied):
+            raise ValueError("Managed source provenance cannot be supplied as wrapper properties.")
+        original = _file_identity(source)
         source_hash = _file_hash(source, cancellation_event=cancellation_event)
         managed = self._managed_destination(source, Path(source_folder) / resolved_provider, source_hash)
-        if managed != source:
-            _copy_file(
-                source, managed, cancellation_event=cancellation_event,
-                progress_callback=progress_callback,
-            )
-        elif progress_callback is not None:
-            progress_callback(source.stat().st_size, source.stat().st_size)
-        stat = managed.stat()
+        existing = _file_identity(managed)
+        if managed.resolve() != managed or _file_identity(source) != original:
+            raise OSError("The input or destination changed during source inspection.")
+        from .asset_batch_recovery import StreamedFile
+        from .asset_batch_readback import _publish
+        from .asset_operations_service import AssetImportCancelled, _safe_asset_name
+        from .asset_schema_service import merge_asset_properties
+
+        sources = {}
+        shared_inputs = ()
+        if existing is None:
+            sources[managed] = StreamedFile(source, original, source_hash, cancellation_event, progress_callback)
+        else:
+            if progress_callback is not None:
+                progress_callback(existing[2], existing[2])
+            if (managed.resolve() != managed or _file_hash(managed, cancellation_event=cancellation_event) != source_hash
+                    or _file_identity(managed) != existing or _file_identity(source) != original):
+                raise OSError("Managed contents changed before the wrapper could be registered.")
+            shared_inputs = (StreamedFile(source, original, source_hash),
+                             StreamedFile(managed, existing, source_hash))
+        stamp = existing or original
         values = default_asset_properties(resolved_type)
         values.update({
-            "provider": resolved_provider,
-            "managed_source_path": self._relative(managed),
-            "original_source_path": str(source),
-            "source_hash": source_hash,
-            "source_size": stat.st_size,
-            "source_modified_ns": stat.st_mtime_ns,
-            "source_format": source.suffix.casefold().removeprefix("."),
+            "provider": resolved_provider, "managed_source_path": self._relative(managed),
+            "original_source_path": str(source), "source_hash": source_hash, "source_size": stamp[2],
+            "source_modified_ns": stamp[3], "source_format": source.suffix.casefold().removeprefix("."),
         })
-        values.update(deepcopy(dict(properties or {})))
+        values.update(supplied)
         target_folder = Path(folder) if folder is not None else Path(asset_folder)
-        asset_name = self._wrapper_name(
+        asset_name = _safe_asset_name(self._wrapper_name(
             resolved_type, name or source.stem, target_folder, conflict_policy=conflict_policy,
-        )
-        receipt = self.operations.create_asset(resolved_type, asset_name, folder=target_folder, properties=values)
-        self.rebuild_dependencies(receipt.asset_id)
-        wrapper = self._require(receipt.asset_id)
+        ))
+        descriptor = self.operations.registry.require(resolved_type)
+        destination = self.operations._project_destination(target_folder, asset_name + wrapper_extension(descriptor))
+        if managed in (destination, destination.with_name(destination.name + ".tcmeta")):
+            raise ValueError("Managed source overlaps its own wrapper.")
+        properties = merge_asset_properties(resolved_type, values)
+        document = {"type_id": resolved_type, "name": asset_name, "properties": properties,
+                    "schema": f"tech_connector.asset.{resolved_type.removeprefix('tc.')}.v1"}
+        edges = sorted(self._dependency_edges("", properties, source_kind=resolved_type))
+        if any(self.database.asset(key) is None for key, _ in edges):
+            raise ValueError("Unresolved dependency in source wrapper.")
+        documents = {destination: (document, {"created_managed_source": bool(sources)}, edges)}
+        try:
+            records = _publish(self.database, documents, None, source_files=sources, shared_inputs=shared_inputs)
+        except AssetImportCancelled as exc:
+            raise InterruptedError(f"Source ingestion was cancelled: {source.name}") from exc
+        wrapper = records[destination]
+        receipt = self.operations._creation_receipt(descriptor, wrapper, destination, asset_name)
         return SourceIngestReceipt(
             asset_id=receipt.asset_id, type_id=resolved_type, source_path=str(source),
-            managed_source_path=str(managed), wrapper_path=str(wrapper.source_path),
-            source_hash=source_hash, source_size=stat.st_size, provider=resolved_provider,
+            managed_source_path=str(managed), wrapper_path=str(destination),
+            source_hash=source_hash, source_size=stamp[2], provider=resolved_provider,
         )
 
     def create_reference(
@@ -220,29 +261,36 @@ class SourceAssetService:
         self.rebuild_dependencies(receipt.asset_id)
         return receipt
 
-    def properties(self, asset_id: str) -> dict[str, Any]:
-        record = self._require(asset_id)
+    @staticmethod
+    def _read_source_wrapper(record) -> dict[str, Any]:
         try:
             payload = json.loads(record.source_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"Source asset wrapper is unreadable: {exc}") from exc
+        return payload
+
+    def properties(self, asset_id: str) -> dict[str, Any]:
+        record = self._require(asset_id)
+        payload = self._read_source_wrapper(record)
         values = default_asset_properties(record.asset_type)
         values.update(deepcopy(dict(payload.get("properties") or {})))
         return values
 
     def update(self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False) -> dict[str, Any]:
         record = self._require(asset_id)
-        properties = default_asset_properties(record.asset_type) if replace else self.properties(asset_id)
+        previous = self._read_source_wrapper(record)
+        properties = default_asset_properties(record.asset_type)
+        if not replace:
+            properties.update(previous.get("properties") or {})
         properties.update(deepcopy(dict(values or {})))
         payload = {
             "schema": SOURCE_ASSET_SCHEMA,
             "type_id": record.asset_type,
-            "name": record.source_path.name.split(".", 1)[0],
+            # The database path is case-normalized and may have a compound extension.
+            "name": previous.get("name") or record.source_path.name.split(".", 1)[0],
             "properties": properties,
         }
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         self.database.register_asset(
             record.source_path, record.asset_type, asset_id=record.asset_id,
             metadata=record.metadata, dependencies=self._registered_edges(record.asset_id, properties),
@@ -346,19 +394,19 @@ class SourceAssetService:
         )
         return tuple(edges)
 
-    def _dependency_edges(self, asset_id: str, values: Mapping[str, Any]) -> list[tuple[str, str]]:
-        record = self._require(asset_id)
+    def _dependency_edges(self, asset_id: str, values: Mapping[str, Any], *, source_kind: str = "") -> list[tuple[str, str]]:
+        source_kind = source_kind or self._require(asset_id).asset_type
         candidates: list[tuple[str, str]] = []
-        if record.asset_type == "tc.dcc_reference":
+        if source_kind == "tc.dcc_reference":
             candidates.append((str(values.get("target_source_asset_id") or ""), "source_reference"))
-        if record.asset_type == "tc.dependency_manifest":
+        if source_kind == "tc.dependency_manifest":
             candidates.extend((str(value), "manifest_root") for value in values.get("root_asset_ids") or ())
-        if record.asset_type == "tc.asset_variant_set":
+        if source_kind == "tc.asset_variant_set":
             candidates.append((str(values.get("source_asset_id") or ""), "variant_source"))
             for row in values.get("variants") or ():
                 if isinstance(row, Mapping):
                     candidates.append((str(row.get("asset_id") or ""), "variant_option"))
-        if record.asset_type == "tc.dcc_publish_package":
+        if source_kind == "tc.dcc_publish_package":
             candidates.extend((str(value), "publish_root") for value in values.get("root_asset_ids") or ())
             candidates.append((str(values.get("validation_rule_set_asset_id") or ""), "validation_rules"))
         for row in values.get("references") or ():
@@ -398,25 +446,39 @@ class SourceAssetService:
         root = (self.project_root / folder).resolve()
         if not root.is_relative_to(self.project_root):
             raise ValueError("Managed source folder must stay inside the project.")
-        root.mkdir(parents=True, exist_ok=True)
         destination = root / source.name
+        if destination.is_symlink():
+            raise ValueError("A managed source cannot be a symbolic link.")
         if not destination.exists() or _file_hash(destination) == source_hash:
-            return destination.resolve()
+            return destination
         index = 2
         while True:
             candidate = root / f"{source.stem}__{index}{source.suffix}"
+            if candidate.is_symlink():
+                raise ValueError("A managed source cannot be a symbolic link.")
             if not candidate.exists() or _file_hash(candidate) == source_hash:
-                return candidate.resolve()
+                return candidate
             index += 1
 
-    def _wrapper_name(self, type_id: str, name: str, folder: Path, *, conflict_policy: str) -> str:
+    def _wrapper_name(self, type_id: str, name: str, folder: Path, *, conflict_policy: str,
+                      publication: str = "") -> str:
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name).strip()).strip("._") or "Source"
-        extension = self.operations.registry.require(type_id).extensions[0]
+        extension = wrapper_extension(self.operations.registry.require(type_id))
         root = (self.project_root / folder).resolve()
         if not root.is_relative_to(self.project_root):
             raise ValueError("Source asset folder must stay inside the project.")
+        def occupied(path):
+            if not path.exists():
+                return False
+            if publication:
+                from .asset_batch_readback import _key
+                row = self.database.asset_for_path(path)
+                if row and row.asset_id == _key(publication, path):
+                    return False
+            return True
+
         destination = root / f"{safe}{extension}"
-        if not destination.exists():
+        if not occupied(destination):
             return safe
         policy = str(conflict_policy or "rename").casefold()
         if policy == "error":
@@ -424,7 +486,7 @@ class SourceAssetService:
         if policy in {"replace", "skip"}:
             raise ValueError(f"Source wrapper conflict policy '{policy}' is not yet supported; use rename or error.")
         index = 2
-        while (root / f"{safe}__{index}{extension}").exists():
+        while occupied(root / f"{safe}__{index}{extension}"):
             index += 1
         return f"{safe}__{index}"
 
@@ -475,29 +537,28 @@ def _copy_file(
     *,
     cancellation_event: Any | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    expected_sha256: str = "",
 ) -> None:
+    """Publish an inspected copy without replacing a concurrently acquired name."""
+    from tech_connector.services.project_edit.publication import _hold_source, _publish_if_vacant
+    from .asset_operations_service import AssetImportCancelled, _copy_file_cancellable, _directory_id
+
     destination.parent.mkdir(parents=True, exist_ok=True)
-    total = source.stat().st_size
-    temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
-    copied = 0
-    try:
-        with source.open("rb") as incoming, temporary.open("wb") as outgoing:
-            while True:
-                if _cancelled(cancellation_event):
-                    raise InterruptedError("Source ingestion was cancelled.")
-                block = incoming.read(1024 * 1024)
-                if not block:
-                    break
-                outgoing.write(block); copied += len(block)
-                if progress_callback is not None:
-                    progress_callback(copied, total)
-        shutil.copystat(source, temporary)
-        os.replace(temporary, destination)
-        if progress_callback is not None:
-            progress_callback(total, total)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
+    parent = _directory_id(destination.parent)
+    with tempfile.TemporaryDirectory(prefix=".tc-ingest-", dir=destination.parent) as directory:
+        private = Path(directory) / "source"
+        try:
+            _copy_file_cancellable(source, private, cancellation_event=cancellation_event,
+                                   progress_callback=progress_callback)
+        except AssetImportCancelled as exc:
+            raise InterruptedError(f"Source ingestion was cancelled: {source.name}") from exc
+        with _hold_source(private, binary=True) as handle:
+            if expected_sha256 and _file_hash(private, cancellation_event=cancellation_event) != expected_sha256:
+                raise OSError("The staged source does not match the reviewed input.")
+            if (_directory_id(destination.parent) != parent
+                    or not os.path.samestat(os.fstat(handle.fileno()), private.lstat())):
+                raise OSError("The managed source folder changed during import.")
+            _publish_if_vacant(private, destination)
 
 
 __all__ = [

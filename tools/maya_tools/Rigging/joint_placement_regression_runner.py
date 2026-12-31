@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
+import random
 import re
 import sys
 from pathlib import Path
@@ -50,7 +53,7 @@ def _resolve_scene_mesh(cmds, requested: str) -> str:
     )
 
 
-def _import_fbx_in_namespace(cmds, scene: str, namespace: str) -> None:
+def _import_fbx_in_namespace(cmds, scene: str, namespace: str, **options) -> None:
     """Import FBX DAG nodes into a predictable namespace.
 
     Maya 2023's FBX plug-in can ignore the ``cmds.file(namespace=...)`` flag.
@@ -67,6 +70,7 @@ def _import_fbx_in_namespace(cmds, scene: str, namespace: str) -> None:
         ignoreVersion=True,
         mergeNamespacesOnClash=False,
         returnNewNodes=True,
+        **options,
     ) or []
     dag_nodes = []
     for node_type in ("joint", "transform"):
@@ -80,18 +84,304 @@ def _import_fbx_in_namespace(cmds, scene: str, namespace: str) -> None:
         cmds.rename(node, "{0}:{1}".format(namespace, leaf))
 
 
-def run_manifest(manifest_path: str):
+def _local_path(value, base):
+    """Reject network locations before asking the filesystem to resolve a scene."""
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = base / path
+
+    def check_local(candidate):
+        if candidate.as_posix().startswith("//"):
+            raise ValueError("Isolated regression requires local files.")
+        if sys.platform == "win32":
+            import ctypes
+
+            # DRIVE_REMOVABLE, DRIVE_FIXED and DRIVE_RAMDISK are local.
+            if ctypes.windll.kernel32.GetDriveTypeW(candidate.anchor) not in (2, 3, 6):
+                raise ValueError("Isolated regression requires a local drive.")
+
+    check_local(path)
+    resolved = path.resolve()
+    check_local(resolved)
+    return resolved
+
+
+def _require_empty_batch(cmds, om):
+    """An isolated run owns its disposable scene for the duration of the call."""
+    if (not cmds.about(batch=True)
+            or om.MGlobal.mayaState() not in (om.MGlobal.kLibraryApp, om.MGlobal.kBatch)):
+        raise RuntimeError("Isolated placement requires Maya standalone or batch.")
+    if (cmds.file(query=True, sceneName=True) or cmds.file(query=True, modified=True)
+            or set(cmds.ls(assemblies=True, long=True) or []) - {"|persp", "|top", "|front", "|side"}):
+        raise RuntimeError("Isolated placement requires an empty, unnamed, unmodified batch scene.")
+
+
+def _copy_body_geometry(cmds, om, requested):
+    """Read only the exact, evaluated, visible mesh. Never guess a similar DAG path."""
+    matches = cmds.ls(requested, long=True) or []
+    if len(matches) != 1 or requested not in (matches[0], matches[0].rsplit("|", 1)[-1]):
+        raise RuntimeError("Expected one exact body mesh: " + requested)
+    node = matches[0]
+    shapes = [node] if cmds.nodeType(node) == "mesh" else cmds.listRelatives(
+        node, shapes=True, noIntermediate=True, type="mesh", fullPath=True
+    ) or []
+    if len(shapes) != 1 or cmds.getAttr(shapes[0] + ".intermediateObject"):
+        raise RuntimeError("Expected one non-intermediate body shape: " + requested)
+    selection = om.MSelectionList()
+    selection.add(shapes[0])
+    fn = om.MFnMesh(selection.getDagPath(0))
+    points = fn.getPoints(om.MSpace.kWorld)
+    counts, indices = fn.getVertices()
+    if not points or not counts or not all(math.isfinite(v) for point in points for v in point):
+        raise RuntimeError("Missing or non-finite body geometry.")
+    return points, counts, indices
+
+
+def _isolated_body(cmds, om, scene, entry):
+    """Discard the imported scene before creating any solver input."""
+    _require_empty_batch(cmds, om)
+    options = dict(executeScriptNodes=False, loadReferenceDepth="none", prompt=False)
+    if scene.suffix.lower() == ".fbx":
+        cmds.loadPlugin("fbxmaya", quiet=True)
+        _import_fbx_in_namespace(cmds, scene.as_posix(), entry.get("source_namespace") or "source", **options)
+    elif scene.suffix.lower() in {".ma", ".mb"}:
+        # An explicitly marked newer file may provide evaluated geometry in
+        # an older host. This applies only to the disposable import.
+        if entry.get("isolated_ignore_version") is True:
+            options["ignoreVersion"] = True
+        cmds.file(scene.as_posix(), i=True, defaultNamespace=True, **options)
+    else:
+        raise ValueError("Isolated placement supports local .ma, .mb or .fbx scenes.")
+    points, counts, indices = _copy_body_geometry(cmds, om, entry["mesh"])
+    seed = entry.get("shuffle_vertex_order")
+    if entry.get("reverse_vertex_order") is True or seed is not None:
+        # Rebuild each face with the same world-space corners in the same
+        # winding. The two maps are inverses, even for a non-symmetric shuffle.
+        new_to_old = list(range(len(points)))
+        if seed is None:
+            new_to_old.reverse()
+        else:
+            random.Random(seed).shuffle(new_to_old)
+        old_to_new = [0] * len(points)
+        for new, old in enumerate(new_to_old):
+            old_to_new[old] = new
+        points = om.MPointArray([points[old] for old in new_to_old])
+        indices = [old_to_new[index] for index in indices]
+    cmds.file(new=True, force=True)
+    mesh_object = om.MFnMesh().create(points, counts, indices)
+    mesh = om.MFnDagNode(mesh_object).fullPathName()
+    if cmds.nodeType(mesh) == "mesh":
+        mesh = cmds.listRelatives(mesh, parent=True, fullPath=True)[0]
+    mesh = cmds.rename(mesh, "placementBody")
+    shapes = cmds.ls(type="mesh", long=True) or []
+    if (len(shapes) != 1 or cmds.ls(type="joint") or cmds.ls(type="skinCluster")
+            or cmds.listConnections(shapes[0] + ".inMesh", source=True, destination=False)
+            or cmds.file(query=True, reference=True)):
+        raise RuntimeError("The solver input must contain only an independent mesh.")
+    cmds.select(clear=True)
+    return mesh, {"vertex_count": len(points), "face_count": len(counts)}
+
+
+def _profile_comparison(core_names, prediction, approved, final_errors, prediction_error=None):
+    """Compare normalized points only where the model and approved core labels overlap.
+
+    Coverage is relative to finite, approved core anchors. The model emits
+    template joint names while regression labels use canonical role names.
+    """
+    from maya_tools.Rigging import joint_placement_ml as ml
+
+    eligible = sorted(role for role in core_names if ml.finite_point(approved.get(role)))
+    errors = {
+        role: math.dist(prediction[core_names[role]], approved[role])
+        for role in eligible if ml.finite_point(prediction.get(core_names[role]))
+    }
+    status = "scored" if errors else "abstained"
+    if not eligible:
+        status = "insufficient_anchors"
+    elif prediction_error:
+        status = "unavailable"
+    comparison = {
+        "status": status,
+        "evaluation_only": True,
+        "allow_indexed": False,
+        "holdout": False,
+        "training_overlap": "Unknown. Training disjointness has not been verified.",
+        "approved_core_count": len(eligible),
+        "supported_count": len(errors),
+        "supported_roles": list(errors),
+        "abstained_roles": [role for role in eligible if role not in errors],
+        "coverage": len(errors) / len(eligible) if eligible else None,
+        "errors_over_height": errors,
+        "mean_error_over_height": math.fsum(errors.values()) / len(errors) if errors else None,
+        "max_error_over_height": max(errors.values(), default=None),
+    }
+    if prediction_error:
+        comparison["prediction_error"] = prediction_error
+    if errors and all(role in final_errors and math.isfinite(final_errors[role]) for role in errors):
+        same_roles = [final_errors[role] for role in errors]
+        comparison["final_fit_same_roles"] = {
+            "mean_error_over_height": math.fsum(same_roles) / len(same_roles),
+            "max_error_over_height": max(same_roles),
+        }
+    return comparison
+
+
+def _isolated_report(cmds, regression, mesh, namespace, result, baseline_path):
+    """Score only final Maya transforms. Load evaluation data after the production solve."""
+    placer = regression.joint_placer
+    anchors = regression._template_anchor_points(namespace, root=result.root_joint)
+    studio = placer._capture_studio_joint_positions(result.root_joint)
+    volume = result.detail_placement_report.get("studio_volume_fit") or {}
+    approved, prediction, prediction_error = {}, {}, None
+    if baseline_path is not None:
+        # Inference is intentionally complete before reading any answer key.
+        # A missing or incompatible model must not change the production verdict.
+        from maya_tools.Rigging import joint_placement_ml as ml
+        try:
+            prediction = ml.predict_mesh(mesh, allow_indexed=False)
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
+            prediction_error = f"{type(exc).__name__}: {exc}"
+        baseline = regression.load_baseline(str(baseline_path))
+        expected = baseline["skeleton"]
+        approved = expected.get("anchors") or {}
+        if not (expected.get("anchors") or expected.get("mapped_joints")):
+            raise ValueError("An evaluation baseline must specify anchors or mapped joints.")
+        fitted = {}
+        for name in expected.get("mapped_joints", {}):
+            joint = placer._find_template_joint(name, namespace)
+            if joint:
+                fitted[name] = tuple(cmds.xform(joint, query=True, worldSpace=True, translation=True))
+        report = regression.evaluate_points(
+            mesh, anchors, baseline, preview=result, fitted_points=fitted,
+            template_joint_count=result.template_joint_count,
+            reverse_foot_joint_count=result.reverse_foot_joint_count,
+        )
+        report["baseline"] = baseline_path.as_posix()
+    else:
+        report = {"failures": [], "smoke_only": True}
+    failures = report["failures"]
+    missing = sorted(set(placer.TEMPLATE_CORE_JOINTS) - anchors.keys())
+    if missing:
+        failures.append("Missing final core joints: " + ", ".join(missing))
+    if len(studio) != result.template_joint_count:
+        failures.append(f"Read back {len(studio)} of {result.template_joint_count} studio joints")
+    if not all(len(point) == 3 and all(math.isfinite(v) for v in point)
+               for positions in (anchors, studio) for point in positions.values()):
+        failures.append("Non-finite final transforms")
+    if result.requires_review:
+        failures.append("Production placement requires review")
+    if baseline_path is None:
+        failures.extend("anatomy: " + issue for issue in result.anatomical_issues)
+        if result.outside_joints:
+            failures.append("Outside joints: " + ", ".join(result.outside_joints))
+    for key, count in (("template_joint_count", result.template_joint_count),
+                       ("reverse_foot_joint_count", result.reverse_foot_joint_count)):
+        report[key] = count
+        thresholds = report.get("thresholds", regression.DEFAULT_THRESHOLDS)
+        if (not count or baseline_path is None) and count != int(thresholds["required_" + key]):
+            failures.append(f"{key}={count}")
+    report.update(
+        method=result.method, requires_review=result.requires_review,
+        outside_joints=list(result.outside_joints), anatomical_issues=list(result.anatomical_issues),
+        final_core_positions=anchors, final_studio_positions=studio,
+        reference_match=volume.get("reference_match"),
+        profile_proposal=volume.get("profile_proposal"),
+        profile_only=_profile_comparison(
+            placer.TEMPLATE_CORE_JOINTS, prediction, approved, report.get("anchor_errors", {}), prediction_error
+        ),
+        foot_contract=regression.evaluate_studio_foot_contract(namespace=namespace, mesh=mesh, require_mirror=True),
+        pelvis_contract=regression.evaluate_studio_pelvis_contract(mesh, namespace=namespace),
+    )
+    # Independent diagnostic. An unavailable template must not change the
+    # original verdict, and an authored hinge pass cannot waive a legacy failure.
+    try:
+        report["template_foot_contract"] = regression.evaluate_template_foot_contract(
+            mesh=mesh, namespace=namespace,
+            final_toe_ground_rotation=volume.get("final_toe_ground_rotation"),
+        )
+    except Exception as exc:
+        report["template_foot_contract"] = {"passed": False, "failures": [str(exc)]}
+    for name in ("foot_contract", "pelvis_contract"):
+        if not report[name]["passed"]:
+            failures.extend(name + ": " + issue for issue in report[name]["failures"] or ["failed"])
+    report["passed"] = not failures
+    return report
+
+
+def _isolated_case(cmds, om, regression, entry, base, index):
+    scene = _local_path(entry["scene"], base)
+    if not scene.is_file():
+        raise FileNotFoundError(scene)
+    mesh, geometry = _isolated_body(cmds, om, scene, entry)
+    namespace = "__placement_isolated_{}__".format(index)
+    placer = regression.joint_placer
+    bounds = placer.get_mesh_bounds(mesh)
+    geometry.update(minimum=tuple(bounds["min"]), maximum=tuple(bounds["max"]), height=float(bounds["height"]))
+    try:
+        result = placer.build_basic_biped_skeleton(
+            mesh, solver="production", template_path=placer.DEFAULT_PLACEMENT_TEMPLATE,
+            template_namespace=namespace, replace_existing=True, create_guides=False,
+            require_interior=False, use_topology_reference=bool(entry.get("use_topology_reference", False)),
+            joint_map={},
+        )
+    except Exception as exc:
+        rejection = entry.get("expected_rejection_contains")
+        if entry.get("smoke_only") and rejection and rejection.casefold() in str(exc).casefold():
+            return {"passed": True, "expected_rejection": str(exc), "failures": []}
+        raise
+    baseline = None if entry.get("smoke_only") else _local_path(entry["baseline"], base)
+    report = _isolated_report(cmds, regression, mesh, namespace, result, baseline)
+    if entry.get("expected_rejection_contains"):
+        report["failures"].append("Expected the production solver to reject this input")
+        report["passed"] = False
+    report.update(scene=scene.as_posix(), input_mesh=geometry, template_namespace=namespace,
+                  use_topology_reference=bool(entry.get("use_topology_reference", False)))
+    return report
+
+
+def run_manifest(manifest_path: str, *, isolated=False, case=None, reverse_vertex_order=False,
+                 shuffle_vertex_order=None):
+    if (reverse_vertex_order or shuffle_vertex_order is not None) and not isolated:
+        raise ValueError("Vertex permutation requires isolated placement.")
+    if shuffle_vertex_order is not None:
+        if type(shuffle_vertex_order) is not int:
+            raise ValueError("Vertex shuffle requires an integer seed.")
+        if reverse_vertex_order:
+            raise ValueError("Select either a reversal or a seeded vertex shuffle.")
     from maya_tools.Rigging import joint_placement_regression as regression
 
     import maya.cmds as cmds
 
-    manifest_source = Path(manifest_path).expanduser().resolve()
+    if isolated:
+        import maya.api.OpenMaya as om
+        _require_empty_batch(cmds, om)
+        manifest_source = _local_path(manifest_path, Path.cwd())
+    else:
+        manifest_source = Path(manifest_path).expanduser().resolve()
     manifest = json.loads(manifest_source.read_text(encoding="utf-8"))
     if manifest.get("schema_version") != regression.SCHEMA_VERSION:
         raise RuntimeError("Unsupported regression manifest schema.")
+    cases = manifest.get("cases", [])
+    if case is not None:
+        cases = [entry for entry in cases if entry.get("id") == case]
+        if len(cases) != 1:
+            raise ValueError("Expected exactly one manifest case named " + case)
     results = []
-    for entry in manifest.get("cases", []):
+    for index, entry in enumerate(cases, 1):
         case_id = str(entry.get("id") or "unnamed")
+        if isolated:
+            entry = dict(entry, reverse_vertex_order=reverse_vertex_order,
+                         shuffle_vertex_order=shuffle_vertex_order)
+            try:
+                report = _isolated_case(cmds, om, regression, entry, manifest_source.parent, index)
+            except Exception as exc:
+                report = {"passed": False, "failures": ["isolated runner exception: " + str(exc)]}
+            finally:
+                cmds.file(new=True, force=True)
+            report.update(case_id=case_id, isolated=True, reverse_vertex_order=reverse_vertex_order,
+                          shuffle_vertex_order=shuffle_vertex_order)
+            results.append(report)
+            continue
         try:
             scene = _resolve(entry["scene"], manifest_source.parent)
             if bool(entry.get("optional", False)) and not Path(scene).exists():
@@ -327,13 +617,31 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--report", required=True)
+    parser.add_argument("--case", help="Run exactly one manifest case by ID.")
+    parser.add_argument("--isolated", action="store_true",
+                        help="Build in an empty batch scene using only the body mesh and the default studio template.")
+    order = parser.add_mutually_exclusive_group()
+    order.add_argument("--reverse-vertex-order", action="store_true",
+                       help="Reverse vertex IDs on the disposable mesh.")
+    order.add_argument("--shuffle-vertex-order", type=int, metavar="SEED",
+                       help="Randomly renumber vertices on the disposable mesh using an integer seed.")
     args = parser.parse_args(argv)
+    if (args.reverse_vertex_order or args.shuffle_vertex_order is not None) and not args.isolated:
+        parser.error("Vertex permutation requires --isolated")
+    if args.isolated:
+        os.environ["MAYA_SKIP_USERSETUP_PY"] = os.environ["TC_MAYA_OFFLINE_BATCH"] = "1"
+        output = _local_path(args.report, Path.cwd())
+        if output.suffix.lower() != ".json" or output.exists():
+            parser.error("Choose a new local .json file for the isolated report.")
     maya.standalone.initialize(name="python")
     try:
-        report = run_manifest(args.manifest)
-        destination = Path(args.report).expanduser().resolve()
+        report = run_manifest(args.manifest, isolated=args.isolated, case=args.case,
+                              reverse_vertex_order=args.reverse_vertex_order,
+                              shuffle_vertex_order=args.shuffle_vertex_order)
+        destination = output if args.isolated else Path(args.report).expanduser().resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+        with destination.open("x" if args.isolated else "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report["summary"], sort_keys=True))
         return 0 if report["passed"] else 1
     finally:

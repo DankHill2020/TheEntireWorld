@@ -1073,21 +1073,11 @@ def _extract_video_frames_with_ffmpeg(path: Path, sample_count: int) -> tuple[li
     return frames, f"Sampled {len(frames)} frame(s) with ffmpeg."
 
 
-def _ensure_media_python_dependencies() -> str:
-    """Install lightweight media decoder dependencies into the active Python."""
-    global _MEDIA_AUTO_INSTALL_ATTEMPTED
-    if _MEDIA_AUTO_INSTALL_ATTEMPTED:
-        return "Auto-install was already attempted in this process."
-    _MEDIA_AUTO_INSTALL_ATTEMPTED = True
-
-    import os
-
-    if os.environ.get("TECH_CONNECTOR_DISABLE_MEDIA_AUTO_INSTALL"):
-        return "Auto-install disabled by TECH_CONNECTOR_DISABLE_MEDIA_AUTO_INSTALL."
-
-    requirements = Path(__file__).resolve().parents[1] / "requirements" / "media.txt"
+def _install_visual_dependencies(group: str, *, timeout: int, action: str) -> str:
+    """Run the same pip command for media decoding and semantic cutouts."""
+    requirements = Path(__file__).resolve().parents[1] / "requirements" / f"{group}.txt"
     if not requirements.exists():
-        return f"Media requirements file not found: {requirements}"
+        return f"{group.capitalize()} requirements file not found: {requirements}"
 
     command = [
         sys.executable,
@@ -1104,15 +1094,28 @@ def _ensure_media_python_dependencies() -> str:
             check=False,
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=timeout,
         )
     except Exception as exc:
-        return f"Auto-install failed to start: {exc}"
+        return f"{action} failed to start: {exc}"
 
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip().replace("\n", " ")[:500]
-        return f"Auto-install failed with exit code {completed.returncode}: {detail}"
-    return f"Installed media dependencies into active Python: {sys.executable}"
+        return f"{action} failed with exit code {completed.returncode}: {detail}"
+    return f"Installed {group} dependencies into active Python: {sys.executable}"
+
+
+def _ensure_media_python_dependencies() -> str:
+    """Install lightweight media decoder dependencies into the active Python."""
+    global _MEDIA_AUTO_INSTALL_ATTEMPTED
+    if _MEDIA_AUTO_INSTALL_ATTEMPTED:
+        return "Auto-install was already attempted in this process."
+    _MEDIA_AUTO_INSTALL_ATTEMPTED = True
+
+    if os.environ.get("TECH_CONNECTOR_DISABLE_MEDIA_AUTO_INSTALL"):
+        return "Auto-install disabled by TECH_CONNECTOR_DISABLE_MEDIA_AUTO_INSTALL."
+
+    return _install_visual_dependencies("media", timeout=180, action="Auto-install")
 
 
 def _ensure_segmentation_dependencies() -> str:
@@ -1122,39 +1125,10 @@ def _ensure_segmentation_dependencies() -> str:
         return "Segmentation auto-install was already attempted in this process."
     _SEGMENTATION_AUTO_INSTALL_ATTEMPTED = True
 
-    import os
-
     if os.environ.get("TECH_CONNECTOR_DISABLE_SEGMENTATION_AUTO_INSTALL"):
         return "Auto-install disabled by TECH_CONNECTOR_DISABLE_SEGMENTATION_AUTO_INSTALL."
 
-    requirements = Path(__file__).resolve().parents[1] / "requirements" / "segmentation.txt"
-    if not requirements.exists():
-        return f"Segmentation requirements file not found: {requirements}"
-
-    command = [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--disable-pip-version-check",
-        "-r",
-        str(requirements),
-    ]
-    try:
-        completed = subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-    except Exception as exc:
-        return f"Segmentation auto-install failed to start: {exc}"
-
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip().replace("\n", " ")[:500]
-        return f"Segmentation auto-install failed with exit code {completed.returncode}: {detail}"
-    return f"Installed segmentation dependencies into active Python: {sys.executable}"
+    return _install_visual_dependencies("segmentation", timeout=300, action="Segmentation auto-install")
 
 
 def _sample_positions(frame_total: int, sample_count: int) -> list[int]:

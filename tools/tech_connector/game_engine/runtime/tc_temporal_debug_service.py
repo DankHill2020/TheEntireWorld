@@ -6,30 +6,40 @@ from collections import OrderedDict, deque
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
+from itertools import islice
 import math
 from pathlib import Path
 from threading import RLock
 import time
 from typing import Any, Iterable, Mapping
+from uuid import uuid4
 
 
 SCHEMA = "tech_connector.temporal_debug_capture.v1"
 
 
-def _bounded(value: Any, *, depth: int = 0) -> Any:
+def _bounded(value: Any, *, clipped: list[bool], depth: int = 0) -> Any:
+    """Copy only the retained portion and record whether it lost information."""
     if depth >= 6:
+        clipped[0] = True
         return "<depth-limit>"
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
+        clipped[0] |= len(value) > 4000
         return value[:4000]
     if isinstance(value, Mapping):
-        return {
-            str(key)[:160]: _bounded(item, depth=depth + 1)
-            for key, item in list(value.items())[:100]
-        }
+        clipped[0] |= len(value) > 100
+        result = {}
+        for key, item in islice(value.items(), 100):
+            name = str(key)[:160]
+            clipped[0] |= name in result or len(str(key)) > 160
+            result[name] = _bounded(item, depth=depth + 1, clipped=clipped)
+        return result
     if isinstance(value, (list, tuple, set)):
-        return [_bounded(item, depth=depth + 1) for item in list(value)[:200]]
+        clipped[0] |= len(value) > 200
+        return [_bounded(item, depth=depth + 1, clipped=clipped) for item in islice(value, 200)]
+    clipped[0] = True
     return repr(value)[:1000]
 
 
@@ -45,9 +55,18 @@ class TemporalDebugEvent:
     correlation_id: str = ""
     payload: dict[str, Any] | None = None
     changes: dict[str, Any] | None = None
+    timeline_id: str = ""
+    truncated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class _Checkpoint:
+    state: dict[str, Any]
+    sequence: int
+    truncated: bool
 
 
 class TemporalDebugRecorder:
@@ -57,9 +76,15 @@ class TemporalDebugRecorder:
         self.maximum_events = max(100, int(maximum_events))
         self.maximum_checkpoints = max(2, int(maximum_checkpoints))
         self._events: deque[TemporalDebugEvent] = deque(maxlen=self.maximum_events)
-        self._checkpoints: OrderedDict[int, dict[str, Any]] = OrderedDict()
+        self._checkpoints: OrderedDict[tuple[str, int], _Checkpoint] = OrderedDict()
+        self._evicted_through: dict[str, int] = {}
         self._sequence = 0
         self._lock = RLock()
+
+    @staticmethod
+    def new_timeline() -> str:
+        """Allocate a fresh scope even when a session is restarted under the same name."""
+        return uuid4().hex
 
     def record(
         self,
@@ -72,9 +97,11 @@ class TemporalDebugRecorder:
         correlation_id: str = "",
         payload: Mapping[str, Any] | None = None,
         changes: Mapping[str, Any] | None = None,
+        timeline_id: str = "",
     ) -> TemporalDebugEvent:
         with self._lock:
             self._sequence += 1
+            clipped = [False]
             event = TemporalDebugEvent(
                 sequence=self._sequence,
                 frame=max(0, int(frame)),
@@ -84,20 +111,30 @@ class TemporalDebugRecorder:
                 name=str(name or "event"),
                 entity_id=str(entity_id or ""),
                 correlation_id=str(correlation_id or ""),
-                payload=dict(_bounded(dict(payload or {}))),
-                changes=dict(_bounded(dict(changes or {}))),
+                payload=_bounded(payload or {}, clipped=clipped),
+                changes=_bounded(changes or {}, clipped=clipped),
+                timeline_id=timeline_id,
+                truncated=clipped[0],
             )
+            if len(self._events) == self.maximum_events:
+                oldest = self._events[0]
+                if oldest.timeline_id in self._evicted_through:
+                    self._evicted_through[oldest.timeline_id] = oldest.sequence
             self._events.append(event)
             return event
 
-    def checkpoint(self, frame: int, state: Mapping[str, Any]) -> dict[str, Any]:
-        key = max(0, int(frame))
-        bounded = dict(_bounded(dict(state or {})))
+    def checkpoint(self, frame: int, state: Mapping[str, Any], *, timeline_id: str = "") -> dict[str, Any]:
+        key = (timeline_id, max(0, int(frame)))
+        clipped = [False]
         with self._lock:
-            self._checkpoints[key] = bounded
+            bounded = _bounded(state or {}, clipped=clipped)
+            self._checkpoints[key] = _Checkpoint(bounded, self._sequence, clipped[0])
+            self._evicted_through.setdefault(timeline_id, 0)
             self._checkpoints.move_to_end(key)
             while len(self._checkpoints) > self.maximum_checkpoints:
-                self._checkpoints.popitem(last=False)
+                (run, _), _removed = self._checkpoints.popitem(last=False)
+                if run != timeline_id and not any(scope == run for scope, _ in self._checkpoints):
+                    self._evicted_through.pop(run, None)
         return deepcopy(bounded)
 
     def query(
@@ -109,40 +146,74 @@ class TemporalDebugRecorder:
         entity_id: str = "",
         correlation_id: str = "",
         limit: int = 1000,
+        timeline_id: str | None = None,
     ) -> list[dict[str, Any]]:
         wanted = {str(value).casefold() for value in subsystems if str(value)}
         final = float("inf") if end_frame is None else max(0, int(end_frame))
+        lower = max(0, int(start_frame))
+        count = max(1, min(10_000, int(limit)))
+        # Retain only the requested tail. Serialization can be expensive and
+        # must not hold the producer lock or copy discarded records.
         with self._lock:
-            rows = list(self._events)
-        matches = [
-            event.to_dict()
-            for event in rows
-            if max(0, int(start_frame)) <= event.frame <= final
-            and (not wanted or event.subsystem.casefold() in wanted)
-            and (not entity_id or event.entity_id == str(entity_id))
-            and (not correlation_id or event.correlation_id == str(correlation_id))
-        ]
-        return matches[-max(1, min(10_000, int(limit))):]
+            rows = tuple(self._events)
+        matches = []
+        for event in reversed(rows):
+            if not lower <= event.frame <= final:
+                continue
+            if timeline_id is not None and event.timeline_id != timeline_id:
+                continue
+            if wanted and event.subsystem.casefold() not in wanted:
+                continue
+            if entity_id and event.entity_id != str(entity_id):
+                continue
+            if correlation_id and event.correlation_id != str(correlation_id):
+                continue
+            matches.append(event)
+            if len(matches) == count:
+                break
+        return [event.to_dict() for event in reversed(matches)]
 
-    def rewind(self, frame: int) -> dict[str, Any]:
+    def rewind(self, frame: int, *, timeline_id: str | None = None) -> dict[str, Any]:
+        """Return a single run's checkpoint and events, or ask for a timeline if ambiguous."""
         target = max(0, int(frame))
         with self._lock:
-            checkpoint_frame = max(
-                (value for value in self._checkpoints if value <= target),
-                default=-1,
-            )
-            state = deepcopy(self._checkpoints.get(checkpoint_frame, {}))
+            scopes = {run for run, _ in self._checkpoints}
+            scopes.update(row.timeline_id for row in self._events)
+            if timeline_id is None and len(scopes) > 1:
+                return {"target_frame": target, "checkpoint_frame": -1, "checkpoint_state": {},
+                        "events": [], "restorable": False, "reason": "select_timeline",
+                        "available_timelines": sorted(scopes)}
+            run = next(iter(scopes), "") if timeline_id is None else timeline_id
+            checkpoint_frame = max((tick for scope, tick in self._checkpoints
+                                    if scope == run and tick <= target), default=-1)
+            snapshot = self._checkpoints.get((run, checkpoint_frame))
+            state = deepcopy(snapshot.state) if snapshot else {}
+            evicted = self._evicted_through.get(run, 0)
+            # Snapshot the ring under the same lock. A general query can
+            # truncate at 10k or race a restart while reconstructing a run.
+            events = [event for event in self._events
+                      if event.timeline_id == run and checkpoint_frame <= event.frame <= target]
+        reason = ""
+        if snapshot is None:
+            reason = "no_checkpoint"
+        elif snapshot.truncated:
+            reason = "incomplete_checkpoint"
+        elif target > checkpoint_frame and evicted > snapshot.sequence:
+            reason = "events_evicted"
+        elif any(row.truncated and row.sequence > snapshot.sequence for row in events):
+            reason = "incomplete_event"
         return {
             "target_frame": target,
+            "timeline_id": run,
             "checkpoint_frame": checkpoint_frame,
             "checkpoint_state": state,
-            "events": self.query(
-                start_frame=max(0, checkpoint_frame), end_frame=target, limit=self.maximum_events,
-            ),
-            "restorable": checkpoint_frame >= 0,
+            "events": [event.to_dict() for event in events],
+            "restorable": not reason,
+            "reason": reason,
+            "checkpoint_sequence": snapshot.sequence if snapshot else None,
         }
 
-    def why(self, field_path: str, *, frame: int | None = None) -> dict[str, Any]:
+    def why(self, field_path: str, *, frame: int | None = None, timeline_id: str | None = None) -> dict[str, Any]:
         path = str(field_path or "").strip()
         if not path:
             raise ValueError("A field path is required for temporal causality lookup.")
@@ -151,7 +222,7 @@ class TemporalDebugRecorder:
             rows = list(self._events)
         for event in reversed(rows):
             changes = dict(event.changes or {})
-            if event.frame <= target and path in changes:
+            if (timeline_id is None or event.timeline_id == timeline_id) and event.frame <= target and path in changes:
                 return {
                     "found": True,
                     "field_path": path,
@@ -163,7 +234,11 @@ class TemporalDebugRecorder:
     def capture(self) -> dict[str, Any]:
         with self._lock:
             events = [event.to_dict() for event in self._events]
-            checkpoints = {str(frame): deepcopy(state) for frame, state in self._checkpoints.items()}
+            timelines = {run for run, _ in self._checkpoints} | {event["timeline_id"] for event in events}
+            checkpoints = {
+                (str(frame) if len(timelines) == 1 else f"{run}:{frame}"): deepcopy(snapshot.state)
+                for (run, frame), snapshot in self._checkpoints.items()
+            }
         subsystem_counts: dict[str, int] = {}
         for event in events:
             subsystem = str(event.get("subsystem") or "runtime")
@@ -172,6 +247,7 @@ class TemporalDebugRecorder:
             "schema": SCHEMA,
             "event_count": len(events),
             "checkpoint_count": len(checkpoints),
+            "timeline_ids": sorted(timelines),
             "first_frame": min((int(row["frame"]) for row in events), default=0),
             "last_frame": max((int(row["frame"]) for row in events), default=0),
             "subsystem_counts": dict(sorted(subsystem_counts.items())),
@@ -179,10 +255,10 @@ class TemporalDebugRecorder:
             "checkpoints": checkpoints,
         }
 
-    def frame_summary(self, frame: int) -> dict[str, Any]:
+    def frame_summary(self, frame: int, *, timeline_id: str | None = None) -> dict[str, Any]:
         """Summarize correlated work and timings for one runtime frame."""
         target = max(0, int(frame))
-        events = self.query(start_frame=target, end_frame=target, limit=self.maximum_events)
+        events = self.query(start_frame=target, end_frame=target, limit=self.maximum_events, timeline_id=timeline_id)
         subsystem_counts: dict[str, int] = {}
         duration_by_subsystem: dict[str, float] = {}
         thread_counts: dict[str, int] = {}
@@ -206,12 +282,12 @@ class TemporalDebugRecorder:
         }
 
     def network_replication_inspector(
-        self, *, entity_id: str = "", correlation_id: str = "", limit: int = 1000,
+        self, *, entity_id: str = "", correlation_id: str = "", limit: int = 1000, timeline_id: str | None = None,
     ) -> dict[str, Any]:
         """Build a connection/entity view from recorded network and rollback events."""
         events = self.query(
             subsystems=("network",), entity_id=entity_id,
-            correlation_id=correlation_id, limit=limit,
+            correlation_id=correlation_id, limit=limit, timeline_id=timeline_id,
         )
         event_type_counts: dict[str, int] = {}
         entity_counts: dict[str, int] = {}
@@ -236,14 +312,17 @@ class TemporalDebugRecorder:
             "events": events,
         }
 
-    def memory_summary(self, *, correlation_id: str = "") -> dict[str, Any]:
+    def memory_summary(self, *, correlation_id: str = "", timeline_id: str | None = None) -> dict[str, Any]:
         """Summarize recorded allocation/free events without retaining object references."""
-        events = self.query(subsystems=("memory",), correlation_id=correlation_id, limit=10_000)
+        events = self.query(subsystems=("memory",), correlation_id=correlation_id, limit=10_000, timeline_id=timeline_id)
+        multi_run = len({row["timeline_id"] for row in events}) > 1
         allocations: dict[str, int] = {}
         peak_bytes = current_bytes = 0
         for event in events:
             payload = dict(event.get("payload") or {})
             allocation_id = str(payload.get("allocation_id") or event.get("sequence") or "")
+            if multi_run:
+                allocation_id = json.dumps([event["timeline_id"], allocation_id])
             size = max(0, int(payload.get("bytes") or 0))
             if str(event.get("event_type") or "") == "allocation":
                 previous = allocations.get(allocation_id, 0)
@@ -273,6 +352,7 @@ class TemporalDebugRecorder:
         with self._lock:
             self._events.clear()
             self._checkpoints.clear()
+            self._evicted_through.clear()
             self._sequence = 0
 
 

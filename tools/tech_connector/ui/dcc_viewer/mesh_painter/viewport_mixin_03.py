@@ -1,4 +1,4 @@
-"""Focused method group for the 3D mesh painter viewport."""
+"""Update rendered meshes and keep scene snapshots in sync with the viewport."""
 from __future__ import annotations
 
 import copy
@@ -109,18 +109,15 @@ from tech_connector.ui.dcc_viewer.component_picker import (
     update_selection,
     vertices_in_rectangle,
 )
-from tech_connector.ui.dcc_viewer.component_picker import (
-    edges_in_rectangle,
-    faces_in_rectangle,
-    nearest_edge,
-    nearest_vertex_index,
-    unique_polygon_edges,
-    update_selection,
-    vertices_in_rectangle,
-)
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+from .deformation_painting import DeformationPainting
+from .review_markups import ReviewMarkups
+from .viewport_history import ViewportHistory
+from .timeline_snapshots import TimelineSnapshots
 
 
 def maya_oversize_mesh_targets(snapshots: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
@@ -220,6 +217,7 @@ from tech_connector.ui.dcc_viewer.mesh_painter.workers import (
 )
 
 from tech_connector.ui.dcc_viewer.mesh_painter.geometry import (
+    viewport_visual_style,
     FBXMeshModel,
     MayaViewportCamera,
     ThreeDMeshCanvas,
@@ -259,7 +257,12 @@ from tech_connector.ui.dcc_viewer.mesh_painter.support import (
 )
 
 
-class ThreeDMeshPainterViewportMixin03:
+class ThreeDMeshPainterViewportMixin03(
+    DeformationPainting,
+    ReviewMarkups,
+    ViewportHistory,
+    TimelineSnapshots,
+):
     def prompt_import_skin_weights(self) -> None:
         path, _filter = QFileDialog.getOpenFileName(
             self,
@@ -521,9 +524,10 @@ class ThreeDMeshPainterViewportMixin03:
             # are retained when the Garden tab becomes visible.
             if scroll is not None and (not scroll.isHidden()) != expanded:
                 scroll.setVisible(expanded)
-            requested_height = 140 if expanded else 54
-            if frame is not None and frame.height() != requested_height:
-                frame.setFixedHeight(requested_height)
+            if frame is not None:
+                # Let Qt account for the tab bar, row spacing and style-specific margins.
+                frame.layout().invalidate()
+                frame.resize(frame.width(), frame.sizeHint().height())
         finally:
             if frame is not None:
                 frame.setUpdatesEnabled(True)
@@ -672,388 +676,6 @@ class ThreeDMeshPainterViewportMixin03:
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
 
-    def deformation_weight_map(self, key: str):
-        from tech_connector.game_engine.deformation import DeformationWeightMap
-
-        maps = getattr(self, "deformation_weight_maps", None)
-        if maps is None:
-            self.deformation_weight_maps = {}
-            maps = self.deformation_weight_maps
-        vertex_count = len(getattr(self.mesh, "vertices", ()) or ())
-        result = maps.get(str(key))
-        if result is None or len(result.values) != vertex_count:
-            default = 1.0 if str(key) in {"skin_output", "cloth_skin_simulation"} else 0.0
-            result = DeformationWeightMap.create(str(key), vertex_count, default_value=default)
-            maps[str(key)] = result
-        if str(key) == "emission_source":
-            result.semantics = "mesh_emission_density"
-        elif str(key) == "cloth_skin_simulation":
-            result.semantics = "cloth_skin_to_simulation_influence"
-        elif str(key) == "cloth_animation_drive":
-            result.semantics = "cloth_animation_drive"
-        elif str(key) == "cloth_max_distance":
-            result.semantics = "cloth_max_distance_normalized"
-        return result
-
-    def _sync_deformation_weight_map_contract(self, key: str, influence_map: Any) -> None:
-        from tech_connector.game_engine.deformation import attach_deformation_map
-
-        prefix, separator, source_id = str(key).partition(":")
-        if str(key) == "emission_source":
-            world = getattr(self, "simulation_world", None)
-            topology, _colors, _proxies = self._canonical_mesh_topology()
-            for emitter in getattr(world, "emitters", ()) or ():
-                if len(emitter.vertices) == len(topology.vertices):
-                    emitter.set_source_weights(
-                        influence_map.values,
-                        name=influence_map.name,
-                        revision=influence_map.revision,
-                    )
-            if world is not None:
-                self.simulation_initial_world = copy.deepcopy(world)
-            return
-        cloth_map_names = {
-            "cloth_skin_simulation": "skin_simulation",
-            "cloth_animation_drive": "animation_drive",
-            "cloth_max_distance": "max_distance",
-        }
-        if str(key) in cloth_map_names:
-            world = getattr(self, "simulation_world", None)
-            if world is not None:
-                from tech_connector.game_engine.runtime.tc_cloth_authoring_service import (
-                    apply_cloth_property_maps,
-                )
-
-                authored = dict((getattr(world, "cloth_settings", {}) or {}).get("property_maps") or {})
-                authored[cloth_map_names[str(key)]] = list(influence_map.values)
-                apply_cloth_property_maps(world, authored)
-                self.simulation_initial_world = copy.deepcopy(world)
-            return
-        if prefix in {"skin", "deformer"} and separator and source_id:
-            attach_deformation_map(self.editable_rig_graph, source_id, influence_map)
-            return
-        if prefix == "jiggle" and separator and source_id:
-            for deformer in self.editable_rig_graph.deformers.values():
-                settings = deformer.get("settings") if isinstance(deformer.get("settings"), dict) else {}
-                if str(deformer.get("type") or "") == "jiggle" and str(settings.get("source_id") or "") == source_id:
-                    settings["influence_map"] = influence_map.to_dict()
-        if prefix == "flesh" and separator and source_id:
-            for deformer in self.editable_rig_graph.deformers.values():
-                settings = deformer.get("settings") if isinstance(deformer.get("settings"), dict) else {}
-                if str(deformer.get("type") or "") == "flesh" and str(settings.get("source_id") or "") == source_id:
-                    settings["influence_map"] = influence_map.to_dict()
-        if prefix == "secondary" and separator and source_id:
-            for skin_id, skin in self.editable_rig_graph.skins.items():
-                for preset in skin.get("secondary_motion_presets") or []:
-                    preset_key = f"{skin_id}:{preset.get('preset_id', '')}"
-                    if preset_key != source_id:
-                        continue
-                    for deformer_id in preset.get("deformer_ids") or []:
-                        deformer = self.editable_rig_graph.deformers.get(str(deformer_id)) or {}
-                        settings = deformer.get("settings") if isinstance(deformer.get("settings"), dict) else {}
-                        settings["influence_map"] = influence_map.to_dict()
-
-    def _selected_skin_or_deformer(self) -> tuple[str, str, str]:
-        item = self.scene_outliner.currentItem() if getattr(self, "scene_outliner", None) is not None else None
-        data = self._scene_outliner_item_data(item)
-        kind = str(data.get("kind") or "")
-        if kind == "rig_skin":
-            source_id = str(data.get("skin_id") or "")
-            source = self.editable_rig_graph.skins.get(source_id) or {}
-            return source_id, "skin", str(source.get("mesh_id") or getattr(self.mesh, "name", "mesh"))
-        if kind == "rig_deformer":
-            source_id = str(data.get("deformer_id") or "")
-            source = self.editable_rig_graph.deformers.get(source_id) or {}
-            return source_id, "deformer", str(source.get("mesh_id") or getattr(self.mesh, "name", "mesh"))
-        raise ValueError("Select a skin or deformer in the Scene Outliner first.")
-
-    def _select_deformation_paint_target(self, key: str, label: str) -> None:
-        index = self.paint_target_combo.findData(key)
-        if index < 0:
-            self.paint_target_combo.addItem(label, key)
-            index = self.paint_target_combo.count() - 1
-        self.paint_target_combo.setCurrentIndex(index)
-        self.gizmo_mode_combo.setCurrentText("Paint (P)")
-
-    def paint_selected_deformer_influence(self) -> None:
-        try:
-            from tech_connector.game_engine.deformation import attach_deformation_map
-
-            source_id, source_kind, _mesh_id = self._selected_skin_or_deformer()
-            key = f"{source_kind}:{source_id}"
-            influence_map = self.deformation_weight_map(key)
-            self.push_rig_undo_state(f"Attach paint map to {source_id}")
-            attach_deformation_map(self.editable_rig_graph, source_id, influence_map)
-            self._select_deformation_paint_target(key, f"{source_id.split('::')[-1]} Influence")
-            self._resolved_shaded_status = f"Painting {source_kind} influence for {source_id}. Hold Ctrl to erase."
-        except Exception as exc:
-            self._resolved_shaded_status = f"Deformer map unavailable: {exc}"
-        self.update_viewport_status()
-
-    def add_jiggle_to_selected_deformer(self) -> None:
-        try:
-            from tech_connector.game_engine.deformation import attach_jiggle_deformer
-
-            source_id, _source_kind, mesh_id = self._selected_skin_or_deformer()
-            key = f"jiggle:{source_id}"
-            influence_map = self.deformation_weight_map(key)
-            self.push_rig_undo_state(f"Add jiggle after {source_id}")
-            jiggle_id = attach_jiggle_deformer(
-                self.editable_rig_graph,
-                source_id,
-                mesh_id,
-                influence_map,
-            )
-            self._select_deformation_paint_target(key, f"{source_id.split('::')[-1]} Jiggle")
-            self.refresh_scene_outliner()
-            self._resolved_shaded_status = f"Added jiggle after {source_id}. Paint green where secondary motion should follow."
-        except Exception as exc:
-            self._resolved_shaded_status = f"Jiggle unavailable: {exc}"
-        self.update_viewport_status()
-
-    def enable_fleshy_selected_skin(self) -> None:
-        try:
-            from tech_connector.game_engine.deformation import attach_flesh_deformer
-
-            source_id, source_kind, mesh_id = self._selected_skin_or_deformer()
-            if source_kind != "skin":
-                raise ValueError("Fleshy mode must start from a skin cluster so canonical weights remain portable.")
-            key = f"flesh:{source_id}"
-            influence_map = self.deformation_weight_map(key)
-            self.push_rig_undo_state(f"Enable fleshy collision on {source_id}")
-            flesh_id = attach_flesh_deformer(
-                self.editable_rig_graph, source_id, mesh_id, influence_map
-            )
-            self._select_deformation_paint_target(key, f"{source_id.split('::')[-1]} Flesh")
-            self.refresh_scene_outliner()
-            self._resolved_shaded_status = (
-                f"Fleshy collision enabled after {source_id} as {flesh_id}. "
-                "Canonical skin weights remain unchanged for export; paint green where tissue should respond."
-            )
-        except Exception as exc:
-            self._resolved_shaded_status = f"Fleshy skin unavailable: {exc}"
-        self.update_viewport_status()
-
-    def add_muscle_to_selected_skin(self) -> None:
-        try:
-            from tech_connector.game_engine.deformation import attach_muscle_deformer
-
-            source_id, source_kind, mesh_id = self._selected_skin_or_deformer()
-            if source_kind != "skin":
-                raise ValueError("Muscle tissue must start from a skin cluster so canonical weights remain portable.")
-            key = f"muscle:{source_id}"
-            activation_map = self.deformation_weight_map(key)
-            self.push_rig_undo_state(f"Add muscle tissue to {source_id}")
-            muscle_id = attach_muscle_deformer(
-                self.editable_rig_graph, source_id, mesh_id, activation_map,
-            )
-            self._select_deformation_paint_target(key, f"{source_id.split('::')[-1]} Muscle")
-            self.refresh_scene_outliner()
-            self._resolved_shaded_status = (
-                f"Muscle tissue added as {muscle_id}. Paint activation, then drive activation or pose values live; "
-                "canonical skin weights remain unchanged for export."
-            )
-        except Exception as exc:
-            self._resolved_shaded_status = f"Muscle tissue unavailable: {exc}"
-        self.update_viewport_status()
-
-    def add_secondary_motion_preset_to_selected_skin(self, preset_id: str) -> None:
-        try:
-            from tech_connector.game_engine.deformation import (
-                attach_secondary_motion_preset,
-                secondary_motion_preset,
-            )
-
-            source_id, source_kind, mesh_id = self._selected_skin_or_deformer()
-            if source_kind != "skin":
-                raise ValueError("Secondary-motion presets start from a skin cluster to preserve portable weights.")
-            preset = secondary_motion_preset(preset_id)
-            key = f"secondary:{source_id}:{preset.preset_id}"
-            influence_map = self.deformation_weight_map(key)
-            self.push_rig_undo_state(f"Add {preset.label} to {source_id}")
-            deformer_ids = attach_secondary_motion_preset(
-                self.editable_rig_graph, source_id, mesh_id, influence_map, preset.preset_id
-            )
-            self._select_deformation_paint_target(key, f"{source_id.split('::')[-1]} {preset.label}")
-            self.refresh_scene_outliner()
-            self._resolved_shaded_status = (
-                f"Added {preset.label} ({', '.join(deformer_ids)}). Paint its shared response region; "
-                "all physical properties remain editable and canonical skin weights stay export-safe."
-            )
-        except Exception as exc:
-            self._resolved_shaded_status = f"Secondary-motion preset unavailable: {exc}"
-        self.update_viewport_status()
-
-    def current_syncsketch_markup_overlay(self, *, create: bool = True) -> SyncSketchMarkupOverlay | None:
-        store = getattr(self, "syncsketch_markup_store", None)
-        if store is None:
-            return None
-        frame = int(getattr(self, "_current_dcc_frame", 1) or 1)
-        if create:
-            return store.get_overlay_for_frame(frame)
-        return store.frame_markups.get(frame)
-
-    def set_syncsketch_markup_mode(self, enabled: bool) -> None:
-        self.syncsketch_markup_enabled = bool(enabled)
-        overlay = self.current_syncsketch_markup_overlay(create=bool(enabled))
-        if overlay is not None:
-            overlay.markup_enabled = bool(enabled)
-        if hasattr(self, "syncsketch_markup_btn") and self.syncsketch_markup_btn.isChecked() != bool(enabled):
-            self.syncsketch_markup_btn.setChecked(bool(enabled))
-        self.is_syncsketch_markup_drawing = False
-        self._active_syncsketch_markup_stroke = None
-        self._resolved_shaded_status = "SyncSketch markup mode on." if enabled else "SyncSketch markup mode off."
-        self.update_viewport_status()
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.setCursor(Qt.CrossCursor)
-            self.canvas.update()
-
-    def toggle_syncsketch_markup_mode(self) -> None:
-        self.set_syncsketch_markup_mode(not bool(getattr(self, "syncsketch_markup_enabled", False)))
-
-    def begin_syncsketch_markup_stroke(self, pos: QPointF) -> None:
-        overlay = self.current_syncsketch_markup_overlay(create=True)
-        if overlay is None:
-            return
-        self.push_viewer_undo_state("SyncSketch markup")
-        stroke = SyncSketchMarkupStroke("Pen", QColor(self.primary_color), max(2, min(18, int(self.brush_size / 8))))
-        stroke.points.append(QPointF(pos))
-        overlay.markup_enabled = True
-        overlay.strokes.append(stroke)
-        self._active_syncsketch_markup_stroke = stroke
-        self.is_syncsketch_markup_drawing = True
-        self._resolved_shaded_status = "SyncSketch markup stroke."
-        self.update_viewport_status()
-
-    def extend_syncsketch_markup_stroke(self, pos: QPointF) -> None:
-        stroke = getattr(self, "_active_syncsketch_markup_stroke", None)
-        if stroke is None:
-            return
-        if not stroke.points or math.hypot(pos.x() - stroke.points[-1].x(), pos.y() - stroke.points[-1].y()) >= 1.5:
-            stroke.points.append(QPointF(pos))
-            if getattr(self, "canvas", None) is not None:
-                self.canvas.update()
-
-    def end_syncsketch_markup_stroke(self) -> None:
-        self.is_syncsketch_markup_drawing = False
-        self._active_syncsketch_markup_stroke = None
-        marked = []
-        store = getattr(self, "syncsketch_markup_store", None)
-        if store is not None:
-            marked = store.get_marked_up_frame_indices()
-        self._resolved_shaded_status = f"SyncSketch markup saved on {len(marked)} frame(s)."
-        self.update_viewport_status()
-
-    def begin_syncsketch_markup_erase(self, pos: QPointF) -> None:
-        if str(getattr(self, "viewport_mode", "Paint") or "Paint") != "Paint":
-            return
-        self.push_viewer_undo_state("Erase SyncSketch markup")
-        self._syncsketch_markup_erase_active = True
-        self.erase_syncsketch_markup_at(pos)
-
-    def erase_syncsketch_markup_at(self, pos: QPointF) -> int:
-        overlay = self.current_syncsketch_markup_overlay(create=False)
-        if overlay is None or not overlay.strokes:
-            return 0
-        radius = max(8.0, float(getattr(self, "brush_size", 24)) * 0.5)
-        kept: list[SyncSketchMarkupStroke] = []
-        removed = 0
-        for stroke in overlay.strokes:
-            if self._syncsketch_stroke_hits_point(stroke, pos, radius):
-                removed += 1
-            else:
-                kept.append(stroke)
-        if removed:
-            overlay.strokes = kept
-            self._resolved_shaded_status = f"Erased {removed} SyncSketch markup stroke(s)."
-            self.update_viewport_status()
-            if getattr(self, "canvas", None) is not None:
-                self.canvas.update()
-        return removed
-
-    def end_syncsketch_markup_erase(self) -> None:
-        self._syncsketch_markup_erase_active = False
-
-    def _syncsketch_stroke_hits_point(self, stroke: SyncSketchMarkupStroke, pos: QPointF, radius: float) -> bool:
-        points = list(getattr(stroke, "points", []) or [])
-        if not points:
-            return False
-        px, py = float(pos.x()), float(pos.y())
-        for point in points:
-            if math.hypot(px - float(point.x()), py - float(point.y())) <= radius:
-                return True
-        for index in range(1, len(points)):
-            if self._distance_to_screen_segment(pos, points[index - 1], points[index]) <= radius:
-                return True
-        return False
-
-    def clear_all_syncsketch_markups(self) -> None:
-        store = getattr(self, "syncsketch_markup_store", None)
-        if store is None or not getattr(store, "frame_markups", {}):
-            self._resolved_shaded_status = "No SyncSketch markups to clear."
-            self.update_viewport_status()
-            return
-        self.push_viewer_undo_state("Clear SyncSketch markups")
-        store.frame_markups.clear()
-        self.is_syncsketch_markup_drawing = False
-        self._active_syncsketch_markup_stroke = None
-        self._resolved_shaded_status = "Cleared all SyncSketch markups."
-        self.update_viewport_status()
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-
-    def _capture_viewer_state(self, label: str = "Viewer action") -> dict[str, Any]:
-        mesh = getattr(self, "mesh", None)
-        selected_proxy = getattr(self, "_selected_scene_proxy", None)
-        selected_key = ""
-        selected_entity_id = ""
-        if isinstance(selected_proxy, (dict, SceneProxyInstance)):
-            selected_key = str(selected_proxy.get("source_key") or "")
-            selected_entity_id = str(selected_proxy.get("entity_id") or selected_proxy.get("native_id") or "")
-        selected_provider = getattr(self, "selected_level_actor_proxies", None)
-        selected_entity_ids = [
-            str(proxy.get("entity_id") or proxy.get("native_id") or "")
-            for proxy in (selected_provider() if callable(selected_provider) else ())
-            if str(proxy.get("entity_id") or proxy.get("native_id") or "")
-        ]
-        return {
-            "label": label,
-            "mesh_name": str(getattr(mesh, "name", "")),
-            "vertices": copy.deepcopy(getattr(mesh, "vertices", [])),
-            "faces": list(getattr(mesh, "faces", [])),
-            "quad_faces": list(getattr(mesh, "quad_faces", [])),
-            "default_pose": copy.deepcopy(getattr(mesh, "default_pose", None)),
-            "face_colors": [QColor(color) for color in (getattr(mesh, "face_colors", []) or [])],
-            "quad_face_colors": [QColor(color) for color in (getattr(mesh, "quad_face_colors", []) or [])],
-            "albedo_texture": getattr(mesh, "albedo_texture", QImage()).copy(),
-            "scene_proxy_objects": copy.deepcopy(getattr(mesh, "scene_proxy_objects", []) or []),
-            "face_proxy_indices": list(getattr(mesh, "face_proxy_indices", []) or []),
-            "quad_proxy_indices": list(getattr(mesh, "quad_proxy_indices", []) or []),
-            "provider_id": getattr(mesh, "provider_id", "tech_connector"),
-            "unit_linear": getattr(mesh, "unit_linear", "centimeters"),
-            "scene_center": tuple(getattr(mesh, "scene_center", (0.0, 0.0, 0.0))),
-            "scene_scale": float(getattr(mesh, "scene_scale", 1.0) or 1.0),
-            "proxy_fill_color": QColor(getattr(mesh, "proxy_fill_color", QColor(125, 145, 170, 255))),
-            "proxy_wire_color": QColor(getattr(mesh, "proxy_wire_color", QColor(185, 230, 255, 235))),
-            "camera": copy.deepcopy(getattr(self, "viewport_camera", MayaViewportCamera())),
-            "selected_key": selected_key,
-            "selected_entity_id": selected_entity_id,
-            "selected_entity_ids": selected_entity_ids,
-            "syncsketch_markup_store": copy.deepcopy(getattr(self, "syncsketch_markup_store", None)),
-            "syncsketch_markup_enabled": bool(getattr(self, "syncsketch_markup_enabled", False)),
-            "editable_rig_graph": copy.deepcopy(getattr(self, "editable_rig_graph", EditableRigGraph())),
-            "simulation_world": copy.deepcopy(getattr(self, "simulation_world", None)),
-            "simulation_initial_world": copy.deepcopy(getattr(self, "simulation_initial_world", None)),
-            "simulation_cache": copy.deepcopy(getattr(self, "simulation_cache", None)),
-            "simulation_frame": int(getattr(self, "simulation_frame", 1)),
-            "character_world": copy.deepcopy(getattr(self, "character_world", None)),
-            "world_intelligence_runtime": copy.deepcopy(getattr(self, "world_intelligence_runtime", None)),
-            "game_experience_profile": copy.deepcopy(getattr(self, "game_experience_profile", None)),
-            "deformation_weight_maps": copy.deepcopy(getattr(self, "deformation_weight_maps", {})),
-            "runtime_world_state": copy.deepcopy(getattr(self, "_runtime_world_state", {})),
-            "engine_world_settings": copy.deepcopy(getattr(self, "_engine_world_settings", {})),
-        }
-
     def mark_scene_dirty(self) -> None:
         lifecycle = getattr(self, "_scene_lifecycle", None)
         if lifecycle is not None:
@@ -1071,172 +693,6 @@ class ThreeDMeshPainterViewportMixin03:
             self.update_viewport_status()
         return message
 
-    def push_viewer_undo_state(self, label: str = "Viewer action") -> None:
-        stack = getattr(self, "_viewer_undo_stack", None)
-        if stack is None:
-            self._viewer_undo_stack = []
-            stack = self._viewer_undo_stack
-        stack.append(self._capture_viewer_state(label))
-        limit = int(getattr(self, "_viewer_undo_limit", 40) or 40)
-        if len(stack) > limit:
-            del stack[: len(stack) - limit]
-        self._viewer_redo_stack = []
-        self._scene_lifecycle.mark_dirty()
-        self.update_viewport_status()
-
-    def push_rig_undo_state(self, label: str = "Rig action") -> None:
-        stack = getattr(self, "_viewer_undo_stack", None)
-        if stack is None:
-            self._viewer_undo_stack = []
-            stack = self._viewer_undo_stack
-        stack.append({
-            "label": label,
-            "rig_only": True,
-            "editable_rig_graph": copy.deepcopy(getattr(self, "editable_rig_graph", EditableRigGraph())),
-        })
-        limit = int(getattr(self, "_viewer_undo_limit", 40) or 40)
-        if len(stack) > limit:
-            del stack[: len(stack) - limit]
-        self._viewer_redo_stack = []
-        self._scene_lifecycle.mark_dirty()
-        self.update_viewport_status()
-
-    def _restore_viewer_state(self, state: dict[str, Any]) -> None:
-        if bool(state.get("rig_only")):
-            rig_graph = state.get("editable_rig_graph")
-            if isinstance(rig_graph, EditableRigGraph):
-                self.editable_rig_graph = copy.deepcopy(rig_graph)
-            available_takes = {
-                key for key, value in self.editable_rig_graph.animation.items()
-                if isinstance(value, dict) and value.get("type") == "animation_take"
-            }
-            if self.active_animation_take_id not in available_takes:
-                self.active_animation_take_id = next(iter(sorted(available_takes)), "")
-            if "native_fbx" in (getattr(self, "_dcc_deformation_bindings", {}) or {}):
-                try:
-                    self._refresh_native_fbx_rig_pose()
-                except Exception as exc:
-                    self._resolved_shaded_status = f"Native rig restore failed: {exc}"
-            self.refresh_scene_outliner()
-            self.update_viewport_status()
-            return
-        mesh = getattr(self, "mesh", None)
-        if mesh is None:
-            return
-        mesh.name = str(state.get("mesh_name") or getattr(mesh, "name", "Mesh"))
-        mesh.vertices = copy.deepcopy(state.get("vertices") or [])
-        mesh.faces = list(state.get("faces") or [])
-        mesh.quad_faces = list(state.get("quad_faces") or [])
-        default_pose = state.get("default_pose")
-        if isinstance(default_pose, MeshDefaultPose):
-            mesh.default_pose = copy.deepcopy(default_pose)
-        elif not isinstance(getattr(mesh, "default_pose", None), MeshDefaultPose):
-            mesh.update_default_pose()
-        mesh.face_colors = [QColor(color) for color in (state.get("face_colors") or [])]
-        mesh.quad_face_colors = [QColor(color) for color in (state.get("quad_face_colors") or [])]
-        image = state.get("albedo_texture")
-        if isinstance(image, QImage):
-            mesh.albedo_texture = image.copy()
-        mesh.scene_proxy_objects = copy.deepcopy(state.get("scene_proxy_objects") or [])
-        mesh.face_proxy_indices = list(state.get("face_proxy_indices") or [])
-        mesh.quad_proxy_indices = list(state.get("quad_proxy_indices") or [])
-        mesh.provider_id = state.get("provider_id", getattr(mesh, "provider_id", "tech_connector"))
-        mesh.unit_linear = state.get("unit_linear", getattr(mesh, "unit_linear", "centimeters"))
-        mesh.scene_center = tuple(state.get("scene_center") or getattr(mesh, "scene_center", (0.0, 0.0, 0.0)))
-        mesh.scene_scale = float(state.get("scene_scale") or getattr(mesh, "scene_scale", 1.0) or 1.0)
-        mesh.proxy_fill_color = QColor(state.get("proxy_fill_color", getattr(mesh, "proxy_fill_color", QColor(125, 145, 170, 255))))
-        mesh.proxy_wire_color = QColor(state.get("proxy_wire_color", getattr(mesh, "proxy_wire_color", QColor(185, 230, 255, 235))))
-        camera = state.get("camera")
-        if isinstance(camera, MayaViewportCamera):
-            self.viewport_camera = copy.deepcopy(camera)
-        markup_store = state.get("syncsketch_markup_store")
-        if markup_store is not None:
-            self.syncsketch_markup_store = copy.deepcopy(markup_store)
-        self.syncsketch_markup_enabled = bool(state.get("syncsketch_markup_enabled", getattr(self, "syncsketch_markup_enabled", False)))
-        rig_graph = state.get("editable_rig_graph")
-        if isinstance(rig_graph, EditableRigGraph):
-            self.editable_rig_graph = copy.deepcopy(rig_graph)
-        self.simulation_world = copy.deepcopy(state.get("simulation_world"))
-        self.simulation_initial_world = copy.deepcopy(state.get("simulation_initial_world"))
-        self.simulation_cache = copy.deepcopy(state.get("simulation_cache"))
-        self.simulation_frame = int(state.get("simulation_frame", 1))
-        character_world = state.get("character_world")
-        if character_world is not None:
-            self.character_world = copy.deepcopy(character_world)
-        world_intelligence_runtime = state.get("world_intelligence_runtime")
-        if world_intelligence_runtime is not None:
-            self.world_intelligence_runtime = copy.deepcopy(world_intelligence_runtime)
-        self.game_experience_profile = copy.deepcopy(state.get("game_experience_profile"))
-        self._sync_viewer_visual_actions()
-        self.deformation_weight_maps = copy.deepcopy(state.get("deformation_weight_maps") or {})
-        self._runtime_world_state = copy.deepcopy(state.get("runtime_world_state") or {"entities": [], "physics_joints": []})
-        self._engine_world_settings = copy.deepcopy(state.get("engine_world_settings") or {})
-        self.sync_gpu_viewport(full=True)
-        if "native_fbx" in (getattr(self, "_dcc_deformation_bindings", {}) or {}):
-            try:
-                self._refresh_native_fbx_rig_pose()
-            except Exception as exc:
-                self._resolved_shaded_status = f"Native rig restore failed: {exc}"
-        if hasattr(self, "syncsketch_markup_btn"):
-            self.syncsketch_markup_btn.blockSignals(True)
-            self.syncsketch_markup_btn.setChecked(self.syncsketch_markup_enabled)
-            self.syncsketch_markup_btn.blockSignals(False)
-        selected_key = str(state.get("selected_key") or "")
-        self._selected_scene_proxy = None
-        if selected_key:
-            for proxy in getattr(mesh, "scene_proxy_objects", []) or []:
-                if isinstance(proxy, (dict, SceneProxyInstance)) and str(proxy.get("source_key") or "") == selected_key:
-                    self._selected_scene_proxy = proxy
-                    break
-        self.refresh_scene_outliner()
-        selection_setter = getattr(self, "set_selected_level_actor_ids", None)
-        if callable(selection_setter) and state.get("selected_entity_ids"):
-            selection_setter(
-                list(state.get("selected_entity_ids") or ()),
-                primary_id=str(state.get("selected_entity_id") or ""),
-            )
-        self.update_viewport_status()
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-
-    def undo_viewer_action(self) -> None:
-        if not getattr(self, "_viewer_undo_stack", []):
-            self._resolved_shaded_status = "Nothing to undo."
-            self.update_viewport_status()
-            return
-        state = self._viewer_undo_stack.pop()
-        if bool(state.get("rig_only")):
-            self._viewer_redo_stack.append({
-                "label": "Redo state",
-                "rig_only": True,
-                "editable_rig_graph": copy.deepcopy(getattr(self, "editable_rig_graph", EditableRigGraph())),
-            })
-        else:
-            self._viewer_redo_stack.append(self._capture_viewer_state("Redo state"))
-        self._restore_viewer_state(state)
-        self._scene_lifecycle.mark_dirty()
-        self._resolved_shaded_status = f"Undid: {state.get('label') or 'viewer action'}"
-        self.update_viewport_status()
-
-    def redo_viewer_action(self) -> None:
-        if not getattr(self, "_viewer_redo_stack", []):
-            self._resolved_shaded_status = "Nothing to redo."
-            self.update_viewport_status()
-            return
-        state = self._viewer_redo_stack.pop()
-        if bool(state.get("rig_only")):
-            self._viewer_undo_stack.append({
-                "label": "Undo state",
-                "rig_only": True,
-                "editable_rig_graph": copy.deepcopy(getattr(self, "editable_rig_graph", EditableRigGraph())),
-            })
-        else:
-            self._viewer_undo_stack.append(self._capture_viewer_state("Undo state"))
-        self._restore_viewer_state(state)
-        self._scene_lifecycle.mark_dirty()
-        self._resolved_shaded_status = f"Redid: {state.get('label') or 'viewer action'}"
-        self.update_viewport_status()
-
     def toggle_texture_display(self, checked: bool):
         self.show_texture = bool(checked)
         self.sync_gpu_viewport(full=False)
@@ -1250,14 +706,16 @@ class ThreeDMeshPainterViewportMixin03:
             and str(getattr(self, "viewport_shading_mode", "Highlight") or "Highlight").lower() == "shader"
         )
 
+    def _uses_reference_shading(self) -> bool:
+        return viewport_visual_style(self) in {"pixel_8bit", "pixel_16bit", "retro_3d", "toon", "vector_flat"}
+
     def gpu_surface_active(self) -> bool:
         gpu = getattr(self, "gpu_viewport", None)
         geometry = getattr(gpu, "geometry", None) if gpu is not None else None
-        presentation = getattr(getattr(self, "game_experience_profile", None), "presentation", None)
-        reference_cpu_styles = {"pixel_8bit", "pixel_16bit", "retro_3d", "toon", "vector_flat"}
+
         return bool(
             getattr(self, "gpu_viewport_enabled", False)
-            and str(getattr(presentation, "visual_style", "") or "") not in reference_cpu_styles
+            and not self._uses_reference_shading()
             and str(getattr(self, "viewport_display_source", "compiled") or "compiled").lower() == "compiled"
             and gpu is not None
             and gpu.isVisible()
@@ -1290,6 +748,7 @@ class ThreeDMeshPainterViewportMixin03:
         camera = getattr(self, "viewport_camera", None)
         if camera is None:
             return
+        gpu.left_handed = camera.left_handed
         gpu.set_camera(camera.eye, camera.target, camera.fov_degrees, camera.aspect_ratio)
 
     def _representative_gpu_material(self) -> dict[str, Any]:
@@ -1488,11 +947,10 @@ class ThreeDMeshPainterViewportMixin03:
         gpu = getattr(self, "gpu_viewport", None)
         if not getattr(self, "gpu_viewport_enabled", False) or gpu is None:
             return False
-        presentation = getattr(getattr(self, "game_experience_profile", None), "presentation", None)
-        reference_cpu_styles = {"pixel_8bit", "pixel_16bit", "retro_3d", "toon", "vector_flat"}
+
         requested = (
             str(getattr(self, "viewport_display_source", "compiled") or "compiled").lower() == "compiled"
-            and str(getattr(presentation, "visual_style", "") or "") not in reference_cpu_styles
+            and not self._uses_reference_shading()
         )
         gpu.setVisible(requested)
         if not requested:
@@ -2759,40 +2217,6 @@ class ThreeDMeshPainterViewportMixin03:
             use_texture_coordinates=bool(getattr(self, "show_texture", False)),
         )
 
-    def _dcc_timeline_cache_fingerprint(self, provider: str) -> str:
-        snapshot = (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(provider, {})
-        if not isinstance(snapshot, dict):
-            return ""
-        scene_path = str(snapshot.get("scene") or snapshot.get("file") or snapshot.get("project") or "")
-        scene_mtime = ""
-        if scene_path and os.path.exists(scene_path):
-            try:
-                scene_mtime = f"{os.path.getmtime(scene_path):.6f}"
-            except Exception:
-                scene_mtime = ""
-        object_keys = []
-        for obj in snapshot.get("objects") or []:
-            if not isinstance(obj, dict):
-                continue
-            object_keys.append(
-                (
-                    str(obj.get("native_id") or obj.get("name") or ""),
-                    str(obj.get("type") or obj.get("kind") or ""),
-                    str(obj.get("mesh_topology_state") or obj.get("topology_state") or ""),
-                )
-            )
-        payload = {
-            "provider": provider,
-            "scene": scene_path,
-            "mtime": scene_mtime,
-            "scene_revision": snapshot.get("scene_revision"),
-            "objects": sorted(object_keys),
-        }
-        try:
-            return hashlib.sha1(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
-        except Exception:
-            return str(payload)
-
     def _start_maya_deformation_bindings_for_loaded_scenes(self) -> None:
         # Build the semantic deformation binding once in a worker.  Normal
         # playback can then exchange joint palettes and morph weights instead
@@ -2947,392 +2371,6 @@ class ThreeDMeshPainterViewportMixin03:
                 thread.setParent(QApplication.instance())
             except Exception:
                 pass
-
-    def _clear_dcc_timeline_snapshot_cache(self) -> None:
-        archives = dict(getattr(self, "_dcc_timeline_archives", {}) or {})
-        if archives:
-            archive_paths = set(archives)
-            for snapshot in list(self._dcc_timeline_snapshot_cache.values()):
-                self._strip_timeline_archive_buffers(snapshot, archive_paths)
-            for snapshot in list((getattr(self, "_dcc_scene_snapshots", {}) or {}).values()):
-                self._strip_timeline_archive_buffers(snapshot, archive_paths)
-        self._dcc_timeline_snapshot_cache.clear()
-        self._dcc_timeline_snapshot_cache_order.clear()
-        self._dcc_timeline_archives.clear()
-        for archive in archives.values():
-            archive.close(delete=True)
-
-    def _strip_timeline_archive_buffers(self, snapshot: dict[str, Any], archive_paths: set[str]) -> None:
-        if not isinstance(snapshot, dict):
-            return
-        archive = snapshot.get("timeline_archive")
-        archive_path = str(getattr(archive, "path", "") or "")
-        if archive_path in archive_paths:
-            snapshot.pop("timeline_archive", None)
-            snapshot.pop("timeline_archive_slot", None)
-            snapshot.pop("timeline_archive_frame", None)
-        for obj in snapshot.get("objects") or []:
-            geometry = obj.get("geometry") if isinstance(obj, dict) else None
-            if not isinstance(geometry, dict):
-                continue
-            if str(geometry.get("timeline_archive_path") or "") not in archive_paths:
-                continue
-            geometry.pop("vertices_f32", None)
-            geometry.pop("vertex_float_offset", None)
-            geometry.pop("vertex_encoding", None)
-            geometry.pop("timeline_archive_path", None)
-
-    def _cached_timeline_snapshots(self, providers: list[str], frame: int) -> dict[str, dict[str, Any]] | None:
-        cached: dict[str, dict[str, Any]] = {}
-        for provider in providers:
-            key = (provider, int(frame), self._dcc_timeline_cache_fingerprint(provider))
-            snapshot = self._dcc_timeline_snapshot_cache.get(key)
-            if not isinstance(snapshot, dict):
-                return None
-            cached[provider] = snapshot
-        return cached
-
-    def _store_timeline_snapshots(self, frame: int, snapshots: dict[str, dict[str, Any]]) -> None:
-        for provider, snapshot in (snapshots or {}).items():
-            if not isinstance(snapshot, dict):
-                continue
-            archive = snapshot.get("timeline_archive")
-            if isinstance(archive, TimelineFrameArchive):
-                self._dcc_timeline_archives[archive.path] = archive
-            key = (provider, int(frame), self._dcc_timeline_cache_fingerprint(provider))
-            self._dcc_timeline_snapshot_cache[key] = snapshot
-            if key in self._dcc_timeline_snapshot_cache_order:
-                self._dcc_timeline_snapshot_cache_order.remove(key)
-            self._dcc_timeline_snapshot_cache_order.append(key)
-        while len(self._dcc_timeline_snapshot_cache_order) > int(getattr(self, "_dcc_timeline_snapshot_cache_limit", 480) or 480):
-            old_key = self._dcc_timeline_snapshot_cache_order.pop(0)
-            self._dcc_timeline_snapshot_cache.pop(old_key, None)
-
-    def _timeline_frame_range(self) -> tuple[int, int]:
-        start = int(getattr(self, "_dcc_timeline_frame_start", 1) or 1)
-        end = int(getattr(self, "_dcc_timeline_frame_end", start) or start)
-        if end >= start:
-            return start, end
-        for snapshot in (getattr(self, "_dcc_scene_snapshots", {}) or {}).values():
-            if not isinstance(snapshot, dict):
-                continue
-            start = snapshot.get("frame_start") or snapshot.get("start_frame")
-            end = snapshot.get("frame_end") or snapshot.get("end_frame")
-            try:
-                if start is not None and end is not None:
-                    return int(float(start)), int(float(end))
-            except (TypeError, ValueError):
-                LOGGER.debug("A linked DCC timeline range was invalid and was ignored.", exc_info=True)
-        return 1, 120
-
-    def _sync_timeline_range_from_snapshots(self) -> None:
-        start = None
-        end = None
-        fps = None
-        for snapshot in (getattr(self, "_dcc_scene_snapshots", {}) or {}).values():
-            if not isinstance(snapshot, dict):
-                continue
-            try:
-                raw_start = snapshot.get("frame_start") or snapshot.get("start_frame")
-                raw_end = snapshot.get("frame_end") or snapshot.get("end_frame")
-                if raw_start is None or raw_end is None:
-                    continue
-                s = int(round(float(raw_start)))
-                e = int(round(float(raw_end)))
-                start = s if start is None else min(start, s)
-                end = e if end is None else max(end, e)
-                if snapshot.get("fps") is not None:
-                    fps = int(round(float(snapshot.get("fps") or 24)))
-            except Exception:
-                continue
-        if start is None or end is None or end < start:
-            return
-        self._dcc_timeline_frame_start = int(start)
-        self._dcc_timeline_frame_end = int(end)
-        timeline = getattr(self, "anim_timeline", None)
-        sequence = getattr(timeline, "sequence", None)
-        if sequence is not None:
-            timeline.scrub_slider.frame_start = int(start)
-            frame_count = max(1, int(end) - int(start) + 1)
-            current_count = len(getattr(sequence, "frames", []) or [])
-            if current_count != frame_count:
-                try:
-                    from tech_connector.ui.game_engine.animation_timeline import LayerStack
-
-                    sequence.frames = [LayerStack(sequence.width, sequence.height) for _ in range(frame_count)]
-                    sequence.current_frame_index = max(0, min(frame_count - 1, int(getattr(sequence, "current_frame_index", 0) or 0)))
-                    if timeline is not None:
-                        timeline.update_timeline_ui()
-                except Exception as exc:
-                    self.record_nonfatal_diagnostic("Could not resize the animation timeline", exc, surface=True)
-            else:
-                timeline.update_timeline_ui()
-            if fps:
-                sequence.fps = max(1, int(fps))
-                if getattr(timeline, "fps_spin", None) is not None and timeline.fps_spin.value() != sequence.fps:
-                    timeline.fps_spin.setValue(sequence.fps)
-
-    def _cacheable_provider_target_ids(self, provider: str) -> list[str]:
-        target_native_ids = []
-        seen = set()
-        for proxy in getattr(self.mesh, "scene_proxy_objects", []) or []:
-            if not isinstance(proxy, (dict, SceneProxyInstance)):
-                continue
-            if str(proxy.get("provider_id") or "").lower() != str(provider).lower():
-                continue
-            if not bool(proxy.get("visible", True)):
-                continue
-            native_id = str(proxy.get("native_id") or "")
-            if native_id and native_id not in seen:
-                seen.add(native_id)
-                target_native_ids.append(native_id)
-        return target_native_ids[:500]
-
-    def set_timeline_cache_enabled(self, enabled: bool) -> None:
-        if bool(enabled):
-            self.start_timeline_cache()
-        else:
-            self.stop_timeline_cache()
-
-    def _maybe_auto_start_timeline_cache(self, snapshots: dict[str, dict[str, Any]]) -> None:
-        if not bool(getattr(self, "auto_start_timeline_cache", False)):
-            return
-        if getattr(self, "_dcc_timeline_cache_thread", None) is not None:
-            return
-        for provider, snapshot in (snapshots or {}).items():
-            if dcc_provider_base_key(provider) != "maya" or not isinstance(snapshot, dict):
-                continue
-            start = snapshot.get("frame_start") or snapshot.get("start_frame")
-            end = snapshot.get("frame_end") or snapshot.get("end_frame")
-            try:
-                if start is None or end is None or int(round(float(end))) <= int(round(float(start))):
-                    continue
-            except Exception:
-                continue
-            QTimer.singleShot(250, lambda provider_key=str(provider): self.start_timeline_cache(provider=provider_key))
-            break
-
-    def start_timeline_cache(self, *, provider: str | None = None, frame_start: int | None = None, frame_end: int | None = None) -> bool:
-        if getattr(self, "_dcc_timeline_cache_thread", None) is not None:
-            return False
-        providers = list(getattr(self, "_loaded_scene_providers", []) or [])
-        provider_key = str(provider or (providers[0] if providers else "")).lower()
-        if not provider_key:
-            self._resolved_shaded_status = "Timeline cache needs an imported DCC scene."
-            self.update_viewport_status()
-            if getattr(self, "cache_timeline_btn", None) is not None:
-                self.cache_timeline_btn.setChecked(False)
-            return False
-        provider_key = self.resolve_dcc_session_key(provider_key, purpose="cache timeline", interactive=False)
-        if dcc_provider_base_key(provider_key) != "maya":
-            self._resolved_shaded_status = "Timeline cache currently supports Maya scene sources first."
-            self.update_viewport_status()
-            if getattr(self, "cache_timeline_btn", None) is not None:
-                self.cache_timeline_btn.setChecked(False)
-            return False
-        if provider_key in (getattr(self, "_dcc_deformation_binding_threads", {}) or {}):
-            self._pending_timeline_cache_request = {
-                "provider": provider_key,
-                "frame_start": frame_start,
-                "frame_end": frame_end,
-            }
-            self._dcc_timeline_cache_status = (
-                f"Timeline cache for {provider_key} is waiting for skeletal setup to finish"
-            )
-            self._resolved_shaded_status = self._dcc_timeline_cache_status
-            self.update_viewport_status()
-            if getattr(self, "cache_timeline_btn", None) is not None and not self.cache_timeline_btn.isChecked():
-                self.cache_timeline_btn.blockSignals(True)
-                self.cache_timeline_btn.setChecked(True)
-                self.cache_timeline_btn.blockSignals(False)
-            return True
-        start, end = self._timeline_frame_range()
-        if frame_start is not None:
-            start = int(frame_start)
-        if frame_end is not None:
-            end = int(frame_end)
-        target_ids = self._cacheable_provider_target_ids(provider_key)
-        if not target_ids:
-            self._resolved_shaded_status = "Timeline cache found no loaded Maya objects to cache."
-            self.update_viewport_status()
-            if getattr(self, "cache_timeline_btn", None) is not None:
-                self.cache_timeline_btn.setChecked(False)
-            return False
-        self._dcc_timeline_cache_status = f"Geometry cache starting: {provider_key} frames {start}-{end}"
-        self._resolved_shaded_status = self._dcc_timeline_cache_status
-        self.update_viewport_status()
-        thread = QThread(self)
-        worker = DccTimelineCacheWorker(
-            provider=provider_key,
-            frame_start=start,
-            frame_end=end,
-            target_native_ids=target_ids,
-            priority_frame=int(getattr(self, "_current_dcc_frame", start) or start),
-            cached_frames=[
-                int(frame)
-                for cached_provider, frame, fingerprint in self._dcc_timeline_snapshot_cache.keys()
-                if cached_provider == provider_key and fingerprint == self._dcc_timeline_cache_fingerprint(provider_key)
-            ],
-        )
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.frame_cached.connect(self.on_timeline_cache_frame_cached)
-        worker.progress.connect(self.on_timeline_cache_progress)
-        worker.finished.connect(self._capture_timeline_cache_finished)
-        worker.finished.connect(thread.quit)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(self._finish_timeline_cache_thread)
-        thread.finished.connect(thread.deleteLater)
-        self._dcc_timeline_cache_thread = thread
-        self._dcc_timeline_cache_worker = worker
-        self._dcc_timeline_cache_provider = provider_key
-        self._dcc_timeline_cache_finished_result = None
-        thread.start()
-        if getattr(self, "cache_timeline_btn", None) is not None and not self.cache_timeline_btn.isChecked():
-            self.cache_timeline_btn.setChecked(True)
-        return True
-
-    def stop_timeline_cache(self) -> None:
-        self._pending_timeline_cache_request = None
-        worker = getattr(self, "_dcc_timeline_cache_worker", None)
-        if worker is not None:
-            worker.cancel()
-        self._dcc_timeline_cache_status = "Timeline cache canceling..."
-        self._resolved_shaded_status = self._dcc_timeline_cache_status
-        self.update_viewport_status()
-
-    def _detach_timeline_cache_for_close(self) -> None:
-        thread = getattr(self, "_dcc_timeline_cache_thread", None)
-        worker = getattr(self, "_dcc_timeline_cache_worker", None)
-        if thread is None:
-            self._clear_dcc_timeline_snapshot_cache()
-            return
-        if worker is not None:
-            worker.cancel()
-            for signal_name, slot in (
-                ("frame_cached", self.on_timeline_cache_frame_cached),
-                ("progress", self.on_timeline_cache_progress),
-                ("finished", self._capture_timeline_cache_finished),
-            ):
-                try:
-                    getattr(worker, signal_name).disconnect(slot)
-                except Exception:
-                    pass
-        try:
-            thread.finished.disconnect(self._finish_timeline_cache_thread)
-        except Exception:
-            pass
-        try:
-            thread.requestInterruption()
-        except Exception:
-            pass
-        active_archive = getattr(worker, "_archive", None) if worker is not None else None
-        archives = dict(getattr(self, "_dcc_timeline_archives", {}) or {})
-        archive_paths = set(archives)
-        for snapshot in list(self._dcc_timeline_snapshot_cache.values()):
-            self._strip_timeline_archive_buffers(snapshot, archive_paths)
-        for snapshot in list((getattr(self, "_dcc_scene_snapshots", {}) or {}).values()):
-            self._strip_timeline_archive_buffers(snapshot, archive_paths)
-        self._dcc_timeline_archives.clear()
-        for archive in archives.values():
-            if archive is not active_archive:
-                archive.close(delete=True)
-        self._dcc_timeline_snapshot_cache.clear()
-        self._dcc_timeline_snapshot_cache_order.clear()
-        self._dcc_timeline_cache_thread = None
-        self._dcc_timeline_cache_worker = None
-        self._dcc_timeline_cache_provider = ""
-        self._dcc_timeline_cache_finished_result = None
-        self._pending_timeline_cache_request = None
-        self._pending_deformation_binding_providers.clear()
-        thread.setParent(QApplication.instance())
-
-    @Slot(str, int, dict)
-    def on_timeline_cache_frame_cached(self, provider: str, frame: int, snapshot: dict[str, Any]) -> None:
-        if not isinstance(snapshot, dict):
-            return
-        snapshot = self._snapshot_for_viewer_scale_policy(provider, snapshot)
-        self._store_timeline_snapshots(int(frame), {provider: snapshot})
-
-    @Slot(str, int, int, int, float)
-    def on_timeline_cache_progress(self, provider: str, frame: int, cached: int, total: int, fps: float) -> None:
-        self._dcc_timeline_cache_status = f"Caching {provider}: {cached}/{total} frames | frame {frame} | {fps:.1f} fps"
-        self._resolved_shaded_status = self._dcc_timeline_cache_status
-        self.update_viewport_status()
-
-    @Slot(str, bool, str)
-    def _capture_timeline_cache_finished(self, provider: str, ok: bool, message: str) -> None:
-        self._dcc_timeline_cache_finished_result = (str(provider), bool(ok), str(message))
-
-    @Slot()
-    def _finish_timeline_cache_thread(self) -> None:
-        sender = self.sender()
-        current_thread = getattr(self, "_dcc_timeline_cache_thread", None)
-        if current_thread is None or (sender is not None and sender is not current_thread):
-            return
-        result = getattr(self, "_dcc_timeline_cache_finished_result", None)
-        self._dcc_timeline_cache_thread = None
-        self._dcc_timeline_cache_worker = None
-        self._dcc_timeline_cache_provider = ""
-        self._dcc_timeline_cache_finished_result = None
-        pending_bindings = list(getattr(self, "_pending_deformation_binding_providers", set()) or set())
-        self._pending_deformation_binding_providers.clear()
-        if result is None:
-            message = "Timeline cache stopped."
-        else:
-            _provider, _ok, message = result
-        self._dcc_timeline_cache_status = message
-        self._resolved_shaded_status = message
-        if getattr(self, "cache_timeline_btn", None) is not None:
-            self.cache_timeline_btn.blockSignals(True)
-            self.cache_timeline_btn.setChecked(False)
-            self.cache_timeline_btn.blockSignals(False)
-        self.update_viewport_status()
-        for provider in pending_bindings:
-            QTimer.singleShot(0, lambda key=provider: self._start_maya_deformation_binding(key))
-
-    def _apply_cached_timeline_snapshots(self, snapshots: dict[str, dict[str, Any]], frame: int) -> bool:
-        if not snapshots:
-            return False
-        gpu_changed = bool(self.gpu_surface_active() and self.gpu_viewport.update_fast_snapshots(snapshots))
-        if self._apply_fast_transform_snapshot_updates(snapshots, apply_mesh_geometry=not gpu_changed) or gpu_changed:
-            self._dcc_scene_snapshots.update({
-                provider: self._merged_fast_transform_snapshot(provider, snapshot)
-                for provider, snapshot in snapshots.items()
-            })
-            self._last_scene_refresh_changed = True
-            self._resolved_shaded_status = f"Timeline cache: frame {int(frame)}"
-            self._refresh_coordinate_scale_status()
-            self._refresh_camera_authority_choices()
-            self.update_viewport_status()
-            if hasattr(self, "canvas") and self.canvas:
-                self.canvas.update()
-            return True
-        previous_proxy_state = self._capture_proxy_refresh_state()
-        had_existing_snapshots = bool(getattr(self, "_dcc_scene_snapshots", {}))
-        self._dcc_scene_snapshots.update({
-            provider: self._merged_fast_transform_snapshot(provider, snapshot)
-            for provider, snapshot in snapshots.items()
-        })
-        self._loaded_scene_providers = list(self._dcc_scene_snapshots.keys())
-        preserved_center = getattr(self.mesh, "scene_center", None) if had_existing_snapshots else None
-        preserved_scale = getattr(self.mesh, "scene_scale", None) if had_existing_snapshots else None
-        self.mesh = self._compose_loaded_scene_model(
-            scene_center=preserved_center,
-            scene_scale=preserved_scale,
-        )
-        self.sync_gpu_viewport(full=True)
-        self._apply_proxy_refresh_state(previous_proxy_state)
-        self._last_scene_refresh_changed = True
-        self._resolved_shaded_status = f"Timeline cache: frame {int(frame)}"
-        self._refresh_coordinate_scale_status()
-        self._sync_timeline_range_from_snapshots()
-        self._refresh_camera_authority_choices()
-        self.refresh_scene_outliner()
-        self.update_viewport_status()
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.update()
-        return True
 
     def _merged_fast_transform_snapshot(self, provider: str, partial_snapshot: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(partial_snapshot, dict):

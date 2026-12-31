@@ -6,12 +6,13 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTopology
+from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTopology, inspect_mesh_topology
 
+from .asset_metadata_service import _write_asset_json
+from .asset_family_types import CANONICAL_GEOMETRY_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -20,18 +21,70 @@ from tech_connector.game_engine.runtime.canonical_geometry_runtime_service impor
 
 CANONICAL_GEOMETRY_SCHEMA = "tech_connector.canonical_geometry.v1"
 CANONICAL_GEOMETRY_RUNTIME_SCHEMA = "tech_connector.canonical_geometry_runtime.v1"
-CANONICAL_GEOMETRY_TYPES = frozenset({
-    "tc.editable_mesh", "tc.curve", "tc.nurbs_surface", "tc.morph_target_set",
-    "tc.vertex_attribute_set", "tc.uv_layout", "tc.mesh_lod_set", "tc.instancer_set",
-    "tc.mesh_deformer_stack",
-    "tc.mesh_collection", "tc.subdivision_surface", "tc.point_cloud", "tc.volume_geometry",
-    "tc.heightfield", "tc.cad_model", "tc.photogrammetry_source", "tc.sculpt_layer_stack",
-    "tc.procedural_modeling_graph",
-})
 PORTABLE_DEFORMERS = frozenset({
     "blend_shape", "skin", "lattice", "delta_mush", "smooth", "wrap", "wire",
     "bend", "twist", "squash", "taper", "wave", "cluster", "corrective",
 })
+
+
+# One mapping for intake, editable child ownership, and export.
+_MESH_CHILDREN = (
+    ("uv_sets", "tc.uv_layout", "UVs", "uv_layout_asset_id", "sets", "mesh_asset_id"),
+    ("attributes", "tc.vertex_attribute_set", "Attributes", "attribute_set_asset_id", "attributes", "mesh_asset_id"),
+    ("morph_targets", "tc.morph_target_set", "Morphs", "morph_target_set_asset_id", "targets", "base_mesh_asset_id"),
+    ("deformers", "tc.mesh_deformer_stack", "Deformers", "deformer_stack_asset_id", "deformers", "mesh_asset_id"),
+    ("lods", "tc.mesh_lod_set", "LODs", "lod_set_asset_id", "levels", "source_mesh_asset_id"),
+)
+_MESH_FIELDS = {"source_id", "name", "vertices", "faces", "normals", "material_asset_ids",
+                "face_material_indices", *(row[0] for row in _MESH_CHILDREN)}
+
+
+def _check_mesh_channels(item: Mapping[str, Any]) -> None:
+    """Check associations against the current geometry before ingest or export."""
+    faces = item.get("faces") or ()
+    corners = sum(map(len, faces))
+    slots = item.get("material_asset_ids") or ()
+    assignments = item.get("face_material_indices") or ()
+    if assignments and (len(assignments) != len(faces) or any(
+        type(i) is not int or not 0 <= i < len(slots) for i in assignments
+    )):
+        raise ValueError("Face material indices must reference one valid slot per face.")
+    for uv in item.get("uv_sets") or ():
+        coords = uv.get("coordinates") or uv.get("uvs") or ()
+        if any(len(point) < 2 or not all(math.isfinite(v) for v in point[:2]) for point in coords):
+            raise ValueError("UV coordinates must have finite U and V components.")
+        if "face_vertex_indices" in uv:
+            indices = uv["face_vertex_indices"]
+            if len(indices) != corners or any(type(i) is not int or not 0 <= i < len(coords) for i in indices):
+                raise ValueError("UV indices must reference one valid coordinate per polygon corner.")
+    point_count = len(item.get("vertices") or ())
+    lengths = {"point": point_count, "corner": corners, "face": len(faces)}
+    for attr in item.get("attributes") or ():
+        expected = lengths.get(attr.get("domain"))
+        if expected is not None and "values" in attr and len(attr["values"]) not in (1, expected):
+            raise ValueError(f"Attribute {attr.get('name')} requires {expected} entries for this topology.")
+    for target in item.get("morph_targets") or ():
+        for delta in target.get("deltas") or ():
+            if isinstance(delta, Mapping) and "index" in delta:
+                index = delta["index"]
+                if type(index) is not int or not 0 <= index < point_count:
+                    raise ValueError("Morph target delta references a missing vertex.")
+
+
+def _mesh_warnings(item: Mapping[str, Any], database: AssetDatabase) -> list[str]:
+    source = item["source_id"]
+    warnings = []
+    extras = sorted(item.keys() - _MESH_FIELDS)
+    if extras:
+        warnings.append(f"{source}: retained as source metadata without translation: {', '.join(extras)}.")
+    for slot in item.get("material_asset_ids") or ():
+        if not slot or not database.asset(str(slot)):
+            warnings.append(f"{source}: unresolved material '{slot}'. Only the slot reference is retained.")
+    for deformer in item.get("deformers") or ():
+        kind = str(deformer.get("type") or "unknown")
+        if kind not in PORTABLE_DEFORMERS:
+            warnings.append(f"{source}: deformer '{kind}' preserved as source-proxy/bake fallback.")
+    return warnings
 
 
 @dataclass(frozen=True)
@@ -89,9 +142,7 @@ class CanonicalGeometryService:
         if errors:
             raise ValueError("Invalid canonical geometry: " + " ".join(errors))
         payload = {"schema": CANONICAL_GEOMETRY_SCHEMA, "type_id": record.asset_type, "name": record.source_path.name.split(".", 1)[0], "properties": properties}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata, dependencies=self._dependency_edges(record.asset_id, properties))
         return properties
 
@@ -131,54 +182,139 @@ class CanonicalGeometryService:
         if errors: raise ValueError("Canonical geometry is not executable: " + " ".join(errors))
         return execute_canonical_geometry(record.asset_type, self.properties(asset_id), context)
 
+    def inspect_mesh(self, asset_id: str) -> dict[str, Any]:
+        """Return editable component IDs, box bounds and topology issues without changing the asset."""
+        return inspect_mesh_topology(self.mesh_topology(asset_id))
+
+    def export_mesh_document(self, asset_ids: Sequence[str]) -> dict[str, Any]:
+        """Read editable meshes and their current channels into the DCC ingestion format."""
+        meshes = []
+        warnings = []
+        seen = set()
+        for asset_id in asset_ids:
+            record = self._require(asset_id)
+            if record.asset_type != "tc.editable_mesh":
+                raise ValueError("Mesh export requires editable meshes.")
+            data = self.properties(asset_id)
+            source_id = data.get("dcc_source_id") or asset_id
+            if source_id in seen:
+                raise ValueError(f"Duplicate mesh source ID: {source_id}")
+            seen.add(source_id)
+            item = dict(data.get("dcc_extensions") or {})
+            item.update({
+                "source_id": source_id,
+                "name": data.get("dcc_name") or record.source_path.name.split(".", 1)[0],
+                "vertices": data["topology"]["vertices"],
+                "faces": data["topology"]["faces"],
+                "normals": data.get("normals", []),
+                "material_asset_ids": data.get("material_asset_ids", []),
+            })
+            MeshTopology.from_data(item["vertices"], item["faces"])
+            if "face_material_indices" in data:
+                item["face_material_indices"] = data["face_material_indices"]
+            for key, type_id, _, link, field, owner in _MESH_CHILDREN:
+                child_id = data.get(link)
+                if not child_id:
+                    continue
+                if self._require(child_id).asset_type != type_id:
+                    raise ValueError(f"{source_id}: unexpected asset type for {link}.")
+                child = self.properties(child_id)
+                if child.get(owner) != asset_id:
+                    raise ValueError(f"{source_id}: {link} belongs to a different mesh.")
+                item[key] = child[field]
+            _check_mesh_channels(item)
+            warnings.extend(_mesh_warnings(item, self.database))
+            meshes.append(item)
+        return {"meshes": meshes, "warnings": warnings}
+
     def ingest_dcc_geometry(self, source_asset_id: str, document: Mapping[str, Any], *, folder: str | Path = "Assets/Geometry/Converted") -> GeometryIngestReceipt:
         source = self.database.asset(str(source_asset_id))
         if source is None:
             raise KeyError(f"Unknown source asset: {source_asset_id}")
         created: list[str] = []; mapping: dict[str, str] = {}; warnings: list[str] = []
 
+        # Validate all incoming meshes before creating any files. Resolve names
+        # once so two parts cannot silently overwrite the same source mapping.
+        meshes = []
+        seen = set()
         for row in document.get("meshes") or ():
-            item = dict(row); source_id = str(item.get("source_id") or item.get("name") or f"mesh_{len(mapping)}")
-            mesh = self.create("tc.editable_mesh", str(item.get("name") or "Mesh"), folder=folder, properties={
+            item = dict(row)
+            source_id = str(item.get("source_id") or item.get("name") or f"mesh_{len(meshes)}")
+            if source_id in seen:
+                raise ValueError(f"Duplicate mesh source ID: {source_id}")
+            seen.add(source_id)
+            item["source_id"] = source_id
+            if isinstance(item.get("attributes"), Mapping):
+                # Procedural graph nodes group GeometryField records by domain and name.
+                item["attributes"] = [
+                    {"domain": domain, "name": name, **field}
+                    for domain, fields in item["attributes"].items()
+                    for name, field in fields.items()
+                ]
+            MeshTopology.from_data(item.get("vertices") or (), item.get("faces") or ())
+            _check_mesh_channels(item)
+            for key, type_id, _, _, _, _ in _MESH_CHILDREN:
+                if item.get(key):
+                    properties = _child_properties(type_id, "", item[key])
+                    errors = [issue.message for issue in validate_canonical_geometry(type_id, properties)
+                              if issue.severity == "error"]
+                    if errors:
+                        raise ValueError(f"{source_id}: " + " ".join(errors))
+            warnings.extend(_mesh_warnings(item, self.database))
+            meshes.append(item)
+
+        other_rows = {}
+        for family, prefix in (("curves", "curve"), ("surfaces", "surface"), ("instancers", "instancer")):
+            other_rows[family] = []
+            for row in document.get(family) or ():
+                item = dict(row)
+                identifier = str(item.get("source_id") or item.get("name") or f"{prefix}_{len(seen)}")
+                if identifier in seen:
+                    raise ValueError(f"Duplicate geometry source ID: {identifier}")
+                seen.add(identifier)
+                item["source_id"] = identifier
+                other_rows[family].append(item)
+
+        for item in meshes:
+            source_id = item["source_id"]
+            name = str(item.get("name") or "Mesh")
+            properties = {
                 "source_asset_id": source_asset_id,
-                "topology": {"vertices": deepcopy(list(item.get("vertices") or ())), "faces": deepcopy(list(item.get("faces") or ()))},
-                "normals": deepcopy(list(item.get("normals") or ())),
-                "material_asset_ids": deepcopy(list(item.get("material_asset_ids") or ())),
+                "dcc_source_id": source_id,
+                "dcc_name": name,
+                "dcc_extensions": {key: item[key] for key in item.keys() - _MESH_FIELDS},
+                "topology": {"vertices": item["vertices"], "faces": item.get("faces") or []},
+                "normals": item.get("normals") or [],
+                "material_asset_ids": item.get("material_asset_ids") or [],
                 "history": [{"operation": "dcc_ingest", "source_id": source_id}],
-            })
-            created.append(mesh.asset_id); mapping[source_id] = mesh.asset_id
+            }
+            if "face_material_indices" in item:
+                properties["face_material_indices"] = item["face_material_indices"]
+            mesh = self.create("tc.editable_mesh", name, folder=folder, properties=properties)
+            created.append(mesh.asset_id)
+            mapping[source_id] = mesh.asset_id
             linked: dict[str, str] = {}
-            for key, type_id, suffix, property_name in (
-                ("uv_sets", "tc.uv_layout", "UVs", "uv_layout_asset_id"),
-                ("attributes", "tc.vertex_attribute_set", "Attributes", "attribute_set_asset_id"),
-                ("morph_targets", "tc.morph_target_set", "Morphs", "morph_target_set_asset_id"),
-                ("deformers", "tc.mesh_deformer_stack", "Deformers", "deformer_stack_asset_id"),
-                ("lods", "tc.mesh_lod_set", "LODs", "lod_set_asset_id"),
-            ):
+            for key, type_id, suffix, property_name, _, _ in _MESH_CHILDREN:
                 content = item.get(key)
                 if not content:
                     continue
                 child_properties = _child_properties(type_id, mesh.asset_id, content)
-                child = self.create(type_id, f"{item.get('name') or 'Mesh'}_{suffix}", folder=folder, properties=child_properties)
-                created.append(child.asset_id); linked[property_name] = child.asset_id
-                if type_id == "tc.mesh_deformer_stack":
-                    for deformer in content:
-                        kind = str(dict(deformer).get("type") or "unknown")
-                        if kind not in PORTABLE_DEFORMERS:
-                            warnings.append(f"{source_id}: deformer '{kind}' preserved as source-proxy/bake fallback.")
+                child = self.create(type_id, f"{name}_{suffix}", folder=folder, properties=child_properties)
+                created.append(child.asset_id)
+                linked[property_name] = child.asset_id
             if linked:
                 self.update(mesh.asset_id, linked)
 
-        for row in document.get("curves") or ():
-            item = dict(row); source_id = str(item.get("source_id") or item.get("name") or f"curve_{len(mapping)}")
+        for item in other_rows["curves"]:
+            source_id = item["source_id"]
             asset = self.create("tc.curve", str(item.get("name") or "Curve"), folder=folder, properties={**item, "source_asset_id": source_asset_id})
             created.append(asset.asset_id); mapping[source_id] = asset.asset_id
-        for row in document.get("surfaces") or ():
-            item = dict(row); source_id = str(item.get("source_id") or item.get("name") or f"surface_{len(mapping)}")
+        for item in other_rows["surfaces"]:
+            source_id = item["source_id"]
             asset = self.create("tc.nurbs_surface", str(item.get("name") or "Surface"), folder=folder, properties={**item, "source_asset_id": source_asset_id})
             created.append(asset.asset_id); mapping[source_id] = asset.asset_id
-        for row in document.get("instancers") or ():
-            item = dict(row); source_id = str(item.get("source_id") or item.get("name") or f"instancer_{len(mapping)}")
+        for item in other_rows["instancers"]:
+            source_id = item["source_id"]
             prototypes = [mapping.get(str(value), str(value)) for value in item.get("prototype_asset_ids") or item.get("prototypes") or ()]
             asset = self.create("tc.instancer_set", str(item.get("name") or "Instances"), folder=folder, properties={**item, "source_asset_id": source_asset_id, "prototype_asset_ids": prototypes})
             created.append(asset.asset_id); mapping[source_id] = asset.asset_id
@@ -223,18 +359,16 @@ class CanonicalGeometryService:
 
 
 def _child_properties(type_id: str, mesh_asset_id: str, content: Any) -> dict[str, Any]:
-    if type_id == "tc.uv_layout": return {"mesh_asset_id": mesh_asset_id, "sets": deepcopy(list(content))}
-    if type_id == "tc.vertex_attribute_set": return {"mesh_asset_id": mesh_asset_id, "attributes": deepcopy(list(content))}
-    if type_id == "tc.morph_target_set": return {"base_mesh_asset_id": mesh_asset_id, "targets": deepcopy(list(content))}
-    if type_id == "tc.mesh_deformer_stack":
-        rows = []
-        for value in content:
-            item = deepcopy(dict(value)); kind = str(item.get("type") or "unknown")
-            if kind not in PORTABLE_DEFORMERS:
-                item.setdefault("source_owned", True); item.setdefault("bake_policy", "bake")
-            rows.append(item)
-        return {"mesh_asset_id": mesh_asset_id, "deformers": rows}
-    if type_id == "tc.mesh_lod_set": return {"source_mesh_asset_id": mesh_asset_id, "levels": deepcopy(list(content))}
+    for _, kind, _, _, field, owner in _MESH_CHILDREN:
+        if type_id != kind:
+            continue
+        rows = deepcopy(list(content))
+        if kind == "tc.mesh_deformer_stack":
+            for item in rows:
+                if item.get("type") not in PORTABLE_DEFORMERS:
+                    item.setdefault("source_owned", True)
+                    item.setdefault("bake_policy", "bake")
+        return {owner: mesh_asset_id, field: rows}
     raise KeyError(type_id)
 
 

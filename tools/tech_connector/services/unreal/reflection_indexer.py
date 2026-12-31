@@ -6,6 +6,7 @@ The reflection scan runs inside Unreal through the existing HTTP bridge, then
 persists the returned metadata into the existing DCC intelligence database.
 """
 
+from contextlib import closing
 import json
 import time
 from typing import Any
@@ -99,7 +100,7 @@ def classify(name, obj):
     return "property"
 
 
-def class_members(cls, class_name, max_members=220):
+def class_members(cls, class_name, max_members=None):
     members = []
     for member_name in dir(cls)[:max_members]:
         if member_name.startswith("__") and member_name.endswith("__"):
@@ -145,7 +146,7 @@ def enum_values(obj):
                 values.append({"name": name, "value": safe_str(value)})
     except Exception:
         pass
-    return values[:500]
+    return values
 
 
 started = time.time()
@@ -243,8 +244,11 @@ def _param_schema(parameters: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def persist_reflection_payload(payload: dict[str, Any], project_root: str | None = None) -> dict[str, Any]:
-    store = open_store(project_root)
-    try:
+    from tech_connector.services.unreal.unreal_capability_inventory_service import (
+        build_unreal_capability_inventory,
+    )
+
+    with closing(open_store(project_root)) as store, store.transaction():
         project = ensure_project(store, project_root)
         counts = {
             "modules": 0,
@@ -473,15 +477,14 @@ def persist_reflection_payload(payload: dict[str, Any], project_root: str | None
                     metadata={"source": "unreal_reflection"},
                 )
 
-        return {
-            "success": True,
-            "project_id": project.id,
-            "source_count": payload.get("count"),
-            "duration_ms": payload.get("duration_ms"),
-            "counts": counts,
-        }
-    finally:
-        store.close()
+    build_unreal_capability_inventory.cache_clear()
+    return {
+        "success": True,
+        "project_id": project.id,
+        "source_count": payload.get("count"),
+        "duration_ms": payload.get("duration_ms"),
+        "counts": counts,
+    }
 
 
 def refresh_unreal_reflection_index(project_root: str | None = None, *, timeout: float = 60.0) -> dict[str, Any]:

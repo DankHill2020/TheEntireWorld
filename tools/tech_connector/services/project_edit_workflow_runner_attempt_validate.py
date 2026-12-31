@@ -61,46 +61,12 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
         if str(value).strip()
     ]
     approved_contract = str(metadata.get("approved_contract") or "").strip()
-    code_blocks = _deps.re.findall(
-        r"```(?:python|py)?\s*\n(.*?)\n?```",
-        owner_source,
-        flags=_deps.re.IGNORECASE | _deps.re.DOTALL,
-    )
-    if code_blocks:
-        owner_source = "\n\n".join(block.strip() for block in code_blocks)
+    checklist = list(metadata.get("api_checklist") or ())
     failures = [str(value) for value in metadata.get("all_validation_errors") or []]
     if not targets or not objective or not owner_source or not failures:
         return stage
-    signatures = _deps.re.findall(
-        r"^\s*(?:async\s+)?def\s+[A-Za-z_]\w*\s*\([^\n]*",
-        owner_source,
-        flags=_deps.re.MULTILINE,
-    )
-    method_names = list(dict.fromkeys(
-        match.group(1)
-        for match in _deps.re.finditer(
-            r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(",
-            owner_source,
-            flags=_deps.re.MULTILINE,
-        )
-    ))
-    reconstruct_state = (
-        int(metadata.get("repair_attempt") or 1) <= 1
-        and
-        len(targets) == 1
-        and len(signatures) <= 8
-        and any(
-            "executable implementation is unchanged" in failure
-            or "[repair-scope:class]" in failure
-            for failure in failures
-        )
-    )
-    source_context = (
-        "class " + targets[0] + ":\n"
-        + "\n".join("    " + signature.strip() for signature in signatures)
-        if reconstruct_state
-        else owner_source
-    )
+    # The class body is part of the repair contract. Extracting signatures
+    # loses constructors, decorators, enclosed state and definition order.
     invariant_guidance = (
         "Before writing code, derive a compact invariant ledger from the request: "
         "for each piece of persistent state identify its meaning, initializer, "
@@ -118,8 +84,7 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
             "Return only valid Python source for exactly these complete class declarations: "
             + ", ".join(targets) + ".",
             "Preserve every existing public method unless the request explicitly removes it.",
-            "Return the complete class including these current methods: "
-            + (", ".join(method_names) or "(none found)"),
+            *checklist,
             "The original request and the validation failures are authoritative; fix shared state "
             "across writers and readers, not just one method.",
             "Use imports only when needed. No Markdown, diffs, ellipses, or explanation.",
@@ -129,8 +94,8 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
             "Original request:",
             objective,
             "",
-            "Current class source or public signature surface:",
-            source_context,
+            "Current class source:",
+            owner_source,
             "",
             "Verified generated package interfaces (use only these public APIs):",
             *(package_interfaces or ["(none supplied)"]),
@@ -171,40 +136,6 @@ class _ProjectEditAttemptValidatePhase:
 
         :return: None.
         """
-        self.generated_files, self.atomic_json_save_repair = (
-            _deps._repair_explicit_atomic_json_save(
-                self.generated_files,
-                self.errors,
-                request_prompt=self.prompt,
-            )
-        )
-        if self.atomic_json_save_repair:
-            self.candidate = _deps.build_project_edit_multi_file_candidate(
-                self.generated_files
-            )
-            if self.status_callback:
-                self.status_callback(
-                    "Applied approved atomic JSON-save repair: "
-                    + self.atomic_json_save_repair
-                )
-            raise _WorkflowContinue()
-        self.generated_files, self.preferences_manager_test_repair = (
-            _deps._repair_explicit_preferences_manager_tests(
-                self.generated_files,
-                self.errors,
-                request_prompt=self.prompt,
-            )
-        )
-        if self.preferences_manager_test_repair:
-            self.candidate = _deps.build_project_edit_multi_file_candidate(
-                self.generated_files
-            )
-            if self.status_callback:
-                self.status_callback(
-                    "Applied verified public preference tests: "
-                    + self.preferences_manager_test_repair
-                )
-            raise _WorkflowContinue()
         self.generated_files, self.invalid_json_test_repair = (
             _deps._repair_invalid_json_load_test(
                 self.generated_files,
@@ -223,33 +154,13 @@ class _ProjectEditAttemptValidatePhase:
                     + self.invalid_json_test_repair
                 )
             raise _WorkflowContinue()
-        self.independently_verified_contracts = (
-            _deps._verify_applicable_registered_contracts(
-                self.generated_files,
-                request_prompt=self.prompt,
-            )
-        )
-        self.disposable_proof_only_errors = _disposable_proof_only_errors(
-            self.errors
-        )
-        if (
-            self.independently_verified_contracts
-            and self.disposable_proof_only_errors
-        ):
-            self.preview = _deps.replace(
-                self.preview,
-                ok=True,
-                status="preview_ok",
-                errors=[],
-            )
-            self.errors = []
-            if self.status_callback:
-                self.status_callback(
-                    "Accepted independently verified full contract after a "
-                    "disposable proof-only failure: "
-                    + ", ".join(self.independently_verified_contracts)
-                )
-            return
+        # A passing ancillary check cannot erase a failed disposable proof.
+        self._diagnose_disposable_patch_failure()
+        self._check_host_and_shared_state_repairs()
+        self._choose_repair_scope_for_validation_errors()
+        self._apply_validation_repair_strategy()
+
+    def _diagnose_disposable_patch_failure(self) -> None:
         if "Disposable generated-patch validation failed:" in "\n".join(self.errors):
             self.repaired_validation_files, self.called_property_repair = (
                 _deps._repair_called_approved_property(
@@ -955,6 +866,8 @@ class _ProjectEditAttemptValidatePhase:
                     for path, symbol in self.snapshot_plan_by_owner
                     if (path, symbol) not in self.stalled_callable_symbols
                 ]
+
+    def _check_host_and_shared_state_repairs(self) -> None:
         self.generated_files, self.deterministic_host_repair = (
             _deps._repair_unbound_host_test_binding(
                 self.generated_files, errors=self.errors, targets=self.callable_targets
@@ -1212,6 +1125,8 @@ class _ProjectEditAttemptValidatePhase:
                     )
                 ):
                     self.class_targets.append(self.key)
+
+    def _choose_repair_scope_for_validation_errors(self) -> None:
         if self.harness_oracle_invalid:
             self.class_targets = [
                 key
@@ -1471,6 +1386,8 @@ class _ProjectEditAttemptValidatePhase:
                         "Rejected bounded missing-member repair: "
                         + " | ".join(self.missing_member_errors)
                     )
+
+    def _apply_validation_repair_strategy(self) -> None:
         if (
             self.class_targets
             and (not self.callable_targets or self.coherent_class_repair_required)

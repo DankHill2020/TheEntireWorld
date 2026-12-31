@@ -7,12 +7,12 @@ from dataclasses import asdict, dataclass
 import base64
 from io import BytesIO
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from PIL import Image, ImageChops
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
@@ -123,7 +123,7 @@ class ImageProjectAssetService:
 
     @staticmethod
     def _write(path: Path, value: Mapping[str, Any]) -> None:
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp"); temporary.write_text(json.dumps(dict(value), indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, path)
+        _write_asset_json(path, value)
 
 
 __all__ = ["IMAGE_PROJECT_SCHEMA", "ImageProjectAssetService", "ImageProjectIssue"]

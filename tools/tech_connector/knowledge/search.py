@@ -26,7 +26,8 @@ def get_installed_ollama_models() -> list[str]:
     try:
         proxy_handler = urllib.request.ProxyHandler({})
         opener = urllib.request.build_opener(proxy_handler)
-        with opener.open("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+        from tech_connector.services.ollama_service import OLLAMA_BASE_URL
+        with opener.open(f"{OLLAMA_BASE_URL}/api/tags", timeout=5) as response:
             data = json.loads(response.read().decode("utf-8"))
             return [m["name"] for m in data.get("models", [])]
     except Exception:
@@ -89,11 +90,14 @@ def _is_tiny_model(model: str) -> bool:
     return bool(re.search(r"(?<!\d)(?:0\.[0-9]+|1(?:\.[0-9]+)?|2(?:\.[0-9]+)?|3(?:\.[0-9]+)?)b\b", text))
 
 
+def _model_size_in_billions(name: str) -> float:
+    match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)b\b", str(name or "").lower())
+    return float(match.group(1)) if match else 0.0
+
+
 def _balanced_local_coder_model(models: list[str]) -> str:
     def score(name: str) -> float:
-        text = (name or "").lower()
-        match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)b\b", text)
-        size = float(match.group(1)) if match else 0.0
+        size = _model_size_in_billions(name)
         if 7.0 <= size <= 16.0:
             return 100.0 - abs(size - 14.0)
         if size > 16.0:
@@ -108,8 +112,7 @@ def _balanced_local_general_model(models: list[str]) -> str:
     """Choose a responsive general model for planning when a family is absent."""
 
     def score(name: str) -> tuple[int, float]:
-        match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)b\b", str(name or "").lower())
-        size = float(match.group(1)) if match else 0.0
+        size = _model_size_in_billions(name)
         if 7.0 <= size <= 14.0:
             return (2, -abs(size - 8.0))
         return (1, size)
@@ -134,16 +137,45 @@ def _preferred_local_coder_model(models: list[str], preference: str) -> str:
     if preference not in target_sizes:
         return _balanced_local_coder_model(models)
 
-    def size(name: str) -> float:
-        match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)b\b", str(name or "").lower())
-        return float(match.group(1)) if match else 0.0
-
-    sized = [(size(name), name) for name in models if name]
+    sized = [(_model_size_in_billions(name), name) for name in models if name]
     target = target_sizes[preference]
     capable = sorted((item for item in sized if item[0] >= target), key=lambda item: item[0])
     if capable:
         return capable[0][1]
     return max(sized, default=(0.0, ""))[1]
+
+
+def _local_chat(payload_data, timeout, consume):
+    """Share grammar recovery across streamed, early JSON and buffered chat."""
+    import json
+    import urllib.error
+    import urllib.request
+    from tech_connector.services.local_decoder_service import LocalDecoder, check_grammar_error
+    from tech_connector.services.ollama_service import OLLAMA_BASE_URL, track_desktop_model
+
+    model = payload_data["model"]
+    track_desktop_model(model)
+    decoder = LocalDecoder("ollama", model, payload_data.get("format"))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def submit(wire, remaining):
+        packet = payload_data.copy()
+        if wire is not None:
+            packet["format"] = wire
+        request = urllib.request.Request(
+            f"{OLLAMA_BASE_URL}/api/chat", data=json.dumps(packet).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            response = opener.open(request, timeout=remaining)
+        except urllib.error.HTTPError as exc:
+            with exc:
+                check_grammar_error(exc.code, exc.read(16384).decode("utf-8", errors="replace") or exc.reason)
+            raise
+        with response:
+            return consume(response, decoder)
+
+    return decoder.generate(submit, timeout)
 
 
 def query_ollama_text(
@@ -162,7 +194,8 @@ def query_ollama_text(
     progress_callback=None,
     progress_interval_seconds: float = 5.0,
 ):
-    import urllib.request
+    import time
+    from tech_connector.services.local_decoder_service import GrammarRejected, LocalReplyError, check_grammar_error
     import json
     try:
         from tech_connector.services.ollama_resource_service import build_ollama_options, ollama_keep_alive
@@ -211,57 +244,49 @@ def query_ollama_text(
         payload_data["think"] = bool(think)
     if response_format is not None:
         payload_data["format"] = response_format
-    payload = json.dumps(payload_data).encode("utf-8")
-    
-    req = urllib.request.Request(
-        "http://127.0.0.1:11434/api/chat",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        proxy_handler = urllib.request.ProxyHandler({})
-        opener = urllib.request.build_opener(proxy_handler)
-        with opener.open(req, timeout=timeout) as response:
-            if progress_callback:
-                import time
+    def consume(response, decoder):
+        if progress_callback:
+            chunks = []
+            started = last_progress = time.monotonic()
+            event = {}
+            for raw_line in response:
+                if not raw_line.strip():
+                    continue
+                event = json.loads(raw_line.decode("utf-8"))
+                if event.get("error"):
+                    if not chunks:
+                        check_grammar_error(None, event["error"])
+                    raise RuntimeError("Ollama interrupted the response.")
+                content = str((event.get("message") or {}).get("content") or "")
+                if content:
+                    chunks.append(content)
+                now = time.monotonic()
+                if event.get("done") or now - last_progress >= progress_interval_seconds:
+                    progress_callback({
+                        "elapsed_seconds": round(now - started, 1),
+                        "characters_received": sum(len(chunk) for chunk in chunks),
+                        "done": bool(event.get("done")),
+                        "model": model,
+                    })
+                    last_progress = now
+                if event.get("done"):
+                    break
+            value = "".join(chunks)
+        else:
+            event = json.loads(response.read().decode("utf-8"))
+            if event.get("error"):
+                check_grammar_error(None, event["error"])
+                raise RuntimeError("Ollama rejected the response.")
+            value = (event.get("message") or {}).get("content", "")
+        if telemetry_callback:
+            telemetry_callback({**{key: item for key, item in event.items() if key != "message"},
+                                **decoder.metrics})
+        return decoder.validate(value, reason=event.get("done_reason"))
 
-                chunks: list[str] = []
-                started = time.monotonic()
-                last_progress = started
-                for raw_line in response:
-                    if not raw_line.strip():
-                        continue
-                    event = json.loads(raw_line.decode("utf-8"))
-                    content = str((event.get("message") or {}).get("content") or "")
-                    if content:
-                        chunks.append(content)
-                    now = time.monotonic()
-                    if event.get("done") or now - last_progress >= progress_interval_seconds:
-                        progress_callback({
-                            "elapsed_seconds": round(now - started, 1),
-                            "characters_received": sum(len(chunk) for chunk in chunks),
-                            "done": bool(event.get("done")),
-                            "model": model,
-                        })
-                        last_progress = now
-                    if event.get("done"):
-                        if telemetry_callback:
-                            telemetry_callback({
-                                key: value
-                                for key, value in event.items()
-                                if key != "message"
-                            })
-                        break
-                return "".join(chunks)
-            res = json.loads(response.read().decode("utf-8"))
-            if telemetry_callback:
-                telemetry_callback({
-                    key: value
-                    for key, value in res.items()
-                    if key != "message"
-                })
-            return res["message"]["content"]
+    try:
+        return _local_chat(payload_data, timeout, consume)
+    except (GrammarRejected, LocalReplyError):
+        raise
     except Exception as e:
         print(f"Error querying Ollama ({model}): {e}")
         return None
@@ -285,7 +310,7 @@ def query_ollama_json_until_complete(
 
     import json
     import time
-    import urllib.request
+    from tech_connector.services.local_decoder_service import GrammarRejected, LocalReplyError, check_grammar_error
 
     try:
         from tech_connector.services.ollama_resource_service import build_ollama_options, ollama_keep_alive
@@ -312,69 +337,69 @@ def query_ollama_json_until_complete(
         coder_preference=coder_preference,
     ).replace("ollama:", "", 1).strip()
     print(f"[Ollama Status] Active streaming JSON model: {model}", flush=True)
-    payload = json.dumps(
-        {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "stream": True,
-            "keep_alive": keep_alive,
-            "format": response_format,
-            "think": False,
-            "options": options,
-        }
-    ).encode("utf-8")
-    request = urllib.request.Request(
-        "http://127.0.0.1:11434/api/chat",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    decoder = json.JSONDecoder()
-    accumulated = ""
+    payload_data = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "stream": True,
+        "keep_alive": keep_alive,
+        "format": response_format,
+        "think": False,
+        "options": options,
+    }
     started = time.monotonic()
     wall_limit = (
         max(0.1, min(float(timeout), float(max_wall_seconds)))
         if max_wall_seconds is not None
         else float(timeout)
     )
+
+    def consume(response, decoder):
+        parser = json.JSONDecoder()
+        accumulated = ""
+        event = {}
+        for raw_line in response:
+            if time.monotonic() - started > wall_limit:
+                raise TimeoutError(f"Streaming JSON generation exceeded {wall_limit:.1f} seconds.")
+            if not raw_line.strip():
+                continue
+            event = json.loads(raw_line.decode("utf-8"))
+            if event.get("error"):
+                if not accumulated:
+                    check_grammar_error(None, event["error"])
+                raise RuntimeError("Ollama interrupted the JSON response.")
+            chunk = str(dict(event.get("message") or {}).get("content") or "")
+            if chunk:
+                accumulated += chunk
+                if progress_callback:
+                    progress_callback(chunk, accumulated)
+                candidate = accumulated.strip()
+                if candidate.startswith("```json"):
+                    candidate = candidate[7:].lstrip()
+                elif candidate.startswith("```"):
+                    candidate = candidate[3:].lstrip()
+                try:
+                    _value, end = parser.raw_decode(candidate)
+                except json.JSONDecodeError:
+                    if event.get("done"):
+                        break
+                    continue
+                trailing = candidate[end:].strip()
+                if not trailing or trailing == "```":
+                    return decoder.validate(candidate[:end], reason=event.get("done_reason"))
+            if event.get("done"):
+                break
+        return decoder.validate(accumulated.strip(), reason=event.get("done_reason"))
+
     try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(request, timeout=wall_limit) as response:
-            for raw_line in response:
-                if time.monotonic() - started > wall_limit:
-                    raise TimeoutError(
-                        f"Streaming JSON generation exceeded {wall_limit:.1f} seconds."
-                    )
-                event = json.loads(raw_line.decode("utf-8"))
-                chunk = str(dict(event.get("message") or {}).get("content") or "")
-                if chunk:
-                    accumulated += chunk
-                    if progress_callback:
-                        progress_callback(chunk, accumulated)
-                    candidate = accumulated.strip()
-                    if candidate.startswith("```json"):
-                        candidate = candidate[7:].lstrip()
-                    elif candidate.startswith("```"):
-                        candidate = candidate[3:].lstrip()
-                    try:
-                        _value, end = decoder.raw_decode(candidate)
-                    except json.JSONDecodeError:
-                        continue
-                    trailing = candidate[end:].strip()
-                    if not trailing or trailing == "```":
-                        return candidate[:end]
-                if event.get("done"):
-                    break
-    except TimeoutError as exc:
-        print(f"Error streaming Ollama JSON ({model}): {exc}", flush=True)
-        return accumulated.strip() or None
+        return _local_chat(payload_data, wall_limit, consume)
+    except (GrammarRejected, LocalReplyError):
+        raise
     except Exception as exc:
         print(f"Error streaming Ollama JSON ({model}): {exc}", flush=True)
         return None
-    return accumulated.strip() or None
 
 
 def is_scrolling_restoration_query(question: str) -> bool:
@@ -1253,7 +1278,7 @@ def _connect_index(project_root: str | None = None):
     db = _index_db_path(project_root)
     if not db.exists():
         raise FileNotFoundError(f"Knowledge index not found: {db}")
-    uri = db.resolve().as_uri() + "?mode=ro&immutable=1"
+    uri = db.resolve().as_uri() + "?mode=ro"
     conn = sqlite3.connect(uri, timeout=30, uri=True)
     try:
         conn.execute("PRAGMA busy_timeout = 30000")
@@ -1623,6 +1648,9 @@ def _fts_or_query(terms: list[str]) -> str:
 
 
 _TRANSIENT_INDEX_PATH_SQL = """
+ AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), '.tech_connector/acceptance/') = 0
+ AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), '.tech_connector/qualification/') = 0
+ AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), 'tech_connector/benchmarks/results/') = 0
  AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), '.codex_stress/') = 0
  AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), '.codex_tmp/') = 0
  AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), 'workflow_checkpoints/') = 0
@@ -1907,6 +1935,18 @@ def search_index_classes(base_class: str | None = None, terms: list[str] | None 
         return _rank_scoped_rows(rows, active_path=active_path, project_roots=project_roots, scope=scope, limit=limit)
 
 
+def _deduplicate_usage_results(items, key_fields):
+    seen = set()
+    out = []
+    for item in items:
+        key = tuple(item.get(k) for k in key_fields)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
+
+
 def search_index_usages(query_or_symbol: str, *, limit: int = 100, active_path: str | None = None, scope: str = SOURCE_PROJECT, project_roots: list[str] | None = None, project_root: str | None = None) -> dict:
     """Project-wide usage search with exact, import, call, chunk, and related fallback results."""
     exact_terms = extract_code_search_terms(query_or_symbol)
@@ -1929,29 +1969,18 @@ def search_index_usages(query_or_symbol: str, *, limit: int = 100, active_path: 
         if not exact_symbols and not exact_chunks:
             related_chunks = search_index_chunks(related_terms, limit=30, active_path=active_path, scope=scope, project_roots=project_roots, project_root=project_root)
 
-    def dedupe(items, key_fields):
-        seen = set()
-        out = []
-        for item in items:
-            key = tuple(item.get(k) for k in key_fields)
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(item)
-        return out
-
     return {
         "query": query_or_symbol,
         "exact_terms": exact_terms,
         "related_terms": related_terms,
         "scope": scope,
         "project_roots": project_roots or [],
-        "exact_symbols": dedupe(exact_symbols, ("path", "qualname", "start_line")),
-        "exact_chunks": dedupe(exact_chunks, ("path", "chunk_index")),
-        "exact_imports": dedupe(exact_imports, ("path", "import_name")),
-        "exact_calls": dedupe(exact_calls, ("path", "qualname", "call_name", "call_lineno", "call_col")),
-        "related_symbols": dedupe(related_symbols, ("path", "qualname", "start_line")),
-        "related_chunks": dedupe(related_chunks, ("path", "chunk_index")),
+        "exact_symbols": _deduplicate_usage_results(exact_symbols, ("path", "qualname", "start_line")),
+        "exact_chunks": _deduplicate_usage_results(exact_chunks, ("path", "chunk_index")),
+        "exact_imports": _deduplicate_usage_results(exact_imports, ("path", "import_name")),
+        "exact_calls": _deduplicate_usage_results(exact_calls, ("path", "qualname", "call_name", "call_lineno", "call_col")),
+        "related_symbols": _deduplicate_usage_results(related_symbols, ("path", "qualname", "start_line")),
+        "related_chunks": _deduplicate_usage_results(related_chunks, ("path", "chunk_index")),
     }
 
 

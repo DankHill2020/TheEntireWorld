@@ -57,7 +57,7 @@ def open_scene_with_specific_references(maya_file, reference_list):
     Opens a Maya scene and loads only the specified references, ignoring any others.
 
     :param maya_file: Full path to the .ma or .mb file
-    :param reference_list: List of dictionaries [{"path": "...", "namespace": "..."}, ...]
+    :param reference_list: Sequence of reference path and node pairs.
     """
 
     maya_file = maya_file.replace('\\', '/')
@@ -66,16 +66,16 @@ def open_scene_with_specific_references(maya_file, reference_list):
 
     if current_scene != maya_file:
         cmds.file(maya_file, open=True, force=True, loadReferenceDepth="none", prompt=False)
-    all_refs = cmds.ls(type='reference') or []
+    all_refs = set(cmds.ls(type='reference') or [])
     for ref in reference_list:
         ref_path = ref[0]
         ref_node = ref[1]
 
-        if not cmds.referenceQuery(ref_node, isLoaded=True) and ref_node in all_refs:
+        if ref_node in all_refs and not cmds.referenceQuery(ref_node, isLoaded=True):
             try:
                 cmds.file(ref_path, loadReference=ref_node)
-            except:
-                print("LOAD FAILED")
+            except Exception as exc:
+                cmds.warning(f"Could not load reference {ref_node}: {exc}")
 
 
 def find_references_from_namespace(namespace):
@@ -100,58 +100,38 @@ def find_references_from_namespace(namespace):
             seen_ref_nodes.add(ref_node)
             seen_ref_paths.add(clean_path)
 
-    def get_ref_node(node):
-        try:
-            return cmds.referenceQuery(node, referenceNode=True)
-        except:
-            return None
+    def add_drivers(plug):
+        for driver in cmds.listConnections(plug, source=True, destination=False) or []:
+            try:
+                owner = cmds.referenceQuery(driver, referenceNode=True)
+            except (RuntimeError, TypeError, ValueError):
+                continue  # Local drivers have no owning reference.
+            if owner and owner not in seen_ref_nodes:
+                path = cmds.referenceQuery(owner, filename=True, unresolvedName=False)
+                add_reference(path, owner)
 
     for ref_node in all_ref_nodes:
         try:
             ref_namespace = cmds.referenceQuery(ref_node, namespace=True).lstrip(':')
-            if ref_namespace.startswith(namespace):
-                ref_path = cmds.referenceQuery(ref_node, filename=True, unresolvedName=False)
-                add_reference(ref_path, ref_node)
+            if not ref_namespace.startswith(namespace):
+                continue
+            ref_path = cmds.referenceQuery(ref_node, filename=True, unresolvedName=False)
+            add_reference(ref_path, ref_node)
 
-                # Also get sub-reference nodes using same file
-                for other_ref_node in all_ref_nodes:
-                    try:
-                        other_path = cmds.referenceQuery(other_ref_node, filename=True, unresolvedName=False)
-                        if other_path == ref_path and other_ref_node != ref_node:
-                            add_reference(other_path, other_ref_node)
-                    except:
-                        continue
-
-                # Find constraint dependencies
-                nodes = cmds.referenceQuery(ref_node, nodes=True, dp=True) or []
-                for node in nodes:
-                    incoming = cmds.listConnections(node, source=True, destination=False, plugs=False) or []
-                    for src_node in incoming:
-                        node_type = cmds.nodeType(src_node)
-                        if node_type.endswith("Constraint"):
-                            # Direct constraint, process as before
-                            drivers = cmds.listConnections(src_node + ".target[0].targetParentMatrix", source=True,
-                                                           destination=False) or []
-                            for driver in drivers:
-                                driver_ref_node = get_ref_node(driver)
-                                if driver_ref_node and driver_ref_node not in seen_ref_nodes:
-                                    driver_ref_path = cmds.referenceQuery(driver_ref_node, filename=True,
-                                                                          unresolvedName=False)
-                                    add_reference(driver_ref_path, driver_ref_node)
-
-                        elif node_type == "pairBlend":
-                            downstream_constraints = cmds.listConnections(src_node, source=True, destination=False,
-                                                                          type="constraint") or []
-                            for constraint_node in downstream_constraints:
-                                drivers = cmds.listConnections(constraint_node, source=True, destination=False) or []
-                                for driver in drivers:
-                                    driver_ref_node = get_ref_node(driver)
-                                    if driver_ref_node and driver_ref_node not in seen_ref_nodes:
-                                        driver_ref_path = cmds.referenceQuery(driver_ref_node, filename=True,
-                                                                              unresolvedName=False)
-                                        add_reference(driver_ref_path, driver_ref_node)
-
-        except:
+            # Paths are already deduplicated. Inspect constraints on each instance.
+            for node in cmds.referenceQuery(ref_node, nodes=True, dp=True) or []:
+                incoming = cmds.listConnections(node, source=True, destination=False, plugs=False) or []
+                for src_node in incoming:
+                    node_type = cmds.nodeType(src_node)
+                    if node_type.endswith("Constraint"):
+                        add_drivers(src_node + ".target[0].targetParentMatrix")
+                    elif node_type == "pairBlend":
+                        constraints = cmds.listConnections(
+                            src_node, source=True, destination=False, type="constraint"
+                        )
+                        for constraint in constraints or []:
+                            add_drivers(constraint)
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             continue
 
     return reference_info

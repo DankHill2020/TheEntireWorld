@@ -31,6 +31,7 @@ def test_external_mcp_providers_are_filtered_by_host(tmp_path):
             "mcpServers": {
                 "third_party_maya": {"command": "maya-mcp"},
                 "unreal_enginewire": {"command": "node", "args": ["server.js"]},
+                "ludus-mcp": {"url": "https://mcp.ludusengine.com/mcp"},
                 "unrelated": {"command": "tool"},
             }
         }),
@@ -45,6 +46,7 @@ def test_external_mcp_providers_are_filtered_by_host(tmp_path):
     # globally configured provider.
     assert "third_party_maya" in maya_servers
     assert "unreal_enginewire" in unreal_servers
+    assert "ludus-mcp" in unreal_servers
     assert "unrelated" not in maya_servers
     assert "unrelated" not in unreal_servers
     assert len(maya_servers) == len(set(maya_servers))

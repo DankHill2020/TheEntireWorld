@@ -25,6 +25,9 @@ READ_ONLY_COMMANDS = frozenset({
     "simulation.renderer_stats",
     "procedural.build_transfer_manifest",
     "simulation.build_transfer_manifest",
+    "simulation.start_cache_capture",
+    "simulation.stop_cache_capture",
+    "simulation.inspect_fx_profiler",
 })
 
 

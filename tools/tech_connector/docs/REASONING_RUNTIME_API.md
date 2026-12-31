@@ -309,6 +309,52 @@ be searched, and what prior conversation or domain state is relevant.
 
 Context is not a second prompt, and none of its fields are required.
 
+#### Review a plan without executing it
+
+In chat, start with **Plan only:** or end the request with **Show me the plan first.**
+Through the API, pass the same request with an explicit review flag:
+
+```python
+result = api.reasoning.run(
+    "Set up two character LODs in Unreal and verify their screen sizes.",
+    context={"plan_only": True, "host_hint": "unreal"},
+)
+```
+
+The response distinguishes a plan that passed request-coverage review from a
+draft or an unresolved user decision. Plan review can read the project or
+host for evidence, but it does not dispatch the requested work. Planned checks
+are not execution results. The review shows the proposed tool calls in actual
+dispatch order and rejects invalid result dependencies, unresolved MCP tools,
+schema mismatches, and a tool plan that proposes only reads for a requested
+edit. For MCP, argument checks use the selected server's discovered input
+schema. A whole-game review suggests dependent phases
+without creating a saved development job or verifying each phase's host operations.
+
+When the user selects a Jira issue, review also checks the issue's own
+description and acceptance fields as sourced clauses. Comments, history,
+linked issues, and reproduction notes remain context, not permission to
+perform extra work. A missing acceptance requirement leaves the plan
+unverified even when the short chat request is covered.
+
+For example, the registered Blender digit-pool contract separates the editable
+glyph source, point grid, seeded picking, and live instance count in the plan.
+The write creates one new Blender object and a Geometry Nodes group, then a
+separate read checks the controls and wiring. It cannot replace an existing
+target, and the read does not claim evaluated geometry or rendered visibility.
+Discover the builder as `modeling.create_digit_instance_pool` and the reader
+as `modeling.inspect_digit_instance_pool` in the Blender operation catalog.
+
+The registered Unreal procedural-mesh save flow
+(`level.preview_procedural_mesh_save`, `level.save_procedural_mesh`, and
+`level.inspect_procedural_mesh_save`) binds the current level package,
+native actor and existing component before a write. The reviewed action saves
+the entire named level, including other pending changes within that package.
+It does not save other packages or regenerate the mesh. Use an internal
+instance component on a native Actor. It does not cover Blueprint construction
+components or external actors. Reopening the level and testing Play are
+separate checks from the save inspection.
+
 ### Smallest Possible API Request
 
 ```python

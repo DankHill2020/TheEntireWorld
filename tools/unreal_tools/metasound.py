@@ -3,6 +3,119 @@
 from __future__ import annotations
 
 import json
+import math
+import re
+
+
+_SPEC_METADATA_TAG = "TechConnector.MetaSoundSpec"
+_HANDLES_METADATA_TAG = "TechConnector.MetaSoundHandles"
+
+
+def _spec_token(payload):
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _metadata_value(unreal, asset, tag):
+    try:
+        return str(unreal.EditorAssetLibrary.get_metadata_tag(asset, str(tag)) or "")
+    except Exception:
+        return ""
+
+
+def _existing_asset_receipt(unreal, asset, asset_path, requested_spec, overwrite):
+    """Resolve an idempotent MetaSound rerun without opening editor modal UI."""
+
+    expected = _spec_token(requested_spec)
+    recorded = _metadata_value(unreal, asset, _SPEC_METADATA_TAG)
+    if not isinstance(asset, unreal.MetaSoundSource):
+        raise TypeError("Existing asset is not a MetaSoundSource: " + asset_path)
+    if recorded == expected and requested_spec.get("kind") == "sine_tone_source":
+        return _update_existing_sine(unreal, asset, asset_path, requested_spec, overwrite)
+    if requested_spec.get("kind") == "sine_tone_source" and _metadata_value(unreal, asset, _HANDLES_METADATA_TAG):
+        return _update_existing_sine(unreal, asset, asset_path, requested_spec, overwrite)
+    if recorded == expected:
+        return {
+            "ok": True,
+            "status": "already_satisfied",
+            "asset_path": asset_path,
+            "created": False,
+            "updated": False,
+            "spec_verified": True,
+            "class_path": str(asset.get_class().get_path_name()),
+            "saved": True,
+            "exists_after": True,
+        }
+    return {
+        "ok": False,
+        "status": "already_exists_unverified" if not overwrite else "safe_update_requires_versioned_rebuild",
+        "asset_path": asset_path,
+        "created": False,
+        "updated": False,
+        "spec_verified": False,
+        "class_path": str(asset.get_class().get_path_name()),
+        "saved": True,
+        "exists_after": True,
+        "message": (
+            "The existing MetaSound has no matching verified request specification. "
+            "It was left untouched to avoid Unreal's modal overwrite and source-control deletion path."
+        ),
+    }
+
+
+def _literal_float(literal):
+    match = re.search(r"AsFloat=\(([-+0-9.eE]+)\)", literal.export_text())
+    if match is None:
+        raise RuntimeError("MetaSound Frequency did not expose a scalar float literal")
+    return float(match.group(1))
+
+
+def _update_existing_sine(unreal, asset, asset_path, requested_spec, overwrite):
+    """Edit an owned oscillator directly, retaining its asset and references."""
+    handles = json.loads(_metadata_value(unreal, asset, _HANDLES_METADATA_TAG) or "{}")
+    if not handles.get("oscillator"):
+        return {"ok": False, "status": "live_graph_mapping_required", "asset_path": asset_path}
+    editor = unreal.get_editor_subsystem(unreal.MetaSoundEditorSubsystem)
+    builder, result = editor.find_or_begin_building(asset)
+    node = unreal.MetaSoundNodeHandle()
+    node.import_text(handles["oscillator"])
+    if not _succeeded(result) or not builder.contains_node(node):
+        raise RuntimeError("The authored MetaSound oscillator no longer exists; inspect the edited graph")
+    input_handle, input_result = builder.find_node_input_by_name(node, "Frequency")
+    output_handle, output_result = builder.find_node_output_by_name(node, "Audio")
+    if not _succeeded(input_result) or not _succeeded(output_result) or not builder.node_output_is_connected(output_handle):
+        raise RuntimeError("The authored MetaSound oscillator is no longer connected to audio output")
+    previous_literal, read_result = builder.get_node_input_default(input_handle)
+    if not _succeeded(read_result):
+        raise RuntimeError("Cannot read the existing MetaSound Frequency default")
+    previous = _literal_float(previous_literal)
+    requested = float(requested_spec["frequency"])
+    changed = not math.isclose(previous, requested, rel_tol=1e-6, abs_tol=1e-5)
+    if changed and not overwrite:
+        return {"ok": False, "status": "existing_frequency_differs", "asset_path": asset_path, "frequency": previous, "requested_frequency": requested}
+    if changed:
+        subsystem = unreal.get_engine_subsystem(unreal.MetaSoundBuilderSubsystem)
+        literal, _ = subsystem.create_float_meta_sound_literal(requested)
+        old_metadata = _metadata_value(unreal, asset, _SPEC_METADATA_TAG)
+        try:
+            with unreal.ScopedEditorTransaction("Tech Connector: Update MetaSound Frequency"):
+                asset.modify()
+                update_result = builder.set_node_input_default(input_handle, literal)
+                actual_literal, actual_result = builder.get_node_input_default(input_handle)
+                if not _succeeded(update_result) or not _succeeded(actual_result) or not math.isclose(_literal_float(actual_literal), requested, rel_tol=1e-6, abs_tol=1e-5):
+                    raise RuntimeError("MetaSound frequency update failed graph readback")
+                unreal.EditorAssetLibrary.set_metadata_tag(asset, _SPEC_METADATA_TAG, _spec_token(requested_spec))
+                if not unreal.EditorAssetLibrary.save_loaded_asset(asset, False):
+                    raise RuntimeError("MetaSound frequency update failed to save")
+        except Exception:
+            builder.set_node_input_default(input_handle, previous_literal)
+            unreal.EditorAssetLibrary.set_metadata_tag(asset, _SPEC_METADATA_TAG, old_metadata)
+            raise
+    return {
+        "ok": True, "status": "updated_in_place" if changed else "already_satisfied",
+        "asset_path": asset_path, "created": False, "updated": changed,
+        "frequency": requested, "previous_frequency": previous,
+        "graph_readback_verified": True, "output_connected": True, "saved": True,
+    }
 
 
 def _succeeded(result):
@@ -83,7 +196,7 @@ def create_sine_tone_source(
         raise ValueError("MetaSound asset path must be below /Game: " + value)
     package_path, asset_name = value.rsplit("/", 1)
     frequency = float(frequency)
-    if frequency <= 0.0 or frequency > 24000.0:
+    if not math.isfinite(frequency) or frequency <= 0.0 or frequency > 24000.0:
         raise ValueError("MetaSound frequency must be above 0 and at most 24000 Hz")
     exists_before = bool(unreal.EditorAssetLibrary.does_asset_exist(value))
     if dry_run:
@@ -96,10 +209,18 @@ def create_sine_tone_source(
             "would_overwrite": bool(exists_before and overwrite),
             "node_class": {"namespace": "UE", "name": "Sine", "variant": "Audio"},
         }, indent=2)
-    if exists_before and not overwrite:
-        raise ValueError("MetaSound asset already exists: " + value)
-    if exists_before and not unreal.EditorAssetLibrary.delete_asset(value):
-        raise RuntimeError("Could not delete exact existing MetaSound: " + value)
+    existing_asset = unreal.EditorAssetLibrary.load_asset(value) if exists_before else None
+    requested_spec = {
+        "kind": "sine_tone_source",
+        "frequency": frequency,
+        "author": str(author or "Tech Connector"),
+    }
+    if exists_before:
+        return json.dumps(
+            _existing_asset_receipt(unreal, existing_asset, value, requested_spec, overwrite),
+            indent=2,
+            default=str,
+        )
 
     created = False
     try:
@@ -144,9 +265,17 @@ def create_sine_tone_source(
             package_path,
             None,
         )
-        created = asset is not None
-        if not created or not _succeeded(build_result):
+        created = bool(asset is not None and not exists_before)
+        if asset is None or not _succeeded(build_result):
             raise RuntimeError("MetaSound build_to_asset failed: " + str(build_result))
+        unreal.EditorAssetLibrary.set_metadata_tag(
+            asset,
+            _SPEC_METADATA_TAG,
+            _spec_token(requested_spec),
+        )
+        unreal.EditorAssetLibrary.set_metadata_tag(
+            asset, _HANDLES_METADATA_TAG, json.dumps({"oscillator": oscillator.export_text()})
+        )
         saved = bool(unreal.EditorAssetLibrary.save_loaded_asset(asset, False))
         exists_after = bool(unreal.EditorAssetLibrary.does_asset_exist(value))
         builder_readback = editor_subsystem.find_or_begin_building(asset)
@@ -156,7 +285,7 @@ def create_sine_tone_source(
         node_rows = _builder_node_rows(builder, [oscillator])
         class_path = str(asset.get_class().get_path_name())
         return json.dumps({
-            "ok": bool(saved and exists_after and _succeeded(asset_builder_result)),
+            "ok": bool(saved and exists_after and _succeeded(asset_builder_result) and output_connected),
             "status": "authored_built_saved",
             "asset_path": value,
             "class_path": class_path,
@@ -263,10 +392,19 @@ def create_source_from_spec(
             "exists_before": exists_before,
             "would_overwrite": bool(exists_before and overwrite),
         }, indent=2)
-    if exists_before and not overwrite:
-        raise ValueError("MetaSound asset already exists: " + value)
-    if exists_before and not unreal.EditorAssetLibrary.delete_asset(value):
-        raise RuntimeError("Could not delete exact existing MetaSound: " + value)
+    existing_asset = unreal.EditorAssetLibrary.load_asset(value) if exists_before else None
+    requested_spec = {
+        "kind": "source_spec",
+        "nodes": node_specs,
+        "connections": connection_specs,
+        "author": str(author or "Tech Connector"),
+    }
+    if exists_before:
+        return json.dumps(
+            _existing_asset_receipt(unreal, existing_asset, value, requested_spec, overwrite),
+            indent=2,
+            default=str,
+        )
 
     created = False
     try:
@@ -370,9 +508,14 @@ def create_source_from_spec(
             package_path,
             None,
         )
-        created = asset is not None
-        if not created or not _succeeded(build_result):
+        created = bool(asset is not None and not exists_before)
+        if asset is None or not _succeeded(build_result):
             raise RuntimeError("MetaSound build_to_asset failed: " + str(build_result))
+        unreal.EditorAssetLibrary.set_metadata_tag(
+            asset,
+            _SPEC_METADATA_TAG,
+            _spec_token(requested_spec),
+        )
         saved = bool(unreal.EditorAssetLibrary.save_loaded_asset(asset, False))
         reopened_builder, reopen_result = editor_subsystem.find_or_begin_building(asset)
         output_connections = [

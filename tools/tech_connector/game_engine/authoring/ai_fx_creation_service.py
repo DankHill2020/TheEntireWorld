@@ -78,6 +78,8 @@ def propose_fx_from_prompt(
     seed: int = 1,
 ) -> dict[str, Any]:
     """Compile natural language into a validated native FX asset proposal."""
+    if type(seed) is not int:
+        raise ValueError("An effect seed must be an integer.")
     request = " ".join(str(prompt or "").split())
     if not request:
         raise ValueError("Describe the effect to create or change.")
@@ -112,6 +114,7 @@ def propose_fx_from_prompt(
     return {
         "schema": AI_FX_PROPOSAL_SCHEMA,
         "proposal_id": str(uuid.uuid4()),
+        "seed": seed,
         "prompt": request,
         "platform": str(platform),
         "quality": _quality_key(quality),
@@ -129,43 +132,16 @@ def propose_fx_from_prompt(
 
 def apply_fx_proposal(service: EffectAssetService, asset_id: str, proposal: Mapping[str, Any]) -> dict[str, Any]:
     """Atomically apply a previewed proposal, rejecting stale or unsafe edits."""
-    row = deepcopy(dict(proposal or {}))
-    if row.get("schema") != AI_FX_PROPOSAL_SCHEMA:
-        raise ValueError("Unsupported AI FX proposal.")
-    if not row.get("safe_to_apply"):
-        raise ValueError("AI FX proposal did not pass validation and budget checks.")
-    before = service.properties(asset_id)
-    expected = str(row.get("source_fingerprint") or "")
-    if expected and effect_fingerprint(before) != expected:
-        raise RuntimeError("The effect changed after this preview. Generate a fresh proposal before applying it.")
-    proposed = normalize_effect_properties(dict(row.get("properties") or {}))
-    errors = [item for item in validate_effect_properties(proposed, platform=str(row.get("platform") or "desktop"), quality=str(row.get("quality") or "high")) if item.severity == "error"]
-    if errors:
-        raise ValueError("AI FX proposal is no longer valid: " + " ".join(item.message for item in errors))
-    try:
-        after = service.update(asset_id, proposed, replace=True)
-        post_errors = [item for item in service.validate(asset_id, platform=str(row.get("platform") or "desktop"), quality=str(row.get("quality") or "high")) if item.severity == "error"]
-        if post_errors:
-            raise ValueError("Applied effect failed validation: " + " ".join(item.message for item in post_errors))
-    except Exception:
-        service.update(asset_id, before, replace=True)
-        raise
-    return {
-        "schema": "tech_connector.ai.fx_apply_receipt.v1", "asset_id": asset_id,
-        "proposal_id": str(row.get("proposal_id") or ""), "before": before,
-        "before_fingerprint": effect_fingerprint(before), "after_fingerprint": effect_fingerprint(after),
-        "properties": after,
-    }
+    from ..assets.effect_edit_service import edit
+
+    return edit(service, asset_id, "apply_ai_effect", proposal)
 
 
 def undo_fx_proposal(service: EffectAssetService, asset_id: str, receipt: Mapping[str, Any]) -> dict[str, Any]:
-    row = dict(receipt or {})
-    if row.get("schema") != "tech_connector.ai.fx_apply_receipt.v1" or str(row.get("asset_id")) != str(asset_id):
-        raise ValueError("This undo receipt does not belong to the selected effect.")
-    current = service.properties(asset_id)
-    if effect_fingerprint(current) != str(row.get("after_fingerprint") or ""):
-        raise RuntimeError("The effect changed after AI apply. Undo was stopped to protect the newer edits.")
-    return service.update(asset_id, dict(row.get("before") or {}), replace=True)
+    """Restore the prior graph only while the approved edit is still current."""
+    from ..assets.effect_edit_service import edit
+
+    return edit(service, asset_id, "undo_ai_effect", receipt)
 
 
 def _select_preset(prompt: str, source: Mapping[str, Any] | None) -> str:

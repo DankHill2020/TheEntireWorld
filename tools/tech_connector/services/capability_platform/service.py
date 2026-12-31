@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from .compiler import CapabilityProgramCompiler, CompiledCapabilityPlan
@@ -48,7 +49,12 @@ class CapabilityPlatform:
         card = build_experience_card(plan, context=context)
         current_target = dict((context or {}).get("target") or {})
         expected_lock = str(plan.metadata.get("target_lock") or card.target_lock)
-        if expected_lock and not validate_target_lock(expected_lock, current_target):
+        if "reviewed_contract" in plan.metadata and plan.metadata["reviewed_contract"] != plan.contract_digest:
+            receipt = CapabilityExecutionReceipt(
+                plan.program_id, plan.fingerprint, "contract_changed",
+                ({"ok": False, "error": "A tool definition changed after preview. Review the new plan."},), 0,
+            )
+        elif expected_lock and not validate_target_lock(expected_lock, current_target):
             receipt = CapabilityExecutionReceipt(
                 plan.program_id, plan.fingerprint, "target_changed",
                 ({"ok": False, "error": "The active target changed after preview; review again before applying."},), 0,
@@ -58,10 +64,14 @@ class CapabilityPlatform:
                 plan, approval_granted=approval_granted, progress=progress
             )
         if record_timeline:
-            self.timeline.append({
-                "program_id": plan.program_id, "fingerprint": plan.fingerprint,
-                "status": receipt.status, "experience": card.to_dict(), "receipt": receipt.to_dict(),
-            })
+            try:
+                self.timeline.append({
+                    "program_id": plan.program_id, "fingerprint": plan.fingerprint,
+                    "status": receipt.status, "experience": card.to_dict(), "receipt": receipt.to_dict(),
+                })
+            except Exception as exc:
+                # An observer error cannot erase the operation or cause a write to be replayed.
+                receipt = replace(receipt, timeline_warning=f"Could not record activity ({type(exc).__name__}).")
         return receipt
 
     def preview(

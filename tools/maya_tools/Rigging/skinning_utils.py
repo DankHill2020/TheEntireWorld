@@ -1,5 +1,4 @@
 import maya.cmds as cmds
-import maya.mel as mel
 import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 import maya.OpenMaya as om1
@@ -93,9 +92,43 @@ def transfer_skin_weights_from_selection(remove_unused_influences=True):
     )
 
 
+def preview_skin_transfer(source_meshes, target_mesh, max_influences=16):
+    """Resolve exact source skins and an unbound target without changing the scene."""
+    from maya_tools.Rigging import skin_quality as quality
+    if type(max_influences) is not int or not 1<=max_influences<=16:raise ValueError('max_influences must be an integer from 1 to 16')
+    if not isinstance(source_meshes,(list,tuple)) or not 1<=len(source_meshes)<=8:
+        raise ValueError('Choose 1-8 explicit skinned source meshes')
+    target, target_path, target_fn, target_skin, _=quality.mesh_context(target_mesh,False)
+    if target_skin:raise ValueError('Target already has skin weights; use a separate reviewed reweight workflow')
+    if not 0<target_fn.numVertices<=200_000:raise ValueError('Target must contain 1-200,000 vertices')
+    target=(cmds.listRelatives(target_path.fullPathName(),parent=True,fullPath=True) or [target])[0]
+    sources=[];fingerprints={}
+    for name in source_meshes:
+        node,path,fn,skin,sfn=quality.mesh_context(name)
+        node=(cmds.listRelatives(path.fullPathName(),parent=True,fullPath=True) or [node])[0]
+        if node==target or node in sources:raise ValueError('Source meshes must be unique and distinct from the target')
+        inspection=quality.inspect_skin(node,max_influences)
+        if not inspection['ok']:raise ValueError('Source weights require repair before transfer: '+node)
+        sources.append(node);fingerprints[node]=quality.context_fingerprint(node,inspection['influences'])
+    fingerprints[target]=quality.context_fingerprint(target,[])
+    digest=__import__('hashlib').sha256(json.dumps({'sources':fingerprints,'max_influences':max_influences},sort_keys=True).encode()).hexdigest()
+    return {'ok':True,'read_only':True,'source_meshes':sources,'target_mesh':target,
+            'target_vertices':target_fn.numVertices,'context_fingerprint':digest,'source_fingerprints':fingerprints}
+
+
+def transfer_skin_weights_verified(source_meshes,target_mesh,expected_context_fingerprint,max_influences=16):
+    """Use the existing native transfer with reviewed identity and full readback."""
+    if not isinstance(expected_context_fingerprint,str) or not expected_context_fingerprint:
+        raise ValueError('A reviewed skin-transfer preview fingerprint is required')
+    return transfer_skin_weights(source_meshes,target_mesh,expected_context_fingerprint,strict=True,max_influences=max_influences)
+
+
 def transfer_skin_weights(
     source_meshes,
     target_mesh,
+    expected_context_fingerprint=None,
+    strict=False,
+    max_influences=16,
 ):
     """
     Transfer skin weights from source meshes to a target mesh.
@@ -107,37 +140,63 @@ def transfer_skin_weights(
     Returns:
         dict | bool
     """
-    cmds.undoInfo(openChunk=True)
-
+    from maya_tools.Rigging import skin_quality as quality
+    chunk_name='Tech Connector Skin Transfer '+__import__('uuid').uuid4().hex
+    opened=False;failure=None;result=None;preview=None;locks={}
+    selection=cmds.ls(selection=True,long=True) or []
     try:
-        if _has_skin_cluster(target_mesh):
-            cmds.warning("Target mesh already has a skinCluster.")
-            return False
-
+        if not cmds.undoInfo(q=True,state=True):raise ValueError('Enable Maya Undo before transferring skin weights')
+        preview=preview_skin_transfer(source_meshes,target_mesh,max_influences)
+        if expected_context_fingerprint and preview['context_fingerprint']!=expected_context_fingerprint:
+            raise ValueError('Source skin, skeleton or target changed after preview; refresh it before transfer')
+        source_meshes=preview['source_meshes'];target_mesh=preview['target_mesh']
         skin_data = _collect_skin_data(source_meshes)
-        if not skin_data["influences"]:
-            cmds.warning("No valid influences found on source meshes.")
-            return False
-
+        if not skin_data['influences']:raise ValueError('Source meshes have no valid skin influences')
+        locks={n:cmds.getAttr(n+'.liw') for n in skin_data['influences']}
+        if any(value and not cmds.getAttr(n+'.liw',settable=True) for n,value in locks.items()):
+            raise ValueError('An influence lock channel cannot be safely restored; unlock that channel explicitly before transfer')
+        cmds.undoInfo(openChunk=True,chunkName=chunk_name);opened=True
         target_skin = _create_target_skin(target_mesh, skin_data)
         _copy_weights(source_meshes, target_mesh)
-
-        cmds.setAttr(
-            f"{target_mesh}.inheritsTransform",
-            skin_data["inherits_transform"]
-        )
-
-        return {
+        for name,value in locks.items():
+            if cmds.getAttr(name+'.liw')!=value:cmds.setAttr(name+'.liw',value)
+        inspection=quality.inspect_skin(target_mesh,max_influences)
+        if not inspection['ok']:raise RuntimeError('Transferred weights failed independent normalization/influence inspection')
+        for source in source_meshes:
+            if quality.context_fingerprint(source,quality.inspect_skin(source,16)['influences'])!=preview['source_fingerprints'][source]:
+                raise RuntimeError('Skin transfer changed its source weights or influence locks')
+        result={
+            'ok':True,'undoable':True,'inspection':inspection,
             "skinCluster": target_skin,
             "influences": skin_data["influences"]
         }
-
     except Exception as exc:
-        cmds.warning(f"Skin weight transfer failed: {exc}")
-        return False
-
+        failure=exc
     finally:
-        cmds.undoInfo(closeChunk=True)
+        if opened:
+            try:
+                for name,value in locks.items():
+                    try:
+                        if cmds.objExists(name) and cmds.getAttr(name+'.liw')!=value:cmds.setAttr(name+'.liw',value)
+                    except Exception as exc:
+                        if failure is None:failure=RuntimeError('Influence lock restoration failed: '+str(exc))
+            finally:cmds.undoInfo(closeChunk=True)
+            if failure and cmds.undoInfo(q=True,undoName=True)==chunk_name:cmds.undo()
+        undo=cmds.undoInfo(q=True,state=True)
+        try:
+            cmds.undoInfo(stateWithoutFlush=False)
+            if (cmds.ls(sl=True,long=True) or [])!=selection:
+                cmds.select(selection,replace=True) if selection else cmds.select(clear=True)
+        finally:cmds.undoInfo(stateWithoutFlush=undo)
+    if failure:
+        if preview:
+            restored=preview_skin_transfer(preview['source_meshes'],preview['target_mesh'],max_influences)
+            if restored['context_fingerprint']!=preview['context_fingerprint']:
+                raise RuntimeError('Skin transfer failed and exact restoration could not be verified') from failure
+        if strict:raise failure
+        cmds.warning(f'Skin weight transfer failed: {failure}')
+        return False
+    return result
 
 
 def _has_skin_cluster(mesh):
@@ -240,6 +299,14 @@ def _pre_skin_surface_points(transform, visible_shape, vertex_count):
     return None
 
 
+def _mesh_vertex_component(indices):
+    """Preserve vertex order so each row still addresses the same skin weights."""
+    component_fn = om.MFnSingleIndexedComponent()
+    component = component_fn.create(om.MFn.kMeshVertComponent)
+    component_fn.addElements(om.MIntArray(indices))
+    return component
+
+
 def smooth_skin_weights_spatial_from_selection(
         radius=1.0, iterations=4, strength=0.5, max_influences=4,
         normal_angle=75.0, max_neighbors=48, cross_region_share=0.10,
@@ -334,9 +401,7 @@ def smooth_skin_weights_spatial(
     if not targets:
         raise ValueError("No vertices were selected for smoothing.")
 
-    all_component_fn = om.MFnSingleIndexedComponent()
-    all_component = all_component_fn.create(om.MFn.kMeshVertComponent)
-    all_component_fn.addElements(om.MIntArray(range(vertex_count)))
+    all_component = _mesh_vertex_component(range(vertex_count))
     weights, influence_count = skin_fn.getWeights(mesh_path, all_component)
     working = array("d", weights)
     original = array("d", weights)
@@ -700,9 +765,7 @@ def smooth_skin_weights_spatial(
     if not completed:
         return {"cancelled": True, "mesh": transform, "vertices": 0, "iterations": 0}
 
-    target_component_fn = om.MFnSingleIndexedComponent()
-    target_component = target_component_fn.create(om.MFn.kMeshVertComponent)
-    target_component_fn.addElements(om.MIntArray(targets))
+    target_component = _mesh_vertex_component(targets)
     final_weights = om.MDoubleArray()
     maximum_delta = 0.0
     changed_vertices = 0
@@ -1003,9 +1066,7 @@ class SurfaceSpatialSmoothBrush:
         selection = om.MSelectionList()
         selection.add(self.skin)
         skin_fn = oma.MFnSkinCluster(selection.getDependNode(0))
-        component_fn = om.MFnSingleIndexedComponent()
-        component = component_fn.create(om.MFn.kMeshVertComponent)
-        component_fn.addElements(om.MIntArray(indices))
+        component = _mesh_vertex_component(indices)
         weights, influence_count = skin_fn.getWeights(self.mesh_path, component)
         return skin_fn, component, weights, influence_count
 
@@ -1284,7 +1345,8 @@ def _collect_skin_data(meshes):
         if not skin:
             continue
 
-        influences.extend(cmds.skinCluster(skin, q=True, inf=True))
+        from maya_tools.Rigging.skin_quality import mesh_context
+        influences.extend(p.fullPathName() for p in mesh_context(mesh)[4].influenceObjects())
         inherits_transform |= cmds.getAttr(f"{mesh}.inheritsTransform")
 
         if cmds.getAttr(f"{skin}.maintainMaxInfluences"):
@@ -1343,25 +1405,6 @@ def _copy_weights(source_meshes, target_mesh):
         sa="closestPoint",
         normalize=True
     )
-
-
-def _run_weight_hammer(mesh):
-    previous_selection = cmds.ls(selection=True) or []
-    try:
-        vertex_count = cmds.polyEvaluate(mesh, vertex=True) or 0
-        if vertex_count < 1:
-            cmds.warning(f"Weight Hammer skipped for '{mesh}': no vertices found.")
-            return
-
-        cmds.select(f"{mesh}.vtx[0]", replace=True)
-        mel.eval("WeightHammer;")
-    except Exception as exc:
-        cmds.warning(f"Weight Hammer failed for '{mesh}': {exc}")
-    finally:
-        if previous_selection:
-            cmds.select(previous_selection, replace=True)
-        else:
-            cmds.select(clear=True)
 
 
 def _canonical_skin_meshes(meshes):
@@ -1433,6 +1476,8 @@ def export_skin_weights(meshes, export_dir="C:/temp/weights"):
                                  path=export_dir,
                                  deformer=skin_cluster,
                                  export=True,
+                                 weightPrecision=12,
+                                 weightTolerance=0.0,
                                  shape=shape_node)
         except Exception as e:
             print(f"[!] Failed to export weights for '{mesh_name}': {e}")
@@ -1441,6 +1486,14 @@ def export_skin_weights(meshes, export_dir="C:/temp/weights"):
         with open(os.path.join(export_dir, json_name), 'w') as f:
             json.dump(influences, f, indent=2)
 
+        twists = [name for name in influences if _twist_influence_match_key(name)]
+        if twists:
+            weighted = _weighted_twists(skin_cluster)
+            empty = [name for name in twists if not weighted.intersection(cmds.ls(name, long=True) or [])]
+            if empty:
+                cmds.warning("{} has {} unweighted twist joints. {}".format(
+                    mesh_name, len(empty), ", ".join(empty)
+                ))
         print(f"[?] Exported: {mesh_name}")
 
 
@@ -1508,6 +1561,91 @@ def _twist_influence_match_key(influence):
         return None
     side, limb, ordinal = match.groups()
     return "{}_{}_twist{}".format(side, limb, ordinal)
+
+
+def _weighted_twists(skin):
+    """Only count skin influences with an actual nonzero weight."""
+    weighted = cmds.skinCluster(skin, query=True, weightedInfluence=True) or []
+    return {
+        path for name in weighted if _twist_influence_match_key(name)
+        for path in (cmds.ls(name, long=True) or [])
+    }
+
+
+# Maya 2023 discards XML values below this threshold on import.
+_MAYA_WEIGHT_FLOOR = 1e-10
+
+
+def _twist_layers(tree, mapping, vertex_count):
+    """Resolve sparse XML layers over the indices that will actually be imported."""
+    targets = {
+        _influence_node_name(saved): target for saved, target in mapping.items()
+        if _twist_influence_match_key(target)
+    }
+    layers = {}
+    for layer in tree.iter("weights"):
+        target = targets.get(layer.get("source"))
+        if not target:
+            continue
+        default = float(layer.get("defaultValue", "0"))
+        values = {}
+        for point in layer.iterfind("point"):
+            index = int(point.get("index"))
+            if 0 <= index < vertex_count:
+                values[index] = float(point.get("value"))
+        if target in layers or not math.isfinite(default) or not all(map(math.isfinite, values.values())):
+            raise ValueError("Invalid or duplicate twist layer for {}".format(target))
+        layers[target] = (default, values)
+    painted = {
+        name for name, (default, values) in layers.items()
+        if (default > _MAYA_WEIGHT_FLOOR and len(values) < vertex_count)
+        or any(value > _MAYA_WEIGHT_FLOOR for value in values.values())
+    }
+    return layers, painted
+
+
+def _verify_twist_weights(skin, shape, layers, vertex_count):
+    """Check every shared vertex, including implicit zeros, before closing undo."""
+    if not layers or not vertex_count:
+        return
+    selection = om.MSelectionList()
+    selection.add(skin)
+    selection.add(shape)
+    cluster = oma.MFnSkinCluster(selection.getDependNode(0))
+    path = selection.getDagPath(1)
+    # getWeights uses physical column order, not sparse matrix plug indices.
+    columns = {joint.fullPathName(): i for i, joint in enumerate(cluster.influenceObjects())}
+    vertices = om.MFnSingleIndexedComponent()
+    component = vertices.create(om.MFn.kMeshVertComponent)
+    vertices.addElements(om.MIntArray(range(vertex_count)))
+    for name, (default, values) in layers.items():
+        actual = cluster.getWeights(path, component, columns[name])
+        if len(actual) != vertex_count:
+            raise RuntimeError("Incomplete weight data for {}".format(name))
+        for index, weight in enumerate(actual):
+            expected = values.get(index, default)
+            # Reimporting rounded decimals can leave a prior value in place.
+            # Enforce support separately so tolerance cannot hide a lost vertex.
+            lost_support = expected > _MAYA_WEIGHT_FLOOR and weight <= 0
+            if lost_support or not math.isclose(weight, expected, rel_tol=2e-7, abs_tol=1e-9):
+                raise RuntimeError("Twist weight mismatch for {} at vertex {} ({} vs {})".format(
+                    _influence_node_name(name), index, weight, expected
+                ))
+
+
+def _confirm_twist_loss(mesh, joints):
+    """An unattended import cannot authorize clearing painted twists."""
+    if cmds.about(batch=True):
+        return False
+    return cmds.confirmDialog(
+        title="Replace painted twist weights?",
+        message=(
+            "The file has no weights for these painted joints on {}. "
+            "Importing will replace their weights with zeros.\n\n{}"
+        ).format(mesh, ", ".join(sorted(_influence_node_name(j) for j in joints))),
+        button=["Skip Mesh", "Replace Weights"], defaultButton="Skip Mesh",
+        cancelButton="Skip Mesh", dismissString="Skip Mesh", icon="warning",
+    ) == "Replace Weights"
 
 
 def _resolve_scene_influences(saved_influences, scene_influences):
@@ -1579,7 +1717,7 @@ def _influence_requires_remap(saved_influence, scene_influence):
 
 
 def _prepare_deformer_weights_xml(
-        source_path, influence_mapping, target_deformer, target_shape):
+        tree, influence_mapping, target_deformer, target_shape):
     """Create a temporary XML copy addressed directly to the target skin."""
     source_names = OrderedDict(
         (
@@ -1588,7 +1726,6 @@ def _prepare_deformer_weights_xml(
         )
         for saved_name, scene_influence in influence_mapping.items()
     )
-    tree = ET.parse(source_path)
     root = tree.getroot()
     matched_sources = set()
 
@@ -1623,14 +1760,6 @@ def _prepare_deformer_weights_xml(
     return prepared_path
 
 
-def _deformer_weights_vertex_count(source_path):
-    """Read the exported point count used by Maya's index mapping method."""
-    for _event, element in ET.iterparse(source_path, events=("start",)):
-        if element.tag != "shape":
-            continue
-        size = element.get("size")
-        return int(size) if size is not None else None
-    return None
 
 
 def _influence_alias_keys(influence):
@@ -1970,8 +2099,18 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             for saved_name, scene_joint in influence_mapping.items()
             if _influence_requires_remap(saved_name, scene_joint)
         ]
-        exported_vertex_count = _deformer_weights_vertex_count(xml_path)
         scene_vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
+        try:
+            weight_tree = ET.parse(xml_path)
+            shape_record = weight_tree.find(".//shape")
+            size = shape_record.get("size") if shape_record is not None else None
+            exported_vertex_count = int(size) if size is not None else None
+            shared_count = min(scene_vertex_count, exported_vertex_count) if size is not None else scene_vertex_count
+            layers, painted = _twist_layers(weight_tree, influence_mapping, shared_count)
+            empty = set(layers) - painted
+        except (ValueError, TypeError, ET.ParseError, OSError) as exc:
+            failure_reports.append({"mesh": mesh_name, "reason": "invalid_weight_file", "message": str(exc)})
+            continue
         topology_mismatch = bool(
                 exported_vertex_count is not None
                 and exported_vertex_count != scene_vertex_count
@@ -2039,15 +2178,28 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             if cmds.objExists(influence + ".bindPose")
         }
         added_influences = []
+        at_risk = (_weighted_twists(existing_skin) - painted) if existing_skin else set()
+        if at_risk and not _confirm_twist_loss(mesh_name, at_risk):
+            failure_reports.append({
+                "mesh": mesh_name, "reason": "protected_twist_weights",
+                "renamed_influences": renamed_influences,
+                "message": "Skipped to keep painted twist weights on {}.".format(
+                    ", ".join(sorted(_influence_node_name(n) for n in at_risk))
+                ),
+            })
+            continue
+        if empty:
+            cmds.warning("{} has {} empty source twist layers. {}".format(
+                mesh_name, len(empty), ", ".join(sorted(_influence_node_name(n) for n in empty))
+            ))
 
         import_stage = "skin_cluster_setup"
         transaction_open = False
         transaction_started = False
+        original_selection = om.MGlobal.getActiveSelectionList()
+        chunk_name = "Prepare and Import Skin Weights ({})".format(time.monotonic_ns())
         try:
-            cmds.undoInfo(
-                openChunk=True,
-                chunkName="Prepare and Import Skin Weights",
-            )
+            cmds.undoInfo(openChunk=True, chunkName=chunk_name)
             transaction_open = True
             transaction_started = True
             if existing_skin:
@@ -2083,7 +2235,7 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             if not shape_nodes:
                 raise RuntimeError("Target mesh has no importable shape node.")
             prepared_xml_path = _prepare_deformer_weights_xml(
-                xml_path,
+                weight_tree,
                 influence_mapping,
                 skin_cluster,
                 shape_nodes[0],
@@ -2107,6 +2259,7 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
                             scene_vertex_count,
                         )
                     )
+                _verify_twist_weights(skin_cluster, shape_nodes[0], layers, shared_count)
             finally:
                 if os.path.exists(prepared_xml_path):
                     os.remove(prepared_xml_path)
@@ -2117,7 +2270,11 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             rollback_error = None
             if transaction_started:
                 try:
-                    cmds.undo()
+                    # An empty failed chunk leaves the previous artist action on top.
+                    if cmds.undoInfo(query=True, undoName=True) == chunk_name:
+                        cmds.undo()
+                    else:
+                        rollback_error = "No separate import undo step was available."
                 except Exception as undo_exc:
                     rollback_error = str(undo_exc)
             else:
@@ -2146,6 +2303,9 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             if transaction_open:
                 cmds.undoInfo(closeChunk=True)
                 transaction_open = False
+        finally:
+            # Creating a skin or adding an influence changes Maya's active selection.
+            om.MGlobal.setActiveSelectionList(original_selection)
 
         final_influences = list(
             cmds.skinCluster(skin_cluster, query=True, influence=True) or []
@@ -2174,7 +2334,6 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
                 )
             )
 
-        _run_weight_hammer(mesh)
         imported_meshes.append(mesh_name)
         influence_reports.append({
             "mesh": mesh_name,
@@ -2184,6 +2343,8 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             "renamed_influences": renamed_influences,
             "mapped_influences": mapped_influences,
             "final_influences": final_influences,
+            "weighted_twists": sorted(_influence_node_name(n) for n in painted),
+            "empty_source_twists": sorted(_influence_node_name(n) for n in empty),
             "bind_pose_preserved": True,
             "topology_mismatch_override": topology_override,
         })

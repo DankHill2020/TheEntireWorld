@@ -7,12 +7,16 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import shutil
 from typing import Any, Iterable, Mapping
 
-from .asset_database_service import AssetDatabase, DerivedArtifact
+from ..rendering.material_animation import normalize_animation
+from ..rendering.material_layers import LAYER_KEYS, compiled_layers
+from ..rendering.surface_authoring import ELEMENT_CONTROLS, ELEMENT_FAMILIES
+from ..rendering.surface_authoring import SURFACE_PRESETS, linear_rgb, normalized_detail, surface_record_type
+from .asset_metadata_service import _write_asset_json
+from .asset_database_service import AssetDatabase, AssetRecord, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
 
@@ -115,8 +119,8 @@ class MaterialService:
         blend_mode: str = "", preset: str = "default_lit",
         folder: str | Path = "Assets/Materials",
     ):
-        receipt = self.operations.create_asset("tc.material", name, folder=folder)
         properties = material_preset(preset)
+        receipt = self.operations.create_asset("tc.material", name, folder=folder)
         if domain: properties["domain"] = str(domain)
         if shading_model: properties["shading_model"] = str(shading_model)
         if blend_mode: properties["blend_mode"] = str(blend_mode)
@@ -141,10 +145,17 @@ class MaterialService:
     def update_properties(
         self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False,
     ) -> dict[str, Any]:
-        _record, authored = self._load(asset_id)
+        record, authored = self._load(asset_id)
         properties = {} if replace else authored
-        properties.update(deepcopy(dict(values or {})))
-        self._save(asset_id, properties)
+        changes = deepcopy(dict(values or {}))
+        if not replace and isinstance(changes.get("surface_detail"), Mapping):
+            previous = dict(properties.get("surface_detail") or {})
+            if changes["surface_detail"].get("family", previous.get("family")) not in ELEMENT_FAMILIES:
+                for key in ELEMENT_CONTROLS:
+                    previous.pop(key, None)
+            changes["surface_detail"] = {**previous, **changes["surface_detail"]}
+        properties.update(changes)
+        self._save(asset_id, properties, original=record)
         _record, saved = self._load(asset_id)
         return saved
 
@@ -152,14 +163,14 @@ class MaterialService:
         record, authored = self._load(asset_id)
         if record.asset_type != "tc.material":
             raise ValueError(f"Asset is not a Material: {asset_id}")
-        preview = {
-            key: authored[key]
-            for key in ("preview_mesh", "preview_environment", "preview_exposure")
-            if key in authored
-        }
+        # A preset owns the finish, never the artist's graph, painted inputs or custom metadata.
         properties = material_preset(preset)
-        properties.update(preview)
-        self._save(asset_id, properties)
+        for key, value in authored.items():
+            if (key.startswith("preview_") or key in {"parameters", "parameter_groups", "texture_bindings",
+                    "graph", "static_switches", "platform_overrides"} or
+                    (key not in properties and key != "surface_detail")):
+                properties[key] = value
+        self._save(asset_id, properties, original=record)
         return self.resolve(asset_id)
 
     def resolve(self, asset_id: str) -> MaterialResolution:
@@ -179,11 +190,11 @@ class MaterialService:
             switches = {} if replace else dict(properties.get("static_switch_overrides") or {})
             switches.update({str(key): bool(value) for key, value in static_switches.items()})
             properties["static_switch_overrides"] = switches
-        self._save(asset_id, properties)
+        self._save(asset_id, properties, original=record)
         return self.resolve(asset_id)
 
     def revert_instance_overrides(self, asset_id: str, names: Iterable[str] = ()) -> MaterialResolution:
-        _record, properties = self._load(asset_id)
+        record, properties = self._load(asset_id)
         selected = {str(value) for value in names}
         properties["overrides"] = {
             key: value for key, value in dict(properties.get("overrides") or {}).items()
@@ -193,7 +204,7 @@ class MaterialService:
             key: value for key, value in dict(properties.get("static_switch_overrides") or {}).items()
             if selected and key not in selected
         }
-        self._save(asset_id, properties)
+        self._save(asset_id, properties, original=record)
         return self.resolve(asset_id)
 
     def assign_texture(
@@ -216,7 +227,7 @@ class MaterialService:
         else:
             bindings[str(slot)] = binding
         properties[key] = bindings
-        self._save(material_asset_id, properties)
+        self._save(material_asset_id, properties, original=record)
         return self.resolve(material_asset_id)
 
     def validate(self, asset_id: str, *, platform: str = "desktop") -> tuple[MaterialIssue, ...]:
@@ -229,6 +240,23 @@ class MaterialService:
         domain = str(properties.get("domain") or "surface")
         shading = str(properties.get("shading_model") or "pbr")
         blend = str(properties.get("blend_mode") or "opaque")
+        if "surface_detail" in properties:
+            try:
+                normalized_detail(properties["surface_detail"])
+                if domain != "surface":
+                    raise ValueError("Surface details require the surface domain.")
+            except ValueError as exc:
+                issues.append(MaterialIssue("error", "invalid_surface_detail", str(exc), "surface_detail"))
+        if "material_layers" in properties:
+            try:
+                _check_layer_programs(properties)
+            except ValueError as exc:
+                issues.append(MaterialIssue("error", "invalid_material_layers", str(exc), "material_layers"))
+        if "material_animation" in properties:
+            try:
+                normalize_animation(properties["material_animation"], properties)
+            except ValueError as exc:
+                issues.append(MaterialIssue("error", "invalid_material_animation", str(exc), "material_animation"))
         if domain not in MATERIAL_DOMAINS:
             issues.append(MaterialIssue("error", "invalid_domain", f"Unsupported material domain: {domain}", "domain", f"Choose one of: {', '.join(MATERIAL_DOMAINS)}."))
         if shading not in MATERIAL_SHADING_MODELS:
@@ -256,6 +284,15 @@ class MaterialService:
                     f"{field_name.replace('_', ' ').title()} must be a finite value between 0 and 1.",
                     field_name, "Clamp the value to the 0–1 range.",
                 ))
+        try:
+            ior = float(properties.get("ior", 1.5))
+        except (TypeError, ValueError):
+            ior = float("nan")
+        if not 1.0 <= ior <= 2.5:
+            issues.append(MaterialIssue(
+                "error", "invalid_ior", "Index of refraction must be between 1 and 2.5.",
+                "ior", "Choose an index in the runtime range.",
+            ))
         try:
             anisotropy = float(properties.get("anisotropy", 0.0))
         except (TypeError, ValueError):
@@ -299,8 +336,8 @@ class MaterialService:
         )
 
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
-        _record, properties = self._load(asset_id)
-        self._save(asset_id, properties)
+        record, properties = self._load(asset_id)
+        self._save(asset_id, properties, original=record)
         return self.database.dependency_edges(asset_id)
 
     def _resolve(self, asset_id: str, stack: tuple[str, ...]) -> MaterialResolution:
@@ -329,7 +366,14 @@ class MaterialService:
         else:
             raise ValueError(f"Asset is not a Material or Material Instance: {asset_id}")
         dependencies = tuple(sorted(set(self.database.dependencies(asset_id)) | set(chain[:-1]) | _material_references(properties)))
-        permutation_key = _fingerprint({"static_switches": properties.get("static_switches", {}), "platform_overrides": properties.get("platform_overrides", {})})[:20]
+        permutation = {"static_switches": properties.get("static_switches", {}),
+                       "platform_overrides": properties.get("platform_overrides", {})}
+        if "surface_detail" in properties:
+            permutation["surface_detail"] = True
+            if isinstance(properties["surface_detail"], Mapping):
+                if surface_record_type(properties["surface_detail"].get("family")) == "SURFACE_V2":
+                    permutation["surface_version"] = 2
+        permutation_key = _fingerprint(permutation)[:20]
         fingerprint = _fingerprint({"properties": properties, "chain": chain, "permutation_key": permutation_key})
         return MaterialResolution(asset_id, record.asset_type, root, chain, properties, overrides, dependencies, permutation_key, fingerprint)
 
@@ -340,20 +384,41 @@ class MaterialService:
         if record.asset_type not in {"tc.material", "tc.material_instance"}:
             raise ValueError(f"Asset is not a Material or Material Instance: {asset_id}")
         try:
-            payload = json.loads(record.source_path.read_text(encoding="utf-8"))
+            source = record.source_path.read_bytes()
+            if hashlib.sha256(source).hexdigest() != record.content_hash:
+                raise ValueError("The material changed on disk. Refresh the asset before continuing.")
+            payload = json.loads(source)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"Material source is unreadable: {record.source_path}") from exc
         return record, deepcopy(dict(payload.get("properties") or {}))
 
-    def _save(self, asset_id: str, properties: Mapping[str, Any]) -> None:
-        record = self.database.asset(asset_id)
-        if record is None:
+    def _save(
+        self, asset_id: str, properties: Mapping[str, Any], *, original: AssetRecord | None = None,
+    ) -> None:
+        record = original or self.database.asset(asset_id)
+        if record is None or record.asset_id != asset_id:
             raise KeyError(f"Unknown material asset: {asset_id}")
         clean = _normalize_material(properties) if record.asset_type == "tc.material" else deepcopy(dict(properties))
+        if "surface_detail" in clean:
+            normalized_detail(clean["surface_detail"])
+        if "material_animation" in clean:
+            clean["material_animation"] = normalize_animation(clean["material_animation"], clean)
+        if "material_layers" in clean:
+            _check_layer_programs(clean)
+        if record.asset_type == "tc.material_instance" and clean.get("overrides"):
+            parent = self.resolve(clean["parent_material_id"]).properties
+            if any(k in parent for k in (*LAYER_KEYS, "material_animation")) or any(
+                k.split(".", 1)[0] in (*LAYER_KEYS, "material_animation") for k in clean["overrides"]
+            ):
+                merged = deepcopy(parent)
+                for name, override in clean["overrides"].items():
+                    _set_dotted(merged, name, override)
+                material_finish(merged)
+                _check_layer_programs(merged)
         clean["material_version"] = 2
-        payload = json.loads(record.source_path.read_text(encoding="utf-8"))
-        payload["schema"], payload["properties"] = MATERIAL_SCHEMA, clean
-        _atomic_json_write(record.source_path, payload)
+        # First creation sets the schema. Editing a parameter must not migrate
+        # the document or overwrite changes made since the original read.
+        self.database.write_properties(record, clean, schema=MATERIAL_SCHEMA if original is None else None)
         refs = _material_references(clean)
         parent = str(clean.get("parent_material_id") or clean.get("parent") or "")
         edges = [(value, "parent_material" if value == parent else "material_resource") for value in sorted(refs | ({parent} if parent else set())) if self.database.asset(value) is not None]
@@ -361,9 +426,44 @@ class MaterialService:
                                      metadata=record.metadata, dependencies=edges)
 
 
+# Shared by the material editor, headless API, and template authoring. Values
+# are artistic starting points in sRGB, not measured reflectance spectra.
+HARD_SURFACE_PRESETS = {
+    "car_paint": {
+        "shading_model": "clear_coat", "base_color": "#235b95",
+        "roughness": 0.34, "metalness": 0.38, "clear_coat": 1.0,
+        "clear_coat_roughness": 0.16,
+    },
+    "tinted_glass": {
+        "shading_model": "thin_translucent", "blend_mode": "translucent",
+        "base_color": "#23303c", "roughness": 0.115, "metalness": 0.0,
+        "transmission": 0.65, "opacity": 0.2, "ior": 1.52,
+    },
+    "brushed_aluminum": {
+        "base_color": "#f5f6f7", "roughness": 0.35, "metalness": 1.0, "anisotropy": 0.68,
+    },
+    "tire_rubber": {
+        "base_color": "#23242a", "roughness": 0.81, "metalness": 0.0, "ior": 1.48,
+    },
+}
+MATERIAL_EDITOR_PRESETS = (
+    "default_lit", "unlit", "glass", "clear_coat", "skin", "cloth", "decal", "post_process",
+    *HARD_SURFACE_PRESETS, *SURFACE_PRESETS,
+    "production_skin", "eye_sclera", "eye_iris", "eye_cornea", "teeth", "hair",
+)
+FINISH_CONTROLS = {
+    "clear_coat": ("Clear coat", 0.0, 1.0, 0.0, "Strength of the transparent top layer."),
+    "clear_coat_roughness": ("Coat roughness", 0.0, 1.0, 0.1, "Lower values sharpen the outer reflection."),
+    "anisotropy": ("Brushing", -1.0, 1.0, 0.0, "Positive stretches UV highlights along U, negative along V."),
+    "transmission": ("Transmission", 0.0, 1.0, 0.0, "Fraction of light passing through the clear part of the glass."),
+    "ior": ("Index of refraction", 1.0, 2.5, 1.5, "Controls nonmetal reflection at the base surface."),
+}
+
+
 def material_preset(name: str) -> dict[str, Any]:
     key = str(name or "default_lit").strip().casefold()
     presets = {
+        **HARD_SURFACE_PRESETS, **SURFACE_PRESETS,
         "default_lit": {},
         "unlit": {"shading_model": "unlit", "base_color": "#ffffff"},
         "glass": {"shading_model": "thin_translucent", "blend_mode": "translucent", "roughness": 0.08, "opacity": 0.18, "transmission": 1.0, "two_sided": True},
@@ -433,10 +533,72 @@ def material_preset(name: str) -> dict[str, Any]:
         "post_process": {"domain": "post_process", "shading_model": "unlit"},
     }
     if key not in presets:
-        raise KeyError(f"Unknown material preset: {name}")
+        from ..rendering.material_layer_examples import layer_example, layer_examples
+        if key not in layer_examples():
+            raise KeyError(f"Unknown material preset: {name}")
+        presets[key] = layer_example(key)
     result = _normalize_material({})
     result.update(deepcopy(presets[key]))
     result["preset"] = key
+    return result
+
+
+def _unit_value(properties, name, default=0.):
+    value = properties.get(name, default)
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise ValueError(f"{name} must be between 0 and 1.")
+    return float(value)
+
+
+def material_finish(properties: Mapping[str, Any], *, preserve_maps: bool = False) -> dict[str, Any]:
+    """Resolve authored surface values to inline runtime fields without changing the source."""
+    if (properties.get("graph") or {}).get("nodes"):
+        properties = resolve_surface_graph(properties)
+    shading = properties.get("shading_model", "pbr")
+    glass = shading == "thin_translucent"
+    blend = "translucent" if glass or shading == "eye_cornea" else "opaque"
+    if (shading not in MATERIAL_SHADING_MODELS or properties.get("domain", "surface") != "surface"
+            or properties.get("blend_mode", blend) != blend):
+        raise ValueError(f"{shading} needs a supported {blend} surface material.")
+    if shading == "hair" and "anisotropy" not in properties:
+        raise ValueError("Hair requires an explicit strand anisotropy.")
+    result = {"shading_model": shading}
+    for key, (_, low, high, default, _) in FINISH_CONTROLS.items():
+        value = properties.get(key, default)
+        if type(value) not in (int, float) or not low <= value <= high:
+            raise ValueError(f"{key} must be between {low} and {high}.")
+        if key == "transmission":
+            if glass:
+                value *= 1 - _unit_value(properties, "opacity")
+            elif shading not in {"eye_cornea", "hair"}:
+                continue
+        result[key] = float(value)
+    if shading in ("subsurface", "subsurface_profile"):
+        result["subsurface_color"] = linear_rgb(properties.get("subsurface_color", "#ff9b88"))
+        for key in ("subsurface_weight", "micro_normal_strength", "detail_normal_strength"):
+            result[key] = _unit_value(properties, key)
+        if properties.get("dual_lobe_specular"):
+            result.update(skin_primary_specular=.22, skin_secondary_specular=.085, skin_secondary_roughness=.24)
+    if shading in ("eye", "eye_cornea"):
+        for key in ("pupil_radius", "limbus_strength", "iris_parallax", "caustic_strength"):
+            result[key] = _unit_value(properties, key, .34 if key == "pupil_radius" else 0.)
+    if shading in ("cloth", "hair"):
+        result["sheen"] = _unit_value(properties, "sheen")
+    if "surface_detail" in properties:
+        result["surface_detail"] = normalized_detail(properties["surface_detail"])
+    if properties.get("material_animation"):
+        result["material_animation"] = normalize_animation(properties["material_animation"], properties)
+    if properties.get("material_layers"):
+        result["material_layers"] = compiled_layers(properties)
+    strength = properties.get("emissive_intensity", 0.)
+    if type(strength) not in (int, float) or not 0 <= strength <= 10000:
+        raise ValueError("Set emissive intensity between 0 and 10000.")
+    if strength:
+        result["emissive_radiance"] = [v*strength for v in linear_rgb(properties.get("emissive_color", "#000000"))]
+    if not preserve_maps:
+        result["base_color"] = linear_rgb(properties.get("base_color", "#ffffff"))
+        result["metallic"] = _unit_value(properties, "metalness")
+        result["roughness"] = _unit_value(properties, "roughness", .5)
     return result
 
 
@@ -468,7 +630,7 @@ def analyze_material_graph(graph: Mapping[str, Any], *, platform: str = "desktop
         node_id = str(node.get("id") or "")
         if opcode not in NODE_COSTS:
             issues.append(MaterialIssue(
-                "warning", "unsupported_node", f"'{node.get('title') or opcode}' has no native cost model and uses portable fallback evaluation.",
+                "warning", "unsupported_node", f"'{node.get('title') or opcode}' has no native cost model and is retained as portable data only.",
                 node_id, "Replace it with a supported node or provide a backend implementation.",
             ))
         if opcode == "material_function" and not str(dict(node.get("parameters") or {}).get("function_asset_id") or ""):
@@ -506,6 +668,116 @@ def _material_node_opcode(node: Mapping[str, Any]) -> str:
     )
 
 
+def resolve_surface_graph(properties: Mapping[str, Any]) -> dict[str, Any]:
+    """Fold reachable uniform graph outputs into the same inputs used by instances and draws."""
+    graph = properties.get("graph") or {}
+    if not graph.get("nodes"):
+        return dict(properties)
+    issues, _ = analyze_material_graph(graph)
+    errors = [issue.message for issue in issues if issue.severity == "error"]
+    if errors:
+        raise ValueError(" ".join(errors))
+    nodes = _ordered_nodes(graph)
+    output = next(n for n in nodes if _material_node_opcode(n) in ("surface_output", "shader_output", "surface"))
+    inputs = {}
+    for edge in graph.get("connections", ()):
+        target, source = str(edge["target"]), str(edge["source"])
+        socket = str(edge.get("target_input") or edge.get("target_pin") or "").lower()
+        if socket == "value":
+            socket = "input"
+        links = inputs.setdefault(target, {})
+        if not socket or socket in links:
+            raise ValueError(f"Node {target}: connect exactly one input to each named socket ({socket!r}).")
+        links[socket] = (source, str(edge.get("source_output") or edge.get("source_pin") or "").lower())
+    root = str(output["id"])
+    if not inputs.get(root):
+        raise ValueError(f"Node {root}: connect a material property before applying the graph.")
+    needed = {root}
+    for node in reversed(nodes):
+        key = str(node["id"])
+        if key in needed:
+            needed.update(x[0] for x in inputs.get(key, {}).values())
+
+    def literal(value):
+        if isinstance(value, str) and value.startswith("#"):
+            return tuple(linear_rgb(value))
+        values = value if isinstance(value, (list, tuple)) else [value]
+        if not 1 <= len(values) <= 4 or any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
+            raise ValueError("expected a number, RGB color or finite vector.")
+        return tuple(map(float, values))
+
+    values = {}
+    def incoming(link):
+        source, slot = link
+        vec = values[source]
+        if slot in ("", "out", "result", "value", "output", "rgba"):
+            return vec
+        if slot == "rgb" and len(vec) >= 3:
+            return vec[:3]
+        if slot in tuple("rgba") and "rgba".index(slot) < len(vec):
+            return (vec["rgba".index(slot)],)
+        raise ValueError(f"no output {slot!r} on {source}.")
+
+    operators = {
+        "add": (("a", "b"), lambda a, b: a + b),
+        "subtract": (("a", "b"), lambda a, b: a - b),
+        "divide": (("a", "b"), lambda a, b: a / b),
+        "multiply": (("a", "b"), lambda a, b: a * b),
+        "lerp": (("a", "b", "alpha"), lambda a, b, t: a + (b-a)*t),
+        "one_minus": (("input",), lambda a: 1-a),
+        "saturate": (("input",), lambda a: min(1., max(0., a))),
+        "clamp": (("input", "min", "max"), lambda a, low, high: min(high, max(low, a))),
+        "sine": (("input",), math.sin),
+        "power": (("base", "exponent"), math.pow),
+    }
+    result = deepcopy(dict(properties))
+    for node in nodes:
+        key = str(node["id"])
+        if key not in needed:
+            continue
+        op = _material_node_opcode(node)
+        links = inputs.get(key, {})
+        params = dict(node.get("parameters") or {})
+        try:
+            if key == root:
+                assigned = set()
+                for name, link in links.items():
+                    slot = {"metallic": "metalness", "basecolor": "base_color"}.get(name, name)
+                    if slot in assigned:
+                        raise ValueError(f"duplicate material output {slot!r}.")
+                    assigned.add(slot)
+                    v = incoming(link)
+                    if slot in {"base_color", "subsurface_color"} and len(v) in (3, 4):
+                        result[slot] = linear_rgb(v)
+                    elif slot in (*FINISH_CONTROLS, "roughness", "metalness", "sheen", "subsurface_weight",
+                                  "micro_normal_strength", "detail_normal_strength") and len(v) == 1:
+                        result[slot] = v[0]
+                    elif slot.startswith("surface_detail.") and len(v) == 1:
+                        _set_dotted(result, slot, v[0])
+                    else:
+                        raise ValueError(f"unsupported output or vector width for {slot!r}.")
+            elif op in ("parameter", "constant") and not links:
+                default = params.get("value", params.get("default_value", params.get("default")))
+                name = params.get("name") or params.get("parameter_name") or key
+                value = properties.get("parameters", {}).get(name, default) if op == "parameter" else default
+                values[key] = literal(value)
+            elif op in operators:
+                sockets, operation = operators[op]
+                if set(links).difference(sockets):
+                    raise ValueError(f"{op} accepts {', '.join(sockets)}.")
+                args = [incoming(links[s]) if s in links else literal(params.get(s)) for s in sockets]
+                size = max(map(len, args))
+                if any(len(v) not in (1, size) for v in args):
+                    raise ValueError("incompatible vector widths.")
+                values[key] = literal([operation(*(v[i % len(v)] for v in args)) for i in range(size)])
+            else:
+                raise ValueError(f"{op!r} cannot be folded to a uniform surface. Bake a texture or change the node.")
+        except (ArithmeticError, TypeError, ValueError) as exc:
+            raise ValueError(f"Node {key}: {exc}") from exc
+    result["graph"] = {}
+    return result
+
+
 def compile_material_payload(
     resolution: MaterialResolution, *, platform: str = "desktop", quality: str = "high",
 ) -> bytes:
@@ -516,10 +788,16 @@ def compile_material_payload(
     for index, node in enumerate(_ordered_nodes(graph)):
         operations.append({
             "index": index, "id": str(node.get("id") or f"node_{index}"),
-            "opcode": str(node.get("opcode") or "constant"),
+            "opcode": _material_node_opcode(node),
             "parameters": deepcopy(dict(node.get("parameters") or {})),
         })
-    shader_source = _generated_shader_source(properties, operations, platform)
+    try:
+        properties = resolve_surface_graph(properties)
+        shader_source = _generated_shader_source(properties, operations, platform)
+        diagnostic = ""
+    except ValueError as exc:
+        # Retain non-uniform graphs as portable IR without fabricating a successful shader.
+        diagnostic, shader_source = str(exc), ""
     payload = {
         "schema": MATERIAL_RUNTIME_SCHEMA, "asset_id": resolution.asset_id,
         "root_material_id": resolution.root_material_id,
@@ -539,11 +817,32 @@ def compile_material_payload(
         "texture_bindings": deepcopy(dict(properties.get("texture_bindings") or {})),
         "static_switches": deepcopy(dict(properties.get("static_switches") or {})),
         "permutation_key": resolution.permutation_key, "graph_operations": operations,
+        "authored_parameters": deepcopy(resolution.properties.get("parameters") or {}),
         "connections": deepcopy(list(graph.get("connections") or ())),
         "statistics": stats, "generated_source": shader_source,
+        "source_scope": "portable_ir_only" if diagnostic else "uniform_parameters",
+        "shader_diagnostic": diagnostic,
         "dependencies": list(resolution.dependencies), "fingerprint": resolution.fingerprint,
     }
+    if "surface_detail" in properties:
+        payload["parameters"]["surface_detail"] = normalized_detail(properties["surface_detail"])
+    if properties.get("material_layers"):
+        payload["material_layers"] = compiled_layers(properties)
+        payload["source_layers"] = {k:properties[k] for k in LAYER_KEYS if k in properties}
+        payload["source_scope"] = "uniform_base_and_layer_programs"
+    if properties.get("material_animation"):
+        payload["material_animation"] = normalize_animation(properties["material_animation"], properties)
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+
+
+def _check_layer_programs(properties):
+    for layer in compiled_layers(properties):
+        if "shader" in layer:
+            from ..rendering.material_shader import compile_layer
+            try:
+                compile_layer(layer["shader"])
+            except ValueError as exc:
+                raise ValueError(f'{layer["name"]} — {exc}') from exc
 
 
 def _normalize_material(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -642,15 +941,17 @@ def _set_dotted(target: dict[str, Any], path: str, value: Any) -> None:
 
 
 def _generated_shader_source(properties: Mapping[str, Any], operations: list[dict[str, Any]], platform: str) -> str:
+    color = linear_rgb(properties.get("base_color", "#ffffff"))
+    rgb = ", ".join(f"{value:.9f}" for value in color)
     lines = [
-        "// Generated by Tech Connector Material Compiler",
-        f"// target={platform} domain={properties.get('domain')} shading={properties.get('shading_model')}",
+        "// Uniform parameters only. The player evaluates lighting and detail.",
+        f"// target={ascii(platform)} domain={ascii(properties.get('domain'))} shading={ascii(properties.get('shading_model'))}",
         "struct TC_Surface { float3 baseColor; float roughness; float metalness; float opacity; };",
         "TC_Surface EvaluateMaterial(float2 uv0) {",
-        f"  TC_Surface s = {{float3(1.0, 1.0, 1.0), {float(properties.get('roughness', 0.5)):.6f}, {float(properties.get('metalness', 0.0)):.6f}, {float(properties.get('opacity', 1.0)):.6f}}};",
+        f"  TC_Surface s = {{float3({rgb}), {float(properties.get('roughness', 0.5)):.6f}, {float(properties.get('metalness', 0.0)):.6f}, {float(properties.get('opacity', 1.0)):.6f}}};",
     ]
     for operation in operations:
-        lines.append(f"  // [{operation['index']}] {operation['opcode']} ({operation['id']})")
+        lines.append(f"  // [{operation['index']}] {ascii(operation['opcode'])} ({ascii(operation['id'])})")
     lines.extend(["  return s;", "}"])
     return "\n".join(lines) + "\n"
 
@@ -660,6 +961,4 @@ def _fingerprint(value: Any) -> str:
 
 
 def _atomic_json_write(path: Path, payload: Mapping[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(dict(payload), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _write_asset_json(path, payload)

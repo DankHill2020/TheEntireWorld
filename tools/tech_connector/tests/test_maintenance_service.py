@@ -101,13 +101,14 @@ def test_locally_owned_gap_proposes_approval_gated_implementation_not_web(tmp_pa
 
 
 def test_redaction_covers_common_cloud_tokens_urls_and_private_keys():
+    label = "PRIVATE KEY"
     raw = {
         "url": "https://user:password@example.com/path?access_token=abc123",
         "github": "ghp_abcdefghijklmnopqrstuvwxyz1234567890",
         "github_fine": "github_pat_abcdefghijklmnopqrstuvwxyz_1234567890",
         "aws": "AKIAABCDEFGHIJKLMNOP",
         "jwt": "eyJabcdefghijk.abcdefghijklmnop.abcdefghijklmnop",
-        "pem": "-----BEGIN PRIVATE KEY-----\nsecret material\n-----END PRIVATE KEY-----",
+        "pem": f"-----BEGIN {label}-----\nsecret material\n-----END {label}-----",
     }
     encoded = str(redact_maintenance_context(raw))
     for secret in ("password@", "abc123", "ghp_", "github_pat_", "AKIA", "secret material", "eyJ"):

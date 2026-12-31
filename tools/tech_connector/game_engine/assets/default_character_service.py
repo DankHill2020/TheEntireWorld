@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import array
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 from copy import deepcopy
 from functools import lru_cache
 import hashlib
@@ -17,7 +19,7 @@ import zipfile
 import numpy as np
 
 from tech_connector.game_engine.scene.federated_scene_service import FederatedSceneDocument
-from tech_connector.game_engine.scene.native_fbx_service import NativeFbxAsset, import_native_fbx
+from tech_connector.game_engine.scene.native_fbx_service import NativeFbxAsset, _scaled_row_matrix, import_native_fbx
 from tech_connector.game_engine.assets.pose_cache_service import materialize_pose_cache
 from tech_connector.game_engine.assets.character_surface_material_service import (
     default_character_surface_material_set,
@@ -96,7 +98,7 @@ def load_default_character_manifest() -> dict[str, Any]:
     return values
 
 
-def _attach_baked_motion_library(document: FederatedSceneDocument, destination: Path) -> dict[str, Any]:
+def _attach_baked_motion_library(document: FederatedSceneDocument, destination: Path, published: Path | None = None) -> dict[str, Any]:
     source = default_character_directory() / "motions"
     library = json.loads((source / "library.json").read_text(encoding="utf-8"))
     if library.get("schema") != "tech_connector.john_pose_library.v1":
@@ -134,7 +136,10 @@ def _attach_baked_motion_library(document: FederatedSceneDocument, destination: 
         if _sha256_file(source_cache) != str(metadata["sha256"]):
             raise ValueError(f"John's baked {role} pose cache failed its content hash")
         raw_sha256 = str(metadata.get("uncompressed_sha256") or metadata["sha256"])
-        target_cache = motion_destination / str(metadata.get("runtime_file") or f"{role}.pose.f32")
+        filename = str(metadata.get("runtime_file") or f"{role}.pose.f32")
+        if Path(filename).name != filename or not filename.endswith(".pose.f32") or ":" in filename:
+            raise ValueError("Invalid runtime pose cache filename.")
+        target_cache = motion_destination / filename
         materialize_pose_cache(source_cache, target_cache, expected_sha256=raw_sha256)
         frames = int(metadata["frames"])
         old_start = int(take.get("start_frame", 1) or 1)
@@ -150,7 +155,7 @@ def _attach_baked_motion_library(document: FederatedSceneDocument, destination: 
         if "reference_speed" in metadata:
             take["reference_speed"] = float(metadata["reference_speed"])
         take["layers"] = {}
-        take["pose_cache"] = {"source": str(target_cache), "frame_count": frames, "joint_ids": joint_ids}
+        take["pose_cache"] = {"source": str((published or destination) / "Motions" / filename), "frame_count": frames, "joint_ids": joint_ids}
         attached[take_id] = {"role": role, "frames": frames, "source_action": metadata["source_action"]}
         cache_paths[take_id] = target_cache
     runtime = dict(document.metadata.get("runtime_world") or {})
@@ -194,7 +199,8 @@ def _attach_baked_motion_library(document: FederatedSceneDocument, destination: 
             "clips": attached}
 
 
-def qualify_default_character() -> dict[str, Any]:
+def _load_verified_character() -> tuple[dict[str, Any], Path, str, NativeFbxAsset]:
+    """Use identical source and cache validation for qualification and level assembly."""
     manifest = load_default_character_manifest()
     source = default_character_directory() / str(manifest["source"])
     digest = _sha256_file(source)
@@ -205,7 +211,94 @@ def qualify_default_character() -> dict[str, Any]:
     native = _cached_default_character_native(
         str(source), digest, str(cache_path) if cache else "", str(cache.get("sha256") or ""),
     )
+    return manifest, source, digest, native
+
+
+def _build_character_binding(native: NativeFbxAsset, included: set[str]) -> dict[str, Any]:
+    """Restore a missing unit/axis transform only when the rig and its skin agree.
+
+    FBX sections may retain armature-local coordinates after losing the object
+    transform. Keep the cached import immutable, including intentional edits.
+    """
     binding = native.build_deformation_binding()
+    repairs = binding["bind_space_repairs"] = []
+    if binding.get("contract_errors"):
+        return binding
+    sources = {row["native_id"]: row for row in native.manifest["meshes"] if row.get("native_id") in included}
+    armatures = {row["native_id"]: row for row in native.manifest["armatures"] if row.get("native_id")}
+    identity = np.eye(4).ravel()
+    for skeleton in binding["skeletons"]:
+        rig_id = skeleton["native_id"]
+        rig = armatures.get(rig_id)
+        if not rig or not rig.get("world_matrix"):
+            continue
+        sections = [row for row in binding["meshes"]
+                    if row["skeleton_id"] == rig_id and row["native_id"] in sources]
+        candidates = [row for row in sections if np.array_equal(row["bind_geometry_matrix"], identity)]
+        # Require a single anomalous section and at least two consistent peers.
+        if len(sections) < 3 or len(candidates) != 1:
+            continue
+        mesh = candidates[0]
+        source = sources[mesh["native_id"]]
+        if (not mesh["exact_parity_accepted"] or source.get("tech_connector_transform")
+                or not np.array_equal(source.get("world_matrix"), identity)):
+            continue
+        basis = _scaled_row_matrix(rig["world_matrix"], float(native.manifest.get("unit_scale") or 1) * 100)
+        if not all(np.allclose(other["bind_geometry_matrix"], basis, atol=1e-5, rtol=1e-6)
+                   for other in sections if other is not mesh):
+            continue
+        matrix = np.asarray(basis).reshape(4, 4)
+        axes = matrix[:3, :3]
+        # This is a unit conversion, never infer an arbitrary scale, shear or mirror.
+        scale = np.linalg.norm(axes[0])
+        if (not 0 < scale <= 0.1 or np.linalg.det(axes) <= 0
+                or not np.allclose(axes @ axes.T / scale**2, np.eye(3), atol=1e-5)):
+            continue
+        inverse = np.frombuffer(skeleton["inverse_bind_matrices_f32"], np.float32).reshape(-1, 4, 4)
+        try:
+            joints = np.linalg.inv(inverse)[:, 3, :3]
+        except np.linalg.LinAlgError:
+            # A singular bind cannot establish a reference for a coordinate change.
+            continue
+        if not joints.size or not np.isfinite(joints).all():
+            continue
+        span = float(np.linalg.norm(np.ptp(joints, axis=0)))
+        if not np.isfinite(span) or span <= 0:
+            continue
+        vertices = np.frombuffer(mesh["bind_vertices_f32"], np.float32).reshape(-1, 3)
+        offsets = np.frombuffer(mesh["influence_offsets_u32"], np.uint32)
+        indices = np.frombuffer(mesh["joint_indices_u32"], np.uint32)
+        weights = np.frombuffer(mesh["weights_f32"], np.float32)
+        # reduceat treats repeated offsets as nonempty, and a trailing
+        # empty span would point beyond the influence buffer.
+        if (not len(vertices) or len(offsets) != len(vertices) + 1 or offsets[0] != 0
+                or offsets[-1] != len(weights) or len(indices) != len(weights)
+                or np.any(offsets[1:] <= offsets[:-1]) or np.any(indices >= len(joints))):
+            continue
+        totals = np.add.reduceat(weights, offsets[:-1])
+        if not np.isfinite(totals).all() or not np.all(totals > 0):
+            continue
+        centers = np.add.reduceat(joints[indices] * weights[:, None], offsets[:-1], axis=0) / totals[:, None]
+        before = np.linalg.norm(vertices - centers, axis=1)
+        after = np.linalg.norm(vertices @ axes + matrix[3, :3] - centers, axis=1)
+        # Every vertex must move from far outside the character to the vicinity
+        # of its own influences. One bad vertex cannot move an entire section.
+        if np.isfinite(before).all() and before.min() > 3 * span and after.max() < 0.05 * span:
+            mesh["bind_geometry_matrix"] = basis
+            for obj in binding["initial_pose"]["objects"]:
+                if obj["native_id"] == mesh["native_id"]:
+                    obj["world_matrix"] = basis.copy()
+            repairs.append({
+                "mesh": mesh["native_id"], "armature": rig_id, "agreeing_sections": len(sections) - 1,
+                "median_joint_distance_cm_before": float(np.median(before)),
+                "median_joint_distance_cm_after": float(np.median(after)),
+            })
+    return binding
+
+
+def qualify_default_character() -> dict[str, Any]:
+    manifest, source, digest, native = _load_verified_character()
+    binding = _build_character_binding(native, set(manifest["included_meshes"]))
     return _default_character_qualification(manifest, source, digest, native, binding)
 
 
@@ -610,7 +703,8 @@ def _default_character_qualification(
     if len(skeletons) != 1 or str(skeletons[0].get("native_id") or "") != manifest["skeleton_id"]:
         raise ValueError("John must contain one Armature skeleton")
     mesh_ids = {str(row.get("native_id") or "") for row in binding.get("meshes") or ()}
-    missing_meshes = sorted(set(manifest["included_meshes"]) - mesh_ids)
+    selected_meshes = set(manifest["included_meshes"])
+    missing_meshes = sorted(selected_meshes - mesh_ids)
     if missing_meshes:
         raise ValueError("John is missing required meshes: " + ", ".join(missing_meshes))
     joint_ids = {str(row.get("name") or "") for row in skeletons[0].get("joints") or ()}
@@ -627,10 +721,11 @@ def _default_character_qualification(
         "character_id": DEFAULT_CHARACTER_ID,
         "source": str(source), "sha256": digest,
         "skeleton_count": 1, "joint_count": len(joint_ids),
+        "bind_space_repairs": binding["bind_space_repairs"],
         "mesh_count": len(manifest["included_meshes"]),
         "vertex_count": sum(
             int(row.get("vertex_count", 0) or 0) for row in binding.get("meshes") or ()
-            if str(row.get("native_id") or "") in set(manifest["included_meshes"])
+            if str(row.get("native_id") or "") in selected_meshes
         ),
         "retarget_joint_count": len(manifest["retarget_map"]),
         "native_cache_used": bool(cache) and cache_path.is_file(),
@@ -651,18 +746,116 @@ def attach_default_character(
     *, quality: str = "cinematic", platform: str = "desktop",
 ) -> dict[str, Any]:
     """Replace the fallback mannequin's runtime rig and render mesh with John."""
-    manifest = load_default_character_manifest()
-    source = default_character_directory() / str(manifest["source"])
-    digest = _sha256_file(source)
-    if digest != str(manifest["sha256"]):
-        raise ValueError("John source FBX does not match its manifest hash")
-    cache = dict(manifest.get("native_cache") or {})
-    cache_path = default_character_directory() / str(cache.get("file") or "")
-    native = _cached_default_character_native(
-        str(source), digest, str(cache_path) if cache else "", str(cache.get("sha256") or ""),
-    )
-    binding = native.build_deformation_binding()
+    root = Path(project_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=root, prefix=".tc-character-") as tmp:
+        stage = Path(tmp)
+        result = prepare_default_character(document, root, stage, quality=quality, platform=platform)
+        with publish_character_files(root, stage, document):
+            return result
+
+
+@contextmanager
+def publish_character_files(root, stage, document, database=None):
+    """Install absent files exclusively. Matching shared files are inputs, never undo targets."""
+    from tech_connector.services.project_edit.publication import _publish_if_vacant, write_reviewed_file
+    from tech_connector.services.state_inspection import _file_identity, _project_target
+
+    outputs = document.metadata["default_character"]["runtime_sources"]
+    if not outputs or not stage.is_dir() or stage.is_symlink():
+        raise RuntimeError("Prepared character sources are missing.")
+    destination = root / "Assets" / "Characters" / "John"
+
+    def identity(path):
+        _project_target(root, str(path))
+        if (_file_identity(path.with_name(path.name + ".tcmeta"))
+                or database is not None and database.asset_for_path(path)):
+            raise RuntimeError(f"Character source has a separate owner: {path}")
+        return _file_identity(path)
+
+    def check(path, version, digest):
+        if identity(path) != version or _sha256_file(path) != digest or identity(path) != version:
+            raise RuntimeError(f"Character source was replaced or edited: {path}")
+
+    versions = {}
+    for name, digest in outputs.items():
+        path = destination / name
+        if not path.is_relative_to(destination) or ".." in path.parts or Path(name).is_absolute():
+            raise ValueError("Invalid character output path.")
+        versions[name] = identity(path)
+        if versions[name]:
+            check(path, versions[name], digest)
+    created = {}
+    try:
+        for name, version in versions.items():
+            if version:
+                continue
+            path = destination / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if identity(path):
+                raise FileExistsError(path)
+            staged = stage / name
+            source = _file_identity(staged)
+            if not source or not source[1] or _sha256_file(staged) != outputs[name]:
+                raise RuntimeError(f"Staged character source changed: {name}")
+            _publish_if_vacant(staged, path)
+            version = identity(path)
+            if not version or version[:4] != source[:4]:
+                raise RuntimeError(f"Character output was replaced: {path}")
+            versions[name] = version
+            created[str(path)] = {"sha256": outputs[name], "identity": list(version)}
+        for name, version in versions.items():
+            check(destination / name, version, outputs[name])
+        yield created
+        for name, version in versions.items():
+            check(destination / name, version, outputs[name])
+    except Exception:
+        for raw, evidence in reversed(list(created.items())):
+            path = Path(raw)
+            original = path.read_bytes()
+            if hashlib.sha256(original).hexdigest() != evidence["sha256"]:
+                raise RuntimeError(f"Cannot remove edited character output: {path}")
+            check(path, tuple(evidence["identity"]), evidence["sha256"])
+            write_reviewed_file(path, original, None)
+        raise
+
+
+def _john_outfit_body_faces(body, shirt, skeleton):
+    """Exclude skin under John's fixed trousers and sleeves without remapping skin or morph indices."""
+    names = [joint["name"].rsplit(":", 1)[-1] for joint in skeleton["joints"]]
+
+    def region(mesh, bones):
+        # Sum the influences across the joint boundary, e.g. a thigh sharing
+        # weight with the pelvis. Keep the authored overlap around each cuff.
+        membership = np.asarray([name in bones for name in names], dtype=np.float32)
+        vertices = np.repeat(np.arange(len(mesh["positions"])), np.diff(mesh["offsets"]))
+        weights = mesh["weights"] * membership[mesh["joint_indices"]]
+        return np.bincount(vertices, weights, minlength=len(mesh["positions"])) >= 0.5
+
+    covered = region(body, {"hipswing", "pelvis", "spine1", "l_thigh", "r_thigh", "l_knee", "r_knee"})
+    inverse = np.frombuffer(skeleton["inverse_bind_matrices_f32"], dtype=np.float32).reshape(-1, 4, 4)
+    for side in ("l", "r"):
+        upper, elbow = side + "_upperarm", side + "_lowerarm"
+        shoulder, end = np.linalg.inv(inverse[[names.index(upper), names.index(elbow)]])[:, 3, :3]
+        axis = end - shoulder
+        sleeve = shirt["positions"][region(shirt, {upper})]
+        if len(sleeve) and np.dot(axis, axis) > 0:
+            # Measure the actual sleeve along the bind-pose bone. Leave its
+            # distal fifth overlapped so bending the elbow cannot expose a hole.
+            reach = np.max((sleeve - shoulder) @ axis)
+            distance = (body["positions"] - shoulder) @ axis
+            covered |= region(body, {upper}) & (distance < 0.8 * reach)
+    triangles = body["triangles"]
+    return triangles[~covered[triangles].all(axis=1)]
+
+
+def prepare_default_character(document, project_root, destination, *, quality, platform):
+    """Build private outputs while embedding only their final locations in the scene."""
+    published = Path(project_root).resolve() / "Assets" / "Characters" / "John"
+    manifest, source, digest, native = _load_verified_character()
     selected = set(manifest["included_meshes"])
+    binding = _build_character_binding(native, selected)
+    corrected = {row["mesh"] for row in binding["bind_space_repairs"]}
     mesh_bindings = {
         str(row.get("native_id") or ""): row for row in binding.get("meshes") or ()
         if str(row.get("native_id") or "") in selected
@@ -674,9 +867,11 @@ def attach_default_character(
     if set(mesh_bindings) != selected or set(mesh_manifests) != selected:
         raise ValueError("John runtime assembly is missing a selected mesh")
 
-    destination = Path(project_root).resolve() / "Assets" / "Characters" / "John"
     destination.mkdir(parents=True, exist_ok=True)
-    surface_textures = _write_character_surface_textures(destination / "Textures")
+    surface_textures = {
+        surface: {role: str(published / Path(path).relative_to(destination)) for role, path in channels.items()}
+        for surface, channels in _write_character_surface_textures(destination / "Textures").items()
+    }
 
     def assemble(
         mesh_ids: list[str], *, radial_scale: float = 1.0, uv_mode: str = "surface",
@@ -802,6 +997,11 @@ def attach_default_character(
             "authored_uv_meshes": authored_uv_meshes,
         }
 
+    def geometry_path(stem: str, mesh_ids: list[str]) -> Path:
+        # Previously published meshes belong to existing levels and are immutable.
+        suffix = "_armature" if corrected.intersection(mesh_ids) else ""
+        return destination / f"{stem}{suffix}.obj"
+
     def write_geometry(path: Path, label: str, assembled: dict[str, Any]) -> None:
         with path.open("w", encoding="ascii", newline="\n") as output:
             output.write(f"# Bundled John {label}\no {label}\n")
@@ -916,10 +1116,9 @@ def attach_default_character(
     surface_ids = set(_CHARACTER_SURFACE_MESHES) & selected
     body_ids = [mesh_id for mesh_id in manifest["included_meshes"] if mesh_id not in surface_ids]
     assembled_by_id = {"combined": assemble(body_ids)}
-    geometry_by_id = {"combined": destination / "JohnCombined.obj"}
+    geometry_by_id = {}
     surface_runtime_ids: dict[str, tuple[str, ...]] = {}
     surface_keys_by_runtime: dict[str, str] = {}
-    write_geometry(geometry_by_id["combined"], "John", assembled_by_id["combined"])
     surface_groups: dict[str, list[str]] = {}
     for mesh_id in manifest["included_meshes"]:
         if mesh_id in surface_ids:
@@ -931,27 +1130,35 @@ def attach_default_character(
         assembled_by_id[runtime_id] = assemble(
             mesh_ids, uv_mode="eye" if surface_key == "eye_iris" else "surface",
         )
-        geometry_by_id[runtime_id] = destination / f"John_{runtime_id}.obj"
+        geometry_by_id[runtime_id] = geometry_path(f"John_{runtime_id}", mesh_ids)
         write_geometry(geometry_by_id[runtime_id], runtime_id, assembled_by_id[runtime_id])
+    body = assembled_by_id["combined"]
+    clothed = "pants_geo" in surface_ids and "surface_cloth_upper" in assembled_by_id
+    if clothed:
+        body["triangles"] = _john_outfit_body_faces(
+            body, assembled_by_id["surface_cloth_upper"], binding["skeletons"][0],
+        )
+    geometry_by_id["combined"] = geometry_path("JohnClothed" if clothed else "JohnCombined", body_ids)
+    write_geometry(geometry_by_id["combined"], "John", body)
     eye_meshes = surface_groups.get("eye_sclera") or []
     if eye_meshes:
         runtime_id = "surface_eye_iris"
         surface_runtime_ids[runtime_id] = tuple(eye_meshes)
         surface_keys_by_runtime[runtime_id] = "eye_iris"
         assembled_by_id[runtime_id] = assemble_iris(eye_meshes)
-        geometry_by_id[runtime_id] = destination / "John_surface_eye_iris.obj"
+        geometry_by_id[runtime_id] = geometry_path("John_surface_eye_iris", eye_meshes)
         write_geometry(geometry_by_id[runtime_id], runtime_id, assembled_by_id[runtime_id])
         runtime_id = "surface_eye_cornea"
         surface_runtime_ids[runtime_id] = tuple(eye_meshes)
         surface_keys_by_runtime[runtime_id] = "eye_cornea"
         assembled_by_id[runtime_id] = assemble(eye_meshes, radial_scale=1.018, uv_mode="eye")
-        geometry_by_id[runtime_id] = destination / "John_surface_eye_cornea.obj"
+        geometry_by_id[runtime_id] = geometry_path("John_surface_eye_cornea", eye_meshes)
         write_geometry(geometry_by_id[runtime_id], runtime_id, assembled_by_id[runtime_id])
         runtime_id = "surface_tearline"
         surface_runtime_ids[runtime_id] = tuple(eye_meshes)
         surface_keys_by_runtime[runtime_id] = "tearline"
         assembled_by_id[runtime_id] = assemble_tearline(eye_meshes)
-        geometry_by_id[runtime_id] = destination / "John_surface_tearline.obj"
+        geometry_by_id[runtime_id] = geometry_path("John_surface_tearline", eye_meshes)
         write_geometry(geometry_by_id[runtime_id], runtime_id, assembled_by_id[runtime_id])
 
     def binding_row(native_id: str, assembled: dict[str, Any]) -> dict[str, Any]:
@@ -969,6 +1176,7 @@ def attach_default_character(
             "max_influences_per_vertex": assembled["maximum_influences"],
         }
 
+    geometry_by_id = {key: published / path.relative_to(destination) for key, path in geometry_by_id.items()}
     geometry = geometry_by_id["combined"]
 
     combined_binding = {
@@ -1070,8 +1278,15 @@ def attach_default_character(
             blend_shape_deformer_id=john_face_deformer, rig_id="face_facs",
         ),
     )
-    motion_library = _attach_baked_motion_library(document, destination)
+    motion_library = _attach_baked_motion_library(document, destination, published)
+    required = set(geometry_by_id.values())
+    required.update(Path(path) for channels in surface_textures.values() for path in channels.values())
+    required.update(Path(document.rig_graph.animation[take]["pose_cache"]["source"]) for take in _POSE_CACHE_ROLES)
+    files = {path.relative_to(published).as_posix() for path in required}
+    if files != {path.relative_to(destination).as_posix() for path in destination.rglob("*") if path.is_file()}:
+        raise RuntimeError("Character files do not match the geometry, texture and animation bindings.")
     document.metadata["default_character"] = {
+        "runtime_sources": {name: _sha256_file(destination / name) for name in sorted(files)},
         **_default_character_qualification(manifest, source, digest, native, binding),
         "geometry": str(geometry),
         "skin_binding": DEFAULT_CHARACTER_SKIN_ID, "motion_library": motion_library,
@@ -1227,7 +1442,10 @@ def attach_default_character(
                     "eye_cornea": 36.0, "eye_iris": 48.0, "eye_sclera": 48.0,
                     "eyelashes": 42.0, "eyebrows": 55.0, "gums": 22.0, "hair": 80.0,
                     "nails": 28.0, "metal_accessory": 45.0,
-                    "leather": 100.0, "cloth_upper": 120.0, "cloth_lower": 120.0,
+                    # Clothing substitutes for the covered skin and must stay
+                    # visible at the same distances as the main body.
+                    "leather": 100.0, "cloth_upper": 0.0 if clothed else 120.0,
+                    "cloth_lower": 0.0 if clothed else 120.0,
                 }.get(surface_key, 0.0),
             }
             textures = surface_textures.get(surface_key, {})
@@ -1237,7 +1455,10 @@ def attach_default_character(
                     "normal_texture": textures.get("normal", ""),
                     "roughness_texture": textures.get("roughness", ""),
                 })
+            owner = character_entity.get("entity_id") or character_entity["name"]
+            identity = f"character_surface\0{owner}\0{runtime_id}"
             component_entities.append({
+                "entity_id": "actor_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32],
                 "name": f"{character_entity['name']}__{runtime_id}",
                 "role": "character_surface_component", "owner": character_entity["name"],
                 "transform": deepcopy(character_entity["transform"]), "render": render,

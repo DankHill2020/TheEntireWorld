@@ -70,8 +70,9 @@ def create_release_channel_manifest(
             "require_verified_shipping_package_before_activation": True,
         },
     }
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from .manifest_readback import publish
+
+    publish(target, manifest)
     return {**manifest, "manifest_path": str(target)}
 
 

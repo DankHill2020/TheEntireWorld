@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from typing import Any
 
 
@@ -22,7 +24,7 @@ UNREAL_NATURAL_LANGUAGE_QUALIFICATION_CASES = {
     "In Unreal, start play in editor": "runtime.pie_begin",
     "In Unreal, stop play in editor": "runtime.pie_end",
     "In Unreal, save this level": "level.save",
-    "In Unreal, undo the last Unreal change": "rollback.latest",
+    "In Unreal, show me the latest rollback journal entry": "rollback.latest",
 }
 
 
@@ -44,6 +46,7 @@ def unreal_operation_prompt_examples(operation_key: str) -> list[str]:
 
 def audit_unreal_prompt_surface() -> dict[str, Any]:
     from tech_connector.game_engine.integration.engine_prompt_parity_service import (
+        summarize_native_parity,
         unreal_native_parity_classification,
     )
     from tech_connector.services.prompt.prompt_route_rules import _known_unreal_operation_from_text
@@ -152,11 +155,7 @@ def audit_unreal_prompt_surface() -> dict[str, Any]:
         "route_target_grounded": sum(1 for row in rows if row["route_target_grounded"]),
         "safety_routed": sum(1 for row in rows if row["safety_routed"]),
         "structured_args_grounded": sum(1 for row in rows if row["structured_args_grounded"]),
-        "native_explicitly_paired": sum(1 for row in rows if row["native_parity_status"] in {"implemented", "implemented_via_native_editor_api"}),
-        "native_shared_platform": sum(1 for row in rows if row["native_parity_status"] == "implemented_via_shared_platform"),
-        "native_semantics_inherent": sum(1 for row in rows if row["native_parity_status"] == "native_semantics_inherent"),
-        "native_parity_gaps": sum(1 for row in rows if row["native_parity_status"] == "native_gap"),
-        "native_parity_unclassified": sum(1 for row in rows if row["native_parity_status"] == "unclassified"),
+        **summarize_native_parity(Counter(row["native_parity_status"] for row in rows)),
         "grounding_gaps": grounding_gaps,
         "prompt_grounding_complete": not grounding_gaps,
         "natural_language_qualified": sum(1 for row in natural_language_results if row["passed"]),
@@ -184,7 +183,8 @@ def format_unreal_prompt_surface_report(report: dict[str, Any]) -> str:
         f"- Explicit TC-native parity pairs: {report.get('native_explicitly_paired', 0)}",
         f"- Shared platform equivalents: {report.get('native_shared_platform', 0)}",
         f"- Native semantics inherent: {report.get('native_semantics_inherent', 0)}",
-        f"- Verified native gaps: {report.get('native_parity_gaps', 0)}",
+        f"- Outstanding native parity gaps: {report.get('native_parity_gaps', 0)}",
+        f"  - Gaps with a candidate workflow: {report.get('native_workflow_count', 0)}",
         f"- Native parity still unclassified: {report.get('native_parity_unclassified', 0)}",
         f"- Prompt grounding complete: {bool(report.get('prompt_grounding_complete'))}",
         f"- Natural-language qualification: {report.get('natural_language_qualified', 0)}/{report.get('natural_language_case_count', 0)}",

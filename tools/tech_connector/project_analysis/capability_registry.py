@@ -36,9 +36,11 @@ CREATE TABLE IF NOT EXISTS capabilities (
     unreal_calls_json TEXT,
     local_calls_json TEXT,
     operation_keys_json TEXT,
+    registration_source TEXT,
     UNIQUE(name, source_file)
 );
 
+CREATE INDEX IF NOT EXISTS idx_cap_file ON capabilities(source_file);
 CREATE INDEX IF NOT EXISTS idx_cap_name ON capabilities(name);
 CREATE INDEX IF NOT EXISTS idx_cap_app  ON capabilities(app);
 """
@@ -84,6 +86,7 @@ def _conn() -> sqlite3.Connection:
         "unreal_calls_json": "TEXT",
         "local_calls_json": "TEXT",
         "operation_keys_json": "TEXT",
+        "registration_source": "TEXT",
     }
     for column, sql_type in migrations.items():
         if column not in existing:
@@ -173,6 +176,10 @@ def register_capability(cap: Dict[str, Any]) -> int:
     Optional keys include structured inputs/outputs plus exact Unreal API calls,
     local calls, and runtime operation keys.
     """
+    return _write_capability(cap, "manual")
+
+
+def _write_capability(cap: Dict[str, Any], source: str) -> int:
     conn, owns_connection = _write_connection()
     try:
         cur = conn.execute(
@@ -180,8 +187,8 @@ def register_capability(cap: Dict[str, Any]) -> int:
             INSERT INTO capabilities(
                 name, app, inputs_json, outputs_json, requires_json,
                 risk, source_file, lineno, docstring, signature, tags_json,
-                unreal_calls_json, local_calls_json, operation_keys_json
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                unreal_calls_json, local_calls_json, operation_keys_json, registration_source
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(name, source_file) DO UPDATE SET
                 app          = excluded.app,
                 inputs_json  = excluded.inputs_json,
@@ -194,7 +201,12 @@ def register_capability(cap: Dict[str, Any]) -> int:
                 tags_json    = excluded.tags_json,
                 unreal_calls_json = excluded.unreal_calls_json,
                 local_calls_json = excluded.local_calls_json,
-                operation_keys_json = excluded.operation_keys_json
+                operation_keys_json = excluded.operation_keys_json,
+                registration_source = excluded.registration_source
+            WHERE excluded.registration_source = 'manual'
+               OR (COALESCE(capabilities.registration_source, '') != 'manual'
+                   AND (COALESCE(capabilities.operation_keys_json, '[]') = '[]'
+                        OR excluded.operation_keys_json != '[]'))
             """,
             (
                 cap.get("name", ""),
@@ -211,15 +223,58 @@ def register_capability(cap: Dict[str, Any]) -> int:
                 json.dumps(cap.get("unreal_calls", [])),
                 json.dumps(cap.get("local_calls", [])),
                 json.dumps(cap.get("operation_keys", [])),
+                source,
             ),
         )
         row_id = cur.lastrowid
+        if not cur.rowcount:
+            # A manually registered operation owns this name, even during reindexing.
+            row_id = conn.execute(
+                "SELECT id FROM capabilities WHERE name = ? AND source_file = ?",
+                (cap.get("name", ""), cap.get("source_file", "")),
+            ).fetchone()[0]
         if owns_connection:
             conn.commit()
     finally:
         if owns_connection:
             conn.close()
     return row_id
+
+
+def remove_old_symbol_locations(
+    source_file: str, locations: List[tuple], *, declared_names=None
+) -> None:
+    """Forget only the exact definitions replaced by a file refresh.
+
+    Workflows, manual registrations and newer index entries can share a file.
+    Their locations or signatures differ from the previous source snapshot.
+    """
+    if not locations and declared_names is None:
+        return
+    conn, owns_connection = _write_connection()
+    try:
+        if declared_names is not None:
+            # A rebuilt knowledge DB has no prior symbol list. Only reconcile rows
+            # known to come from indexing and only after a complete file parse.
+            rows = conn.execute(
+                "SELECT name, lineno, signature FROM capabilities "
+                "WHERE source_file = ? AND registration_source = 'symbol'",
+                (source_file,),
+            )
+            locations = list(locations) + [row for row in rows if row[0] not in declared_names]
+        if not locations:
+            return
+        conn.executemany(
+            "DELETE FROM capabilities WHERE source_file = ? AND name = ? "
+            "AND lineno = ? AND signature = ? AND COALESCE(operation_keys_json, '[]') = '[]' "
+            "AND COALESCE(registration_source, '') != 'manual'",
+            ((source_file, name, line, signature) for name, line, signature in locations),
+        )
+        if owns_connection:
+            conn.commit()
+    finally:
+        if owns_connection:
+            conn.close()
 
 
 def register_from_symbol(sym: Dict[str, Any]) -> Optional[int]:
@@ -252,21 +307,24 @@ def register_from_symbol(sym: Dict[str, Any]) -> Optional[int]:
     tags = _infer_tags(imports, calls, unreal)
 
     qualified_name = str(sym.get("qualname") or name)
-    if qualified_name != name:
+    if qualified_name != name and not sym.get("has_standalone_definition"):
         # Remove the pre-v2 short-name row as each source symbol is reindexed.
         # This migrates safely without guessing an owner for untouched rows.
         conn, owns_connection = _write_connection()
         try:
             conn.execute(
-                "DELETE FROM capabilities WHERE name = ? AND source_file = ?",
-                (name, str(sym.get("file") or "")),
+                "DELETE FROM capabilities WHERE name = ? AND source_file = ? "
+                "AND lineno = ? AND signature = ? AND COALESCE(operation_keys_json, '[]') = '[]' "
+                "AND COALESCE(registration_source, '') != 'manual'",
+                (name, str(sym.get("file") or ""), sym.get("start_line", sym.get("lineno")),
+                 sym.get("signature", name)),
             )
             if owns_connection:
                 conn.commit()
         finally:
             if owns_connection:
                 conn.close()
-    return register_capability({
+    return _write_capability({
         # Qualified names prevent methods with the same short name in separate
         # classes in one source file from overwriting each other.
         "name":        qualified_name,
@@ -283,7 +341,7 @@ def register_from_symbol(sym: Dict[str, Any]) -> Optional[int]:
         "unreal_calls": unreal_calls,
         "local_calls": local_calls,
         "operation_keys": operation_keys,
-    })
+    }, "symbol")
 
 
 def find_capabilities(

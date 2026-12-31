@@ -3,15 +3,113 @@ from __future__ import annotations
 """Deterministic execution for compiled capability programs."""
 
 from dataclasses import asdict, dataclass
+from functools import partial
+from hashlib import sha256
 import importlib
+import json
+import logging
 import re
+import sys
+from threading import RLock
 import time
+from types import FunctionType, MethodType
+from uuid import uuid4
+import weakref
 from typing import Any, Callable, Mapping
 
-from .compiler import CompiledCapabilityPlan
+from tech_connector.services.execution_contracts import check_receipt, has_receipt_fields, result_problem
+
+from .bootstrap import _NativeBinding
+from .compiler import CompiledCapabilityPlan, _REFERENCE, check_port_value
 
 
-_REFERENCE = re.compile(r"^\$steps\.([A-Za-z0-9_.-]+)\.([A-Za-z0-9_.-]+)$")
+# Identity is process-local. A weak reference prevents an old address from authorizing a
+# replacement, without keeping an editor, plug-in or project database alive.
+_identities = {}
+_identity_lock = RLock()
+
+
+def _identity(value):
+    if value is None:
+        return ""
+    key = id(value)
+
+    def discard(reference):
+        with _identity_lock:
+            if _identities.get(key, (None,))[0] is reference:
+                _identities.pop(key)
+
+    with _identity_lock:
+        cached = _identities.get(key)
+        if cached and cached[0]() is value:
+            return cached[1]
+        token = uuid4().hex
+        _identities[key] = (weakref.ref(value, discard), token)
+        return token
+
+
+def _binding_identity(function):
+    if isinstance(function, _NativeBinding):
+        # Native adapters are rebuilt on each request, often on a new platform instance.
+        try:
+            database = _identity(function.database)
+        except TypeError:
+            database = _identity(function)
+        return ("native", str(function.project_root), function.key, database, _binding_identity(function.operation))
+    if type(function) is MethodType:
+        try:
+            return ("method", _identity(function.__self__), _binding_identity(function.__func__))
+        except TypeError:
+            pass  # An extension instance may not allow weak references.
+    return (_identity(function), _identity(function.__code__) if type(function) is FunctionType else "")
+
+
+def _register(group, key, function):
+    """Keep an identity for opaque extension callables only as long as they stay bound."""
+    if callable(function):
+        try:
+            weakref.ref(function)
+        except TypeError:
+            previous = group.get(key)
+            if isinstance(previous, partial) and previous.func is function and not previous.args and not previous.keywords:
+                return
+            function = partial(function)
+    group[key] = function
+
+
+def _notify(progress, **event):
+    if progress is not None:
+        try:
+            progress(event)
+        except Exception:
+            # UI observers must not invalidate a completed write or trigger a replay.
+            logging.getLogger(__name__).warning("Capability progress observer failed for %s", event["step_id"])
+
+
+def _validate_result(raw, mapped, spec):
+    """Accept explicit receipts or declared results. A transport acknowledgement is not readback."""
+    if isinstance(raw, Mapping):
+        receipt = dict(raw)
+        if has_receipt_fields(receipt) or spec.mutating:
+            if spec.mutating:
+                required = tuple(port.name for port in spec.outputs if port.required)
+                checked = check_receipt(receipt, mutating=True, required_outputs=required)
+                if checked["ok"] is not True:
+                    return str(checked["error"])
+            else:
+                issue = result_problem(receipt, mutating=False)
+                if issue:
+                    return issue
+    elif spec.mutating:
+        issue = result_problem(raw, mutating=True)
+        if issue or (raw is not True and not any(p.required for p in spec.outputs)):
+            return issue or "The write returned no successful receipt or declared output."
+    for port in spec.outputs:
+        if port.required and port.name not in mapped:
+            return f"Missing required output: {port.name}."
+        if port.name in mapped:
+            check_port_value(port, mapped[port.name])
+    return ""
 
 
 @dataclass(frozen=True)
@@ -22,6 +120,7 @@ class CapabilityExecutionReceipt:
     results: tuple[dict[str, Any], ...]
     duration_ms: int
     undo: tuple[dict[str, Any], ...] = ()
+    timeline_warning: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -34,13 +133,45 @@ class CapabilityRuntime:
         self._validators: dict[str, Callable[[Mapping[str, Any]], Any]] = {}
 
     def bind(self, capability_id: str, function: Callable[..., Any]) -> None:
-        self._bindings[capability_id] = function
+        previous = self._bindings.get(capability_id)
+        if (isinstance(previous, _NativeBinding) and isinstance(function, _NativeBinding)
+                and previous.database is function.database and previous.project_root == function.project_root
+                and previous.operation is function.operation and previous.key == function.key):
+            return
+        _register(self._bindings, capability_id, function)
 
     def bind_precondition(self, name: str, function: Callable[[Mapping[str, Any]], Any]) -> None:
-        self._preconditions[name] = function
+        _register(self._preconditions, name, function)
 
     def bind_validator(self, name: str, function: Callable[[Mapping[str, Any]], Any]) -> None:
-        self._validators[name] = function
+        _register(self._validators, name, function)
+
+    def _snapshot(self, plan):
+        operations, guards, validators = {}, {}, {}
+        for spec in plan.specs:
+            function = self._bindings.get(spec.id)
+            if function is None and spec.entrypoint:
+                # Never import plug-ins or evaluate dynamic attributes during preview.
+                module, _, symbol = spec.entrypoint.partition(":")
+                loaded = sys.modules.get(module)
+                if loaded is not None and symbol.isidentifier():
+                    candidate = vars(loaded).get(symbol)
+                    if type(candidate) in (FunctionType, MethodType):
+                        function = candidate
+            operations[spec.id] = function
+            for name in spec.preconditions:
+                guards[name] = self._preconditions.get(name)
+            for name in spec.validators:
+                validators[name] = self._validators.get(name)
+        return operations, guards, validators
+
+    @staticmethod
+    def _digest(snapshot):
+        values = [[(key, _binding_identity(value)) for key, value in group.items()] for group in snapshot]
+        return sha256(json.dumps(values).encode("utf-8")).hexdigest()
+
+    def review_bindings(self, plan: CompiledCapabilityPlan) -> str:
+        return self._digest(self._snapshot(plan))
 
     def execute(
         self,
@@ -55,54 +186,92 @@ class CapabilityRuntime:
         undo_records: list[dict[str, Any]] = []
         status = "completed"
         total = len(plan.ordered_steps)
-        for index, (step, spec) in enumerate(zip(plan.ordered_steps, plan.specs), start=1):
-            if progress:
-                progress({"status": "starting", "current": index, "total": total,
-                          "step_id": step.id, "capability_id": spec.id, "label": spec.name})
-            if (spec.mutating or spec.permissions) and not approval_granted:
-                status = "approval_required"
-                results.append({"step_id": step.id, "capability_id": spec.id, "ok": False,
-                                "error": "Approval is required for this operation."})
-                break
-            function = self._bindings.get(spec.id) or self._load_entrypoint(spec.entrypoint)
+        if not total or total != len(plan.specs) or total != len(plan.calls):
+            raise ValueError("Incomplete compiled capability plan.")
+        steps = tuple(zip(plan.ordered_steps, plan.specs))
+        for step, spec in steps:
+            if spec.id != step.capability_id or not spec.enabled:
+                raise ValueError(f"Unavailable or mismatched capability for {step.id}.")
+            if (spec.mutating or spec.permissions) and approval_granted is not True:
+                return CapabilityExecutionReceipt(plan.program_id, plan.fingerprint, "approval_required", (
+                    {"step_id": step.id, "capability_id": spec.id, "ok": False,
+                     "error": "Approval is required for this operation."},), 0)
+        snapshot = self._snapshot(plan)
+        if "reviewed_bindings" in plan.metadata and plan.metadata["reviewed_bindings"] != self._digest(snapshot):
+            return CapabilityExecutionReceipt(plan.program_id, plan.fingerprint, "binding_changed", (
+                {"ok": False, "error": "A tool or check changed after preview. Review the new plan."},), 0)
+        operations, guards, validators = snapshot
+        functions = {}
+        for step, spec in steps:
+            for names, checks, failure in ((spec.preconditions, guards, "precondition_failed"),
+                                           (spec.validators, validators, "validation_failed")):
+                for name in names:
+                    if not callable(checks.get(name)):
+                        return CapabilityExecutionReceipt(plan.program_id, plan.fingerprint, failure, (
+                            {"step_id": step.id, "capability_id": spec.id, "ok": False,
+                             "error": f"Required check is not registered: {name}"},), 0)
+            if spec.id in functions:
+                continue
+            function = operations[spec.id]
             if function is None:
-                status = "missing_binding"
-                results.append({"step_id": step.id, "capability_id": spec.id, "ok": False,
-                                "error": f"No callable binding for {spec.id}."})
-                break
-            kwargs = {key: self._resolve(value, outputs) for key, value in step.arguments.items()}
-            for port in spec.inputs:
-                if port.name not in kwargs and port.default is not None:
-                    kwargs[port.name] = port.default
-            precondition_error = self._evaluate_checks(spec.preconditions, self._preconditions, kwargs)
-            if precondition_error:
-                status = "precondition_failed"
-                results.append({"step_id": step.id, "capability_id": spec.id, "ok": False,
-                                "error": precondition_error})
-                break
+                function = self._load_entrypoint(spec.entrypoint)
+            if not callable(function):
+                return CapabilityExecutionReceipt(plan.program_id, plan.fingerprint, "missing_binding", (
+                    {"step_id": step.id, "capability_id": spec.id, "ok": False,
+                     "error": f"No callable binding for {spec.id}."},), 0)
+            functions[spec.id] = function
+        for index, (step, spec) in enumerate(steps, start=1):
+            event = dict(current=index, total=total, step_id=step.id, capability_id=spec.id, label=spec.name)
+            _notify(progress, status="starting", **event)
             step_started = time.perf_counter()
+            result = {"step_id": step.id, "capability_id": spec.id, "ok": False}
+            invoked = False
             try:
-                raw = function(**kwargs)
-                mapped = self._map_outputs(raw, spec)
-                validation_error = self._evaluate_checks(spec.validators, self._validators, mapped)
-                if validation_error:
-                    status = "validation_failed"
-                    results.append({"step_id": step.id, "capability_id": spec.id, "ok": False,
-                                    "outputs": mapped, "error": validation_error,
-                                    "duration_ms": int((time.perf_counter() - step_started) * 1000)})
-                    break
-                outputs[step.id] = mapped
-                undo_records.extend(self._undo_records(step.id, spec.id, mapped))
-                results.append({"step_id": step.id, "capability_id": spec.id, "ok": True,
-                                "outputs": mapped, "duration_ms": int((time.perf_counter() - step_started) * 1000)})
-                if progress:
-                    progress({"status": "completed", "current": index, "total": total,
-                              "step_id": step.id, "capability_id": spec.id, "label": spec.name})
+                if step.when:
+                    condition = step.when.casefold()
+                    enabled = condition == "true" if condition in {"true", "false"} else self._resolve(step.when, outputs)
+                    if type(enabled) is not bool:
+                        raise ValueError("A step condition must resolve to a Boolean.")
+                    if not enabled:
+                        status = "condition_not_met"
+                        result.update(skipped=True, error="The step condition was false.")
+                        results.append(result)
+                        break
+                kwargs = self._resolve(step.arguments, outputs)
+                for port in spec.inputs:
+                    if port.name not in kwargs and port.default is not None:
+                        kwargs[port.name] = port.default
+                    if port.name in kwargs:
+                        check_port_value(port, kwargs[port.name])
+                error = self._evaluate_checks(spec.preconditions, guards, kwargs)
+                if error:
+                    status = "precondition_failed"
+                    result["error"] = error
+                else:
+                    invoked = True
+                    raw = functions[spec.id](**kwargs)
+                    mapped = self._map_outputs(raw, spec)
+                    result["outputs"] = mapped
+                    undo_records.extend(self._undo_records(step.id, spec.id, mapped))
+                    error = _validate_result(raw, mapped, spec) or self._evaluate_checks(
+                        spec.validators, validators, mapped
+                    )
+                    if error:
+                        status = "validation_failed"
+                        result["error"] = error
+                    else:
+                        outputs[step.id] = mapped
+                        result["ok"] = True
             except Exception as exc:
-                status = "failed"
-                results.append({"step_id": step.id, "capability_id": spec.id, "ok": False,
-                                "error": str(exc), "duration_ms": int((time.perf_counter() - step_started) * 1000)})
+                status = "failed" if invoked else "precondition_failed"
+                result["error"] = str(exc)
+            result["duration_ms"] = int((time.perf_counter() - step_started) * 1000)
+            results.append(result)
+            if not result["ok"]:
+                if invoked and spec.mutating:
+                    result.update(requires_reconciliation=True, retryable=False)
                 break
+            _notify(progress, status="completed", **event)
         return CapabilityExecutionReceipt(
             plan.program_id, plan.fingerprint, status, tuple(results),
             int((time.perf_counter() - started) * 1000), tuple(undo_records),
@@ -120,10 +289,11 @@ class CapabilityRuntime:
                 outcome = check(payload)
             except Exception as exc:
                 return f"Check {name} failed: {exc}"
-            if outcome is False:
-                return f"Check {name} failed."
-            if isinstance(outcome, str) and outcome:
-                return outcome
+            if outcome is True:
+                continue
+            if isinstance(outcome, Mapping) and check_receipt(outcome, mutating=False)["ok"] is True:
+                continue
+            return outcome if isinstance(outcome, str) and outcome else f"Check {name} failed."
         return ""
 
     @staticmethod
@@ -141,11 +311,17 @@ class CapabilityRuntime:
 
     @staticmethod
     def _resolve(value: Any, outputs: Mapping[str, Mapping[str, Any]]) -> Any:
-        if isinstance(value, str) and (match := _REFERENCE.fullmatch(value)):
-            return outputs[match.group(1)][match.group(2)]
+        match: re.Match[str] | None = _REFERENCE.fullmatch(value) if isinstance(value, str) else None
+        if match:
+            try:
+                return outputs[match.group(1)][match.group(2)]
+            except KeyError as exc:
+                raise ValueError(f"Missing output {value}.") from exc
         if isinstance(value, list):
             return [CapabilityRuntime._resolve(item, outputs) for item in value]
-        if isinstance(value, dict):
+        if isinstance(value, tuple):
+            return tuple(CapabilityRuntime._resolve(item, outputs) for item in value)
+        if isinstance(value, Mapping):
             return {key: CapabilityRuntime._resolve(item, outputs) for key, item in value.items()}
         return value
 

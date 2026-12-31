@@ -27,7 +27,7 @@ def try_local_joint_owner_draft(workflow,query):
         files.append((raw,source,source))
     if sum(len(row[2]) for row in files)>16000:return None
     original_files=list(files)
-    from tech_connector.services.project_edit_workflow_part_02 import _normalize_generated_files
+    from tech_connector.services.project_edit.source.normalization import _normalize_generated_files
     files=_normalize_generated_files(files,project_root=str(root),request_prompt=workflow.prompt)
     rows={}
     for index,chunk in enumerate(owners,1):
@@ -75,7 +75,7 @@ def try_local_joint_owner_draft(workflow,query):
     except (ValueError,KeyError,TypeError):valid=False
     if not valid:
         workflow.timings.append({**timing,'draft_rejected':'Invalid replacement schema.'});return None
-    from tech_connector.services.project_edit_agent_part_04 import apply_project_edit_generated_symbol_repair
+    from tech_connector.services.project_edit.repair.symbols import apply_project_edit_generated_symbol_repair
     from tech_connector.services.repair_prompt_enforcement_service import normalize_repair_response
     accepted=[];rejected=[]
     for key,spec in rows.items():

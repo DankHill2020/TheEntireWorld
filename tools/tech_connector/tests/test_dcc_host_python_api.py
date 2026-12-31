@@ -64,6 +64,28 @@ class DccHostPythonAPITests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error, "Maya error")
 
+    def test_public_transaction_reuses_facade_and_preserves_failed_receipt(self):
+        from unittest.mock import patch
+
+        bridge = _MayaBridge()
+        steps = [{"action": "get", "path": "maya.cmds", "member": "ls"}]
+        with patch("tech_connector.services.host_mcp_facade_service.HostMcpFacade") as factory:
+            facade = factory.return_value
+            facade.select_session.return_value = {"ok": True}
+            facade.run_native_transaction.return_value = {
+                "ok": False, "error": "Postcondition failed", "failed_step": {"step": 3},
+                "recovery": {"status": "restored"},
+            }
+            result = self._namespace(bridge=bridge).run_native_transaction(
+                steps, approved=True, session_port=7001, timeout=9,
+            )
+        factory.assert_called_once_with("maya", bridge=bridge)
+        facade.select_session.assert_called_once_with(7001)
+        facade.run_native_transaction.assert_called_once_with(steps, approved=True, timeout=9)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.result["recovery"]["status"], "restored")
+        self.assertEqual(result.result["failed_step"]["step"], 3)
+
     def test_missing_bridge_and_invalid_source(self):
         namespace = self._namespace()
         self.assertIn("No connected maya bridge", namespace.execute_python("print(1)").error)

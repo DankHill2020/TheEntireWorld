@@ -261,7 +261,9 @@ def validate_expected_code(
     if top_level_side_effects:
         errors.append("top_level_side_effects:" + ",".join(top_level_side_effects))
     expected_class_names = {str(item.get("name")) for item in expected_classes or [] if item.get("name")}
-    missing_classes = sorted(expected_class_names - discovered_classes)
+    from .project_edit_truth_service import python_declarations
+    declarations = python_declarations(tree) if tree is not None else {}
+    missing_classes = sorted(name for name in expected_class_names if declarations.get(name) != "class")
     if missing_classes:
         errors.append(f"missing_expected_classes:{','.join(missing_classes)}")
     if not method_contracts:
@@ -279,8 +281,12 @@ def validate_expected_code(
             if not raw_name:
                 raw_name = str(contract.get("signature") or "").split("(", 1)[0].strip()
             if raw_name:
-                required_symbols.add(raw_name.rsplit(".", 1)[-1])
-        missing_symbols = sorted(required_symbols - discovered_functions)
+                required_symbols.add(raw_name)
+        missing_symbols = sorted(
+            name for name in required_symbols
+            if (declarations.get(name) not in ("function", "method") if "." in name
+                else name not in discovered_functions)
+        )
         if missing_symbols:
             errors.append("missing_contract_symbols:" + ",".join(missing_symbols))
     if not quality_gates:
@@ -399,7 +405,7 @@ def validate_patch_in_temp_workspace(
             errors.append(f"patch_file_outside_temp_workspace:{raw_path}")
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(str(item.get("content") or ""), encoding="utf-8")
+        dst.write_bytes(str(item.get("content") or "").encode("utf-8"))
         written.append(raw_path)
 
     commands = list(validation_commands or [])
@@ -432,32 +438,42 @@ def validate_patch_in_temp_workspace(
                     )
                     if value
                 )
-                completed = subprocess.run(
-                    args,
-                    cwd=temp_root,
-                    env=command_env,
-                    capture_output=True,
-                    text=True,
-                    timeout=max(1, int(timeout_seconds)),
-                    check=False,
-                )
+                run = None
+                if args[1:3] == ["-m", "unittest"]:
+                    from .native_proof_command_service import run_unit_tests
+                    completed, run = run_unit_tests(
+                        args, cwd=temp_root, env=command_env, timeout=max(1, int(timeout_seconds)))
+                else:
+                    completed = subprocess.run(
+                        args, cwd=temp_root, env=command_env, capture_output=True,
+                        text=True, timeout=max(1, int(timeout_seconds)), check=False,
+                    )
                 results.append({
                     "command": args,
                     "exit_code": completed.returncode,
                     "stdout": completed.stdout[-12000:],
                     "stderr": completed.stderr[-12000:],
+                    **({"test_run": run} if run is not None else {}),
                 })
                 if completed.returncode != 0:
                     errors.append(f"validation_command_failed:{' '.join(args)}")
-                elif len(args) >= 3 and args[1:3] == ["-m", "unittest"]:
-                    output = "\n".join((completed.stdout, completed.stderr))
-                    match = re.search(r"Ran\s+(\d+)\s+tests?", output)
-                    if match is None or int(match.group(1)) < 1:
-                        errors.append(f"validation_command_ran_no_tests:{' '.join(args)}")
+                elif run is not None and not run["ok"]:
+                    errors.append(f"unverified_test_run:{run['reason']}")
             except Exception as exc:
                 errors.append(f"validation_command_error:{type(exc).__name__}:{exc}")
                 results.append({"command": args, "exit_code": None, "error": str(exc), "error_type": type(exc).__name__})
 
+    if not errors:
+        for item in materialized_files:
+            path = temp_root / str(item["path"]).strip()
+            try:
+                unchanged = (path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(temp_root)
+                             and path.read_bytes() == str(item.get("content") or "").encode("utf-8"))
+            except OSError:
+                unchanged = False
+            if not unchanged:
+                errors.append(f"validation_changed_input:{item['path']}")
+                break
     if not keep_workspace:
         shutil.rmtree(temp_root, ignore_errors=True)
 

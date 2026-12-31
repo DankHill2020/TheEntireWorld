@@ -1,4 +1,4 @@
-"""Focused method group for the 3D mesh painter viewport."""
+"""Dispatch viewport commands and track their background work."""
 from __future__ import annotations
 
 import copy
@@ -109,15 +109,6 @@ from tech_connector.ui.dcc_viewer.component_picker import (
     update_selection,
     vertices_in_rectangle,
 )
-from tech_connector.ui.dcc_viewer.component_picker import (
-    edges_in_rectangle,
-    faces_in_rectangle,
-    nearest_edge,
-    nearest_vertex_index,
-    unique_polygon_edges,
-    update_selection,
-    vertices_in_rectangle,
-)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -216,7 +207,20 @@ from tech_connector.ui.dcc_viewer.mesh_painter.support import (
 )
 
 
-class ThreeDMeshPainterViewportMixin02:
+from .skin_weights import SkinWeights
+from .scene_conversion import SceneConversion
+from .simulation_playback import SimulationPlayback
+from .physics_joint_handles import PhysicsJointHandles
+from .mesh_editing import MeshEditing
+
+
+class ThreeDMeshPainterViewportMixin02(
+    SkinWeights,
+    SceneConversion,
+    SimulationPlayback,
+    PhysicsJointHandles,
+    MeshEditing,
+):
     def _release_background_thread(self, thread: QThread | None) -> None:
         """Request shutdown without freezing tab switches or window hides."""
         if thread is None:
@@ -245,274 +249,6 @@ class ThreeDMeshPainterViewportMixin02:
                 threads.remove(current)
 
         thread.finished.connect(forget_finished_thread)
-
-    def _execute_tc_skinning_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if command in {"skinning.export_weights", "skinning.import_weights"}:
-            return self._execute_tc_skin_weight_file_command(command, payload)
-        from tech_connector.game_engine.deformation.skinning_tool_service import (
-            add_skin_influence,
-            apply_skin_cluster_to_rig_graph,
-            auto_skin_cluster,
-            bind_skin,
-            copy_skin_weights,
-            influences_from_rig_graph,
-            mirror_skin_weights,
-            normalize_skin_cluster,
-            paint_skin_weight,
-            prune_skin_cluster,
-            remove_skin_influence,
-            SkinningOperationResult,
-            skin_cluster_from_rig_graph,
-            skin_cluster_summary,
-            smooth_skin_weights,
-            transfer_skin_weights,
-        )
-
-        topology, _colors, _proxies = self._canonical_mesh_topology()
-        mesh_id = str(payload.get("mesh_id") or getattr(self.mesh, "name", "mesh"))
-        skin_id = str(payload.get("skin_id") or "")
-        if not skin_id and command not in {"skinning.bind_skin", "skinning.auto_skin"}:
-            skin_id, source_kind, mesh_id = self._selected_skin_or_deformer()
-            if source_kind != "skin":
-                raise ValueError("Select a skin in the Scene Outliner first.")
-
-        if command in {"skinning.bind_skin", "skinning.auto_skin"}:
-            joint_ids = [str(value) for value in payload.get("influences") or self.editable_rig_graph.joints]
-            if str(payload.get("bind_method") or "") == "current":
-                if not skin_id:
-                    candidates = [
-                        key for key, value in self.editable_rig_graph.skins.items()
-                        if str(value.get("mesh_id") or "") == mesh_id
-                    ]
-                    skin_id = candidates[0] if candidates else ""
-                if not skin_id:
-                    raise ValueError("No existing skin weights are attached to this mesh.")
-                cluster = skin_cluster_from_rig_graph(self.editable_rig_graph, skin_id)
-                return {"skin_id": skin_id, "summary": skin_cluster_summary(cluster), "message": f"Using existing weights from {skin_id}."}
-            influences = influences_from_rig_graph(self.editable_rig_graph, joint_ids=joint_ids)
-            if not influences:
-                raise ValueError("Create or import joints before binding skin.")
-            bind_callable = auto_skin_cluster if command == "skinning.auto_skin" else bind_skin
-            result = bind_callable(
-                mesh_id=mesh_id,
-                vertices=topology.vertices,
-                influences=influences,
-                bind_method=str(payload.get("bind_method") or ("auto" if command.endswith("auto_skin") else "distance")),
-                max_influences=max(1, min(32, int(payload.get("max_influences", 8) or 8))),
-                falloff=float(payload.get("falloff", 2.0)),
-                **({
-                    "prune_threshold": float(payload.get("prune_threshold", 0.001)),
-                    "smooth_iterations": int(payload.get("smooth_iterations", 1)),
-                } if command == "skinning.auto_skin" else {}),
-            )
-            if not result.ok or result.cluster is None:
-                raise ValueError(" ".join(result.warnings) or "Skin bind failed.")
-            cluster = result.cluster
-            skin_id = str(payload.get("skin_id") or f"tc::{mesh_id}::skin")
-        else:
-            cluster = skin_cluster_from_rig_graph(self.editable_rig_graph, skin_id)
-            if command == "skinning.paint_weights":
-                vertex_indices = payload.get("vertex_indices") or payload.get("vertices") or sorted(self.selected_mesh_vertex_indices)
-                if not vertex_indices:
-                    raise ValueError("Select vertices or provide vertex_indices before painting skin weights.")
-                result = paint_skin_weight(
-                    cluster,
-                    vertex_indices=vertex_indices,
-                    influence=str(payload.get("influence") or ""),
-                    value=float(payload.get("weight", payload.get("value", 1.0))),
-                    mode=str(payload.get("mode") or "replace"),
-                    strength=float(payload.get("strength", 1.0)),
-                )
-            elif command == "skinning.normalize_weights":
-                result = normalize_skin_cluster(cluster)
-            elif command == "skinning.prune_weights":
-                result = prune_skin_cluster(
-                    cluster,
-                    threshold=float(payload.get("threshold", 0.001)),
-                    max_influences=int(payload.get("max_influences", cluster.max_influences)),
-                )
-            elif command == "skinning.smooth_weights":
-                result = smooth_skin_weights(
-                    cluster,
-                    vertex_indices=payload.get("vertex_indices"),
-                    iterations=int(payload.get("iterations", 1)),
-                    strength=float(payload.get("strength", 0.5)),
-                )
-            elif command == "skinning.mirror_weights":
-                result = mirror_skin_weights(cluster)
-            elif command == "skinning.add_influence":
-                influence_id = str(payload.get("influence") or "")
-                influences = influences_from_rig_graph(self.editable_rig_graph, joint_ids=[influence_id])
-                if not influences:
-                    raise ValueError(f"Unknown TC joint influence: {influence_id}")
-                result = add_skin_influence(cluster, influences[0])
-            elif command == "skinning.remove_influence":
-                result = remove_skin_influence(
-                    cluster,
-                    str(payload.get("influence") or ""),
-                    fallback_influence=str(payload.get("fallback_influence") or ""),
-                )
-            elif command in {"skinning.copy_weights", "skinning.transfer_weights"}:
-                target_mesh_id = str(payload.get("target_mesh_id") or payload.get("target_mesh") or "")
-                if not target_mesh_id:
-                    raise ValueError("target_mesh_id is required when copying or transferring skin weights.")
-                if command == "skinning.copy_weights":
-                    copied = copy_skin_weights(
-                        cluster,
-                        target_mesh_id=target_mesh_id,
-                        target_vertex_count=payload.get("target_vertex_count"),
-                    )
-                    result = SkinningOperationResult(
-                        True,
-                        "copy_skin_weights",
-                        copied,
-                        changed_vertices=tuple(range(copied.vertex_count)),
-                    )
-                else:
-                    result = transfer_skin_weights(
-                        cluster,
-                        target_mesh_id=target_mesh_id,
-                        target_vertex_count=payload.get("target_vertex_count"),
-                        strategy=str(payload.get("strategy") or "index"),
-                    )
-                skin_id = str(payload.get("target_skin_id") or f"tc::{target_mesh_id}::skin")
-            else:
-                raise ValueError(f"No TC-native skinning executor is registered for {command}.")
-            if not result.ok or result.cluster is None:
-                raise ValueError(" ".join(result.warnings) or f"{command} failed.")
-            cluster = result.cluster
-
-        self.push_rig_undo_state(command.replace("skinning.", "").replace("_", " ").title())
-        native_skin_id = apply_skin_cluster_to_rig_graph(
-            self.editable_rig_graph,
-            cluster,
-            skin_id=skin_id or None,
-        )
-        self.refresh_scene_outliner()
-        warnings = tuple(getattr(result, "warnings", ()) or ())
-        summary = skin_cluster_summary(cluster)
-        message = (
-            f"{command.split('.')[-1].replace('_', ' ').title()} complete on {native_skin_id}: "
-            f"{summary['weighted_vertices']}/{summary['vertex_count']} weighted vertices, "
-            f"up to {summary['max_influences']} influences."
-        )
-        if warnings:
-            message += f" {warnings[0]}"
-        return {"skin_id": native_skin_id, "summary": summary, "warnings": list(warnings), "message": message}
-
-    def _execute_tc_skin_weight_file_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
-        from tech_connector.game_engine.deformation.skinning_tool_service import (
-            skin_cluster_from_rig_graph,
-            skin_topology_identity,
-        )
-
-        thread = getattr(self, "_skin_weight_io_thread", None)
-        if thread is not None and thread.isRunning():
-            raise RuntimeError("A skin-weight import or export is already running.")
-        topology, _colors, _proxies = self._canonical_mesh_topology()
-        vertices = [tuple(float(value) for value in vertex) for vertex in topology.vertices]
-        faces = [tuple(int(value) for value in face) for face in topology.faces]
-        path = str(payload.get("path") or "").strip()
-        if not path:
-            raise ValueError("path is required for skin-weight import or export.")
-
-        if command == "skinning.export_weights":
-            skin_id = str(payload.get("skin_id") or "")
-            if not skin_id:
-                skin_id, source_kind, _mesh_id = self._selected_skin_or_deformer()
-                if source_kind != "skin":
-                    raise ValueError("Select a skin in the Scene Outliner before exporting weights.")
-            cluster = skin_cluster_from_rig_graph(self.editable_rig_graph, skin_id)
-            operation = "export"
-            arguments = {
-                "path": path,
-                "cluster": cluster,
-                "vertex_positions": vertices,
-                "faces": faces,
-            }
-            context = {"skin_id": skin_id}
-            message = f"Exporting {cluster.vertex_count} skin-weight row(s) in the background."
-        else:
-            skin_id = str(payload.get("skin_id") or "")
-            target_mesh_id = str(payload.get("target_mesh_id") or getattr(self.mesh, "name", "mesh"))
-            if not skin_id:
-                try:
-                    selected_id, source_kind, selected_mesh_id = self._selected_skin_or_deformer()
-                    if source_kind == "skin":
-                        skin_id = selected_id
-                        target_mesh_id = selected_mesh_id or target_mesh_id
-                except ValueError:
-                    pass
-            identity = skin_topology_identity(vertices, faces)
-            operation = "import"
-            arguments = {
-                "path": path,
-                "target_mesh_id": target_mesh_id,
-                "expected_vertex_count": len(vertices),
-                "expected_topology_fingerprint": identity["fingerprint"],
-                "available_influences": tuple(self.editable_rig_graph.joints),
-                "influence_map": dict(payload.get("influence_map") or {}),
-                "allow_partial": bool(payload.get("allow_partial", False)),
-            }
-            context = {"skin_id": skin_id, "target_mesh_id": target_mesh_id}
-            message = "Validating and importing skin weights in the background."
-
-        self._start_skin_weight_io(operation, arguments, context)
-        return {"started": True, "operation": operation, "path": str(Path(path).expanduser()), "message": message}
-
-    def _start_skin_weight_io(self, operation: str, arguments: dict[str, Any], context: dict[str, Any]) -> None:
-        thread = QThread(self)
-        worker = SkinWeightFileWorker(operation, arguments)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._capture_skin_weight_io)
-        worker.finished.connect(thread.quit)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(lambda current=thread: self._finish_skin_weight_io_thread(current))
-        thread.finished.connect(thread.deleteLater)
-        self._skin_weight_io_thread = thread
-        self._skin_weight_io_worker = worker
-        self._skin_weight_io_context = dict(context)
-        thread.start()
-
-    @Slot(bool, str, object, str)
-    def _capture_skin_weight_io(self, ok: bool, operation: str, result: object, message: str) -> None:
-        if not ok or result is None:
-            self._resolved_shaded_status = f"Skin-weight {operation} failed: {message}"
-            self.update_viewport_status()
-            if self.isVisible():
-                QMessageBox.warning(self, "Skin Weights", str(message))
-            return
-        if operation == "import":
-            from tech_connector.game_engine.deformation.skinning_tool_service import apply_skin_cluster_to_rig_graph
-
-            context = dict(getattr(self, "_skin_weight_io_context", {}) or {})
-            self.push_rig_undo_state("Import skin weights")
-            skin_id = apply_skin_cluster_to_rig_graph(
-                self.editable_rig_graph,
-                result.cluster,
-                skin_id=str(context.get("skin_id") or "") or None,
-            )
-            self.refresh_scene_outliner()
-            warnings = tuple(getattr(result, "warnings", ()) or ())
-            message = f"Imported skin weights into {skin_id}." + (f" {warnings[0]}" if warnings else "")
-        self._resolved_shaded_status = str(message)
-        self.update_viewport_status()
-
-    def _finish_skin_weight_io_thread(self, thread: QThread) -> None:
-        if self._skin_weight_io_thread is thread:
-            self._skin_weight_io_thread = None
-            self._skin_weight_io_worker = None
-            self._skin_weight_io_context = {}
-
-    def _detach_skin_weight_io_worker(self) -> None:
-        thread = getattr(self, "_skin_weight_io_thread", None)
-        self._skin_weight_io_thread = None
-        self._skin_weight_io_worker = None
-        self._skin_weight_io_context = {}
-        if thread is None:
-            return
-        self._release_background_thread(thread)
 
     def _execute_tc_usd_composition_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         from tech_connector.game_engine.scene.usd_composition_command_service import apply_usd_composition_command
@@ -713,896 +449,6 @@ class ThreeDMeshPainterViewportMixin02:
                 self.canvas.update()
             return {"map_key": key, "changed_vertices": changed, "message": f"Painted {key} on {len(changed)} vertices."}
         raise ValueError(f"No TC-native deformation executor is registered for {command}.")
-
-    def _execute_tc_scene_conversion_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Promote one captured bridge scene into a standalone TC-native scene."""
-        from tech_connector.game_engine.scene.tc_scene_conversion_service import convert_scene_packets_to_tc
-
-        source_provider = str(payload.get("source_provider") or "maya").strip().lower()
-        provider_base = dcc_provider_base_key(source_provider)
-        snapshot_key = next(
-            (
-                key for key in (getattr(self, "_dcc_scene_snapshots", {}) or {})
-                if str(key).lower() == source_provider or dcc_provider_base_key(key) == provider_base
-            ),
-            "",
-        )
-        snapshot = (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(snapshot_key)
-        if not isinstance(snapshot, dict):
-            raise ValueError(f"Load a {provider_base.title()} scene into {THE_GARDEN_DCC_VIEWER_NAME} before converting it.")
-        if ":" in snapshot_key and not bool(payload.get("use_cached_packets", False)):
-            try:
-                port = int(snapshot_key.rsplit(":", 1)[-1])
-            except ValueError:
-                port = 0
-            if port:
-                return self._start_live_tc_scene_conversion(provider_base, port, {
-                    **payload,
-                    "scope": "selection" if command.endswith("selection_to_tc") else "scene",
-                })
-        binding = (getattr(self, "_dcc_deformation_bindings", {}) or {}).get(snapshot_key)
-        topology = binding.get("rig_topology") if isinstance(binding, dict) else None
-        if provider_base == "maya" and not isinstance(topology, dict):
-            self._start_maya_deformation_binding(snapshot_key)
-            raise ValueError(
-                "Preparing the Maya rig cache in the background. Convert again when 'Skeletal cache ready' appears."
-            )
-
-        self.push_viewer_undo_state("Convert scene to TC")
-        result = convert_scene_packets_to_tc(
-            snapshot,
-            rig_topology=topology,
-            deformation_binding=binding,
-            source_provider=provider_base,
-            source_native_id=str(payload.get("source_native_id") or ""),
-            scope="selection" if command.endswith("selection_to_tc") else "scene",
-            include_animation=bool(payload.get("include_animation", True)),
-            include_materials=bool(payload.get("include_materials", True)),
-            embed_original_source=bool(payload.get("embed_original_source", False)),
-            max_embedded_source_bytes=int(
-                payload.get("max_embedded_source_bytes", 256 * 1024 * 1024)
-            ),
-        )
-        output_path = str(payload.get("output_path") or "")
-        if output_path:
-            result.save(output_path)
-            self._federated_scene_path = str(Path(output_path).resolve())
-        return self._install_tc_scene_conversion_result(result, output_path=output_path)
-
-    def _start_live_tc_scene_conversion(self, provider: str, port: int, payload: dict[str, Any]) -> dict[str, Any]:
-        thread = getattr(self, "_tc_scene_conversion_thread", None)
-        if thread is not None and thread.isRunning():
-            return {"started": False, "message": "A scene conversion is already running."}
-        self.push_viewer_undo_state("Convert scene to TC")
-        thread = QThread(self)
-        worker = TCSceneConversionWorker(provider, int(port), payload)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._on_live_tc_scene_conversion_finished)
-        worker.progress.connect(self._on_live_tc_scene_conversion_progress)
-        worker.finished.connect(thread.quit)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(self._finish_live_tc_scene_conversion_thread)
-        thread.finished.connect(thread.deleteLater)
-        self._tc_scene_conversion_thread = thread
-        self._tc_scene_conversion_worker = worker
-        self._resolved_shaded_status = "Converting DCC assets to TC in independent geometry, skeleton, skin, and rig chunks"
-        progress = getattr(self, "scene_load_progress", None)
-        if progress is not None:
-            progress.setValue(0)
-            progress.setFormat("Starting TC conversion… %p%")
-            progress.show()
-        cancel_button = getattr(self, "scene_task_cancel_btn", None)
-        if cancel_button is not None:
-            cancel_button.setEnabled(True)
-            cancel_button.show()
-        self.update_viewport_status()
-        thread.start()
-        return {"started": True, "message": self._resolved_shaded_status}
-
-    @Slot(int, str)
-    def _on_live_tc_scene_conversion_progress(self, percent: int, description: str) -> None:
-        progress = getattr(self, "scene_load_progress", None)
-        if progress is not None:
-            progress.setValue(max(0, min(100, int(percent))))
-            progress.setFormat(f"{str(description or 'Converting scene')} · %p%")
-            progress.show()
-        self._resolved_shaded_status = f"TC conversion {int(percent)}%: {description}"
-        self.update_viewport_status()
-
-    def cancel_tc_scene_conversion(self) -> None:
-        worker = getattr(self, "_tc_scene_conversion_worker", None)
-        if worker is None:
-            return
-        worker.cancel()
-        cancel_button = getattr(self, "scene_task_cancel_btn", None)
-        if cancel_button is not None:
-            cancel_button.setEnabled(False)
-        self._resolved_shaded_status = "Canceling TC scene conversion…"
-        self.update_viewport_status()
-
-    @Slot(bool, object, str)
-    def _on_live_tc_scene_conversion_finished(self, ok: bool, result: object, message: str) -> None:
-        cancel_button = getattr(self, "scene_task_cancel_btn", None)
-        if cancel_button is not None:
-            cancel_button.hide()
-        details = getattr(self.window(), "actor_details", None)
-        promote_button = getattr(details, "promote_source", None)
-        if promote_button is not None:
-            promote_button.setEnabled(True)
-        if not ok or result is None:
-            canceled = "cancel" in str(message).lower()
-            self._resolved_shaded_status = (
-                "TC scene conversion canceled." if canceled else f"TC scene conversion failed: {message}"
-            )
-            self.update_viewport_status()
-            progress = getattr(self, "scene_load_progress", None)
-            if progress is not None:
-                QTimer.singleShot(900, progress.hide)
-            return
-        try:
-            self._install_tc_scene_conversion_result(result)
-            if details is not None:
-                details.refresh()
-        except Exception as exc:
-            self._resolved_shaded_status = f"TC scene conversion install failed: {exc}"
-            self.update_viewport_status()
-
-    @Slot()
-    def _finish_live_tc_scene_conversion_thread(self) -> None:
-        self._tc_scene_conversion_thread = None
-        self._tc_scene_conversion_worker = None
-        progress = getattr(self, "scene_load_progress", None)
-        if progress is not None:
-            QTimer.singleShot(900, progress.hide)
-
-    def _detach_tc_scene_conversion_worker(self) -> None:
-        thread = getattr(self, "_tc_scene_conversion_thread", None)
-        worker = getattr(self, "_tc_scene_conversion_worker", None)
-        self._tc_scene_conversion_thread = None
-        self._tc_scene_conversion_worker = None
-        if worker is not None:
-            worker.cancel()
-            try:
-                worker.finished.disconnect(self._on_live_tc_scene_conversion_finished)
-            except Exception:
-                pass
-        if thread is not None and thread.isRunning():
-            self._release_background_thread(thread)
-        offline_thread = getattr(self, "_offline_scene_conversion_thread", None)
-        offline_worker = getattr(self, "_offline_scene_conversion_worker", None)
-        self._offline_scene_conversion_thread = None
-        self._offline_scene_conversion_worker = None
-        if offline_worker is not None:
-            offline_worker.cancel()
-            try:
-                offline_worker.finished.disconnect(self._on_offline_scene_conversion_finished)
-            except (RuntimeError, TypeError):
-                pass
-        if offline_thread is not None and offline_thread.isRunning():
-            self._release_background_thread(offline_thread)
-
-    def _install_tc_scene_conversion_result(self, result: object, *, output_path: str = "") -> dict[str, Any]:
-        """Atomically replace bridge state only after every conversion chunk validates."""
-        document = getattr(result, "document")
-        scene_snapshot = getattr(result, "scene_snapshot")
-        report = getattr(result, "report")
-        blobs = getattr(result, "blobs")
-        output_path = str(output_path or report.get("output_path") or "")
-        if output_path:
-            self._federated_scene_path = str(Path(output_path).resolve())
-        self.editable_rig_graph = document.rig_graph
-        self._federated_scene_blobs = dict(blobs)
-        self._tc_native_scene_snapshot = scene_snapshot
-        self._tc_scene_conversion_report = report
-        self._dcc_scene_snapshots = {"tc_native_converted": scene_snapshot}
-        self._dcc_snapshot_signatures = {}
-        self._loaded_scene_providers = []
-        self._dcc_deformation_bindings = {}
-        self._dcc_deformation_binding_fingerprints = {}
-        self._native_scene_model = None
-        self._native_fbx_asset = None
-        from tech_connector.game_engine.scene.tc_scene_conversion_service import promote_curve_parent_controls
-
-        promote_curve_parent_controls(self.editable_rig_graph)
-        prepared_mesh = getattr(result, "prepared_mesh", None)
-        self.mesh = prepared_mesh or FBXMeshModel.from_scene_snapshot(
-            scene_snapshot,
-            use_texture_coordinates=False,
-        )
-        self._install_tc_native_deformation_runtime(
-            getattr(result, "prepared_deformation_binding", None)
-        )
-        self.sync_gpu_viewport(full=True)
-        self.refresh_scene_outliner()
-        counts = report.get("counts") or {}
-        warning_count = len(report.get("issues") or [])
-        message = (
-            f"Converted to TC: {counts.get('meshes', 0)} mesh(es), {counts.get('joints', 0)} joints, "
-            f"{counts.get('skins', 0)} skin(s), {counts.get('animation_takes', 0)} take(s)"
-        )
-        timings = report.get("timings_ms") or {}
-        total_ms = float(timings.get("total", 0.0) or 0.0)
-        capture_ms = float(timings.get("capture_total", 0.0) or 0.0)
-        compile_ms = float(timings.get("tc_compile", 0.0) or 0.0)
-        if total_ms > 0.0:
-            message += f" in {total_ms / 1000.0:.1f}s"
-            if capture_ms > 0.0:
-                provider_label = str(report.get("source_provider") or "DCC").replace("3dsmax", "3ds Max").title()
-                message += f" ({provider_label} {capture_ms / 1000.0:.1f}s, TC {compile_ms / 1000.0:.1f}s)"
-        guarantee = report.get("runtime_guarantee") or {}
-        if guarantee.get("standalone_runtime_ready"):
-            message += "; standalone runtime ready"
-        else:
-            message += "; needs bake/interchange before standalone play"
-        if warning_count:
-            message += f"; {warning_count} item(s) retained with conversion warnings"
-        self._resolved_shaded_status = message
-        self.update_viewport_status()
-        workspace = self.window()
-        asset_browser = getattr(workspace, "asset_browser", None)
-        refresh_assets = getattr(asset_browser, "refresh_async", None)
-        if output_path and callable(refresh_assets):
-            QTimer.singleShot(0, refresh_assets)
-        return {"message": message, "report": report, "output_path": output_path}
-
-    def promote_selected_dcc_object_to_tc_asset(self, project_root: str | Path | None = None) -> dict[str, Any]:
-        """Convert and validate the selected live DCC object as a TC level asset."""
-        selected = getattr(self, "_selected_scene_proxy", None)
-        if selected is None:
-            raise ValueError("Select a live DCC object before creating a TC asset.")
-        getter = selected.get if hasattr(selected, "get") else lambda key, default=None: getattr(selected, key, default)
-        provider = str(getter("provider_id", getter("provider", "")) or "").strip()
-        native_id = str(getter("native_id", "") or "").strip()
-        if not provider or not native_id or dcc_provider_base_key(provider) in {"tech_connector", "tc_native_converted"}:
-            raise ValueError("The selected object is already TC content or is not linked to a live DCC source.")
-        root = Path(project_root or getattr(self.window(), "project_root", Path.cwd())).expanduser().resolve()
-        display_name = str(getter("name", "") or native_id.rsplit("|", 1)[-1] or "DCC_Asset")
-        safe_name = "".join(character if character.isalnum() or character in "_.-" else "_" for character in display_name).strip("._") or "DCC_Asset"
-        output_dir = root / "Assets" / "Converted" / dcc_provider_base_key(provider).title()
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"{safe_name}.tcscene"
-        suffix = 2
-        while output_path.exists():
-            output_path = output_dir / f"{safe_name}_{suffix}.tcscene"
-            suffix += 1
-        result = self.execute_adaptive_scene_command(
-            "scene.convert_selection_to_tc",
-            {
-                "source_provider": provider,
-                "source_native_id": native_id,
-                "include_animation": True,
-                "include_materials": True,
-                "output_path": str(output_path),
-            },
-        )
-        if bool(result.get("started")):
-            result["output_path"] = str(output_path)
-            result["message"] = f"Converting and validating TC asset: {output_path.name}"
-        return result
-
-    def convert_loaded_dcc_scene_to_tc(self, *, selection: bool = False) -> None:
-        """Run the migration command from the Scene menu without adding toolbar clutter."""
-        selected = getattr(self, "_selected_scene_proxy", None)
-        selected_provider = ""
-        selected_native_id = ""
-        if selected is not None:
-            getter = selected.get if hasattr(selected, "get") else lambda key, default=None: getattr(selected, key, default)
-            selected_provider = str(getter("provider_id", getter("provider", "")) or "")
-            selected_native_id = str(getter("native_id", "") or "")
-        if selection and not selected_provider:
-            QMessageBox.information(self, "Convert To TC", "Select a bridged DCC object before converting the selection.")
-            return
-        provider = selected_provider if selection else next(
-            (
-                str(key) for key, snapshot in (getattr(self, "_dcc_scene_snapshots", {}) or {}).items()
-                if isinstance(snapshot, dict) and str(snapshot.get("conversion_state") or "") != "tc_native"
-            ),
-            "",
-        )
-        if not provider:
-            QMessageBox.information(self, "Convert To TC", "Load a DCC scene before converting it.")
-            return
-        try:
-            result = self.execute_adaptive_scene_command(
-                "scene.convert_selection_to_tc" if selection else "scene.convert_to_tc",
-                {
-                    "source_provider": provider,
-                    "source_native_id": selected_native_id if selection else "",
-                    "include_animation": True,
-                    "include_materials": True,
-                },
-            )
-            self._resolved_shaded_status = str(result.get("message") or "Scene converted to TC.")
-            self.update_viewport_status()
-        except Exception as exc:
-            QMessageBox.warning(self, "Convert To TC Failed", str(exc))
-
-    def convert_scene_file_to_tc_dialog(self) -> None:
-        """Choose and convert a saved DCC scene without a live DCC session."""
-        from tech_connector.game_engine.scene.offline_scene_conversion_service import (
-            OFFLINE_SCENE_EXTENSIONS,
-        )
-
-        filters = " ".join(f"*{extension}" for extension in sorted(OFFLINE_SCENE_EXTENSIONS))
-        source_path, _selected_filter = QFileDialog.getOpenFileName(
-            self,
-            "Convert Scene File To Tech Connector",
-            "",
-            f"Supported Scene Files ({filters});;All Files (*)",
-        )
-        if not source_path:
-            return
-        project_root = Path(getattr(self.window(), "project_root", Path.cwd())).expanduser().resolve()
-        output_dir = project_root / "Assets" / "Converted"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        default_output = output_dir / f"{Path(source_path).stem}_native.tcscene"
-        output_path, _selected_filter = QFileDialog.getSaveFileName(
-            self,
-            "Save Converted TC Scene",
-            str(default_output),
-            "Tech Connector Scene (*.tcscene)",
-        )
-        if output_path:
-            embed_source = QMessageBox.question(
-                self,
-                "Embed Original Source?",
-                "Embed the original source file in the TC scene for stronger recovery?\n\n"
-                "This is optional. You can set a per-conversion size ceiling next.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            ) == QMessageBox.StandardButton.Yes
-            max_embedded_source_bytes = 256 * 1024 * 1024
-            if embed_source:
-                source_mib = max(1, math.ceil(Path(source_path).stat().st_size / (1024 * 1024)))
-                limit_mib, accepted = QInputDialog.getInt(
-                    self,
-                    "Embedded Source Limit",
-                    "Maximum embedded source size (MiB):",
-                    max(256, source_mib),
-                    source_mib,
-                    65536,
-                )
-                if not accepted:
-                    return
-                max_embedded_source_bytes = int(limit_mib) * 1024 * 1024
-            self._start_offline_scene_conversion(
-                source_path,
-                output_path,
-                embed_original_source=embed_source,
-                max_embedded_source_bytes=max_embedded_source_bytes,
-            )
-
-    def _start_offline_scene_conversion(
-        self,
-        source_path: str,
-        output_path: str,
-        *,
-        embed_original_source: bool = False,
-        max_embedded_source_bytes: int = 256 * 1024 * 1024,
-    ) -> bool:
-        thread = getattr(self, "_offline_scene_conversion_thread", None)
-        if thread is not None and thread.isRunning():
-            QMessageBox.information(self, "Scene Conversion", "A saved scene conversion is already running.")
-            return False
-        from tech_connector.ui.dcc_viewer.mesh_painter.workers import OfflineSceneConversionWorker
-
-        thread = QThread(self)
-        worker = OfflineSceneConversionWorker(
-            source_path,
-            output_path,
-            embed_original_source=embed_original_source,
-            max_embedded_source_bytes=max_embedded_source_bytes,
-        )
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._on_offline_scene_conversion_progress)
-        worker.finished.connect(self._on_offline_scene_conversion_finished)
-        worker.finished.connect(thread.quit)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(self._finish_offline_scene_conversion_thread)
-        thread.finished.connect(thread.deleteLater)
-        self._offline_scene_conversion_thread = thread
-        self._offline_scene_conversion_worker = worker
-        progress = getattr(self, "scene_load_progress", None)
-        if progress is not None:
-            progress.setValue(0)
-            progress.setFormat(f"Converting {Path(source_path).name} · %p%")
-            progress.show()
-        cancel_button = getattr(self, "scene_task_cancel_btn", None)
-        if cancel_button is not None:
-            try:
-                cancel_button.clicked.disconnect()
-            except (RuntimeError, TypeError):
-                pass
-            cancel_button.clicked.connect(worker.cancel)
-            cancel_button.setEnabled(True)
-            cancel_button.show()
-        self._resolved_shaded_status = f"Converting {Path(source_path).name} without opening its DCC UI…"
-        self.update_viewport_status()
-        thread.start()
-        return True
-
-    @Slot(int, str)
-    def _on_offline_scene_conversion_progress(self, percent: int, description: str) -> None:
-        progress = getattr(self, "scene_load_progress", None)
-        if progress is not None:
-            progress.setValue(max(0, min(100, int(percent))))
-            progress.setFormat(f"{description} · %p%")
-            progress.show()
-        self._resolved_shaded_status = f"Offline conversion {int(percent)}%: {description}"
-        self.update_viewport_status()
-
-    @Slot(bool, str, str)
-    def _on_offline_scene_conversion_finished(self, ok: bool, output_path: str, message: str) -> None:
-        cancel_button = getattr(self, "scene_task_cancel_btn", None)
-        if cancel_button is not None:
-            cancel_button.hide()
-            try:
-                cancel_button.clicked.disconnect()
-            except (RuntimeError, TypeError):
-                pass
-            cancel_button.clicked.connect(self.cancel_tc_scene_conversion)
-        if not ok:
-            self._resolved_shaded_status = (
-                "Offline scene conversion canceled."
-                if "cancel" in str(message).lower()
-                else f"Offline scene conversion failed: {message}"
-            )
-            self.update_viewport_status()
-            return
-        self._resolved_shaded_status = f"Converted {Path(output_path).name}; opening in Garden…"
-        self.update_viewport_status()
-        self.load_federated_scene_file_async(output_path)
-
-    @Slot()
-    def _finish_offline_scene_conversion_thread(self) -> None:
-        self._offline_scene_conversion_thread = None
-        self._offline_scene_conversion_worker = None
-        progress = getattr(self, "scene_load_progress", None)
-        if progress is not None and getattr(self, "_federated_scene_load_thread", None) is None:
-            QTimer.singleShot(900, progress.hide)
-
-    def create_simulation_preset(self, simulation_type: str, material: str) -> dict[str, Any]:
-        result = self._execute_tc_simulation_command(
-            "simulation.create_" + ("volume" if simulation_type == "volume" else simulation_type),
-            {"material": material, "preset": material},
-        )
-        self._resolved_shaded_status = str(result.get("message") or "Simulation created.")
-        self.update_viewport_status()
-        return result
-
-    def create_current_mesh_cloth(self, material: str = "cotton") -> dict[str, Any]:
-        return self.create_simulation_preset_from_payload(
-            "simulation.create_cloth",
-            {"material": material, "use_current_mesh": True, "tear_threshold": 1.8},
-        )
-
-    def create_simulation_preset_from_payload(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
-        result = self._execute_tc_simulation_command(command, payload)
-        self._resolved_shaded_status = str(result.get("message") or "Simulation created.")
-        self.update_viewport_status()
-        return result
-
-    def _install_simulation_world(self, world, label: str, *, record_undo: bool = True) -> None:
-        from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
-        from tech_connector.ui.design_system import set_ui_role
-
-        if record_undo:
-            self.push_viewer_undo_state(f"Create {label} simulation")
-        self.simulation_world = world
-        quality = str(getattr(getattr(world, "effect_system", None), "quality", "realtime") or "realtime").lower()
-        profile = {"low": "mobile", "medium": "realtime", "high": "realtime"}.get(quality, quality)
-        if profile not in {"cinematic", "photoreal", "realtime", "mobile", "toony", "stylized", "retro"}:
-            profile = "realtime"
-        self.simulation_runtime = SimulationRuntimeInstance(
-            world, profile=profile, tick_rate=max(1.0, float(self.simulation_frame_rate))
-        )
-        self.simulation_initial_world = copy.deepcopy(world)
-        self.simulation_frame = 1
-        self.simulation_cache = None
-        self.simulation_cache_recording = False
-        if getattr(world, "effect_system", None) is not None:
-            if getattr(self, "fx_btn", None) is not None:
-                set_ui_role(self.fx_btn, "primary")
-                self.fx_btn.setToolTip(
-                    f"Active FX: {world.effect_system.name} · {world.effect_system.quality} quality. "
-                    "Open for presets and live properties."
-                )
-            self.viewport_display_source = "compiled"
-            self.viewport_shading_mode = "Shader"
-            self.show_texture = True
-            QTimer.singleShot(0, lambda: self.sync_gpu_viewport(full=False))
-        elif getattr(self, "fx_btn", None) is not None:
-            set_ui_role(self.fx_btn, "secondary")
-            self.fx_btn.setToolTip("Create particle, energy, weather, and world effects, then preview or bake them.")
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-
-    def start_simulation_cache_capture(self, frame_rate: float | None = None) -> dict[str, Any]:
-        """Begin explicit frame capture for the active preview simulation."""
-        if self.simulation_world is None:
-            raise ValueError("Create or preview a simulation before recording its cache.")
-        from tech_connector.game_engine.runtime.tc_simulation_service import SimulationCache
-
-        capture_rate = max(1.0, float(frame_rate or self.simulation_frame_rate))
-        self.simulation_cache = SimulationCache(
-            frame_rate=capture_rate,
-            metadata={
-                "label": "Garden simulation capture",
-                "unit_linear": "centimeters",
-                "up_axis": self.viewer_coord_up_axis,
-            },
-        )
-        self.simulation_cache.store(self.simulation_world.capture_frame(self.simulation_frame))
-        self.simulation_cache_recording = True
-        self._resolved_shaded_status = f"Recording simulation cache at {capture_rate:g} FPS."
-        self.update_viewport_status()
-        return {"recording": True, "frame_rate": capture_rate, "frame_count": 1}
-
-    def stop_simulation_cache_capture(self) -> dict[str, Any]:
-        """Stop cache capture while preserving the recorded frames for bake/export."""
-        self.simulation_cache_recording = False
-        frame_count = len(getattr(self.simulation_cache, "frames", ()) or ())
-        self._resolved_shaded_status = f"Simulation cache capture stopped · {frame_count} frame(s)."
-        self.update_viewport_status()
-        return {"recording": False, "frame_count": frame_count}
-
-    def preview_effect_asset(self, path: str, asset_id: str = "") -> dict[str, Any]:
-        """Load an authored Effect System into the existing Garden viewport."""
-        source = Path(path).expanduser().resolve()
-        try:
-            payload = json.loads(source.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Effect asset is unreadable: {source}") from exc
-        properties = dict(payload.get("properties") or {})
-        from tech_connector.game_engine.assets.effect_asset_service import effect_world_from_properties
-
-        world = effect_world_from_properties(
-            properties,
-            system_id=str(asset_id or payload.get("asset_id") or f"tcfx.{source.stem}"),
-            name=str(payload.get("name") or source.stem),
-        )
-        self._install_simulation_world(world, source.stem, record_undo=False)
-        self._active_effect_asset = {
-            "asset_id": str(asset_id or payload.get("asset_id") or ""),
-            "path": str(source),
-            "revision": payload.get("revision"),
-        }
-        self.set_simulation_playing(True)
-        self._resolved_shaded_status = (
-            f"Previewing {world.effect_system.name} in Garden · "
-            f"{len(world.effect_system.emitters)} emitter(s) · {world.effect_system.quality} quality"
-        )
-        self.update_viewport_status()
-        return {
-            "previewing": True,
-            "asset_id": self._active_effect_asset["asset_id"],
-            "path": str(source),
-            "emitter_count": len(world.effect_system.emitters),
-            "message": self._resolved_shaded_status,
-        }
-
-    def set_simulation_playing(self, playing: bool) -> None:
-        self.simulation_playing = bool(playing)
-        if self.simulation_playing and self.simulation_world is not None:
-            self.simulation_timer.start()
-        else:
-            self.simulation_timer.stop()
-        action = getattr(self, "simulation_play_action", None)
-        if action is not None:
-            action.setText("Pause Simulation" if self.simulation_playing else "Play Simulation")
-            if action.isChecked() != self.simulation_playing:
-                action.blockSignals(True)
-                action.setChecked(self.simulation_playing)
-                action.blockSignals(False)
-
-    def configure_simulation_playback(
-        self,
-        *,
-        frame_rate: float | None = None,
-        time_scale: float | None = None,
-        fixed_step: bool | None = None,
-    ) -> dict[str, Any]:
-        """Configure the live Garden simulation transport without rebuilding its world."""
-        if frame_rate is not None:
-            self.simulation_frame_rate = min(240.0, max(1.0, float(frame_rate)))
-            self.simulation_timer.setInterval(max(1, int(round(1000.0 / self.simulation_frame_rate))))
-        if time_scale is not None:
-            self.simulation_time_scale = min(4.0, max(0.01, float(time_scale)))
-        if fixed_step is not None:
-            self.simulation_fixed_step = bool(fixed_step)
-        runtime = getattr(self, "simulation_runtime", None)
-        if runtime is not None:
-            runtime.fixed_dt = 1.0 / max(1.0, float(self.simulation_frame_rate))
-            runtime.accumulator = min(float(runtime.accumulator), float(runtime.fixed_dt))
-        return {
-            "frame_rate": float(self.simulation_frame_rate),
-            "time_scale": float(self.simulation_time_scale),
-            "fixed_step": bool(self.simulation_fixed_step),
-        }
-
-    def step_simulation(self) -> dict[str, Any]:
-        """Engine-workspace alias for one Garden simulation step."""
-        return self.step_active_simulation()
-
-    def advance_simulation(self, _dt: float | None = None) -> dict[str, Any]:
-        """Compatibility alias used by host playback controls."""
-        return self.step_active_simulation()
-
-    def reset_simulation(self) -> None:
-        """Engine-workspace alias for resetting the active Garden simulation."""
-        self.reset_active_simulation()
-
-    def start_effect_bake(self, *, start_frame: int, end_frame: int, frame_rate: float) -> dict[str, Any]:
-        if self.simulation_world is None or self.simulation_world.effect_system is None:
-            raise ValueError("Create an FX system before baking it.")
-        if self._effect_bake_thread is not None and self._effect_bake_thread.isRunning():
-            return {"started": False, "message": "An effect bake is already running."}
-        worker = EffectBakeWorker(
-            self.simulation_world,
-            start_frame=int(start_frame),
-            end_frame=int(end_frame),
-            frame_rate=float(frame_rate),
-        )
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self.on_effect_bake_progress)
-        worker.finished.connect(self.on_effect_bake_finished)
-        worker.finished.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(self.on_effect_bake_thread_finished)
-        thread.finished.connect(thread.deleteLater)
-        self._effect_bake_worker = worker
-        self._effect_bake_thread = thread
-        self._effect_bake_progress = (0, max(0, int(end_frame) - int(start_frame) + 1), int(start_frame), 0.0)
-        self._resolved_shaded_status = f"Effect bake queued: frames {int(start_frame)}-{int(end_frame)}"
-        self.update_viewport_status()
-        thread.start()
-        return {
-            "started": True,
-            "message": self._resolved_shaded_status,
-            "start_frame": int(start_frame),
-            "end_frame": int(end_frame),
-            "frame_rate": float(frame_rate),
-        }
-
-    @Slot(int, int, int, float)
-    def on_effect_bake_progress(self, completed: int, total: int, frame: int, frames_per_second: float) -> None:
-        self._effect_bake_progress = (int(completed), int(total), int(frame), float(frames_per_second))
-        self._resolved_shaded_status = (
-            f"Baking FX frame {int(frame)}: {int(completed)}/{int(total)} "
-            f"({float(frames_per_second):.1f} fps)"
-        )
-        self.update_viewport_status()
-
-    @Slot(object, bool, str)
-    def on_effect_bake_finished(self, cache: Any, success: bool, message: str) -> None:
-        if cache is not None:
-            self.simulation_cache = cache
-        self._resolved_shaded_status = str(message)
-        self.update_viewport_status()
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-
-    @Slot()
-    def on_effect_bake_thread_finished(self) -> None:
-        self._effect_bake_worker = None
-        self._effect_bake_thread = None
-
-    def cancel_effect_bake(self) -> bool:
-        worker = self._effect_bake_worker
-        if worker is None:
-            return False
-        worker.cancel()
-        self._resolved_shaded_status = "Canceling effect bake..."
-        self.update_viewport_status()
-        return True
-
-    def step_active_simulation(self) -> dict[str, Any]:
-        world = getattr(self, "simulation_world", None)
-        if world is None:
-            return {"stepped": False, "message": "Create a simulation before stepping."}
-        frame_dt = (
-            1.0 / max(1.0, float(self.simulation_frame_rate))
-            if bool(getattr(self, "simulation_fixed_step", True))
-            else max(0.001, float(self.simulation_timer.interval()) / 1000.0)
-        ) * max(0.01, float(getattr(self, "simulation_time_scale", 1.0)))
-        self._sync_live_simulation_colliders(frame_dt)
-        runtime = getattr(self, "simulation_runtime", None)
-        if runtime is None or runtime.world is not world:
-            from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
-            runtime = SimulationRuntimeInstance(world, tick_rate=max(1.0, float(self.simulation_frame_rate)))
-            self.simulation_runtime = runtime
-        # Garden renders the resident world below. Avoid also materializing a
-        # second per-particle transport packet and hashing the full world.
-        runtime_packet = runtime.advance(
-            frame_dt,
-            materialize_streams=False,
-            include_state_hash=False,
-        )
-        self.simulation_world = runtime.world
-        world = self.simulation_world
-        exotic_view = dict(getattr(self, "_exotic_simulation_view", {}) or {})
-        if exotic_view.get("trails"):
-            trails = getattr(self, "_exotic_particle_trails", None)
-            if not isinstance(trails, dict):
-                trails = {}
-                self._exotic_particle_trails = trails
-            active_keys: set[int] = set()
-            for index, particle in enumerate(world.particles[:4096]):
-                if not particle.alive:
-                    continue
-                key = int(particle.particle_id) if int(particle.particle_id) >= 0 else -(index + 1)
-                active_keys.add(key)
-                history = trails.setdefault(key, [])
-                history.append(tuple(particle.position))
-                del history[:-96]
-            for key in list(trails):
-                if key not in active_keys:
-                    trails.pop(key, None)
-        self.simulation_frame += 1
-        if self.simulation_cache_recording and self.simulation_cache is not None:
-            self.simulation_cache.store(world.capture_frame(self.simulation_frame))
-        gpu = getattr(self, "gpu_viewport", None)
-        if gpu is not None and gpu.ready:
-            gpu.update_effects(world)
-        stats = dict(getattr(gpu, "effect_stats", {}) or {}) if gpu is not None else {}
-        gpu_summary = (
-            f", GPU {float(stats.get('total_upload_ms', 0.0)):.2f} ms / {int(stats.get('draw_calls', 0))} draws"
-            if stats else ""
-        )
-        self._resolved_shaded_status = (
-            f"Simulation frame {self.simulation_frame}: {len(world.particles)} particles, "
-            f"{sum(len(volume.cells) for volume in world.volumes.values())} active voxels{gpu_summary}"
-        )
-        if exotic_view.get("conservation"):
-            from tech_connector.game_engine.runtime.tc_exotic_simulation_service import simulation_diagnostics
-            diagnostics = simulation_diagnostics(world)
-            momentum = math.sqrt(sum(value * value for value in diagnostics["linear_momentum"]))
-            self._resolved_shaded_status += (
-                f" · mass {diagnostics['total_mass']:.4g} · charge {diagnostics['total_charge']:.4g}"
-                f" · |p| {momentum:.3g} · KE {diagnostics['kinetic_energy']:.4g}"
-            )
-            if diagnostics["pic_grids"]:
-                pic = diagnostics["pic_grids"][0]
-                self._resolved_shaded_status += (
-                    f" · |E|max {float(pic.get('maximum_field', 0.0)):.3g}"
-                    f" · Gauss residual {float(pic.get('gauss_residual_l2', 0.0)):.3g}"
-                )
-            if diagnostics["magnetic_grids"]:
-                magnetic = diagnostics["magnetic_grids"][0]
-                self._resolved_shaded_status += (
-                    f" · |B|max {float(magnetic.get('maximum_field', 0.0)):.3g}"
-                    f" · current {float(magnetic.get('current_rms', 0.0)):.3g}"
-                    f" · reconnect {float(magnetic.get('reconnection_energy', 0.0)):.3g}"
-                )
-        self.update_viewport_status()
-        profile_interval = max(1, int(max(1.0, float(self.simulation_frame_rate)) / 4.0))
-        if self.simulation_frame % profile_interval == 0:
-            profile_signal = getattr(self, "fx_profile_updated", None)
-            if profile_signal is not None:
-                health = runtime.health_snapshot().to_dict()
-                health["renderer"] = stats
-                health["effect_metrics"] = dict(
-                    getattr(getattr(world, "effect_system", None), "performance_metrics", {}) or {}
-                )
-                profile_signal.emit(health)
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-        return {
-            "stepped": True,
-            "frame": self.simulation_frame,
-            "runtime_tick": runtime_packet.tick,
-            "runtime_packet": runtime_packet.to_dict(),
-            "message": self._resolved_shaded_status,
-        }
-
-    def reset_active_simulation(self) -> None:
-        if self.simulation_initial_world is None:
-            return
-        self.set_simulation_playing(False)
-        self.simulation_world = copy.deepcopy(self.simulation_initial_world)
-        self._exotic_particle_trails = {}
-        from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
-        self.simulation_runtime = SimulationRuntimeInstance(
-            self.simulation_world, tick_rate=max(1.0, float(self.simulation_frame_rate))
-        )
-        self.simulation_frame = 1
-        self.simulation_cache_recording = False
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-
-    def add_current_mesh_as_simulation_collider(self) -> dict[str, Any]:
-        from tech_connector.game_engine.runtime.tc_simulation_service import SimulationWorld, TriangleMeshCollider
-
-        topology, _colors, _proxies = self._canonical_mesh_topology()
-        if self.simulation_world is None:
-            self._install_simulation_world(SimulationWorld(), "collision")
-        self.simulation_world.mesh_colliders.append(TriangleMeshCollider(
-            list(topology.vertices), list(topology.faces),
-            source_id="current_mesh", live=True,
-        ))
-        self.simulation_initial_world = copy.deepcopy(self.simulation_world)
-        message = f"Added quad-preserving mesh collider: {len(topology.faces)} polygon faces."
-        self._resolved_shaded_status = message
-        self.update_viewport_status()
-        return {"collider_faces": len(topology.faces), "message": message}
-
-    def _sync_live_simulation_colliders(self, dt: float) -> None:
-        world = getattr(self, "simulation_world", None)
-        live_colliders = [collider for collider in getattr(world, "mesh_colliders", ()) if collider.live]
-        if not live_colliders:
-            return
-        topology, _colors, _proxies = self._canonical_mesh_topology()
-        vertices = list(topology.vertices)
-        if not vertices:
-            return
-        new_center = tuple(sum(point[axis] for point in vertices) / len(vertices) for axis in range(3))
-        for collider in live_colliders:
-            old_vertices = list(collider.vertices)
-            old_center = tuple(sum(point[axis] for point in old_vertices) / len(old_vertices) for axis in range(3)) if old_vertices else new_center
-            collider.velocity = tuple((new_center[axis] - old_center[axis]) / max(1.0e-9, dt) for axis in range(3))
-            topology_changed = tuple(collider.faces) != tuple(topology.faces)
-            collider.vertices = list(vertices)
-            collider.faces = list(topology.faces)
-            collider.mark_geometry_dirty(topology_changed=topology_changed)
-
-    def add_current_mesh_as_simulation_emitter(self, material: str = "water") -> dict[str, Any]:
-        from tech_connector.game_engine.runtime.tc_simulation_service import GeometryEmitter, SimulationWorld
-
-        topology, _colors, _proxies = self._canonical_mesh_topology()
-        if self.simulation_world is None:
-            self._install_simulation_world(SimulationWorld(), "emitter")
-        emitter = GeometryEmitter(
-            list(topology.vertices), list(topology.faces), material=str(material), rate=120.0,
-        )
-        source_map = (getattr(self, "deformation_weight_maps", {}) or {}).get("emission_source")
-        if source_map is not None and len(source_map.values) == len(topology.vertices):
-            emitter.set_source_weights(source_map.values, name=source_map.name, revision=source_map.revision)
-        self.simulation_world.emitters.append(emitter)
-        self.simulation_initial_world = copy.deepcopy(self.simulation_world)
-        message = f"Added geometry emitter: {len(topology.faces)} polygon faces -> {material}."
-        self._resolved_shaded_status = message
-        self.update_viewport_status()
-        return {"emitter_faces": len(topology.faces), "material": material, "message": message}
-
-    def add_default_simulation_gravity_source(self) -> dict[str, Any]:
-        from tech_connector.game_engine.runtime.tc_simulation_service import ForceField, SimulationWorld
-
-        if self.simulation_world is None:
-            self._install_simulation_world(SimulationWorld(fields=[]), "gravity")
-        self.simulation_world.fields.append(ForceField(
-            "gravity_source", vector=(0.05, 0.0, 0.0), center=(0.0, 0.0, 0.0), strength=9.81, radius=0.0,
-        ))
-        self.simulation_initial_world = copy.deepcopy(self.simulation_world)
-        return {"message": "Added inverse-square gravity source at the origin."}
-
-    def show_simulation_transfer_manifest(self) -> None:
-        target, ok = QInputDialog.getItem(
-            self, "Simulation Transfer", "Destination:", ["Unreal", "Unity", "Houdini", "Maya", "Blender", "Generic"], 0, False
-        )
-        if not ok:
-            return
-        try:
-            result = self._execute_tc_simulation_command("simulation.build_transfer_manifest", {"target": str(target).lower()})
-            QMessageBox.information(self, "Simulation Transfer Manifest", json.dumps(result["manifest"], indent=2))
-        except Exception as exc:
-            QMessageBox.warning(self, "Simulation Transfer Failed", str(exc))
-
-    def show_simulation_runtime_setup(self) -> None:
-        if self.simulation_world is None:
-            QMessageBox.information(self, "Runtime Setup", "Create an effect or simulation before configuring its game runtime.")
-            return
-        from tech_connector.ui.simulation_runtime_setup_dialog import SimulationRuntimeSetupDialog
-
-        dialog = SimulationRuntimeSetupDialog(self.simulation_world, self)
-        if dialog.exec() != QDialog.Accepted:
-            return
-        result = self._execute_tc_engine_command("engine.configure_runtime", dialog.selection())
-        self._resolved_shaded_status = str(result.get("message") or "Runtime setup applied.")
-        self.update_viewport_status()
 
     def update_running_game_now(self) -> None:
         try:
@@ -2676,168 +1522,8 @@ class ThreeDMeshPainterViewportMixin02:
 
         raise ValueError(f"Unsupported TC procedural command: {command}")
 
-    def show_physics_joint_editor(self) -> None:
-        from tech_connector.game_engine.authoring.tc_physics_joint_editor_service import PhysicsJointEditorModel
-        from tech_connector.ui.physics_joint_editor_widget import PhysicsJointEditorWidget
-
-        dialog = getattr(self, "_physics_joint_editor_dialog", None)
-        if dialog is not None:
-            dialog.show()
-            dialog.raise_()
-            dialog.activateWindow()
-            return
-        model = PhysicsJointEditorModel(self._runtime_world_state)
-        editor = PhysicsJointEditorWidget(model)
-        editor.changed.connect(self._refresh_physics_joint_visual_guides)
-        editor.anchorPickRequested.connect(self._set_physics_joint_anchor_to_view_target)
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Physics Joint Editor")
-        dialog.setModal(False)
-        dialog.setAttribute(Qt.WA_DeleteOnClose, True)
-        dialog.resize(820, 720)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(editor)
-        dialog.finished.connect(lambda _result: setattr(self, "_physics_joint_editor_dialog", None))
-        self._physics_joint_editor_model = model
-        self._physics_joint_editor_dialog = dialog
-        self._refresh_physics_joint_visual_guides()
-        dialog.show()
-
-    def _runtime_entity_positions(self) -> dict[str, tuple[float, float, float]]:
-        positions: dict[str, tuple[float, float, float]] = {}
-        for entity in self._runtime_world_state.get("entities") or ():
-            if not isinstance(entity, dict):
-                continue
-            position = list(dict(entity.get("transform") or {}).get("position") or (0.0, 0.0, 0.0))
-            if len(position) == 3:
-                positions[str(entity.get("name") or entity.get("id") or "")] = tuple(float(value) for value in position)
-        return positions
-
-    def _refresh_physics_joint_visual_guides(self) -> None:
-        model = getattr(self, "_physics_joint_editor_model", None)
-        world = getattr(self, "simulation_world", None)
-        if model is not None and world is not None:
-            world.debug_physics_joints = model.visual_guides(self._runtime_entity_positions())
-        viewport = getattr(self, "viewport", None)
-        if viewport is not None:
-            viewport.update()
-
-    def _physics_joint_screen_handles(self, view_w: float, view_h: float) -> list[dict[str, Any]]:
-        model = getattr(self, "_physics_joint_editor_model", None)
-        camera = getattr(self, "viewport_camera", None)
-        if model is None or camera is None:
-            return []
-        selected = set(model.selected_ids)
-        handles: list[dict[str, Any]] = []
-        for guide in model.visual_guides(self._runtime_entity_positions()):
-            joint_id = str(guide.get("id") or "")
-            if selected and joint_id not in selected:
-                continue
-            first = tuple(float(value) for value in guide["first_anchor"])
-            second = tuple(float(value) for value in guide["second_anchor"])
-            axis = _vec_normalize(tuple(float(value) for value in guide["axis"]), (1.0, 0.0, 0.0))
-            for kind, world_point in (
-                ("first_anchor", first),
-                ("second_anchor", second),
-                ("axis", _vec_add(first, _vec_scale(axis, 0.75))),
-            ):
-                display = self.shared_local_to_display_local(world_point)
-                sx, sy, depth = camera.project_world_to_screen(display, view_w, view_h)
-                if depth > camera.near_clip:
-                    handles.append({
-                        "joint_id": joint_id, "kind": kind, "screen": QPointF(sx, sy),
-                        "world": world_point, "depth": depth, "axis": axis,
-                    })
-        return handles
-
-    def hit_test_physics_joint_handle(
-        self, pos: QPointF, view_w: float, view_h: float, radius_px: float = 11.0
-    ) -> dict[str, Any] | None:
-        best: dict[str, Any] | None = None
-        best_distance = float(radius_px)
-        for handle in self._physics_joint_screen_handles(view_w, view_h):
-            point = handle["screen"]
-            distance = math.hypot(float(pos.x()) - point.x(), float(pos.y()) - point.y())
-            if distance <= best_distance:
-                best, best_distance = handle, distance
-        self._hover_physics_joint_handle = best
-        return best
-
-    def begin_physics_joint_handle_drag(self, handle: dict[str, Any], pos: QPointF) -> None:
-        model = getattr(self, "_physics_joint_editor_model", None)
-        if model is None:
-            return
-        model.selected_ids = [str(handle["joint_id"])]
-        model.begin_interaction()
-        self._active_physics_joint_handle = dict(handle)
-        self._active_physics_joint_handle["start_screen"] = QPointF(pos)
-        self._active_physics_joint_handle["start_world"] = tuple(handle["world"])
-        self._active_physics_joint_handle["start_axis"] = tuple(handle["axis"])
-        self._refresh_physics_joint_visual_guides()
-
-    def update_physics_joint_handle_drag(self, pos: QPointF, view_w: float, view_h: float) -> None:
-        handle = getattr(self, "_active_physics_joint_handle", None)
-        model = getattr(self, "_physics_joint_editor_model", None)
-        camera = getattr(self, "viewport_camera", None)
-        if not handle or model is None or camera is None:
-            return
-        delta_x = float(pos.x() - handle["start_screen"].x())
-        delta_y = float(pos.y() - handle["start_screen"].y())
-        depth = max(camera.near_clip, float(handle["depth"]))
-        world_per_pixel = 2.0 * depth * math.tan(math.radians(camera.fov_degrees * 0.5)) / max(1.0, view_h)
-        _forward, right, up = camera.view_axes()
-        display_delta = _vec_add(
-            _vec_scale(right, delta_x * world_per_pixel),
-            _vec_scale(up, -delta_y * world_per_pixel),
-        )
-        shared_origin = self.display_local_to_shared_local((0.0, 0.0, 0.0))
-        shared_delta_end = self.display_local_to_shared_local(display_delta)
-        shared_delta = _vec_sub(shared_delta_end, shared_origin)
-        if handle["kind"] == "axis":
-            axis = _vec_normalize(_vec_add(handle["start_axis"], _vec_scale(shared_delta, 1.0 / 0.75)), handle["start_axis"])
-            model.preview_selected({"axis": list(axis)})
-        else:
-            world_point = _vec_add(handle["start_world"], shared_delta)
-            joint = next(item for item in model.joints if str(item.get("id") or "") == str(handle["joint_id"]))
-            body = "first" if handle["kind"] == "first_anchor" else "second"
-            entity_name = str(joint.get(body) or "")
-            entity_origin = self._runtime_entity_positions().get(entity_name, (0.0, 0.0, 0.0))
-            model.preview_selected({handle["kind"]: list(_vec_sub(world_point, entity_origin))})
-        self._refresh_physics_joint_visual_guides()
-
-    def end_physics_joint_handle_drag(self, commit: bool = True) -> None:
-        model = getattr(self, "_physics_joint_editor_model", None)
-        self._active_physics_joint_handle = None
-        if model is None:
-            return
-        model.end_interaction(commit=commit)
-        from tech_connector.ui.physics_joint_editor_widget import PhysicsJointEditorWidget
-        editor = self._physics_joint_editor_dialog.findChild(PhysicsJointEditorWidget) if self._physics_joint_editor_dialog else None
-        if editor is not None:
-            editor.refresh()
-        self._refresh_physics_joint_visual_guides()
-
-    def _set_physics_joint_anchor_to_view_target(self, joint_id: str, body: str) -> None:
-        from tech_connector.ui.physics_joint_editor_widget import PhysicsJointEditorWidget
-
-        model = getattr(self, "_physics_joint_editor_model", None)
-        camera = getattr(self, "viewport_camera", None)
-        if model is None or camera is None:
-            return
-        joint = next((item for item in model.joints if str(item.get("id") or "") == joint_id), None)
-        if joint is None:
-            return
-        entity_name = str(joint.get("first" if body == "first" else "second") or "")
-        origin = self._runtime_entity_positions().get(entity_name, (0.0, 0.0, 0.0))
-        target = tuple(float(value) for value in (camera.target or (0.0, 0.0, 0.0)))
-        model.set_anchor(joint_id, body, [target[index] - origin[index] for index in range(3)])
-        editor = self._physics_joint_editor_dialog.findChild(PhysicsJointEditorWidget) if self._physics_joint_editor_dialog else None
-        if editor is not None:
-            editor.refresh()
-        self._refresh_physics_joint_visual_guides()
-
     def _execute_tc_simulation_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from tech_connector.game_engine.runtime.tc_simulation_runtime_service import copy_simulation_world
         from tech_connector.game_engine.runtime.tc_simulation_service import (
             CurveFlowField,
             ForceField,
@@ -2880,9 +1566,18 @@ class ThreeDMeshPainterViewportMixin02:
                 self.editable_rig_graph, self._runtime_world_state,
                 root_joint=str(payload.get("root_joint") or ""), density=float(payload.get("density", 985.0)),
                 include_leaf_joints=bool(payload.get("include_leaf_joints", False)),
+                actor=str(payload.get("actor") or ""),
+                joint_selection=payload.get("joint_selection", "auto"),
+                include_joints=payload.get("include_joints", ()),
+                exclude_joints=payload.get("exclude_joints", ()),
             )
             self._refresh_physics_joint_visual_guides()
-            return {"ok": True, "command": command, "ragdoll": manifest}
+            skipped = len(manifest["joint_selection"]["skipped"])
+            message = (f"Ragdoll has {len(manifest['body_names'])} bodies and "
+                       f"{len(manifest['constraint_ids'])} constraints. Skipped {skipped} joints.")
+            warnings = manifest.get("bind_check", {}).get("warnings", ())
+            return {"ok": True, "command": command, "ragdoll": manifest,
+                    "message": " ".join((message, *warnings))}
         if command == "simulation.build_physics_stress_scene":
             from tech_connector.game_engine.runtime.tc_physics_stress_service import audit_physics_stress_scene, build_physics_stress_scene
 
@@ -2964,7 +1659,7 @@ class ThreeDMeshPainterViewportMixin02:
                 max_offset=float(payload.get("max_offset", 1.0)),
                 target=tuple(payload["target"]) if payload.get("target") is not None else None,
             )
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             return {"emitter_id": emitter_id, "module": asdict(result), "message": f"Added jiggle to effect emitter {emitter_id}."}
         if command == "simulation.create_fluid":
             material = str(payload.get("material") or "water")
@@ -3066,7 +1761,7 @@ class ThreeDMeshPainterViewportMixin02:
                     **dict(payload.get("renderer_parameters") or {}),
                 },
             )
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             return {"message": f"Emitter {emitter_id} now renders with the current mesh.", "renderer": renderer}
         if command == "simulation.set_effect_parameter":
             if self.simulation_world is None or self.simulation_world.effect_system is None:
@@ -3077,7 +1772,12 @@ class ThreeDMeshPainterViewportMixin02:
                 self.simulation_world.effect_system,
                 str(payload.get("path") or ""), payload.get("value"),
             )
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
+            runtime = getattr(self, "simulation_runtime", None)
+            path = payload.get("path")
+            if (runtime is not None and runtime.world is self.simulation_world
+                    and path in {"backend_preference", "solver_profile", "quality"}):
+                self.compiled_simulation_ir = runtime.refresh_execution_plan(use_effect_quality=path == "quality")
             return {"message": f"Updated live effect parameter {payload.get('path')}.", "value": value}
         if command == "simulation.bake_effect":
             if self.simulation_world is None or self.simulation_world.effect_system is None:
@@ -3157,7 +1857,7 @@ class ThreeDMeshPainterViewportMixin02:
                 columns=int(payload.get("columns", 50)), rows=int(payload.get("rows", 50)),
             )
             self.simulation_world.deformable_surfaces.append(surface)
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             return {"message": f"Created reactive {surface.material} surface.", "surface": surface.to_dict()}
         if command in {"simulation.apply_footprint", "simulation.apply_projectile"}:
             if self.simulation_world is None or not self.simulation_world.deformable_surfaces:
@@ -3257,7 +1957,7 @@ class ThreeDMeshPainterViewportMixin02:
                 ambient_density=float(payload.get("ambient_density", 1.225)),
             )
             self.simulation_world.fields.append(physics_field)
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             return {
                 "message": f"Added {field_type.replace('_', ' ')} physics field.",
                 "field": asdict(physics_field),
@@ -3275,7 +1975,7 @@ class ThreeDMeshPainterViewportMixin02:
                 closed=bool(payload.get("closed", False)),
             )
             self.simulation_world.curve_fields.append(curve)
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             return {"message": f"Added curve flow with {len(curve.points)} control points."}
         if command == "simulation.add_temperature_source":
             if self.simulation_world is None:
@@ -3287,7 +1987,7 @@ class ThreeDMeshPainterViewportMixin02:
                 strength=rate,
                 radius=float(payload.get("radius", 2.0)),
             ))
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             return {"message": f"Added {'heat' if rate >= 0.0 else 'cold'} field at the origin."}
         if command == "simulation.start_cache_capture":
             return self.start_simulation_cache_capture(payload.get("frame_rate"))
@@ -3295,7 +1995,7 @@ class ThreeDMeshPainterViewportMixin02:
             return self.stop_simulation_cache_capture()
         if command == "simulation.build_transfer_manifest":
             if self.simulation_world is None or self.simulation_cache is None:
-                raise ValueError("Create and cache a simulation before building a transfer manifest.")
+                raise ValueError("Create a simulation, start cache capture, step the simulation and stop capture before transfer.")
             from tech_connector.game_engine.runtime.tc_simulation_transfer_service import build_simulation_transfer_manifest
 
             manifest = build_simulation_transfer_manifest(
@@ -3324,11 +2024,10 @@ class ThreeDMeshPainterViewportMixin02:
             else:
                 channel = impact_data_channel(channel_id, capacity=int(payload.get("capacity", 8192)))
             self.simulation_world.effect_system.data_channels[channel_id] = channel
-            self.simulation_initial_world = copy.deepcopy(self.simulation_world)
+            self.simulation_initial_world = copy_simulation_world(self.simulation_world)
             runtime = getattr(self, "simulation_runtime", None)
-            if runtime is not None:
-                from tech_connector.game_engine.runtime.tc_simulation_ir_service import compile_simulation_world
-                runtime.compiled = compile_simulation_world(runtime.world, profile=runtime.profile, backend=runtime.backend)
+            if runtime is not None and runtime.world is self.simulation_world:
+                self.compiled_simulation_ir = runtime.refresh_execution_plan()
             return {"channel": channel.to_dict(), "message": f"Created typed FX data channel {channel_id}."}
         if command == "simulation.publish_data_channel":
             runtime = getattr(self, "simulation_runtime", None)
@@ -3346,7 +2045,9 @@ class ThreeDMeshPainterViewportMixin02:
             system = runtime.world.effect_system
             report = {
                 "compiled_backend": runtime.compiled.backend.backend_id,
-                "execution_backend": runtime.compiled.metadata.get("execution_backend", "reference_cpu"),
+                "execution_backend": runtime.compiled.metadata["actual_backend"],
+                "planned_backend": runtime.compiled.metadata["planned_backend"],
+                "execution_state": runtime.compiled.metadata["execution_state"],
                 "gpu_resident": bool(runtime.compiled.metadata.get("gpu_resident", False)),
                 "last_execution": dict(runtime.compiled.metadata.get("last_execution") or {}),
                 "history": list(runtime.compiled.metadata.get("execution_history") or []),
@@ -3354,8 +2055,13 @@ class ThreeDMeshPainterViewportMixin02:
                                   (getattr(system, "data_channels", {}) or {}).items()},
                 "effect_metrics": dict(getattr(system, "performance_metrics", {}) or {}),
             }
-            return {"profiler": report,
-                    "message": f"{report['execution_backend']} profiler: GPU resident={report['gpu_resident']}."}
+            if report["execution_state"] == "failed":
+                message = "Simulation failed. " + runtime.compiled.metadata.get("execution_error", "")
+            elif report["execution_backend"] is None:
+                message = f"Planned solver is {report['planned_backend']}. Step the simulation for measurements."
+            else:
+                message = f"Last step ran on {report['execution_backend']}. GPU resident={report['gpu_resident']}."
+            return {"profiler": report, "message": message}
         if command in {"simulation.compile_runtime_profile", "simulation.inspect_execution_plan"}:
             if self.simulation_world is None:
                 raise ValueError("Create a simulation before compiling a runtime profile.")
@@ -3381,6 +2087,9 @@ class ThreeDMeshPainterViewportMixin02:
                 "target_frame_ms": compiled.profile.target_frame_ms,
                 "particle_budget": compiled.metadata["particle_budget"],
                 "execution_backend": compiled.metadata.get("execution_backend", "reference_cpu"),
+                "execution_state": compiled.metadata["execution_state"],
+                "planned_backend": compiled.metadata["planned_backend"],
+                "actual_backend": compiled.metadata["actual_backend"],
                 "gpu_resident": bool(compiled.metadata.get("gpu_resident", False)),
                 "resources": [resource.resource_id for resource in compiled.resources],
                 "last_execution": dict(compiled.metadata.get("last_execution") or {}),
@@ -3653,216 +2362,6 @@ class ThreeDMeshPainterViewportMixin02:
             "message": f"Set {len(keyed)} keyframe value(s) on frame {frame}.",
         }
 
-    def _canonical_mesh_topology(self):
-        from collections import Counter
-        from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTopology
-
-        mesh = self.mesh
-        vertices = [(vertex.x, vertex.y, vertex.z) for vertex in mesh.vertices]
-        quad_faces = list(getattr(mesh, "quad_faces", []) or [])
-        triangle_faces = list(getattr(mesh, "faces", []) or [])
-        fallback_triangles = Counter()
-        for face in quad_faces:
-            fallback_triangles[tuple(sorted((face[0], face[1], face[2])))] += 1
-            fallback_triangles[tuple(sorted((face[0], face[2], face[3])))] += 1
-        unmatched_triangles = []
-        unmatched_indices = []
-        for index, face in enumerate(triangle_faces):
-            key = tuple(sorted(face))
-            if fallback_triangles[key] > 0:
-                fallback_triangles[key] -= 1
-            else:
-                unmatched_triangles.append(tuple(face))
-                unmatched_indices.append(index)
-        polygons = [tuple(face) for face in quad_faces] + unmatched_triangles
-        default_color = QColor(getattr(mesh, "proxy_fill_color", QColor(125, 145, 170, 255)))
-        quad_colors = list(getattr(mesh, "quad_face_colors", []) or [])
-        triangle_colors = list(getattr(mesh, "face_colors", []) or [])
-        quad_proxies = list(getattr(mesh, "quad_proxy_indices", []) or [])
-        triangle_proxies = list(getattr(mesh, "face_proxy_indices", []) or [])
-        colors = [QColor(quad_colors[index]) if index < len(quad_colors) else QColor(default_color) for index in range(len(quad_faces))]
-        colors.extend(QColor(triangle_colors[index]) if index < len(triangle_colors) else QColor(default_color) for index in unmatched_indices)
-        proxies = [quad_proxies[index] if index < len(quad_proxies) else -1 for index in range(len(quad_faces))]
-        proxies.extend(triangle_proxies[index] if index < len(triangle_proxies) else -1 for index in unmatched_indices)
-        return MeshTopology.from_data(vertices, polygons), colors, proxies
-
-    def _apply_mesh_edit_result(self, result, source_colors: list[QColor], source_proxies: list[int]) -> None:
-        old_vertices = list(self.mesh.vertices)
-        vertex_sources = {int(key): int(value) for key, value in dict(result.metadata.get("vertex_sources") or {}).items()}
-        vertex_interpolation = dict(result.metadata.get("vertex_interpolation") or {})
-        new_vertices = []
-        for index, point in enumerate(result.topology.vertices):
-            blend = vertex_interpolation.get(str(index))
-            if isinstance(blend, dict):
-                sources = [int(value) for value in blend.get("sources", ())]
-                weights = [float(value) for value in blend.get("weights", ())]
-                if sources and len(sources) == len(weights) and all(0 <= value < len(old_vertices) for value in sources):
-                    u = sum(old_vertices[source].u * weight for source, weight in zip(sources, weights))
-                    v = sum(old_vertices[source].v * weight for source, weight in zip(sources, weights))
-                    new_vertices.append(MeshVertex3D(point[0], point[1], point[2], u, v))
-                    continue
-            source_index = vertex_sources.get(index, index)
-            source = old_vertices[source_index] if 0 <= source_index < len(old_vertices) else None
-            new_vertices.append(MeshVertex3D(point[0], point[1], point[2], source.u if source else 0.0, source.v if source else 0.0))
-
-        face_sources = list(result.face_sources or range(len(result.topology.faces)))
-        polygons = list(result.topology.faces)
-        polygon_colors = [
-            QColor(source_colors[source]) if 0 <= source < len(source_colors) else QColor(self.mesh.proxy_fill_color)
-            for source in face_sources
-        ]
-        polygon_proxies = [source_proxies[source] if 0 <= source < len(source_proxies) else -1 for source in face_sources]
-        self.mesh.vertices = new_vertices
-        self.mesh.quad_faces = []
-        self.mesh.quad_face_colors = []
-        self.mesh.quad_proxy_indices = []
-        self.mesh.faces = []
-        self.mesh.face_colors = []
-        self.mesh.face_proxy_indices = []
-        for polygon_index, polygon in enumerate(polygons):
-            color = polygon_colors[polygon_index]
-            proxy = polygon_proxies[polygon_index]
-            if len(polygon) == 4:
-                self.mesh.quad_faces.append(tuple(polygon))
-                self.mesh.quad_face_colors.append(QColor(color))
-                self.mesh.quad_proxy_indices.append(proxy)
-            for offset in range(1, len(polygon) - 1):
-                self.mesh.faces.append((polygon[0], polygon[offset], polygon[offset + 1]))
-                self.mesh.face_colors.append(QColor(color))
-                self.mesh.face_proxy_indices.append(proxy)
-        self.sync_gpu_viewport(full=True)
-        self.refresh_scene_outliner()
-        if getattr(self, "canvas", None) is not None:
-            self.canvas.update()
-
-    def _execute_tc_modeling_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if command == "modeling.restore_default_pose":
-            self.push_viewer_undo_state("Restore default mesh pose")
-            try:
-                vertex_count = self.mesh.restore_default_pose()
-            except Exception:
-                self._viewer_undo_stack.pop()
-                raise
-            self.sync_gpu_viewport(full=True)
-            if getattr(self, "canvas", None) is not None:
-                self.canvas.update()
-            return {
-                "operation": command,
-                "message": f"Restored the default shape for {vertex_count} vertices.",
-                "vertex_count": vertex_count,
-                "default_pose_revision": self.mesh.default_pose.revision,
-            }
-        if command == "modeling.update_default_pose":
-            self.push_viewer_undo_state("Update default mesh pose")
-            pose = self.mesh.update_default_pose()
-            return {
-                "operation": command,
-                "message": f"Stored the current shape as default for {len(pose.positions)} vertices.",
-                "vertex_count": len(pose.positions),
-                "default_pose_revision": pose.revision,
-            }
-
-        from tech_connector.game_engine.authoring.tc_mesh_modeling_service import (
-            bevel_edges,
-            bridge_edge_loops,
-            delete_faces,
-            extrude_faces,
-            merge_vertices,
-            split_edge_loop,
-            triangulate_faces,
-        )
-
-        topology, colors, proxies = self._canonical_mesh_topology()
-        face_indices = set(int(value) for value in payload.get("face_indices", payload.get("faces", ())))
-        vertex_indices = set(int(value) for value in payload.get("vertex_indices", payload.get("vertices", ())))
-        if not face_indices:
-            face_indices = set(self.selected_mesh_face_indices)
-        if not vertex_indices:
-            vertex_indices = set(self.selected_mesh_vertex_indices)
-        if payload.get("all_faces"):
-            face_indices = set(range(len(topology.faces)))
-        if command == "modeling.extrude_faces":
-            result = extrude_faces(topology, face_indices, distance=float(payload.get("distance", 0.1)))
-        elif command == "modeling.delete_faces":
-            if not face_indices:
-                raise ValueError("Select at least one face before deleting.")
-            result = delete_faces(topology, face_indices)
-        elif command == "modeling.triangulate_faces":
-            if not face_indices and not payload.get("all_faces"):
-                raise ValueError("Select faces or request all_faces=True before triangulating.")
-            result = triangulate_faces(topology, face_indices)
-        elif command == "modeling.merge_vertices":
-            result = merge_vertices(topology, vertex_indices, threshold=float(payload.get("threshold", 1.0e-5)))
-        elif command == "modeling.bridge_edge_loops":
-            result = bridge_edge_loops(topology, payload.get("first_loop", ()), payload.get("second_loop", ()))
-        elif command == "modeling.split_edge_loop":
-            edge = payload.get("edge") or (next(iter(self.selected_mesh_edges)) if len(self.selected_mesh_edges) == 1 else ())
-            result = split_edge_loop(topology, edge, divisions=int(payload.get("divisions", 1)))
-        elif command == "modeling.bevel_edges":
-            edges = payload.get("edges") or self.selected_mesh_edges
-            result = bevel_edges(topology, edges, width=float(payload.get("width", 0.1)))
-        else:
-            raise ValueError(f"No TC-native modeling executor is registered for {command}.")
-        self.push_viewer_undo_state(result.operation)
-        self._apply_mesh_edit_result(result, colors, proxies)
-        self.selected_mesh_face_indices = set(result.affected_faces or result.created_faces)
-        self.selected_mesh_vertex_indices = set(result.created_vertices)
-        self.selected_mesh_edges = set()
-        return {
-            "operation": result.operation,
-            "message": f"{result.operation.split('.')[-1].replace('_', ' ').title()} complete: {len(result.topology.vertices)} vertices, {len(result.topology.faces)} polygon faces.",
-            "vertex_count": len(result.topology.vertices),
-            "face_count": len(result.topology.faces),
-            "created_vertices": list(result.created_vertices),
-            "created_faces": list(result.created_faces),
-            "affected_faces": list(result.affected_faces),
-        }
-
-    def preview_skinning_route(self, command_key: str, label: str, extra_payload: dict[str, Any] | None = None) -> None:
-        try:
-            from tech_connector.game_engine.integration.adaptive_scene_command_service import resolve_adaptive_scene_command
-
-            payload: dict[str, Any] = dict(extra_payload or {})
-            if command_key == "skinning.bind_skin":
-                payload.setdefault("bind_method", "heat")
-                payload["influences"] = ["Root_JNT", "Spine_JNT"]
-                payload["max_influences"] = 4
-            elif command_key == "skinning.auto_skin":
-                payload.setdefault("bind_method", "auto")
-                payload.update({"influences": ["Root_JNT", "Spine_JNT"], "max_influences": 4, "falloff": 4.0})
-            elif command_key == "skinning.paint_weights":
-                payload.update({"influence": "Spine_JNT", "weight": 0.5, "mode": "replace"})
-            elif command_key == "skinning.prune_weights":
-                payload.update({"threshold": 0.001, "max_influences": 4})
-            elif command_key in {"skinning.transfer_weights", "skinning.copy_weights"}:
-                payload.setdefault("source_mesh", "SourceMesh")
-                payload.setdefault("target_mesh", self._active_scene_command_target_payload().get("native_id") or "TargetMesh")
-                payload.setdefault("strategy", "closestPoint")
-            elif command_key in {"skinning.import_weights", "skinning.export_weights"}:
-                payload.setdefault("path", "")
-            route = resolve_adaptive_scene_command(command_key, self._active_scene_command_target_payload(), payload).to_dict()
-            self.viewport_status_label.setText(f"{label}: {route['host']} {route['status']} via {route['execution_mode']}.")
-            details = [
-                f"Command: {route['command']['label']}",
-                f"Target: {route['target'].get('provider')} / {route['target'].get('native_id')}",
-                f"Route: {route['host']} -> {route['execution_mode']} ({route['status']})",
-                f"Callable: {route.get('callable') or 'planned'}",
-            ]
-            if route.get("required_payload"):
-                details.append("Payload: " + json.dumps(route["required_payload"], indent=2))
-            QMessageBox.information(self, f"{WHOLE_PICTURE_VIEWER_NAME} Skinning", "\n".join(details))
-        except Exception as exc:
-            QMessageBox.warning(self, "Skinning Tool Route Failed", str(exc))
-
-    def run_skinning_command_from_ui(self, command: str, payload: dict[str, Any] | None = None) -> None:
-        arguments = {**dict(payload or {}), "force_local": True}
-        try:
-            result = self.execute_adaptive_scene_command(command, arguments)
-            self._resolved_shaded_status = str(result.get("message") or f"Executed {command}.")
-            self.update_viewport_status()
-        except Exception as exc:
-            QMessageBox.warning(self, "Skinning Command Failed", str(exc))
-
     def run_surface_constraint_from_ui(self, command: str) -> None:
         try:
             result = self.execute_adaptive_scene_command(command, {"force_local": True})
@@ -3932,58 +2431,3 @@ class ThreeDMeshPainterViewportMixin02:
             self.update_viewport_status()
         except Exception as exc:
             QMessageBox.warning(self, "Quadruped Leg IK", str(exc))
-
-    def prompt_paint_skin_weights(self) -> None:
-        try:
-            skin_id, source_kind, _mesh_id = self._selected_skin_or_deformer()
-            if source_kind != "skin":
-                raise ValueError("Select a skin in the Scene Outliner first.")
-            skin = self.editable_rig_graph.skins.get(skin_id) or {}
-            influences = [str(value) for value in skin.get("joint_ids") or []]
-            if not influences:
-                raise ValueError("The selected skin has no influences.")
-            if not self.selected_mesh_vertex_indices:
-                raise ValueError("Select one or more mesh vertices before setting skin weights.")
-        except Exception as exc:
-            QMessageBox.warning(self, "Paint Skin Weights", str(exc))
-            return
-        influence, ok = QInputDialog.getItem(self, "Paint Skin Weights", "Influence:", influences, 0, False)
-        if not ok:
-            return
-        weight, ok = QInputDialog.getDouble(self, "Paint Skin Weights", "Weight:", 1.0, 0.0, 1.0, 4)
-        if not ok:
-            return
-        self.run_skinning_command_from_ui("skinning.paint_weights", {
-            "skin_id": skin_id,
-            "vertex_indices": sorted(self.selected_mesh_vertex_indices),
-            "influence": str(influence),
-            "weight": float(weight),
-        })
-
-    def prompt_export_skin_weights(self) -> None:
-        try:
-            skin_id, source_kind, mesh_id = self._selected_skin_or_deformer()
-            if source_kind != "skin":
-                raise ValueError("Select a skin in the Scene Outliner before exporting weights.")
-        except Exception as exc:
-            QMessageBox.warning(self, "Export Skin Weights", str(exc))
-            return
-        suggested = str(Path.home() / f"{Path(mesh_id).name or 'skin'}_weights.tcskin")
-        path, _filter = QFileDialog.getSaveFileName(
-            self,
-            "Export Skin Weights",
-            suggested,
-            "Tech Connector Skin Weights (*.tcskin);;JSON (*.json)",
-            options=QFileDialog.DontUseNativeDialog,
-        )
-        if not path:
-            return
-        try:
-            result = self.execute_adaptive_scene_command(
-                "skinning.export_weights",
-                {"path": path, "skin_id": skin_id, "force_local": True},
-            )
-            self._resolved_shaded_status = str(result.get("message") or "Exporting skin weights.")
-            self.update_viewport_status()
-        except Exception as exc:
-            QMessageBox.warning(self, "Export Skin Weights", str(exc))

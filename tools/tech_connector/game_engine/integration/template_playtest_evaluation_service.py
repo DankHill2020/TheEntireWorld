@@ -42,11 +42,13 @@ COMBAT_PLAYTEST_REQUIREMENTS: dict[str, frozenset[str]] = {
 def create_playtest_session(
     output_directory: str | Path, template_id: str, *, player_id: str = "anonymous",
 ) -> dict[str, Any]:
+    from .manifest_readback import publish_collection, reserved_session_id
+
     output = Path(output_directory).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     session = {
         "schema": SCHEMA,
-        "session_id": f"playtest-{time_ns()}-{uuid4().hex[:12]}",
+        "session_id": reserved_session_id(f"playtest-{time_ns()}-{uuid4().hex[:12]}"),
         "template_id": str(template_id),
         "player_id": str(player_id or "anonymous"),
         "started_at": datetime.now(timezone.utc).isoformat(),
@@ -54,18 +56,20 @@ def create_playtest_session(
         "events": [],
     }
     path = output / f"{session['session_id']}.json"
-    _write(path, session)
+    publish_collection(path, session, _write)
     return {**session, "session_path": str(path)}
 
 
-def create_playtest_campaign(
-    output_directory: str | Path, *, sessions_per_template: int = 5,
-    required_templates: tuple[str, ...] = REQUIRED_CATALOG_TEMPLATES,
-) -> dict[str, Any]:
-    """Create a truthful collection plan without inventing participant sessions."""
+CAMPAIGN_INSTRUCTIONS = (
+    "Use a distinct non-anonymous player ID for every participant.",
+    "Record confusion, stuck, retry, quit, and objective-progress events during play.",
+    "Complete the session with honest 1-5 fun, clarity, and feel ratings.",
+    "Do not copy, synthesize, or pre-fill participant results.",
+)
+COMBAT_INSTRUCTION = "Record every required combat observation only when the participant sees it during play."
 
-    output = Path(output_directory).expanduser().resolve()
-    output.mkdir(parents=True, exist_ok=True)
+
+def _campaign_fields(sessions_per_template, required_templates):
     required = max(1, int(sessions_per_template))
     campaign = {
         "schema": "tech_connector.template_playtest_campaign.v1",
@@ -77,16 +81,28 @@ def create_playtest_campaign(
             {"template_id": template_id, "required_sessions": required}
             for template_id in required_templates
         ],
-        "instructions": [
-            "Use a distinct non-anonymous player ID for every participant.",
-            "Record confusion, stuck, retry, quit, and objective-progress events during play.",
-            "Complete the session with honest 1-5 fun, clarity, and feel ratings.",
-            "Do not copy, synthesize, or pre-fill participant results.",
-        ],
+        "instructions": list(CAMPAIGN_INSTRUCTIONS),
     }
+    return campaign
+
+
+def _save_campaign(output_directory, campaign):
+    from .manifest_readback import publish_collection
+
+    output = Path(output_directory).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
     path = output / "playtest_campaign.json"
-    _write(path, campaign)
+    publish_collection(path, campaign, _write)
     return {**campaign, "campaign_path": str(path)}
+
+
+def create_playtest_campaign(
+    output_directory: str | Path, *, sessions_per_template: int = 5,
+    required_templates: tuple[str, ...] = REQUIRED_CATALOG_TEMPLATES,
+) -> dict[str, Any]:
+    """Create a truthful collection plan without inventing participant sessions."""
+
+    return _save_campaign(output_directory, _campaign_fields(sessions_per_template, required_templates))
 
 
 def record_playtest_event(
@@ -193,21 +209,14 @@ def create_combat_playtest_campaign(
 ) -> dict[str, Any]:
     """Create the combat-observation campaign without inventing participant results."""
 
-    campaign = create_playtest_campaign(
-        output_directory, sessions_per_template=sessions_per_template,
-        required_templates=tuple(COMBAT_PLAYTEST_REQUIREMENTS),
-    )
+    campaign = _campaign_fields(sessions_per_template, tuple(COMBAT_PLAYTEST_REQUIREMENTS))
     campaign["schema"] = "tech_connector.combat_playtest_campaign.v1"
     campaign["required_observations"] = {
         template_id: sorted(events)
         for template_id, events in COMBAT_PLAYTEST_REQUIREMENTS.items()
     }
-    campaign["instructions"].append(
-        "Record every required combat observation only when the participant sees it during play."
-    )
-    path = Path(campaign["campaign_path"])
-    _write(path, {key: value for key, value in campaign.items() if key != "campaign_path"})
-    return campaign
+    campaign["instructions"].append(COMBAT_INSTRUCTION)
+    return _save_campaign(output_directory, campaign)
 
 
 def evaluate_combat_playtests(

@@ -250,7 +250,12 @@ def render_structured_interaction_summary(metadata: dict[str, Any] | None) -> st
         if capability.get("target_lock"):
             lines.append("Target lock: active; changing files, symbols, or scene targets requires a new review.")
         if str(metadata.get("result_type") or "") == "capability_program_preview":
-            lines.append("Action: [Review & Apply](action://capability_apply) · [Cancel](action://capability_cancel)")
+            review_id = str(metadata.get("review_id") or "")
+            if review_id and review_id.isalnum():
+                lines.append(f"Action: [Review & Apply](action://capability_apply?review={review_id})"
+                             f" · [Cancel](action://capability_cancel?review={review_id})")
+            else:
+                lines.append("Open a new preview to review and apply this plan.")
         else:
             lines.append("Action: " + str(capability.get("apply_label") or "Run"))
         receipt = metadata.get("capability_receipt")

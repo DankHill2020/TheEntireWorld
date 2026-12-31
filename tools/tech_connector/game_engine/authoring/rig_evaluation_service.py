@@ -251,7 +251,9 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
             result.errors.append(f"{node_id}: {exc}")
     _rebuild_world_matrices(local_nodes, result)
     _evaluate_constraints(constraints, local_nodes, result)
-    _evaluate_pose_readers(local_nodes, result)
+    has_readers = _evaluate_pose_readers(local_nodes, result)
+    if has_readers and not result.errors and not result.cyclic_node_ids:
+        _propagate_pose_outputs(schedule, local_nodes, joints, constraints, result)
     max_cached_nodes = max(
         0, int(os.environ.get("TECH_CONNECTOR_EVALUATION_CACHE_MAX_NODES", "100000") or 0)
     )
@@ -296,6 +298,33 @@ def calculate_constraint_offset_matrix(
     current = _matrix(current_world_matrix)
     constrained = _matrix(constrained_world_matrix)
     return (current @ np.linalg.inv(constrained)).reshape(-1).tolist()
+
+
+def calculate_orient_offset_matrix(current_world, driver_worlds, weights) -> list[float]:
+    """Keep a twist joint's authored rotation relative to its blended drivers."""
+    blended = _blend_matrices([_matrix(matrix) for matrix in driver_worlds], weights)
+    current = _decompose_matrix(_matrix(current_world))[1]
+    target = _decompose_matrix(blended)[1]
+    offset = np.eye(4)
+    offset[:3, :3] = _column_matrix_from_quaternion(current).T @ _column_matrix_from_quaternion(target)
+    return offset.reshape(-1).tolist()
+
+
+def _condition_matches(operation: str, first: float, second: float) -> bool:
+    """Accept both numeric and named condition operators. Unknown operators select false."""
+    if operation in ("0", "equal"):
+        return first == second
+    if operation in ("1", "not_equal"):
+        return first != second
+    if operation in ("2", "greater"):
+        return first > second
+    if operation in ("3", "greater_equal"):
+        return first >= second
+    if operation in ("4", "less"):
+        return first < second
+    if operation in ("5", "less_equal"):
+        return first <= second
+    return False
 
 
 def _evaluate_node(node_type: str, attributes: dict[str, Any]) -> None:
@@ -352,15 +381,7 @@ def _evaluate_node(node_type: str, attributes: dict[str, Any]) -> None:
         first = float(attributes.get("first_term", attributes.get("firstTerm", 0.0)) or 0.0)
         second = float(attributes.get("second_term", attributes.get("secondTerm", 0.0)) or 0.0)
         operation = str(attributes.get("operation", 0)).lower()
-        comparisons = {
-            "0": first == second, "equal": first == second,
-            "1": first != second, "not_equal": first != second,
-            "2": first > second, "greater": first > second,
-            "3": first >= second, "greater_equal": first >= second,
-            "4": first < second, "less": first < second,
-            "5": first <= second, "less_equal": first <= second,
-        }
-        chosen = "true_value" if comparisons.get(operation, False) else "false_value"
+        chosen = "true_value" if _condition_matches(operation, first, second) else "false_value"
         fallback = "colorIfTrue" if chosen == "true_value" else "colorIfFalse"
         _set_vector(attributes, "output", _vector(attributes, chosen, _vector(attributes, fallback, (0, 0, 0))))
         return
@@ -498,6 +519,10 @@ def _evaluate_constraints(constraints: dict[str, dict[str, Any]], nodes: dict[st
         elif kind in {"orient", "rotate"}:
             _translation, rotation, _scale = _decompose_matrix(blended)
             translation, _old_rotation, scale = _decompose_matrix(current)
+            orient_offset = settings.get("orient_offset_matrix")
+            if orient_offset is not None:
+                adjusted = _column_matrix_from_quaternion(rotation) @ _matrix(orient_offset)[:3, :3].T
+                rotation = _quaternion_from_column_matrix(adjusted)
             constrained = _compose_matrix(translation, rotation, scale)
         elif kind == "scale":
             _translation, _rotation, scale = _decompose_matrix(blended)
@@ -607,27 +632,106 @@ def _apply_constraint_axes(current: Any, constrained: Any, kind: str, axes: Any)
     return _compose_matrix(new_translation, new_rotation, new_scale)
 
 
-def _evaluate_pose_readers(nodes: dict[str, dict[str, Any]], result: RigEvaluationResult) -> None:
+def _propagate_pose_outputs(schedule, nodes, joints, constraints, result):
+    """Publish post-constraint pose values to their downstream graph in this frame."""
+    readers = {i for i in schedule.topological_order
+               if schedule.edge_offsets[i] != schedule.edge_offsets[i + 1]
+               and _contract_node_type(nodes[schedule.node_ids[i]]) == "utility.pose_reader"}
+    if not readers:
+        return
+    protected = set()
+    for idx in readers:
+        driver = result.attributes[schedule.node_ids[idx]].get("driver")
+        while driver in nodes and driver not in protected:
+            protected.add(driver)
+            driver = nodes[driver].get("dag_parent_id")
+    dirty = set()
+    transforms = set()
+    for idx in schedule.topological_order:
+        if idx not in readers and idx not in dirty:
+            continue
+        name = schedule.node_ids[idx]
+        attrs = result.attributes[name]
+        if idx in dirty:
+            if name in protected or idx in readers:
+                result.errors.append(f"{name}: feedback into a pose reader or its driver hierarchy")
+                return
+            try:
+                _evaluate_node(_contract_node_type(nodes[name]), attrs)
+            except Exception as exc:
+                result.errors.append(f"{name}: {exc}")
+                return
+            if name in result.local_matrices:
+                transforms.add(name)
+            if name in result.reused_node_ids:
+                result.reused_node_ids.remove(name)
+                result.evaluated_node_ids.append(name)
+        for edge in range(schedule.edge_offsets[idx], schedule.edge_offsets[idx + 1]):
+            field = schedule.edge_source_attributes[edge]
+            if field not in attrs or (idx in readers and field not in ("angle", "output")):
+                continue
+            target = schedule.edge_targets[edge]
+            result.attributes[schedule.node_ids[target]][schedule.edge_target_attributes[edge]] = attrs[field]
+            dirty.add(target)
+    if not transforms:
+        return
+    # Rebuild from authored channels before re-solving constraints to avoid double blending.
+    for name in (result.local_matrices if constraints else transforms):
+        try:
+            local = _local_matrix(result.attributes[name], (joints.get(name) or {}).get("local_matrix"))
+            result.local_matrices[name] = local.reshape(-1).tolist()
+        except Exception as exc:
+            result.errors.append(f"{name}: {exc}")
+            return
+    _rebuild_world_matrices(nodes, result)
+    if constraints:
+        _evaluate_constraints(constraints, nodes, result)
+        previous = {i: result.attributes[schedule.node_ids[i]]["angle"] for i in readers}
+        _evaluate_pose_readers(nodes, result)
+        for i, angle in previous.items():
+            if not math.isclose(angle, result.attributes[schedule.node_ids[i]]["angle"], abs_tol=1e-7):
+                result.errors.append(f"{schedule.node_ids[i]}: constraint feedback changed the pose driver")
+
+
+def _evaluate_pose_readers(nodes: dict[str, dict[str, Any]], result: RigEvaluationResult) -> bool:
+    found = False
     for node_id, node in nodes.items():
         if _contract_node_type(node) != "utility.pose_reader":
             continue
+        found = True
         attributes = result.attributes.get(node_id, {})
         driver = str(attributes.get("driver") or "")
         if driver not in result.world_matrices:
             result.errors.append(f"{node_id}: pose-reader driver is unavailable")
             continue
-        _translation, rotation, _scale = _decompose_matrix(_matrix(result.world_matrices[driver]))
-        euler = _euler_from_quaternion_xyz(rotation)
         axis_name = str(attributes.get("axis") or "x").strip().lower()
         sign = -1.0 if axis_name.startswith("-") else 1.0
         axis = axis_name[-1:] if axis_name[-1:] in "xyz" else "x"
-        angle = sign * float(euler["xyz".index(axis)])
+        mode = attributes.get("rotation_mode", "world_euler")
+        if mode == "local_twist":
+            if driver not in result.local_matrices or axis_name not in ("x","y","z","-x","-y","-z","+x","+y","+z"):
+                result.errors.append(f"{node_id}: local twist requires a local transform and signed XYZ axis")
+                continue
+            _, rotation, _ = _decompose_matrix(_matrix(result.local_matrices[driver]))
+            # Project the quaternion onto the twist axis. Normalization cancels in atan2.
+            component, scalar = float(rotation["xyz".index(axis)]), float(rotation[3])
+            if not math.isfinite(component + scalar) or math.hypot(component, scalar) < 1e-8:
+                result.errors.append(f"{node_id}: undefined twist at a 180 degree swing")
+                continue
+            angle = sign * ((math.degrees(2 * math.atan2(component, scalar)) + 180) % 360 - 180)
+        elif mode == "world_euler":
+            _, rotation, _ = _decompose_matrix(_matrix(result.world_matrices[driver]))
+            angle = sign * float(_euler_from_quaternion_xyz(rotation)["xyz".index(axis)])
+        else:
+            result.errors.append(f"{node_id}: unknown pose reader rotation mode")
+            continue
         value_range = list(attributes.get("range") or (-90.0, 90.0))
         minimum, maximum = float(value_range[0]), float(value_range[1])
         denominator = maximum - minimum
         output = 0.0 if abs(denominator) <= 1.0e-12 else max(0.0, min(1.0, (angle - minimum) / denominator))
         attributes["angle"] = angle
         attributes["output"] = output
+    return found
 
 
 def _solve_spine_stretch(constraint: dict[str, Any], nodes: dict[str, dict[str, Any]], result: RigEvaluationResult) -> None:
@@ -734,6 +838,9 @@ def _solve_rotate_plane_chain_ik(
     plane_normal = np.cross(plane_x, plane_y)
     plane_normal /= max(1.0e-12, float(np.linalg.norm(plane_normal)))
 
+    # The bend plane, not the local Y axis, defines the chain's bind roll.
+    rest_normals = np.cross(positions[-1] - root, positions[1:-1] - root)
+    rest_normal = rest_normals[int(np.argmax(np.linalg.norm(rest_normals, axis=1)))]
     total_length = float(lengths.sum())
     if target_distance >= total_length:
         solved = np.asarray([
@@ -765,7 +872,7 @@ def _solve_rotate_plane_chain_ik(
                 original_world[index],
                 positions[index + 1] - positions[index],
                 solved[index + 1] - solved[index],
-                plane_normal,
+                plane_normal, bind_normal=rest_normal,
             )
         else:
             desired = original_world[index].copy()
@@ -836,7 +943,7 @@ def _solve_two_bone_ik(constraint: dict[str, Any], nodes: dict[str, dict[str, An
         upper_length = rest_upper * stretch_ratio
         lower_length = rest_lower * stretch_ratio
     minimum = abs(upper_length - lower_length) + 1.0e-7
-    maximum = upper_length + lower_length - 1.0e-7
+    maximum = upper_length + lower_length
     solved_distance = max(minimum, min(maximum, target_distance))
     solved_end = start + direction * solved_distance
 
@@ -858,14 +965,19 @@ def _solve_two_bone_ik(constraint: dict[str, Any], nodes: dict[str, dict[str, An
         - lower_length * lower_length
         + solved_distance * solved_distance
     ) / (2.0 * solved_distance)
-    height = math.sqrt(max(0.0, upper_length * upper_length - along * along))
+    height = 0.0 if solved_distance == maximum else math.sqrt(max(0.0, upper_length * upper_length - along * along))
     solved_mid = start + direction * along + bend_direction * height
     plane_normal = np.cross(direction, bend_direction)
     plane_normal /= max(1.0e-12, float(np.linalg.norm(plane_normal)))
 
-    solved_start_world = _aim_bone_world_matrix(start_world, mid - start, solved_mid - start, plane_normal)
+    bind_normal = np.cross(end - start, mid - start)
+    solved_start_world = _aim_bone_world_matrix(
+        start_world, mid - start, solved_mid - start, plane_normal, bind_normal=bind_normal
+    )
     solved_start_world[3, :3] = start
-    solved_mid_world = _aim_bone_world_matrix(mid_world, end - mid, solved_end - solved_mid, plane_normal)
+    solved_mid_world = _aim_bone_world_matrix(
+        mid_world, end - mid, solved_end - solved_mid, plane_normal, bind_normal=bind_normal
+    )
     solved_mid_world[3, :3] = solved_mid
     solved_end_world = end_world.copy()
     solved_end_world[3, :3] = solved_end
@@ -980,24 +1092,33 @@ def _sample_ribbon(control_grid: Any, u: float, v: float) -> tuple[Any, Any, Any
     return point, tangent_v, normal
 
 
-def _aim_bone_world_matrix(current_world: Any, current_direction: Any, desired_direction: Any, desired_normal: Any):
+def _aim_bone_world_matrix(current_world: Any, current_direction: Any, desired_direction: Any,
+                           desired_normal: Any, *, bind_normal=None):
     translation, rotation, scale = _decompose_matrix(current_world)
     current_primary = np.asarray(current_direction, dtype=np.float64)
     current_primary /= max(1.0e-12, float(np.linalg.norm(current_primary)))
     desired_primary = np.asarray(desired_direction, dtype=np.float64)
     desired_primary /= max(1.0e-12, float(np.linalg.norm(desired_primary)))
     current_rotation = _column_matrix_from_quaternion(rotation)
-    current_secondary = current_rotation[:, 1]
+    # Keep IK's original roll even for mirrored limbs. A straight bind chain
+    # has no bend normal, so use the pole plane projected onto the bind bone.
+    # Never normalize a slice of current_rotation in place (NumPy view).
+    desired_normal = np.asarray(desired_normal, dtype=np.float64)
+    if bind_normal is None:
+        current_secondary = current_rotation[:, 1].copy()
+    else:
+        normal = bind_normal if np.linalg.norm(bind_normal) > 1.0e-10 else desired_normal
+        current_secondary = np.cross(normal, current_primary)
     current_secondary -= current_primary * float(np.dot(current_secondary, current_primary))
     if float(np.linalg.norm(current_secondary)) <= 1.0e-8:
-        current_secondary = current_rotation[:, 2]
+        axis = int(np.argmin(np.abs(current_primary @ current_rotation)))
+        current_secondary = current_rotation[:, axis].copy()
         current_secondary -= current_primary * float(np.dot(current_secondary, current_primary))
     current_secondary /= max(1.0e-12, float(np.linalg.norm(current_secondary)))
     current_normal = np.cross(current_primary, current_secondary)
-    current_normal /= max(1.0e-12, float(np.linalg.norm(current_normal)))
-    desired_normal = np.asarray(desired_normal, dtype=np.float64)
     desired_secondary = np.cross(desired_normal, desired_primary)
     desired_secondary /= max(1.0e-12, float(np.linalg.norm(desired_secondary)))
+    desired_normal = np.cross(desired_primary, desired_secondary)
     current_basis = np.column_stack((current_primary, current_secondary, current_normal))
     desired_basis = np.column_stack((desired_primary, desired_secondary, desired_normal))
     delta = desired_basis @ current_basis.T
@@ -1069,9 +1190,24 @@ def _rebuild_world_matrices(
 
 def _local_matrix(attributes: dict[str, Any], fallback: Any = None):
     matrix_value = attributes.get("matrix", fallback)
-    has_trs = any(key in attributes for key in ("translate", "translateX", "rotate", "rotateX", "scale", "scaleX"))
-    if matrix_value is not None and not has_trs:
-        return _matrix(matrix_value)
+    if matrix_value is not None:
+        channels = {name for name in ("translate", "rotate", "scale")
+                    if any(name + suffix in attributes for suffix in ("", "X", "Y", "Z"))}
+        base = _matrix(matrix_value)
+        if not channels:
+            return base
+        if channels == {"translate"}:
+            local = base.copy()
+            local[3, :3] = _vector(attributes, "translate", base[3, :3])
+            return local
+        position, quaternion, size = _decompose_matrix(base)
+        order = attributes.get("rotate_order", "xyz")
+        if "rotate" in channels:
+            complete = (isinstance(attributes.get("rotate"), (list, tuple)) and len(attributes["rotate"]) >= 3
+                        or all("rotate"+axis in attributes for axis in "XYZ"))
+            defaults = (0, 0, 0) if complete else _euler_from_quaternion_xyz(quaternion, order)
+            quaternion = _quaternion_from_euler(_vector(attributes, "rotate", defaults), order)
+        return _compose_matrix(_vector(attributes, "translate", position), quaternion, _vector(attributes, "scale", size))
     translation = _vector(attributes, "translate", (0, 0, 0))
     rotation = _vector(attributes, "rotate", (0, 0, 0))
     scale = _vector(attributes, "scale", (1, 1, 1))
@@ -1129,17 +1265,24 @@ def _quaternion_from_euler(rotation_degrees: Any, order: Any = "xyz"):
     return quaternion / max(1.0e-12, float(np.linalg.norm(quaternion)))
 
 
-def _euler_from_quaternion_xyz(quaternion: Any) -> list[float]:
-    x, y, z, w = np.asarray(quaternion, dtype=np.float64) / max(1.0e-12, float(np.linalg.norm(quaternion)))
-    sin_x = 2.0 * (w * x + y * z)
-    cos_x = 1.0 - 2.0 * (x * x + y * y)
-    angle_x = math.atan2(sin_x, cos_x)
-    sin_y = max(-1.0, min(1.0, 2.0 * (w * y - z * x)))
-    angle_y = math.asin(sin_y)
-    sin_z = 2.0 * (w * z + x * y)
-    cos_z = 1.0 - 2.0 * (y * y + z * z)
-    angle_z = math.atan2(sin_z, cos_z)
-    return [math.degrees(angle_x), math.degrees(angle_y), math.degrees(angle_z)]
+def _euler_from_quaternion_xyz(quaternion: Any, order: str = "xyz") -> list[float]:
+    """Invert the ordered quaternion product, returning channels in XYZ slots."""
+    order = str(order or "xyz").lower()
+    if sorted(order) != list("xyz"):
+        raise ValueError("Expected a permutation of XYZ for rotation order")
+    i, j, k = ("xyz".index(axis) for axis in order)
+    parity = 1 if (j - i) % 3 == 1 else -1
+    matrix = _column_matrix_from_quaternion(quaternion)
+    cosine = math.hypot(matrix[i, i], matrix[i, j])
+    result = [0.0] * 3
+    result[j] = math.atan2(parity * matrix[i, k], cosine)
+    if cosine > 1e-10:
+        result[i] = math.atan2(-parity * matrix[j, k], matrix[k, k])
+        result[k] = math.atan2(-parity * matrix[i, j], matrix[i, i])
+    else:
+        # At gimbal lock the first and last rotations are coupled. Set the last to zero.
+        result[i] = math.atan2(parity * matrix[k, j], matrix[j, j])
+    return [math.degrees(value) for value in result]
 
 
 def _quaternion_multiply(first: Any, second: Any):

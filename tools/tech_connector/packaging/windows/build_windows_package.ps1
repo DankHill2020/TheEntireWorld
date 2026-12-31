@@ -15,6 +15,7 @@ param(
     [switch]$RequireCodeSigning,
     [switch]$BetaCandidate,
     [switch]$DesktopOnlyBeta,
+    [switch]$WindowsEvaluation,
     [switch]$NoClean,
     [switch]$SkipDependencyInstall
 )
@@ -22,6 +23,11 @@ param(
 $ErrorActionPreference = "Stop"
 if ($DesktopOnlyBeta -and (-not $BetaCandidate -or $Mode -notin @("freeze", "beta-installer"))) {
     throw "DesktopOnlyBeta requires BetaCandidate and is limited to freeze or beta-installer mode."
+}
+
+if ($WindowsEvaluation -and ($Mode -ne "beta-installer" -or -not $DesktopOnlyBeta -or
+    -not $BetaCandidate -or $Tier -ne "combined" -or $RequireCodeSigning)) {
+    throw "Windows evaluation is restricted to the unsigned combined desktop beta."
 }
 
 function Sign-ReleaseFile {
@@ -164,10 +170,19 @@ function Build-NativeGraphRuntime {
     if (-not $dll) { throw "Native graph runtime DLL was not produced." }
     $player = Get-ChildItem -LiteralPath $build -Filter tc_player.exe -Recurse | Select-Object -First 1
     if (-not $player) { throw "Native TC player executable was not produced." }
+    $shaderCompiler = Join-Path $player.DirectoryName "tc_bake_shaders.exe"
+    if (-not (Test-Path -LiteralPath $shaderCompiler -PathType Leaf)) {
+        throw "Native shader compiler was not produced alongside tc_player.exe."
+    }
     $destination = Join-Path $StageDir "tech_connector\game_engine\native\bin"
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
     Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $destination $dll.Name) -Force
     Copy-Item -LiteralPath $player.FullName -Destination (Join-Path $destination $player.Name) -Force
+    Copy-Item -LiteralPath $shaderCompiler -Destination (Join-Path $destination "tc_bake_shaders.exe") -Force
+    # Keep the native DLL in the search path used by gas and particle simulation.
+    $computeDir = Join-Path $StageDir "tech_connector\game_engine\native\.tech_connector"
+    New-Item -ItemType Directory -Force -Path $computeDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $player.DirectoryName "tc_gpu_compute.dll") -Destination $computeDir -Force
     return (Join-Path $destination $dll.Name)
 }
 
@@ -215,11 +230,17 @@ Write-Host "Python: $($pythonInfo.implementation) $($pythonInfo.major).$($python
 
 if ($Mode -in @("beta-installer", "installer")) {
     $scorecardReport = Join-Path $distRootAbs "qualification\release-scorecard-guard.json"
-    Invoke-Python `
-        tech_connector\scripts\check_release_scorecard_regression.py `
-        --source-root $repoRoot `
-        --baseline (Join-Path $repoRoot "tech_connector\packaging\release_scorecard_baseline.json") `
-        --output $scorecardReport
+    $scorecardArgs = @(
+        "tech_connector\scripts\check_release_scorecard_regression.py",
+        "--source-root", $repoRoot,
+        "--baseline", (Join-Path $repoRoot "tech_connector\packaging\release_scorecard_baseline.json"),
+        "--output", $scorecardReport
+    )
+    if ($WindowsEvaluation) {
+        if ($Version -ne (Read-AppVersion $repoRoot)) { throw "Evaluation version does not match Core." }
+        $scorecardArgs += @("--windows-evaluation", $Version)
+    }
+    Invoke-Python @scorecardArgs
 }
 
 if ($Mode -eq "installer") {
@@ -253,11 +274,14 @@ if ($BetaCandidate) {
 }
 $nativeGraphDll = Build-NativeGraphRuntime $repoRoot $buildRoot $stageDir -SkipTests:$BetaCandidate
 $nativePlayerExe = Join-Path (Split-Path -Parent $nativeGraphDll) "tc_player.exe"
+$nativeShaderCompiler = Join-Path (Split-Path -Parent $nativeGraphDll) "tc_bake_shaders.exe"
 
 # Native runtime outputs are generated after staging. Refresh the inventory so
 # every file shipped from the staged tree remains integrity-bound and the
 # package smoke test can reject later additions or tampering.
 Invoke-Python tech_connector\packaging\stage_package.py $Tier --out $stageRoot --refresh-manifest
+
+Invoke-Python tech_connector\packaging\smoke_test_package.py $stageDir
 
 $venvDir = if ($BuildVenvPath) { [System.IO.Path]::GetFullPath($BuildVenvPath) } else { Join-Path $distRootAbs ".venv-build" }
 if ($BuildVenvPath -and -not $SkipDependencyInstall) {
@@ -335,6 +359,16 @@ if (-not $NoClean) {
 }
 New-Item -ItemType Directory -Force -Path $freezeRoot | Out-Null
 
+# Subprocesses and AST-based discovery require source files on disk.
+$runtimeSources = @(
+    "tech_connector\game_engine\assets\editor_python_api.py",
+    "tech_connector\game_engine\assets\blender_character_lod_worker.py",
+    "tech_connector\game_engine\integration\blender_usd_compose.py",
+    "tech_connector\game_engine\integration\blender_mesh_lod_generate.py",
+    "tech_connector\game_engine\integration\blender_fbx_extract.py",
+    "tech_connector\game_engine\integration\maya_offline_scene_extract.py",
+    "tech_connector\scripts\mediapipe_hand_worker.py"
+)
 $pyiArgs = @(
     "--noconfirm",
     "--windowed",
@@ -347,12 +381,17 @@ $pyiArgs = @(
     "--paths", $stageDir,
     "--collect-submodules", "tech_connector",
     "--collect-submodules", "reasoning_runtime",
-    "--add-data", "$stageDir\tech_connector\game_engine\integration\blender_fbx_extract.py;tech_connector\game_engine\integration",
-    "--add-data", "$stageDir\tech_connector\game_engine\integration\maya_offline_scene_extract.py;tech_connector\game_engine\integration",
     "--add-binary", "$nativeGraphDll;tech_connector\game_engine\native\bin",
+    "--add-binary", "$stageDir\tech_connector\game_engine\native\.tech_connector\tc_gpu_compute.dll;tech_connector\game_engine\native\.tech_connector",
     "--add-binary", "$nativePlayerExe;tech_connector\game_engine\native\bin",
+    "--add-binary", "$nativeShaderCompiler;tech_connector\game_engine\native\bin",
+    "--add-data", "$stageDir\tech_connector\game_engine\runtime\shaders\*.comp.qsb;tech_connector\game_engine\runtime\shaders",
     $launcherPath
 )
+foreach ($relativeSource in $runtimeSources) {
+    $path = Join-Path $stageDir $relativeSource
+    $pyiArgs += @("--add-data", "$path;$(Split-Path -Parent $relativeSource)")
+}
 if (-not $NoClean) {
     $pyiArgs += "--clean"
 }
@@ -374,7 +413,18 @@ foreach ($qtModule in @(
 )) {
     $pyiArgs += @("--hidden-import", $qtModule)
 }
-foreach ($relativeData in @(
+# PyInstaller imports resolve __file__ under bin. The editable tools mirror
+# may be installed separately and cannot stand in for these runtime inputs.
+$runtimeData = @(
+    "tech_connector\game_engine\assets\builtin",
+    "tech_connector\game_engine\assets\starter_template_art",
+    "tech_connector\game_engine\assets\starter_template_audio",
+    "tech_connector\game_engine\assets\starter_template_effects",
+    "tech_connector\installers",
+    "tech_connector\ui\dcc_viewer\qml",
+    "tech_connector\ui\qml"
+)
+foreach ($relativeData in $runtimeData + @(
     "tech_connector\assets",
     "tech_connector\bridges\godot",
     "tech_connector\config",
@@ -392,15 +442,8 @@ foreach ($relativeData in @(
     }
 }
 
-$godotInstallerBatch = Join-Path $stageDir "tech_connector\installers\Install_Godot_AI_Studio_Bridge.bat"
-if (Test-Path -LiteralPath $godotInstallerBatch) {
-    $pyiArgs += @(
-        "--add-data",
-        "$godotInstallerBatch;tech_connector\installers"
-    )
-}
-
 & $venvPython -m PyInstaller @pyiArgs
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller freeze failed with exit code $LASTEXITCODE." }
 
 $frozenAppDir = Join-Path $freezeRoot $exeName
 $frozenExe = Join-Path $frozenAppDir "$exeName.exe"
@@ -437,6 +480,24 @@ if (Test-Path -LiteralPath $foreignIcu -PathType Leaf) {
         Remove-Item -LiteralPath $_.FullName -Force
     }
 }
+foreach ($relativeSource in $runtimeSources) {
+    if (-not (Test-Path -LiteralPath (Join-Path $frozenBinDir $relativeSource) -PathType Leaf)) {
+        throw "Missing runtime source file: $relativeSource"
+    }
+}
+foreach ($relativeData in $runtimeData) {
+    $dataRoot = Join-Path $stageDir $relativeData
+    $inputs = @(Get-ChildItem -LiteralPath $dataRoot -Recurse -File -ErrorAction Stop)
+    if (-not $inputs.Count) { throw "Empty runtime data directory: $relativeData" }
+    foreach ($inputFile in $inputs) {
+        $relativePath = $inputFile.FullName.Substring($stageDir.Length + 1)
+        $frozenFile = Join-Path $frozenBinDir $relativePath
+        if (-not (Test-Path -LiteralPath $frozenFile -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $frozenFile).Hash -ne (Get-FileHash -LiteralPath $inputFile.FullName).Hash) {
+            throw "Frozen data missing or changed: $relativePath"
+        }
+    }
+}
 foreach ($requiredFile in @(
     "bin\PySide6\QtCore.pyd",
     "bin\PySide6\Qt6Core.dll",
@@ -444,6 +505,10 @@ foreach ($requiredFile in @(
     "bin\tech_connector\docs\ui\README.md",
     "bin\tech_connector\game_engine\native\bin\tc_graph_runtime.dll",
     "bin\tech_connector\game_engine\native\bin\tc_player.exe",
+    "bin\tech_connector\game_engine\native\bin\tc_bake_shaders.exe",
+    "bin\tech_connector\game_engine\native\.tech_connector\tc_gpu_compute.dll",
+    "bin\tech_connector\game_engine\runtime\shaders\tc_material_mask.comp.qsb",
+    "bin\tech_connector\game_engine\runtime\shaders\tc_particle_integrate.comp.qsb",
     "bin\tech_connector\mobile_app\index.html"
     "bin\tech_connector\bridges\godot\plugin.cfg"
     "bin\tech_connector\bridges\godot\tech_connector_bridge.gd"

@@ -11,7 +11,7 @@ class PreviewPresentationTests(unittest.TestCase):
         self.assertLessEqual(max(map(len,files[0][2].splitlines())),100)
     def test_behavioral_rewrites_are_never_accepted_as_formatting(self):
         source='def probe():\n    return 1\n'
-        with patch('tech_connector.services.project_edit_agent_part_02.format_project_edit_generated_python',return_value=([('module.py','',source.replace('return 1','return 2'))],['changed'])):
+        with patch('tech_connector.services.project_edit.source.formatting.format_project_edit_generated_python',return_value=([('module.py','',source.replace('return 1','return 2'))],['changed'])):
             files,_=equivalent_preview_presentation([('module.py','',source)])
         self.assertEqual(source,files[0][2])
     def test_import_order_is_preserved(self):
@@ -30,16 +30,16 @@ class PreviewPresentationTests(unittest.TestCase):
     def test_only_plain_prose_doc_whitespace_can_change(self):
         source='def probe():\n    """Return the original value."""\n    return "data  spacing"\n'
         changed=source.replace('Return the original value.','Return the\n    original value.')
-        with patch('tech_connector.services.project_edit_agent_part_02.format_project_edit_generated_python',return_value=([('module.py','',changed)],['reflow'])):
+        with patch('tech_connector.services.project_edit.source.formatting.format_project_edit_generated_python',return_value=([('module.py','',changed)],['reflow'])):
             files,_=equivalent_preview_presentation([('module.py','',source)])
         self.assertEqual(changed,files[0][2])
-        with patch('tech_connector.services.project_edit_agent_part_02.format_project_edit_generated_python',return_value=([('module.py','',changed.replace('data  spacing','data spacing'))],['bad'])):
+        with patch('tech_connector.services.project_edit.source.formatting.format_project_edit_generated_python',return_value=([('module.py','',changed.replace('data  spacing','data spacing'))],['bad'])):
             files,_=equivalent_preview_presentation([('module.py','',source)])
         self.assertEqual(source,files[0][2])
 
     def test_doc_examples_are_not_changed_by_prose_reflow(self):
         source='def probe():\n    """Example.\n\n    >>> value = 1\n    """\n    return 1\n'
         changed=source.replace('value = 1','value=1')
-        with patch('tech_connector.services.project_edit_agent_part_02.format_project_edit_generated_python',return_value=([('module.py','',changed)],['bad reflow'])):
+        with patch('tech_connector.services.project_edit.source.formatting.format_project_edit_generated_python',return_value=([('module.py','',changed)],['bad reflow'])):
             files,_=equivalent_preview_presentation([('module.py','',source)])
         self.assertEqual(source,files[0][2])

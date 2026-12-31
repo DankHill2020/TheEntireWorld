@@ -37,14 +37,15 @@ def build_repo_map(
     """Summarize indexed files/symbols without walking disk or invoking a model."""
 
     try:
-        from tech_connector.models.constants import TOOLS_ROOT, project_index_db_path
+        from tech_connector.models.constants import active_project_root, project_index_db_path
     except Exception:
         return RepoMap(root=project_root or "", directories=(), important_files=()).to_dict()
-    root = _resolve_root(project_root, default_root=TOOLS_ROOT)
-    if not project_index_db_path().exists():
+    root = _resolve_root(project_root, default_root=active_project_root())
+    db = project_index_db_path(root)
+    if not db.is_file():
         return RepoMap(root=str(root), directories=(), important_files=()).to_dict()
     try:
-        with closing(sqlite3.connect(str(project_index_db_path()), timeout=5)) as conn:
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", timeout=5, uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             scope_sql, scope_params = _scope_filter(scope)
             root_sql = ""

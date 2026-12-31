@@ -13,6 +13,7 @@ def add_component(
     attach_bone: str = "",
     socket_name: str = "",
     save: bool = True,
+    parent_component: str = "",
 ) -> dict[str, Any]:
     """
         Add Blueprint component.
@@ -23,6 +24,7 @@ def add_component(
     :param attach_bone: optional skeletal bone attachment name
     :param socket_name: optional skeletal socket attachment name
     :param save: whether the Blueprint should be saved after mutation
+    :param parent_component: optional exact variable name of the parent scene component
     :return: command router operation contract
     """
 
@@ -37,6 +39,7 @@ def add_component(
             "attach_bone": attach_bone,
             "socket_name": socket_name,
             "save": save,
+            **({"parent_component": parent_component} if parent_component != "" else {}),
         },
         "implemented": True,
     }

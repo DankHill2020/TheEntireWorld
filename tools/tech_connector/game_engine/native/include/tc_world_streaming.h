@@ -73,6 +73,10 @@ public:
     [[nodiscard]] StreamingFrameReceipt tick(
         const std::vector<StreamingSource>& sources,
         const std::unordered_map<std::string, StreamingDataLayerState>& data_layers);
+    [[nodiscard]] StreamingFrameReceipt tick(
+        const std::vector<StreamingSource>& sources,
+        const std::unordered_map<std::string, StreamingDataLayerState>& data_layers,
+        double delta_seconds);
     [[nodiscard]] const std::unordered_map<std::string, StreamingCell>& cells() const noexcept;
     [[nodiscard]] bool resident(const std::string& cell_id) const noexcept;
     bool invalidate(const std::string& cell_id) noexcept;

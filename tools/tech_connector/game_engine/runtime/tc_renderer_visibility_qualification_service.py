@@ -10,6 +10,8 @@ import statistics
 import subprocess
 from typing import Any
 
+from .player_renderer import checked_adapter, player_renderer
+
 
 def write_renderer_visibility_stress_manifest(
     path: str | Path, *, visible_count: int = 32, culled_count: int = 32,
@@ -54,7 +56,7 @@ def summarize_renderer_visibility_profile(
     profile_path: str | Path, *, screenshot_path: str | Path | None = None,
     minimum_frames: int = 30, minimum_renderables: int = 33,
     maximum_p95_preparation_ms: float = 5.0,
-    required_backend: str | None = None,
+    required_backend: str | None = None, require_hardware: bool = False,
 ) -> dict[str, Any]:
     """Validate recorded renderer telemetry without trusting process exit alone."""
 
@@ -103,6 +105,13 @@ def summarize_renderer_visibility_profile(
             str(row.get("renderer_backend") or "").strip().casefold() == normalized_backend
             for row in rows
         )
+    if require_hardware:
+        try:
+            adapters = {checked_adapter(row, normalized_backend) for row in rows}
+            checks["hardware_adapter"] = len(adapters) == 1
+        except ValueError as exc:
+            diagnostics.append(str(exc))
+            checks["hardware_adapter"] = False
     final = rows[-1] if rows else {}
     return {
         "schema": "tech_connector.renderer_visibility_qualification.v1",
@@ -121,6 +130,7 @@ def summarize_renderer_visibility_profile(
         "preparation_maximum_ms": max(preparation, default=math.inf),
         "preparation_limit_ms": float(maximum_p95_preparation_ms),
         "renderer_backend": str(final.get("renderer_backend") or ""),
+        "gpu_adapter_name": str(final.get("gpu_adapter_name") or ""),
         "profile": str(profile),
         "screenshot": str(screenshot) if screenshot else "",
         "diagnostics": diagnostics,
@@ -138,9 +148,7 @@ def qualify_renderer_visibility_runtime(
 
     if os.name != "nt":
         raise RuntimeError("Renderer visibility qualification requires a Windows host.")
-    backend = str(renderer_backend or "").strip().casefold()
-    if backend not in {"d3d11", "d3d12"}:
-        raise ValueError("Renderer visibility qualification currently supports d3d11 or d3d12.")
+    backend = player_renderer(renderer_backend)
     package = Path(package_directory).expanduser().resolve()
     player = Path(executable).expanduser().resolve() if executable else package / "TCPlayer.exe"
     if not player.is_file():
@@ -165,7 +173,7 @@ def qualify_renderer_visibility_runtime(
         profile, screenshot_path=screenshot, minimum_frames=max(3, int(frames)),
         minimum_renderables=max(2, int(visible_count) + int(culled_count)),
         maximum_p95_preparation_ms=maximum_p95_preparation_ms,
-        required_backend=backend,
+        required_backend=backend, require_hardware=True,
     )
     receipt.update({
         "player": str(player), "scene": str(scene), "exit_code": completed.returncode,
@@ -389,8 +397,12 @@ def summarize_gpu_morph_profile(
             0 < int(row.get("gpu_morph_buffer_bytes", 0) or 0) <= 64 * 1024 * 1024
             for row in active
         ),
-        "small_weight_buffer_updated": bool(measured) and all(
-            int(row.get("gpu_morph_weight_updates", 0) or 0) == 1 for row in measured
+        # This probe has one morphing surface. Require an upload for every
+        # active draw frame. Earlier players also uploaded a neutral vector.
+        "small_weight_buffer_updated": bool(active) and all(
+            row.get("gpu_morph_weight_updates") == 1
+            or (row.get("gpu_morphed_draws") == 0 and row.get("gpu_morph_weight_updates") == 0)
+            for row in measured
         ),
         # A production character legitimately owns one stream and palette per
         # rendered skinned surface (body, eyes, mouth, hair, clothing, ...).

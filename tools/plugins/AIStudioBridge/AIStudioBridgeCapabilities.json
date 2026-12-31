@@ -459,6 +459,30 @@
       "python_call": "unreal.AIStudioBridgeLibrary.qualify_control_rig_execution(control_rig_blueprint_path)",
       "operation_aliases": ["control_rig.qualify_execution"],
       "summary": "Inspect Control Rig execution readiness and return qualification evidence for a Control Rig Blueprint."
+    },
+    {
+      "name": "evaluate_blueprint_boolean_gate",
+      "label": "Evaluate Blueprint Boolean Gate",
+      "function": "EvaluateBlueprintBooleanGate",
+      "python_call": "unreal.AIStudioBridgeLibrary.evaluate_blueprint_boolean_gate(blueprint, function_name, cases_json)",
+      "operation_aliases": ["blueprint.evaluate_boolean_gate"],
+      "summary": "Run boolean gate cases on transient Blueprint instances and compare the outputs without mutating class defaults."
+    },
+    {
+      "name": "inspect_skeletal_mesh_lods",
+      "label": "Inspect Skeletal Mesh LODs",
+      "function": "InspectSkeletalMeshLODs",
+      "python_call": "unreal.AIStudioBridgeLibrary.inspect_skeletal_mesh_lo_ds(skeletal_mesh_path)",
+      "operation_aliases": ["skeletal.inspect_lods"],
+      "summary": "Read vertex counts, triangle counts and screen sizes for the renderable levels of detail on a skeletal mesh."
+    },
+    {
+      "name": "configure_skeletal_mesh_distance_lods",
+      "label": "Configure Skeletal Mesh Distance LODs",
+      "function": "ConfigureSkeletalMeshDistanceLODs",
+      "python_call": "unreal.AIStudioBridgeLibrary.configure_skeletal_mesh_distance_lo_ds(skeletal_mesh_path, triangle_ratios, screen_sizes, save)",
+      "operation_aliases": ["skeletal.configure_distance_lods"],
+      "summary": "Regenerate distance levels of detail, verify decreasing triangle counts, and save only if requested and verified."
     }
   ]
 }

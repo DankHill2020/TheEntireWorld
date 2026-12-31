@@ -40,7 +40,6 @@ class CompetitiveReadinessExperienceTests(unittest.TestCase):
             "maturity_counts": {
                 "authoring_preview": 2,
                 "runtime_ready": 253,
-                "production_ready": 12,
                 "production_ready": 0,
             },
             "unavailable_declared_operations": [],

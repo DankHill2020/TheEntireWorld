@@ -9,12 +9,19 @@ from __future__ import annotations
 
 import json
 import heapq
+import math
+import re
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterable, Tuple
 
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
+from maya_tools.Rigging.joint_placement_ml import (
+    PROFILE_BINS, _mesh_profile_features, adjustment_summary,
+)
 from maya_tools.Rigging.joint_placement_topology import mesh_topology_fingerprint
 
 
@@ -40,14 +47,19 @@ def _short_name(node: str) -> str:
 
 def _studio_root() -> str:
     required = set(CORE_NAMES) | set(SIGNATURE)
-    for candidate in cmds.ls("*:origin", "origin", type="joint", long=True) or []:
+    matches = []
+    for candidate in cmds.ls(type="joint", long=True) or []:
+        if _short_name(candidate) != "origin":
+            continue
         descendants = [candidate] + (
             cmds.listRelatives(candidate, allDescendents=True, type="joint", fullPath=True)
             or []
         )
         names = {_short_name(joint) for joint in descendants}
         if required.issubset(names):
-            return candidate
+            matches.append(candidate)
+    if len(matches) == 1:
+        return matches[0]
     raise RuntimeError("The scene does not contain an unambiguous studio origin hierarchy.")
 
 
@@ -63,7 +75,6 @@ def _largest_body_mesh() -> str:
         height = float(bounds[4] - bounds[1])
         width = float(bounds[3] - bounds[0])
         vertices = int(cmds.polyEvaluate(shape, vertex=True) or 0)
-        # The approved bodies share the 29,094-vertex production topology.
         # Height wins first; vertex count and T-pose span break close ties.
         candidates.append(((height, vertices, width), transform))
     if not candidates:
@@ -95,58 +106,100 @@ def _mesh_points(mesh: str):
     return om.MFnMesh(dag_path).getPoints(om.MSpace.kWorld)
 
 
-def _mesh_profile_features(mesh_points, bounds, height: float):
-    """Build the shared normalized silhouette descriptor used by the learner."""
-    bins = 32
-    center_x = (float(bounds[0]) + float(bounds[3])) * 0.5
-    center_z = (float(bounds[2]) + float(bounds[5])) * 0.5
-    sections = [[] for _ in range(bins)]
-    for point in mesh_points:
-        normalized_y = (float(point.y) - float(bounds[1])) / height
-        index = min(bins - 1, max(0, int(normalized_y * bins)))
-        sections[index].append(
-            ((float(point.x) - center_x) / height,
-             (float(point.z) - center_z) / height)
-        )
-
-    def quantile(values, q):
-        values = sorted(values)
-        if not values:
-            return 0.0
-        position = (len(values) - 1) * q
-        low = int(position)
-        high = min(low + 1, len(values) - 1)
-        blend = position - low
-        return values[low] * (1.0 - blend) + values[high] * blend
-
-    features = []
-    for section in sections:
-        if not section:
-            features.extend([0.0] * 5)
-            continue
-        xs = [point[0] for point in section]
-        zs = [point[1] for point in section]
-        features.extend((quantile(xs, 0.05), quantile(xs, 0.50),
-                         quantile(xs, 0.95), quantile(zs, 0.05),
-                         quantile(zs, 0.95)))
-    return features
+# Strip only known optional renderer requirements from temporary ASCII copies.
+_OPTIONAL_RENDER_PLUGINS = {b"vrayformaya", b"rfm_volume_aggregate_set.py", b"redshift4maya"}
+_REQUIRES = re.compile(rb'(?m)^[ \t]*requires\b(?:"(?:\\.|[^"\\])*"|[^";])*;')
+_QUOTED = re.compile(rb'"((?:\\.|[^"\\])*)"')
 
 
-def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, object]:
+def _strip_optional_renderer_requirements(data):
+    removed = []
+
+    def replace(match):
+        tokens = _QUOTED.findall(match.group(0))
+        # Maya requires syntax ends with plugin name and version.
+        if len(tokens) >= 2 and tokens[-2] in _OPTIONAL_RENDER_PLUGINS:
+            removed.append(tokens[-2].decode("ascii"))
+            # Preserve line numbering for Maya diagnostics.
+            return b"\n" * match.group(0).count(b"\n")
+        return match.group(0)
+
+    return _REQUIRES.sub(replace, data), removed
+
+
+@contextmanager
+def _reference_scene_for_open(scene):
+    source = Path(scene)
+    if source.suffix.lower() != ".ma":
+        yield str(source)
+        return
+    data = source.read_bytes()
+    sanitized, removed = _strip_optional_renderer_requirements(data)
+    if not removed:
+        yield str(source)
+        return
+    # A sibling copy preserves relative reference resolution. If the source
+    # directory is read-only, keep the original open behavior rather than
+    # silently relocating a scene and potentially changing its dependencies.
+    try:
+        handle = tempfile.NamedTemporaryFile(prefix="_atlas_capture_", suffix=".ma",
+                                             dir=str(source.parent), delete=False)
+    except OSError as exc:
+        print("Atlas: cannot stage beside source; opening original: {}".format(exc))
+        yield str(source)
+        return
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(sanitized)
+        print("Atlas: omitted optional renderer requirements: {}".format(", ".join(removed)))
+        yield str(temporary)
+    finally:
+        try:
+            temporary.unlink()
+        except OSError as exc:
+            print("Atlas: temporary scene cleanup failed: {}".format(exc))
+
+
+def capture_scene(
+    scene: str, case_id: str, output_directory: str, mesh: str = "", root: str = "",
+    *, adjustment=None,
+) -> Dict[str, object]:
     """Capture every uniquely named deform joint from a file or current scene.
 
     Pass an empty ``scene`` to capture the active Maya scene without opening,
     saving, or otherwise modifying it.  This is used when an artist marks the
-    current joint placement as the approved production reference.
+    current joint placement as the approved production reference. A manual
+    annotation binds this capture to the reviewed scene, hierarchy and pose.
+    Writing a capture alone does not grant approval.
     """
+    if (not isinstance(case_id, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", case_id)
+            or not case_id.strip("._-") or case_id.casefold() in {"manifest", "training_registry", "training_history"}
+            or case_id.casefold().startswith("trained_profile_model")):
+        raise ValueError("Expected a reference identifier distinct from atlas metadata.")
+    role_by_path = {}
+    if adjustment is not None:
+        adjustment_summary(adjustment)
+        if scene or mesh != adjustment["mesh"] or root != adjustment["root"]:
+            raise ValueError("Manual capture requires the reviewed live root and mesh.")
+        roots = cmds.ls(root, long=True, type="joint") or []
+        meshes = cmds.ls(mesh, long=True, type="transform") or []
+        if len(roots) != 1 or len(meshes) != 1:
+            raise RuntimeError("Missing or ambiguous reviewed root or mesh.")
+        root, mesh = roots[0], meshes[0]
+        role_by_path = {path: role for role, path in adjustment["nodes"].items()}
     if scene:
         cmds.file(new=True, force=True)
-        cmds.file(scene, open=True, force=True, ignoreVersion=True, prompt=False)
+        with _reference_scene_for_open(scene) as open_path:
+            cmds.file(open_path, open=True, force=True, ignoreVersion=True, prompt=False,
+                      executeScriptNodes=False, loadReferenceDepth="all")
         source_scene = scene
     else:
         source_scene = cmds.file(query=True, sceneName=True) or "<unsaved>"
-    mesh = _largest_body_mesh()
-    root = _studio_root()
+    mesh = mesh or _largest_body_mesh()
+    root = root or _studio_root()
+    if not cmds.objExists(mesh) or not cmds.objExists(root):
+        raise RuntimeError("Capture mesh or skeleton root does not exist")
     visible_shapes = cmds.listRelatives(
         mesh, shapes=True, noIntermediate=True, type="mesh", fullPath=True
     ) or []
@@ -165,9 +218,12 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
     hierarchy = [root] + (
         cmds.listRelatives(root, allDescendents=True, type="joint", fullPath=True) or []
     )
+    missing_paths = sorted(role_by_path.keys() - set(hierarchy))
+    if missing_paths:
+        raise RuntimeError(f"Reviewed joint outside captured hierarchy: {missing_paths[0]}")
     by_name: Dict[str, list] = {}
     for joint in hierarchy:
-        by_name.setdefault(_short_name(joint), []).append(joint)
+        by_name.setdefault(role_by_path.get(joint, _short_name(joint)), []).append(joint)
     duplicate_names = sorted(name for name, joints in by_name.items() if len(joints) != 1)
     if duplicate_names:
         raise RuntimeError(
@@ -180,8 +236,16 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
     axes = {}
     world_joint_points = {}
     for name, joints in sorted(by_name.items()):
-        position = cmds.xform(joints[0], query=True, worldSpace=True, translation=True)
         matrix = cmds.xform(joints[0], query=True, worldSpace=True, matrix=True)
+        if joints[0] in role_by_path:
+            reviewed = adjustment["after"][name]
+            if not all(
+                math.isclose(value, reviewed[i], rel_tol=0.0,
+                             abs_tol=max(1.0, height) * 1e-6 if 12 <= i <= 14 else 1e-6)
+                for i, value in enumerate(matrix)
+            ):
+                raise RuntimeError(f"Pose changed after review for {name}: {joints[0]}")
+        position = matrix[12:15]
         world_joint_points[name] = tuple(float(value) for value in position)
         points[name] = _normalized_point(position, origin, height)
         axes[name] = {
@@ -226,7 +290,7 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
             "depth_over_height": depth / height,
             "vertex_count": int(cmds.polyEvaluate(mesh, vertex=True) or 0),
             "profile_schema": 1,
-            "profile_bins": 32,
+            "profile_bins": PROFILE_BINS,
             "profile_features": _mesh_profile_features(mesh_points, bounds, height),
             # Deterministic vertex-index samples expose corresponding surface
             # landmarks across the studio's shared production topology. The
@@ -249,9 +313,13 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
             "joint_vertices": joint_vertices,
         },
     }
+    if adjustment is not None:
+        data["adjustment"] = adjustment
     destination = Path(output_directory) / (case_id + ".json")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    pending = destination.with_suffix(".json.tmp")
+    pending.write_text(json.dumps(data, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
+    pending.replace(destination)
     return data
 
 
@@ -262,16 +330,27 @@ def build_atlas(
     destination = Path(output_directory) if output_directory else (
         Path(__file__).resolve().parent / "joint_placement_reference_atlas"
     )
-    captured = []
+    destination.mkdir(parents=True, exist_ok=True)
+    manifest_path = destination / "manifest.json"
+    previous = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    captured = {row["case_id"]: row for row in previous.get("captured", [])}
+    if len(captured) != len(previous.get("captured", [])):
+        raise ValueError("Duplicate reference identifiers in the atlas manifest.")
     failures = []
     for case_id, scene in cases:
         try:
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", case_id):
+                raise ValueError("Invalid atlas case identifier.")
+            record = captured.get(case_id)
+            target = destination / (case_id + ".json")
+            # An older scene cannot recover missing manual labels. Recapturing
+            # under an existing manifest record would inherit its approval.
+            if record or target.exists():
+                raise ValueError("Reference already registered or present. Stage recapture for review.")
             data = capture_scene(scene, case_id, str(destination))
-            captured.append({
-                "case_id": case_id,
-                "joint_count": data["skeleton"]["joint_count"],
-                "source_scene": data["source_scene"],
-            })
+            captured[case_id] = dict(case_id=case_id, status="pending",
+                                     joint_count=data["skeleton"]["joint_count"],
+                                     source_scene=data["source_scene"])
         except Exception as exc:
             failures.append({
                 "case_id": case_id,
@@ -280,11 +359,11 @@ def build_atlas(
             })
     manifest = {
         "schema_version": SCHEMA_VERSION,
-        "captured": captured,
+        "captured": list(captured.values()),
         "failures": failures,
     }
-    (destination / "manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    pending = manifest_path.with_suffix(".json.tmp")
+    pending.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    pending.replace(manifest_path)
     return manifest
 

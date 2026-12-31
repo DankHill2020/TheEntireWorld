@@ -68,6 +68,9 @@ class RequestPreparationWorker(QThread):
 
     def cancel(self) -> None:
         self._cancelled = True
+        token = (self.context.extras or {}).get("action_cancellation_token")
+        if token is not None:
+            token.cancel("Cancelled by user")
 
     def _emit_progress(self, event: ProgressEvent) -> None:
         if not self._cancelled:

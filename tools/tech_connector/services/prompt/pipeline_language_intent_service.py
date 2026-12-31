@@ -13,6 +13,11 @@ import json
 import re
 from typing import Any, Callable, Iterable, Optional
 
+from tech_connector.services.prompt.request_language_contract_service import (
+    WORKFLOW_CREATION_RE as _CREATE_RE,
+    compile_request_language_contract,
+)
+
 
 SemanticResolver = Callable[[str, dict[str, Any]], Optional[dict[str, Any]]]
 
@@ -72,11 +77,6 @@ _REFERENCE_RE = re.compile(
 )
 _PIPELINE_ARTIFACT_RE = re.compile(
     r"\b(?:pipeline|workflow|node\s*graph|graph|recipe|automation|sequence)\b",
-    re.IGNORECASE,
-)
-_CREATE_RE = re.compile(
-    r"\b(?:build|create|make|compose|construct|generate|author|assemble|set\s*up|"
-    r"turn\s+(?:this|that|it)\s+into|wire(?:\s+up)?|put\s+together|give\s+me)\b",
     re.IGNORECASE,
 )
 _MODIFY_RE = re.compile(r"\b(?:change|edit|update|extend|add\s+to|modify)\b", re.IGNORECASE)
@@ -312,10 +312,6 @@ def compile_pipeline_language_intent(
 ) -> PipelineLanguageIntent:
     """Compile loose wording and ground every referenced callable exactly."""
     text = " ".join(str(prompt or "").split())
-    from tech_connector.services.prompt.request_language_contract_service import (
-        compile_request_language_contract,
-    )
-
     shared_contract = compile_request_language_contract(text)
     references = tuple(
         dict.fromkeys(_normalize_reference(match.group("reference")) for match in _REFERENCE_RE.finditer(text))

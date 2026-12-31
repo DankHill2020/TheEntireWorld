@@ -848,6 +848,45 @@ def _split_thread(raw_text: str):
     return messages
 
 
+def _render_thread_status(content: str) -> list[str]:
+    html_parts: list[str] = []
+    lines = content.splitlines()
+    reasoning_lines: list[str] = []
+    ordinary_lines: list[str] = []
+    collecting_reasoning = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[Reasoning Approach]"):
+            collecting_reasoning = True
+            remainder = stripped[len("[Reasoning Approach]"):].strip()
+            if remainder:
+                reasoning_lines.append(remainder)
+            continue
+        if collecting_reasoning and stripped.startswith("["):
+            collecting_reasoning = False
+        if collecting_reasoning:
+            reasoning_lines.append(line)
+        else:
+            ordinary_lines.append(line)
+
+    reasoning_card = _render_reasoning_approach_html(
+        "\n".join(reasoning_lines)
+    )
+    if reasoning_card:
+        html_parts.append(reasoning_card)
+
+    work_card = _render_working_status_html(ordinary_lines)
+    if work_card:
+        html_parts.append(work_card)
+    for line in ordinary_lines:
+        if re.match(r"^\[(Process|Progress|Request|Prompt Staging)(?:\s+\+\d+s)?\]", line.strip(), re.I):
+            continue
+        block = format_status(line)
+        if block:
+            html_parts.append(block)
+    return html_parts
+
+
 def render_thread(owner: Any, raw_text: str) -> str:
     _ensure_owner_lists(owner)
     owner.chat_copy_blocks = []
@@ -857,40 +896,7 @@ def render_thread(owner: Any, raw_text: str) -> str:
     html_parts: list[str] = []
     for header, content in messages:
         if header == "STATUS":
-            lines = content.splitlines()
-            reasoning_lines: list[str] = []
-            ordinary_lines: list[str] = []
-            collecting_reasoning = False
-            for line in lines:
-                stripped = line.strip()
-                if stripped.startswith("[Reasoning Approach]"):
-                    collecting_reasoning = True
-                    remainder = stripped[len("[Reasoning Approach]"):].strip()
-                    if remainder:
-                        reasoning_lines.append(remainder)
-                    continue
-                if collecting_reasoning and stripped.startswith("["):
-                    collecting_reasoning = False
-                if collecting_reasoning:
-                    reasoning_lines.append(line)
-                else:
-                    ordinary_lines.append(line)
-
-            reasoning_card = _render_reasoning_approach_html(
-                "\n".join(reasoning_lines)
-            )
-            if reasoning_card:
-                html_parts.append(reasoning_card)
-
-            work_card = _render_working_status_html(ordinary_lines)
-            if work_card:
-                html_parts.append(work_card)
-            for line in ordinary_lines:
-                if re.match(r"^\[(Process|Progress|Request|Prompt Staging)(?:\s+\+\d+s)?\]", line.strip(), re.I):
-                    continue
-                block = format_status(line)
-                if block:
-                    html_parts.append(block)
+            html_parts.extend(_render_thread_status(content))
         else:
             html_parts.append(format_message(owner, header, content))
 
@@ -912,8 +918,17 @@ def render_thread(owner: Any, raw_text: str) -> str:
     return f"""
     <html>
     <head>
-    <style>
-      body {{
+    <style>{_THREAD_STYLES}</style>
+    </head>
+    <body>
+      {body}
+    </body>
+    </html>
+    """
+
+
+_THREAD_STYLES = """
+      body {
         font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.62;
@@ -921,16 +936,16 @@ def render_thread(owner: Any, raw_text: str) -> str:
         background-color: #080b10;
         margin: 0;
         padding: 24px 32px 42px 32px;
-      }}
-      p {{ margin: 7px 0 13px 0; }}
-      h1, h2, h3, h4 {{ color: #f8fafc; margin: 19px 0 8px 0; font-weight: 650; }}
-      h1 {{ font-size: 21px; }}
-      h2 {{ font-size: 18px; }}
-      h3 {{ font-size: 15px; }}
-      h4 {{ font-size: 14px; }}
-      ul, ol {{ margin: 8px 0 12px 0; padding-left: 24px; }}
-      li {{ margin: 5px 0; }}
-      code {{
+      }
+      p { margin: 7px 0 13px 0; }
+      h1, h2, h3, h4 { color: #f8fafc; margin: 19px 0 8px 0; font-weight: 650; }
+      h1 { font-size: 21px; }
+      h2 { font-size: 18px; }
+      h3 { font-size: 15px; }
+      h4 { font-size: 14px; }
+      ul, ol { margin: 8px 0 12px 0; padding-left: 24px; }
+      li { margin: 5px 0; }
+      code {
         background-color: #161b22;
         border: 1px solid #262d36;
         border-radius: 5px;
@@ -938,14 +953,14 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
         font-size: 12px;
         padding: 2px 6px;
-      }}
-      .empty-thread {{
+      }
+      .empty-thread {
         max-width: 620px;
         margin: 120px auto 0 auto;
         text-align: center;
         color: #aebdce;
-      }}
-      .empty-mark {{
+      }
+      .empty-mark {
         display: inline-block;
         color: #8fffc7;
         background-color: #07140d;
@@ -956,27 +971,27 @@ def render_thread(owner: Any, raw_text: str) -> str:
         letter-spacing: 1px;
         padding: 10px 12px;
         margin-bottom: 18px;
-      }}
-      .empty-title {{
+      }
+      .empty-title {
         color: #f8fafc;
         font-size: 24px;
         font-weight: 650;
         margin-bottom: 10px;
-      }}
-      .empty-copy {{
+      }
+      .empty-copy {
         font-size: 15px;
         line-height: 1.65;
-      }}
-      .empty-note {{
+      }
+      .empty-note {
         color: #7f94aa;
         font-size: 12px;
         margin-top: 18px;
-      }}
-      .user-row {{
+      }
+      .user-row {
         text-align: right;
         margin: 20px 0 26px 0;
-      }}
-      .user-bubble {{
+      }
+      .user-bubble {
         display: inline-block;
         max-width: 780px;
         text-align: left;
@@ -985,22 +1000,22 @@ def render_thread(owner: Any, raw_text: str) -> str:
         border-radius: 16px;
         padding: 10px 16px;
         color: #f8fafc;
-      }}
-      .assistant-card {{
+      }
+      .assistant-card {
         max-width: 980px;
         margin: 20px 0 30px 0;
-      }}
-      .assistant-head {{
+      }
+      .assistant-head {
         color: #9ca3af;
         font-size: 11px;
         font-weight: 600;
         margin-bottom: 9px;
         padding-bottom: 6px;
-      }}
-      .assistant-body {{
+      }
+      .assistant-body {
         color: #e5e7eb;
-      }}
-      .copy-link {{
+      }
+      .copy-link {
         color: #dff7e7;
         text-decoration: none;
         font-size: 11px;
@@ -1008,24 +1023,24 @@ def render_thread(owner: Any, raw_text: str) -> str:
         border-radius: 7px;
         padding: 3px 9px;
         background-color: #111827;
-      }}
-      .code-card {{
+      }
+      .code-card {
         border: 1px solid #39414b;
         border-radius: 14px;
         background-color: #17191d;
         margin-top: 14px;
         margin-bottom: 18px;
-      }}
-      .code-head {{
+      }
+      .code-head {
         background-color: #24262b;
         border-bottom: 1px solid #424750;
         color: #cdd3dc;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
         font-size: 12px;
         padding: 10px 13px;
-      }}
-      .code-lang {{ font-weight: 700; color: #f7f8fa; }}
-      .code-action {{
+      }
+      .code-lang { font-weight: 700; color: #f7f8fa; }
+      .code-action {
         color: #e7ebf0;
         text-decoration: none;
         border: 1px solid #535861;
@@ -1034,12 +1049,12 @@ def render_thread(owner: Any, raw_text: str) -> str:
         padding: 4px 9px;
         font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif;
         font-size: 11px;
-      }}
-      .code-body {{
+      }
+      .code-body {
         background-color: #1b1d21;
         padding: 0;
-      }}
-      .code-pre {{
+      }
+      .code-pre {
         margin: 0;
         padding: 16px 18px 18px 18px;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
@@ -1048,13 +1063,13 @@ def render_thread(owner: Any, raw_text: str) -> str:
         white-space: normal;
         color: #d7dbe2;
         background-color: #1b1d21;
-      }}
-      .py-keyword {{ color: #e995c5; font-weight: 700; }}
-      .py-comment {{ color: #9ba3ad; font-style: italic; }}
-      .py-string {{ color: #86d49b; }}
-      .py-number {{ color: #f0b77a; }}
-      .py-builtin {{ color: #bca7ea; }}
-      .status-chip {{
+      }
+      .py-keyword { color: #e995c5; font-weight: 700; }
+      .py-comment { color: #9ba3ad; font-style: italic; }
+      .py-string { color: #86d49b; }
+      .py-number { color: #f0b77a; }
+      .py-builtin { color: #bca7ea; }
+      .status-chip {
         color: #aebdce;
         background-color: #0b1119;
         border: 1px solid #1d2a38;
@@ -1064,18 +1079,18 @@ def render_thread(owner: Any, raw_text: str) -> str:
         margin-bottom: 6px;
         padding: 6px 9px;
         font-size: 11px;
-      }}
-      .status-kind {{
+      }
+      .status-kind {
         color: #82b5ff;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
         font-size: 10px;
         font-weight: 700;
-      }}
-      .status-message {{
+      }
+      .status-message {
         color: #b9c6d4;
         font-size: 11px;
-      }}
-      .reasoning-card {{
+      }
+      .reasoning-card {
         max-width: 980px;
         margin: 14px 0 22px 0;
         padding: 15px 17px;
@@ -1084,74 +1099,74 @@ def render_thread(owner: Any, raw_text: str) -> str:
         border-radius: 10px;
         background-color: #061009;
         color: #effff4;
-      }}
-      .reasoning-head {{
+      }
+      .reasoning-head {
         display: flex;
         align-items: center;
         gap: 8px;
         padding-bottom: 9px;
         margin-bottom: 10px;
         border-bottom: 1px solid #183721;
-      }}
-      .reasoning-icon {{
+      }
+      .reasoning-icon {
         color: #5bd000;
         font-size: 12px;
-      }}
-      .reasoning-title {{
+      }
+      .reasoning-title {
         color: #c9f8d7;
         font-size: 12px;
         font-weight: 750;
         text-transform: uppercase;
         letter-spacing: 0.8px;
-      }}
-      .reasoning-section {{
+      }
+      .reasoning-section {
         margin: 8px 0 10px 0;
-      }}
-      .reasoning-label {{
+      }
+      .reasoning-label {
         color: #8fd5a5;
         font-size: 10px;
         font-weight: 700;
         text-transform: uppercase;
         letter-spacing: 0.65px;
         margin-bottom: 3px;
-      }}
-      .reasoning-value {{
+      }
+      .reasoning-value {
         color: #dff7e7;
         font-size: 12px;
         line-height: 1.45;
-      }}
-      .reasoning-value.primary {{
+      }
+      .reasoning-value.primary {
         color: #ffffff;
         font-size: 13px;
         font-weight: 600;
-      }}
-      .reasoning-steps {{
+      }
+      .reasoning-steps {
         display: flex;
         flex-direction: column;
         gap: 5px;
-      }}
-      .reasoning-step {{
+      }
+      .reasoning-step {
         display: flex;
         gap: 9px;
         color: #b9e8c7;
         font-size: 12px;
-      }}
-      .reasoning-step.active {{
+      }
+      .reasoning-step.active {
         color: #ffffff;
         font-weight: 650;
-      }}
-      .reasoning-step.done {{
+      }
+      .reasoning-step.done {
         color: #9fdeb3;
-      }}
-      .reasoning-step.pending {{
+      }
+      .reasoning-step.pending {
         color: #8eb89b;
-      }}
-      .reasoning-marker {{
+      }
+      .reasoning-marker {
         min-width: 14px;
         color: #5bd000;
         font-weight: 800;
-      }}
-      .work-card {{
+      }
+      .work-card {
         max-width: 980px;
         margin: 14px 0 22px 0;
         padding: 13px 15px;
@@ -1159,103 +1174,103 @@ def render_thread(owner: Any, raw_text: str) -> str:
         border-left: 3px solid #5bd000;
         border-radius: 10px;
         background-color: #07110a;
-      }}
-      .work-head {{
+      }
+      .work-head {
         display: flex;
         align-items: baseline;
         gap: 10px;
         border-bottom: 1px solid #1f2937;
         padding-bottom: 8px;
         margin-bottom: 8px;
-      }}
-      .work-title {{
+      }
+      .work-title {
         color: #c9f8d7;
         font-size: 12px;
         font-weight: 650;
-      }}
-      .work-current {{
+      }
+      .work-current {
         color: #ffffff;
         font-size: 12px;
-      }}
-      .work-steps {{
+      }
+      .work-steps {
         display: flex;
         flex-direction: column;
         gap: 5px;
-      }}
-      .work-step {{
+      }
+      .work-step {
         display: flex;
         align-items: baseline;
         gap: 8px;
         color: #9ca3af;
         font-size: 12px;
-      }}
-      .work-step.active {{
+      }
+      .work-step.active {
         color: #e5e7eb;
-      }}
-      .work-dot {{
+      }
+      .work-dot {
         min-width: 22px;
         color: #1e9bff;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
         font-size: 11px;
-      }}
-      .work-kind {{
+      }
+      .work-kind {
         min-width: 82px;
         color: #8fb9c9;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
         font-size: 10.5px;
         text-transform: uppercase;
-      }}
-      .work-text {{
+      }
+      .work-text {
         color: inherit;
-      }}
-      .tool-card {{
+      }
+      .tool-card {
         max-width: 980px;
         background-color: #0d141c;
         border: 1px solid #26303b;
         border-radius: 10px;
         margin: 16px 0 24px 0;
         padding: 10px 13px;
-      }}
-      .tool-title {{
+      }
+      .tool-title {
         color: #f7a35c;
         font-size: 11px;
         font-weight: 700;
         margin-bottom: 7px;
-      }}
-      .plan-card {{
+      }
+      .plan-card {
         border: 1px solid #12324a;
         border-radius: 8px;
         background-color: #000711;
         margin: 16px 0;
         padding: 14px;
         max-width: 980px;
-      }}
-      .plan-header {{
+      }
+      .plan-header {
         color: #1e9bff;
         font-weight: bold;
         font-size: 14px;
         margin-bottom: 12px;
         text-transform: uppercase;
         letter-spacing: 0.5px;
-      }}
-      .plan-steps {{
+      }
+      .plan-steps {
         display: flex;
         flex-direction: column;
         gap: 8px;
-      }}
-      .plan-step {{
+      }
+      .plan-step {
         display: flex;
         align-items: center;
         gap: 10px;
         padding: 4px 0;
-      }}
-      .plan-step-raw {{
+      }
+      .plan-step-raw {
         padding-left: 92px;
         color: #a8dfb8;
         font-size: 11px;
         font-family: 'Cascadia Mono', Consolas, monospace;
-      }}
-      .step-status {{
+      }
+      .step-status {
         display: inline-block;
         min-width: 82px;
         text-align: center;
@@ -1265,37 +1280,37 @@ def render_thread(owner: Any, raw_text: str) -> str:
         padding: 2px 6px;
         text-transform: uppercase;
         font-family: 'Cascadia Mono', Consolas, monospace;
-      }}
-      .badge-completed {{
+      }
+      .badge-completed {
         background-color: #000711;
         color: #5bd000;
         border: 1px solid #5bd000;
-      }}
-      .badge-paused {{
+      }
+      .badge-paused {
         background-color: #3e2723;
         color: #ffab91;
         border: 1px solid #d84315;
-      }}
-      .badge-blocked {{
+      }
+      .badge-blocked {
         background-color: #4a148c;
         color: #e1bee7;
         border: 1px solid #7b1fa2;
-      }}
-      .badge-pending {{
+      }
+      .badge-pending {
         background-color: #21262d;
         color: #a8dfb8;
         border: 1px solid #30363d;
-      }}
-      .badge-info {{
+      }
+      .badge-info {
         background-color: #0d2a4a;
         color: #90caf9;
         border: 1px solid #1976d2;
-      }}
-      .step-label {{
+      }
+      .step-label {
         font-weight: 500;
         color: #f8fafc;
-      }}
-      .step-detail {{
+      }
+      .step-detail {
         color: #b9dcff;
         background-color: #000711;
         border: 1px solid #12324a;
@@ -1303,51 +1318,51 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-size: 11px;
         font-family: 'Cascadia Mono', Consolas, monospace;
         padding: 1px 5px;
-      }}
-      .result-card {{
+      }
+      .result-card {
         border: 1px solid #1f3d5a;
         border-radius: 8px;
         background-color: #07111c;
         margin: 16px 0;
         padding: 14px;
         max-width: 980px;
-      }}
-      .result-header {{
+      }
+      .result-header {
         color: #5c9df7;
         font-weight: bold;
         font-size: 14px;
         margin-bottom: 10px;
         text-transform: uppercase;
         letter-spacing: 0.5px;
-      }}
-      .result-summary {{
+      }
+      .result-summary {
         font-size: 13.5px;
         color: #e2e8f0;
         margin-bottom: 12px;
         line-height: 1.5;
-      }}
-      .result-fields {{
+      }
+      .result-fields {
         display: flex;
         flex-direction: column;
         gap: 10px;
         border-top: 1px solid #1e293b;
         padding-top: 10px;
-      }}
-      .result-field {{
+      }
+      .result-field {
         display: flex;
         flex-direction: column;
         gap: 4px;
-      }}
-      .field-title {{
+      }
+      .field-title {
         font-size: 11px;
         font-weight: bold;
         color: #94a3b8;
         text-transform: uppercase;
-      }}
-      .field-content {{
+      }
+      .field-content {
         color: #dff7e7;
-      }}
-      .fact-chip {{
+      }
+      .fact-chip {
         display: inline-block;
         background-color: #1e293b;
         border: 1px solid #334155;
@@ -1357,8 +1372,8 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-size: 11px;
         margin-right: 6px;
         margin-bottom: 4px;
-      }}
-      .suggestion-chip {{
+      }
+      .suggestion-chip {
         display: inline-block;
         background-color: #0f172a;
         border: 1px solid #1e293b;
@@ -1369,8 +1384,8 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-weight: 500;
         margin-right: 6px;
         margin-bottom: 4px;
-      }}
-      .result-pre {{
+      }
+      .result-pre {
         margin: 4px 0 0 0;
         padding: 8px;
         background-color: #020617;
@@ -1379,15 +1394,15 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-family: 'Cascadia Mono', Consolas, monospace;
         font-size: 11px;
         color: #94a3b8;
-      }}
-      .warning-title {{
+      }
+      .warning-title {
         color: #f59e0b;
-      }}
-      .warning-content {{
+      }
+      .warning-content {
         color: #fef08a;
-      }}
+      }
       /* ── Engineering Reasoning Card ─────────────────────────────── */
-      .reasoning-card {{
+      .reasoning-card {
         border: 1px solid #2c4a6e;
         border-left: 3px solid #4a9eff;
         border-radius: 10px;
@@ -1395,21 +1410,21 @@ def render_thread(owner: Any, raw_text: str) -> str:
         margin: 20px 0 28px 0;
         padding: 18px 20px;
         max-width: 980px;
-      }}
-      .reasoning-title {{
+      }
+      .reasoning-title {
         color: #4a9eff;
         font-size: 14px;
         font-weight: 700;
         letter-spacing: 0.5px;
         margin-bottom: 16px;
         text-transform: uppercase;
-      }}
-      .rz-section {{
+      }
+      .rz-section {
         border-top: 1px solid #12233a;
         margin-top: 14px;
         padding-top: 12px;
-      }}
-      .rz-sec-label {{
+      }
+      .rz-sec-label {
         font-size: 10px;
         font-weight: 700;
         letter-spacing: 1.2px;
@@ -1417,58 +1432,58 @@ def render_thread(owner: Any, raw_text: str) -> str:
         text-transform: uppercase;
         margin-bottom: 8px;
         opacity: 0.75;
-      }}
-      .rz-sec-body {{
+      }
+      .rz-sec-body {
         display: flex;
         flex-direction: column;
         gap: 5px;
-      }}
-      .rz-row {{
+      }
+      .rz-row {
         display: flex;
         align-items: baseline;
         gap: 10px;
         font-size: 13px;
-      }}
-      .rz-label {{
+      }
+      .rz-label {
         min-width: 22px;
         text-align: center;
         font-size: 10px;
         font-weight: 700;
         color: #4a9eff;
         opacity: 0.7;
-      }}
-      .rz-success {{ color: #4ade80; }}
-      .rz-constraint {{ color: #f59e0b; font-size: 8px; }}
-      .rz-unknown {{ color: #a8dfb8; }}
-      .rz-value {{ color: #e2e8f0; }}
-      .rz-dim {{ color: #4a5568; font-style: italic; font-size: 12px; }}
+      }
+      .rz-success { color: #4ade80; }
+      .rz-constraint { color: #f59e0b; font-size: 8px; }
+      .rz-unknown { color: #a8dfb8; }
+      .rz-value { color: #e2e8f0; }
+      .rz-dim { color: #4a5568; font-style: italic; font-size: 12px; }
       /* Investigation */
-      .inv-body {{ gap: 4px; }}
-      .rz-inv-row {{
+      .inv-body { gap: 4px; }
+      .rz-inv-row {
         display: flex;
         align-items: flex-start;
         gap: 8px;
         font-size: 12.5px;
         color: #94a3b8;
         padding: 2px 0;
-      }}
-      .rz-inv-row.found {{ color: #5bd000; }}
-      .rz-inv-row.note {{ color: #93c5fd; }}
-      .rz-inv-row.query {{ color: #64748b; font-style: italic; }}
-      .rz-inv-icon {{
+      }
+      .rz-inv-row.found { color: #5bd000; }
+      .rz-inv-row.note { color: #93c5fd; }
+      .rz-inv-row.query { color: #64748b; font-style: italic; }
+      .rz-inv-icon {
         min-width: 16px;
         text-align: center;
         opacity: 0.7;
         font-size: 11px;
-      }}
+      }
       /* Solutions */
-      .solutions-list {{
+      .solutions-list {
         display: flex;
         flex-direction: column;
         gap: 8px;
         margin-top: 4px;
-      }}
-      .solution-option {{
+      }
+      .solution-option {
         display: flex;
         align-items: flex-start;
         gap: 10px;
@@ -1476,49 +1491,49 @@ def render_thread(owner: Any, raw_text: str) -> str:
         border: 1px solid #1a2d42;
         border-radius: 8px;
         background-color: #080f1a;
-      }}
-      .solution-option.recommended {{
+      }
+      .solution-option.recommended {
         border-color: #1d4a8a;
         background-color: #06111f;
         box-shadow: 0 0 0 1px #1d4a8a inset;
-      }}
-      .rec-star {{
+      }
+      .rec-star {
         font-size: 16px;
         color: #4a9eff;
         min-width: 20px;
         text-align: center;
         padding-top: 1px;
-      }}
-      .rec-star.empty {{ color: #263040; }}
-      .sol-body {{ flex: 1; }}
-      .sol-head {{
+      }
+      .rec-star.empty { color: #263040; }
+      .sol-body { flex: 1; }
+      .sol-head {
         display: flex;
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
-      }}
-      .sol-name {{
+      }
+      .sol-name {
         font-weight: 700;
         font-size: 12px;
         color: #94a3b8;
         min-width: 64px;
-      }}
-      .solution-option.recommended .sol-name {{ color: #93c5fd; }}
-      .sol-desc {{
+      }
+      .solution-option.recommended .sol-name { color: #93c5fd; }
+      .sol-desc {
         font-size: 13px;
         color: #e2e8f0;
         flex: 1;
-      }}
-      .opt-detail {{
+      }
+      .opt-detail {
         margin: 5px 0 0 0;
         padding-left: 16px;
         font-size: 11.5px;
-      }}
-      .opt-detail li {{ margin: 2px 0; }}
-      .opt-detail .pro {{ color: #86efac; }}
-      .opt-detail .con {{ color: #fca5a5; }}
+      }
+      .opt-detail li { margin: 2px 0; }
+      .opt-detail .pro { color: #86efac; }
+      .opt-detail .con { color: #fca5a5; }
       /* Risk badges */
-      .risk-low, .risk-medium, .risk-high, .risk-none {{
+      .risk-low, .risk-medium, .risk-high, .risk-none {
         display: inline-block;
         font-size: 9px;
         font-weight: 700;
@@ -1527,24 +1542,24 @@ def render_thread(owner: Any, raw_text: str) -> str:
         padding: 2px 6px;
         text-transform: uppercase;
         letter-spacing: 0.5px;
-      }}
-      .risk-low {{ background-color: #052e16; color: #86efac; border: 1px solid #166534; }}
-      .risk-medium {{ background-color: #422006; color: #fcd34d; border: 1px solid #92400e; }}
-      .risk-high {{ background-color: #450a0a; color: #fca5a5; border: 1px solid #991b1b; }}
-      .risk-none {{ background-color: #1a1a2e; color: #64748b; border: 1px solid #2d3748; }}
+      }
+      .risk-low { background-color: #052e16; color: #86efac; border: 1px solid #166534; }
+      .risk-medium { background-color: #422006; color: #fcd34d; border: 1px solid #92400e; }
+      .risk-high { background-color: #450a0a; color: #fca5a5; border: 1px solid #991b1b; }
+      .risk-none { background-color: #1a1a2e; color: #64748b; border: 1px solid #2d3748; }
       /* Execution steps */
-      .exec-steps {{
+      .exec-steps {
         display: flex;
         flex-direction: column;
         gap: 6px;
         margin-top: 4px;
-      }}
-      .exec-step {{
+      }
+      .exec-step {
         display: flex;
         align-items: flex-start;
         gap: 10px;
-      }}
-      .exec-num {{
+      }
+      .exec-num {
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -1557,47 +1572,41 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-size: 10px;
         font-weight: 700;
         font-family: 'Cascadia Mono', Consolas, monospace;
-      }}
-      .exec-label {{
+      }
+      .exec-label {
         font-size: 13px;
         color: #e2e8f0;
         padding-top: 3px;
-      }}
+      }
       /* Bottom grid (Verification + Risks side by side) */
-      .bottom-grid {{
+      .bottom-grid {
         display: flex;
         gap: 24px;
         margin-top: 14px;
         border-top: 1px solid #12233a;
         padding-top: 12px;
         flex-wrap: wrap;
-      }}
-      .bottom-col {{
+      }
+      .bottom-col {
         flex: 1;
         min-width: 240px;
-      }}
-      .ver-item {{
+      }
+      .ver-item {
         display: flex;
         align-items: flex-start;
         gap: 7px;
         font-size: 12.5px;
         color: #86efac;
         padding: 2px 0;
-      }}
-      .ver-icon {{ min-width: 14px; color: #4ade80; font-size: 11px; }}
-      .risk-item {{
+      }
+      .ver-icon { min-width: 14px; color: #4ade80; font-size: 11px; }
+      .risk-item {
         display: flex;
         align-items: flex-start;
         gap: 7px;
         font-size: 12.5px;
         color: #fca5a5;
         padding: 2px 0;
-      }}
-      .risk-icon {{ min-width: 14px; color: #f59e0b; font-size: 11px; }}
-    </style>
-    </head>
-    <body>
-      {body}
-    </body>
-    </html>
+      }
+      .risk-icon { min-width: 14px; color: #f59e0b; font-size: 11px; }
     """

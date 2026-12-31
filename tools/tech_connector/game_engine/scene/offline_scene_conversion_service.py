@@ -180,7 +180,7 @@ def _convert_unreal_scene(
             raise RuntimeError("The selected .umap is not inside the Unreal project's Content folder.") from exc
         map_reference = "/Game/" + relative_map.as_posix()
     _emit(progress_callback, 3, f"Opening {project.name} in an isolated Unreal commandlet")
-    from tech_connector.game_engine.integration.scene_snapshot_provider import unreal_scene_snapshot_code
+    from tech_connector.bridges.unreal.scene_snapshot import unreal_scene_snapshot_code
 
     with tempfile.TemporaryDirectory(prefix="tech_connector_unreal_scene_") as directory:
         temp_root = Path(directory)

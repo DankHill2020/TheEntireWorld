@@ -963,6 +963,18 @@ ADAPTIVE_SCENE_COMMANDS: dict[str, AdaptiveSceneCommand] = {
         subjects=("field", "temperature", "fire", "metal", "cloth"), component_types=("object",),
         preferred_hosts=("tech_connector", "houdini", "maya", "blender", "unreal"), tc_native_status="implemented",
     ),
+    "simulation.start_cache_capture": AdaptiveSceneCommand(
+        key="simulation.start_cache_capture", label="Start Simulation Cache Capture", department="simulation",
+        subjects=("simulation", "cache", "record"), component_types=("object",),
+        preferred_hosts=("tech_connector",), tc_native_status="implemented",
+        notes="Capture the current frame and following steps in memory for transfer.",
+    ),
+    "simulation.stop_cache_capture": AdaptiveSceneCommand(
+        key="simulation.stop_cache_capture", label="Stop Simulation Cache Capture", department="simulation",
+        subjects=("simulation", "cache", "record"), component_types=("object",),
+        preferred_hosts=("tech_connector",), tc_native_status="implemented",
+        notes="Keep the captured frames available for a transfer manifest.",
+    ),
     "simulation.build_transfer_manifest": AdaptiveSceneCommand(
         key="simulation.build_transfer_manifest", label="Build Simulation Transfer", department="simulation",
         subjects=("simulation", "cache", "engine"), component_types=("object",),
@@ -1236,24 +1248,25 @@ def _maya_route(command: AdaptiveSceneCommand, target: SceneCommandTarget, paylo
             )
             payload_out = {"influences": list(influences), "max_influences": max_influences, "bind_method": bind_method, "maya_bind_method": maya_bind_method}
         elif command.key == "skinning.auto_skin":
+            # Auto Skin owns validation, paint protection, readback and rollback.
+            # The separate bind_skin operation must never run on a rejected solve.
+            root = str(payload.get("root_joint") or "") or None
+            budget = payload.get("max_influences", payload.get("maximum_influences", 4))
+            if type(budget) is not int or not 1 <= budget <= 16:
+                raise ValueError("Auto Skin requires 1 to 16 influences per vertex.")
+            falloff = float(payload.get("falloff", 4.0))
+            if not .25 <= falloff <= 8.:
+                raise ValueError("Auto Skin requires a falloff between 0.25 and 8.")
             script = (
-                "import maya.cmds as cmds\n"
-                f"mesh = {mesh!r}\n"
-                f"influences = {list(influences)!r}\n"
-                f"falloff = {float(payload.get('falloff', 4.0) or 4.0)!r}\n"
-                "try:\n"
-                "    from maya_tools.Rigging.auto_skinner import auto_skin\n"
-                "    result = auto_skin(mesh, influence_joints=influences, falloff=falloff)\n"
-                "except Exception:\n"
-                "    if not mesh or not cmds.objExists(mesh):\n"
-                "        raise RuntimeError('Mesh does not exist: ' + str(mesh))\n"
-                "    missing = [name for name in influences if not cmds.objExists(name)]\n"
-                "    if missing:\n"
-                "        raise RuntimeError('Missing skin influences: ' + ', '.join(missing))\n"
-                f"    result = cmds.skinCluster(influences, mesh, toSelectedBones=False, maximumInfluences={max_influences}, normalizeWeights=1, bindMethod={maya_bind_method})\n"
+                "from maya_tools.Rigging.auto_skinner import auto_skin\n"
+                f"result = auto_skin({mesh!r}, influence_joints={list(influences)!r}, "
+                f"root_joint={root!r}, falloff={falloff!r}, max_influences={budget!r})\n"
+                "if not isinstance(result, dict) or result.get('ok') is not True:\n"
+                "    raise RuntimeError('Auto Skin did not confirm a verified skin edit.')\n"
                 "print({'ok': True, 'command': 'skinning.auto_skin', 'result': result})\n"
             )
-            payload_out = {"influences": list(influences), "max_influences": max_influences, "bind_method": bind_method, "falloff": float(payload.get("falloff", 4.0) or 4.0)}
+            payload_out = {"influences": list(influences), "max_influences": budget,
+                           "bind_method": bind_method, "falloff": falloff, "root_joint": root}
         elif command.key == "skinning.add_influence":
             script = (
                 "import maya.cmds as cmds\n"
@@ -1418,6 +1431,57 @@ def _tc_route(command: AdaptiveSceneCommand, target: SceneCommandTarget, payload
     )
 
 
+def _usd_composition_route(
+    command: AdaptiveSceneCommand, target: SceneCommandTarget, payload: dict[str, Any],
+) -> SceneCommandRoute:
+    return SceneCommandRoute(
+        command=command.to_dict(),
+        target=target.to_dict(),
+        host="tech_connector",
+        execution_mode="tc_openusd_composition",
+        status="routable",
+        callable="tech_connector.game_engine.scene.usd_composition_command_service.apply_usd_composition_command",
+        required_payload=payload,
+        validation=[
+            "composition contract validates",
+            "isolated OpenUSD worker completes or cancels cleanly",
+            "source fingerprints and result manifest persist in tcscene",
+        ],
+        fallback="Preserve the authored USD composition contract and retry on an available OpenUSD backend.",
+        notes=["Composition commands are scene-wide and execute in Tech Connector regardless of the selected DCC object."],
+    )
+
+
+def _tc_migration_route(
+    command: AdaptiveSceneCommand, target: SceneCommandTarget, payload: dict[str, Any],
+) -> SceneCommandRoute:
+    return SceneCommandRoute(
+        command=command.to_dict(),
+        target=target.to_dict(),
+        host="tech_connector",
+        execution_mode="tc_migration_pipeline",
+        status="routable",
+        callable="tech_connector.game_engine.scene.tc_scene_conversion_service.convert_to_tc",
+        required_payload={
+            **payload,
+            "source_provider": target.provider,
+            "source_native_id": target.native_id,
+            "scope": "selection" if command.key.endswith("selection_to_tc") else "scene",
+        },
+        validation=[
+            "source snapshot captured",
+            "TC-native scene graph created",
+            "meshes/materials/rigs/animation/shots converted or explicitly reported unsupported",
+            "engine import/conversion paths preserved",
+            "round-trip/source-link receipts recorded",
+        ],
+        fallback="Keep source-linked bridge representation and convert supported departments incrementally.",
+        notes=[
+            "Migration command should prefer TC-native data, but preserve source IDs for comparison, re-sync, and rollback.",
+        ],
+    )
+
+
 def resolve_adaptive_scene_command(
     command_key: str,
     target: SceneCommandTarget | dict[str, Any],
@@ -1435,49 +1499,10 @@ def resolve_adaptive_scene_command(
         "scene.set_usd_payload",
         "scene.set_usd_override",
     }:
-        return SceneCommandRoute(
-            command=command.to_dict(),
-            target=target_obj.to_dict(),
-            host="tech_connector",
-            execution_mode="tc_openusd_composition",
-            status="routable",
-            callable="tech_connector.game_engine.scene.usd_composition_command_service.apply_usd_composition_command",
-            required_payload=payload,
-            validation=[
-                "composition contract validates",
-                "isolated OpenUSD worker completes or cancels cleanly",
-                "source fingerprints and result manifest persist in tcscene",
-            ],
-            fallback="Preserve the authored USD composition contract and retry on an available OpenUSD backend.",
-            notes=["Composition commands are scene-wide and execute in Tech Connector regardless of the selected DCC object."],
-        )
+        return _usd_composition_route(command, target_obj, payload)
     host = target_obj.provider_base
     if command.key in {"scene.convert_to_tc", "scene.convert_selection_to_tc"}:
-        return SceneCommandRoute(
-            command=command.to_dict(),
-            target=target_obj.to_dict(),
-            host="tech_connector",
-            execution_mode="tc_migration_pipeline",
-            status="routable",
-            callable="tech_connector.game_engine.scene.tc_scene_conversion_service.convert_to_tc",
-            required_payload={
-                **payload,
-                "source_provider": target_obj.provider,
-                "source_native_id": target_obj.native_id,
-                "scope": "selection" if command.key.endswith("selection_to_tc") else "scene",
-            },
-            validation=[
-                "source snapshot captured",
-                "TC-native scene graph created",
-                "meshes/materials/rigs/animation/shots converted or explicitly reported unsupported",
-                "engine import/conversion paths preserved",
-                "round-trip/source-link receipts recorded",
-            ],
-            fallback="Keep source-linked bridge representation and convert supported departments incrementally.",
-            notes=[
-                "Migration command should prefer TC-native data, but preserve source IDs for comparison, re-sync, and rollback.",
-            ],
-        )
+        return _tc_migration_route(command, target_obj, payload)
     if host in {"tech_connector", "tc", "local"}:
         return _tc_route(command, target_obj, payload)
     if host == "maya":

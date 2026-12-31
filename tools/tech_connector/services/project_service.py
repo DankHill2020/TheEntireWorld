@@ -255,43 +255,29 @@ def _exact_index_path_batches(paths: list[str]) -> list[list[str]]:
     return batches
 
 
-def _exact_index_command(script: Path, paths: list[str]) -> list[str]:
+def _index_worker_command(paths: list[str], *, finalize: bool) -> list[str]:
+    """Use the same module and ordered project roots for both stages of an index update."""
     from tech_connector.services.frozen_worker_service import module_worker_command
 
-    arguments = [
-        "--no-graph",
-        "--no-fts",
-        "--no-symbol-lookup",
-    ]
-    roots: list[str] = []
+    arguments = ["--graph-only"] if finalize else ["--no-graph", "--no-fts", "--no-symbol-lookup"]
+    roots: dict[str, None] = {}
     for path in paths:
-        arguments.extend(["--file", path])
+        if not finalize:
+            arguments.extend(["--file", path])
         for root in _project_roots(path):
-            if root not in roots:
-                roots.append(root)
+            roots.setdefault(root, None)
     for root in roots:
         arguments.extend(["--root", root])
-    return module_worker_command(
-        "tech_connector.knowledge.build_knowledge_index_v2",
-        arguments,
-    )
+    return module_worker_command("tech_connector.knowledge.build_knowledge_index_v2", arguments)
+
+
+# Keep the original signatures for callers that pass the worker script by name.
+def _exact_index_command(script: Path, paths: list[str]) -> list[str]:
+    return _index_worker_command(paths, finalize=False)
 
 
 def _exact_index_finalize_command(script: Path, paths: list[str]) -> list[str]:
-    from tech_connector.services.frozen_worker_service import module_worker_command
-
-    arguments = ["--graph-only"]
-    roots: list[str] = []
-    for path in paths:
-        for root in _project_roots(path):
-            if root not in roots:
-                roots.append(root)
-    for root in roots:
-        arguments.extend(["--root", root])
-    return module_worker_command(
-        "tech_connector.knowledge.build_knowledge_index_v2",
-        arguments,
-    )
+    return _index_worker_command(paths, finalize=True)
 
 
 def _index_process_output_tail(value: str, limit: int = 600) -> str:

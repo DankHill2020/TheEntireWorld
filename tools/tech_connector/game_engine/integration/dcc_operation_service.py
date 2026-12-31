@@ -2,11 +2,69 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import json
 import re
 from typing import Any
-from tech_connector.models.constants import TOOLS_ROOT
+from tech_connector.bridges.maya.operation_code import maya_operation_code as maya_operation_code
+from tech_connector.bridges.blender.operation_code import (
+    _blender_marker_call as _blender_marker_call,
+    blender_operation_code as blender_operation_code,
+)
+from tech_connector.game_engine.integration.dcc_prototype_requests import (
+    DCC_HOST_ALIASES as DCC_HOST_ALIASES,
+    DCC_TOOL_DOMAINS as DCC_TOOL_DOMAINS,
+    PROTOTYPE_VERBS as PROTOTYPE_VERBS,
+    DEBUG_TERMS as DEBUG_TERMS,
+    PROTOTYPE_CONTEXT_TERMS as PROTOTYPE_CONTEXT_TERMS,
+    FEATURE_ALIASES as FEATURE_ALIASES,
+    detect_dcc_host as detect_dcc_host,
+    is_dcc_prototype_request as is_dcc_prototype_request,
+    is_dcc_debug_request as is_dcc_debug_request,
+    infer_dcc_template as infer_dcc_template,
+    build_dcc_prototype_params as build_dcc_prototype_params,
+    attach_operation_context as attach_operation_context,
+    build_dcc_debug_params as build_dcc_debug_params,
+    dcc_operation_function as dcc_operation_function,
+)
+from tech_connector.game_engine.integration.dcc_prompt_matching import (
+    is_ring_weight_request as is_ring_weight_request,
+    is_painter_multi_operation_prompt as is_painter_multi_operation_prompt,
+    is_blender_process_export_prompt as is_blender_process_export_prompt,
+    _PRESERVATION_VERB as _PRESERVATION_VERB,
+    _PRESERVATION_NOUN as _PRESERVATION_NOUN,
+    protect_dcc_preservation_nouns as protect_dcc_preservation_nouns,
+    DCC_CHANGE_REQUEST_VERBS as DCC_CHANGE_REQUEST_VERBS,
+    dcc_request_primary_verb as dcc_request_primary_verb,
+    dcc_request_requires_change as dcc_request_requires_change,
+    is_blender_bone_name_flip_request as is_blender_bone_name_flip_request,
+    dcc_observation_candidate as dcc_observation_candidate,
+    dcc_request_is_diagnostic as dcc_request_is_diagnostic,
+    _normalized_operation_surface as _normalized_operation_surface,
+    _dcc_prompt_to_operation_candidate as _dcc_prompt_to_operation_candidate,
+)
+from tech_connector.game_engine.integration.dcc_operation_arguments import (
+    _dcc_paths as _dcc_paths,
+    _blender_render_paths as _blender_render_paths,
+    _blender_still_options as _blender_still_options,
+    _strip_quotes as _strip_quotes,
+    _split_maya_names as _split_maya_names,
+    _extract_maya_plugs as _extract_maya_plugs,
+    _extract_json_tail as _extract_json_tail,
+    _maya_file_candidates as _maya_file_candidates,
+    resolve_maya_transfer_files as resolve_maya_transfer_files,
+    _parse_scalar as _parse_scalar,
+    _extract_arg_list as _extract_arg_list,
+    _extract_kwargs as _extract_kwargs,
+    _extract_function_path as _extract_function_path,
+    _extract_color as _extract_color,
+    _word_in_text as _word_in_text,
+    _build_maya_operation_params as _build_maya_operation_params,
+    _build_blender_operation_params as _build_blender_operation_params,
+    _split_blender_names as _split_blender_names,
+    _extract_blender_function_path as _extract_blender_function_path,
+)
 
 
 @dataclass(frozen=True)
@@ -19,9 +77,97 @@ class DccOperation:
     mutates_project: bool = False
     description: str = ""
     execution_mode: str = "host_native"
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    idempotent: bool = False
+    inspection: dict[str, Any] = field(default_factory=dict)
+    literal_planning: dict[str, Any] = field(default_factory=dict)
+    script_globals: tuple[str, ...] | None = None
+    script_global_modules: dict[str, str] = field(default_factory=dict)
+    context_read_safe: bool = False
+    preview: dict[str, Any] = field(default_factory=dict)
+    invocation_contract: dict[str, Any] = field(default_factory=dict)
+
+
+# A continuation is an outcome guaranteed by the operation, not just a verb
+# that appears somewhere in its description. Each clause has to match in full.
+_MAYA_CONTROL_STAGES = (
+    r"bake(?:\s+(?:onto\s+|to\s+)?(?:the\s+)?(?:(?:maya|animator|rig)\s+)?controls?)?",
+    r"save(?:\s+(?:(?:the|this)\s+)?(?:output\s+)?(?:scene|result|file|it))?"
+    r"(?:\s+(?:as\s+|to\s+)?(?:\"[^\"\r\n]+\.m[ab]\"|'[^'\r\n]+\.m[ab]'|[^\s,;]+\.m[ab]))?",
+)
+
+
+_MAYA_TYPE_ALIASES = {
+    "joint": ("joint", "joints", "bone", "bones", "skeleton"),
+    "mesh": ("mesh", "meshes", "geometry", "geo"),
+    "camera": ("camera", "cameras"),
+    "light": ("light", "lights"),
+    "locator": ("locator", "locators"),
+    "nurbsCurve": ("curve", "curves", "nurbs curve", "nurbs curves"),
+    "transform": ("transform", "transforms"),
+    "parentConstraint": ("parent constraint", "parent constraints"),
+    "orientConstraint": ("orient constraint", "orient constraints"),
+    "pointConstraint": ("point constraint", "point constraints"),
+    "scaleConstraint": ("scale constraint", "scale constraints"),
+    "aimConstraint": ("aim constraint", "aim constraints"),
+    "skinCluster": ("skincluster", "skin cluster", "skin clusters"),
+    "shadingEngine": ("shading engine", "shading engines", "materials", "material", "shader", "shaders"),
+}
+
+
+def _node_query_schema(**fields):
+    return {"type":"object", "required":[], "properties":{
+        **fields, "limit":{"type":"integer", "minimum":1, "maximum":10000},
+        "first_only":{"type":"boolean"}}, "additionalProperties":False}
+
+
+def _maya_template_operation(kind: str) -> DccOperation:
+    name = kind.title()
+    return DccOperation(
+        key=f"rigging.load_{kind}_template",
+        label=f"Maya Load {name} Rig Template",
+        # All three dispatchers must run the namespace and source checks, even
+        # when the caller supplied its arguments directly through MCP.
+        function=f"ai_studio.maya.generated.load_{kind}_rig_template",
+        optional={"template_path": "", "namespace": f"TC_{name}", "reference": False,
+                  "merge_namespaces_on_clash": False},
+        input_schema={
+            "type": "object", "required": [], "additionalProperties": False,
+            "properties": {
+                "template_path": {
+                    "type": "string", "pattern": r"^(?:$|(?:[A-Za-z]:[\\/]|/(?!/))[^\x00\r\n]*\.[mM][aA])$",
+                    "description": "Use the connected Maya host default or an absolute Maya ASCII template path.",
+                },
+                "namespace": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+                "reference": {"type": "boolean"},
+                "merge_namespaces_on_clash": {"type": "boolean", "const": False},
+            },
+        },
+        mutates_project=True,
+        description=(
+            f"Import or reference the {kind} skeleton template including reverse-foot joints "
+            f"through maya_tools.Rigging.rig_template.load_{kind}_rig_template. "
+            f"Defaults to a fresh TC_{name} namespace on the connected Maya host. "
+            "Existing namespaces cannot be reused. Choose a different namespace for another instance."
+        ),
+    )
 
 
 MAYA_OPERATIONS: dict[str, DccOperation] = {
+    "scene.development_context": DccOperation(
+        key="scene.development_context", label="Maya Development Context",
+        invocation_contract={"selection_defaults":{"targets":[]}},
+        function="maya_tools.development_context.collect_development_context",
+        optional={"targets": [], "material_targets": [], "candidate_targets": [], "max_objects": 8, "max_chars": 14000, "allow_missing": False},
+        input_schema={"type": "object", "properties": {
+            "targets": {"type": "array", "items": {"type": "string"}},
+            "material_targets": {"type": "array", "items": {"type": "string"}},
+            "candidate_targets":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":1024}},
+            "max_objects": {"type": "integer", "minimum": 1, "maximum": 16},
+            "allow_missing": {"type": "boolean"},
+            "max_chars": {"type": "integer", "minimum": 2000, "maximum": 48000}}, "additionalProperties": False},
+        description="Read exact nodes or current selection, UUID/reference ownership, root-anchored namespace, authored attributes and rig metadata, connections, joint transforms and direct animation revision hashes. No edits or UI changes. Explicitly excludes mesh topology, skin weights, animation tangents/layers and evaluated deformation; inspect those separately.",
+    ),
     "pipeline.create_rigged_proxy": DccOperation(
         key="pipeline.create_rigged_proxy",
         label="Maya Create Rigged Transfer Proxy",
@@ -34,6 +180,17 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         },
         mutates_project=True,
         description="Create a disposable skinned and animated proxy for validating skeletal FBX transfer pipelines.",
+        input_schema={"type": "object", "properties": {
+            "name_prefix": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_:]*$"},
+            "start_frame": {"type": "integer"}, "end_frame": {"type": "integer"},
+            "travel_distance": {"type": "number"}}, "additionalProperties": False},
+        inspection={"operation": "pipeline.inspect_rigged_proxy",
+            "params": {"name_prefix": "name_prefix", "start_frame": "start_frame", "end_frame": "end_frame"},
+            "checks": {"animation_start_frame": "start_frame", "animation_end_frame": "end_frame", "root_motion_end": "travel_distance"},
+            "assertions": {"parity_checks.joint hierarchy": {"equals": True},
+                "parity_checks.skin influence count and normalization": {"equals": True},
+                "parity_checks.animation frame range": {"equals": True},
+                "parity_checks.material assignments": {"equals": True}}},
     ),
     "pipeline.inspect_rigged_proxy": DccOperation(
         key="pipeline.inspect_rigged_proxy",
@@ -41,6 +198,9 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         function="maya_tools.Rigging.validation_proxy.inspect_rigged_proxy",
         optional={"name_prefix": "AIStudio_Proxy", "start_frame": 1, "end_frame": 24},
         description="Read back joint hierarchy, skin normalization, animation range, and material assignment.",
+        input_schema={"type": "object", "properties": {
+            "name_prefix": {"type": "string"}, "start_frame": {"type": "integer"},
+            "end_frame": {"type": "integer"}}, "additionalProperties": False},
     ),
     "navigation.frame_selection": DccOperation(
         key="navigation.frame_selection",
@@ -78,14 +238,21 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         key="scene.ls",
         label="Maya List Nodes",
         function="ai_studio.maya.generated.scene_ls",
+        input_schema=_node_query_schema(selection={"type":"boolean"}, type={"type":"string"},
+            long={"type":"boolean"}, flatten={"type":"boolean"},
+            name_patterns={"type":"array","items":{"type":"string"}}),
+        invocation_contract={"list_filter":"type", "returns_total":True, "observation_only":True,
+            "value_aliases":{"type":_MAYA_TYPE_ALIASES}},
         optional={"selection": False, "type": "", "long": False, "flatten": False, "limit": 50, "first_only": False},
         mutates_project=False,
-        description="List Maya nodes using cmds.ls flags such as selection=True or type='joint'.",
+        description="List and count Maya nodes filtered by selection and native type. total_count covers all matches before limit. count covers returned names. Use the exact Maya type identifier.",
     ),
     "scene.list_joints": DccOperation(
         key="scene.list_joints",
         label="Maya List Joints",
         function="ai_studio.maya.generated.scene_list_joints",
+        input_schema=_node_query_schema(),
+        invocation_contract={"returns_total":True, "observation_only":True},
         optional={"limit": 20, "first_only": False},
         mutates_project=False,
         description="List Maya joint/bone names from the current scene.",
@@ -112,7 +279,7 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.maya.generated.maya_adjust_facial_control_rig",
         optional={"controls": {}, "expression": "", "frame_range": [], "export_path": ""},
         mutates_project=True,
-        description="Set/key facial control values for a MetaHuman-style Maya facial rig and optionally export animation.",
+        description="Key explicit numeric facial controls at the active frame. A named expression, multi-frame range, or exported clip requires independent review beyond these keys.",
     ),
     "maya.scan_facial_rig": DccOperation(
         key="maya.scan_facial_rig",
@@ -122,8 +289,16 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=False,
         description="Read back Maya facial-control candidates, current selection, and playback range before facial animation edits.",
     ),
+    "node.inspect_connection": DccOperation(
+        key="node.inspect_connection", label="Inspect Maya plug connection",
+        function="maya_tools.connection_readback.inspect_connection",
+        required=("source_attr","destination_attr"), context_read_safe=True,
+        description="Check a unique source and destination plug through conversion nodes."),
     "node.connect_attr": DccOperation(
         key="node.connect_attr",
+        inspection={"operation":"node.inspect_connection",
+                    "params":{"source_attr":"source_attr","destination_attr":"destination_attr"},
+                    "assertions":{"connected":{"equals":True}}},
         label="Maya Connect Attributes",
         function="ai_studio.maya.generated.node_connect_attr",
         required=("source_attr", "destination_attr"),
@@ -133,6 +308,9 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
     ),
     "node.disconnect_attr": DccOperation(
         key="node.disconnect_attr",
+        inspection={"operation":"node.inspect_connection",
+                    "params":{"source_attr":"source_attr","destination_attr":"destination_attr"},
+                    "assertions":{"connected":{"equals":False}}},
         label="Maya Disconnect Attributes",
         function="ai_studio.maya.generated.node_disconnect_attr",
         required=("source_attr", "destination_attr"),
@@ -207,6 +385,11 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         required=("mesh", "influence", "weight"),
         optional={"components": []},
         mutates_project=True,
+        input_schema={'type':'object','required':['mesh','influence','weight'],
+            'properties':{'mesh':{'type':'string','minLength':1},'influence':{'type':'string','minLength':1},
+                'weight':{'type':'number','minimum':0,'maximum':1},
+                'components':{'type':'array','maxItems':4096,'items':{'type':'string','minLength':1}}},
+            'additionalProperties':False},
         description="Set skin weights for selected or named components with skinPercent.",
     ),
     "api.call": DccOperation(
@@ -215,6 +398,9 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.maya.generated.api_call",
         required=("function",),
         optional={"args": [], "kwargs": {}},
+        input_schema={"type":"object","required":["function"],"properties":{
+            "function":{"type":"string","minLength":1,"description":"One actual qualified Maya/Python callable path, not a script descriptor or retained object."},
+            "args":{"type":"array"},"kwargs":{"type":"object"}},"additionalProperties":False},
         mutates_project=True,
         description="Call a Maya Python API function, including OpenMaya class methods, with explicit JSON-friendly args/kwargs through the Maya bridge. Use script.run when host objects must be shared across steps.",
     ),
@@ -224,6 +410,8 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.maya.generated.script_run",
         required=("code",),
         mutates_project=True,
+        script_globals=("cmds", "om", "om2", "json"),
+        script_global_modules={'cmds':'maya.cmds', 'om':'maya.OpenMaya', 'om2':'maya.api.OpenMaya', 'json':'json'},
         description="Run one complete Maya Python script through the authenticated bridge; OpenMaya objects stay inside Maya for that call.",
     ),
     "tool.call": DccOperation(
@@ -238,49 +426,162 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
     "rigging.create_rig": DccOperation(
         key="rigging.create_rig",
         label="Maya Create Rig",
-        function="maya_tools.Rigging.create_rig.create_rig",
-        required=("character_name",),
-        optional={"mesh_path": "", "skeleton_path": "", "skeleton_type": "Humanoid"},
-        mutates_project=True,
-        description="Build a control rig for a character model in Maya.",
-    ),
-    "rigging.load_biped_template": DccOperation(
-        key="rigging.load_biped_template",
-        label="Maya Load Biped Rig Template",
-        function="maya_tools.Rigging.rig_template.load_biped_rig_template",
-        optional={
-            "template_path": str((TOOLS_ROOT / "ArtSource" / "Rigs" / "rig_template.ma").resolve()),
-            "namespace": "",
-            "reference": False,
-            "merge_namespaces_on_clash": False,
+        function="ai_studio.maya.generated.rigging_create_rig",
+        required=("root_joint",),
+        optional={"required_control": "", "expected_scene": ""},
+        input_schema={
+            "type": "object", "required": ["root_joint"], "additionalProperties": False,
+            "properties": {
+                "root_joint": {"type": "string", "minLength": 1},
+                "required_control": {"type": "string", "minLength": 1},
+                "expected_scene": {"type": "string", "minLength": 1},
+            },
         },
         mutates_project=True,
-        description="Import or reference the studio biped rig template containing RFL joints, then report root and RFL joints.",
+        description=(
+            "Build a control rig from one existing Maya root joint. When a required control is "
+            "specified, reuse it if present and verify it after creation. Optionally require the named scene."
+        ),
     ),
+    "rigging.load_biped_template": _maya_template_operation("biped"),
+    "rigging.load_quadruped_template": _maya_template_operation("quadruped"),
     "rigging.auto_skinner": DccOperation(
         key="rigging.auto_skinner",
+        preview={"operation":"rigging.preview_skin", "result_path":"result.context_fingerprint"},
         label="Maya Auto Skinner",
         function="maya_tools.Rigging.auto_skinner.auto_skin",
         required=("mesh_name",),
-        optional={"influence_joints": [], "falloff": 4.0},
+        optional={"influence_joints": [], "falloff": 2.0, "root_joint": None, "max_influences":4,
+            "smooth_iterations":0,"vertex_indices":None,"region_masks":None,
+            "overwrite_existing_weights":False,"expected_context_fingerprint":None},
+        input_schema={"type":"object","required":["mesh_name"],"properties":{
+            "mesh_name":{"type":"string","minLength":1},"influence_joints":{"type":"array","items":{"type":"string"},"maxItems":256},
+            "root_joint":{"type":["string","null"]},"max_influences":{"type":"integer","minimum":1,"maximum":16},
+            "falloff":{"type":"number","minimum":.25,"maximum":8},"smooth_iterations":{"type":"integer","minimum":0,"maximum":8},
+            "vertex_indices":{"type":["array","null"],"items":{"type":"integer","minimum":0},"uniqueItems":True},
+            "region_masks":{"type":["array","null"],"items":{"type":"object","required":["vertices","influences"],"properties":{
+                "vertices":{"type":"array","items":{"type":"integer","minimum":0}},"influences":{"type":"array","items":{"type":"string"},"minItems":1}},"additionalProperties":False}},
+            "overwrite_existing_weights":{"type":"boolean"},"expected_context_fingerprint":{"type":["string","null"]}},"additionalProperties":False},
+        inspection={"operation":"rigging.inspect_skin","params":{"mesh_name":"mesh_name","max_influences":"max_influences"},
+            "assertions":{"ok":{"equals":True}}},
         mutates_project=True,
-        description="Calculate skin weights for a mesh in Maya.",
+        description="Bind a Maya mesh using exact influence_joints or root_joint. Weights propagate along the surface and respect region masks and locks. New studio binds can report measured hand and bend checks. Existing weights require explicit overwrite_existing_weights=true. Optional expected_context_fingerprint guards a prior preview. Supports native undo, rollback and weight readback. Return all influences to bind pose before changing existing skins.",
+    ),
+    "rigging.preview_skin": DccOperation(
+        key="rigging.preview_skin",label="Maya Preview Automatic Skin Weights",function="maya_tools.Rigging.auto_skinner.preview_auto_skin",
+        required=("mesh_name",),optional={"influence_joints":[],"root_joint":None,"max_influences":4,"falloff":2.0,
+            "smooth_iterations":0,"vertex_indices":None,"region_masks":None},
+        description="Compute the exact auto-skin candidate without editing. Returns context_fingerprint, candidate digest, influence identities and solver timing. Use its fingerprint when applying the same parameters; never invent joint names.",
+    ),
+    "rigging.inspect_skin": DccOperation(
+        key="rigging.inspect_skin",label="Maya Inspect Actual Skin Weights",function="maya_tools.Rigging.skin_quality.inspect_skin",
+        required=("mesh_name",),optional={"max_influences":4},
+        context_read_safe=True,
+        description="Bulk independent readback of real skin weights: normalization, finite/nonnegative values, unweighted vertices, influence limits, locked influences and weight fingerprint. Does not pose or modify the scene.",
+    ),
+    "rigging.inspect_skin_topology": DccOperation(
+        key="rigging.inspect_skin_topology",label="Maya Compare Skin and Visible Topology",
+        function="maya_tools.Rigging.skin_quality.inspect_skin_topology",
+        required=("mesh_name",),context_read_safe=True,
+        input_schema={"type":"object","required":["mesh_name"],"additionalProperties":False,
+                      "properties":{"mesh_name":{"type":"string","minLength":1}}},
+        description="Read-only diagnostic for disagreement between reported skin weights and deformation. Compare bound skin input, evaluated skin output and visible polygon topology, report possible topology-changing history, and warn against assuming component index equivalence. Matching topology is not proof of correct weights, displacement, or a safe repair.",
+    ),
+    "rigging.test_skin_poses": DccOperation(
+        key="rigging.test_skin_poses",label="Maya Test Skin Deformation Poses",function="maya_tools.Rigging.skin_quality.test_skin_poses",
+        required=("mesh_name","poses"),optional={"max_edge_stretch":3.0,"max_collapsed_fraction":.02,"min_movement":.0001,
+                                               "vertex_indices":None},
+        mutates_project=True,
+        input_schema={"type":"object","required":["mesh_name","poses"],"properties":{
+            "mesh_name":{"type":"string","minLength":1},"poses":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"object","required":["name"],"anyOf":[{"required":["rotations"]},{"required":["controls"]}],
+                "properties":{"name":{"type":"string"},"rotations":{"type":"object","minProperties":1,"maxProperties":64,"additionalProperties":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}},
+                    "controls":{"type":"object","minProperties":1,"maxProperties":64,"additionalProperties":{"type":"number"}}},"additionalProperties":False}},
+            "max_edge_stretch":{"type":"number","minimum":1},"max_collapsed_fraction":{"type":"number","minimum":0,"maximum":1},
+            "min_movement":{"type":"number","minimum":0},
+            "vertex_indices":{"type":["array","null"],"minItems":1,"maxItems":128,"uniqueItems":True,
+                              "items":{"type":"integer","minimum":0}}},"additionalProperties":False},
+        description="Temporarily pose exact skin joints with rotations or rig transform controls={node.rotateZ:angle,node.translateX:distance} in current Maya units. Measure actual deformation, edge distortion, movement and bounded worst-vertex evidence. Optionally report the measured displacement of each requested visible vertex by index. Restores channels, selection, time, autokey and undo. Connected/locked channels are refused. No self-intersection or artistic-quality claim.",
     ),
     "animation.inspect_range": DccOperation(
         key="animation.inspect_range",
         label="Maya Inspect Animation Range",
         function="maya_tools.Animation.bridge_timeline.inspect_animation_range",
-        description="Report the first and last actual animation keys in the Maya scene.",
+        invocation_contract={"observation_only":True},
+        description="Inspect keyed animation curves in the Maya scene. Report curve count, key count and the first and last key frames, or empty bounds when there are no keys.",
     ),
     "io.import_fbx": DccOperation(
         key="io.import_fbx",
         label="Maya Import FBX",
         function="maya_tools.Animation.bridge_import.import_fbx",
         required=("filepath",),
-        optional={"namespace": ""},
+        optional={"namespace": "",'preserve_undo_history':False},
         mutates_project=True,
-        description="Import an FBX asset into the current Maya scene and report created nodes.",
+        description="Add an FBX asset into a separate namespace and report created nodes. Does not merge animation onto existing referenced rigs; use animation.merge_reference_fbx for that. preserve_undo_history=True uses a fresh namespace and the native FBX command without clearing older undo history; imported asset creation itself is not a native undoable edit.",
     ),
+    'scene.inspect_reference_swap_inputs': DccOperation(
+        key='scene.inspect_reference_swap_inputs', label='Maya Inspect Character Reference Swap Inputs',
+        function='maya_tools.Animation.reference_swap.inspect_swap_inputs', required=('reference_node',),
+        optional={'candidate_reference_node':''}, context_read_safe=True,
+        input_schema={'type':'object','required':['reference_node'],'properties':{
+            'reference_node':{'type':'string','minLength':1},
+            'candidate_reference_node':{'type':'string'}},'additionalProperties':False},
+        description='Before swapping a Maya rig, character, low-resolution or high-resolution reference, inspect the exact loaded reference node and compare its shot-side incoming animation/controller plugs with a second already-loaded candidate. Reports absent, type-changed, locked and already-driven destinations and preexisting failed reference edits. Does not load or replace references, mutate the scene, approve a swap, or prove equivalent deformation. Nested references and ambiguous reference members require separate exact inspection.'),
+    'scene.preview_reference_swap': DccOperation(
+        key='scene.preview_reference_swap', label='Maya Preview Guarded Character Reference Replacement',
+        function='maya_tools.Animation.reference_swap.preview_swap',
+        required=('reference_node','candidate_reference_node','motion_members','frames'), context_read_safe=True,
+        input_schema={'type':'object','required':['reference_node','candidate_reference_node','motion_members','frames'],
+            'properties':{'reference_node':{'type':'string','minLength':1},'candidate_reference_node':{'type':'string','minLength':1},
+                'motion_members':{'type':'array','items':{'type':'string','minLength':1},'minItems':1,'maxItems':8,'uniqueItems':True},
+                'frames':{'type':'array','items':{'type':'number'},'minItems':3,'maxItems':24,'uniqueItems':True}},'additionalProperties':False},
+        description='Read exact loaded target and distinct loaded candidate references with no edits. Verify available shot animation connections and existing same-named joint or transform members, then fingerprint the local asset files and native shot inputs and motion at the requested frames. This is not whole-mesh deformation or unsampled-frame verification.'),
+    'scene.apply_reference_swap': DccOperation(
+        key='scene.apply_reference_swap', label='Maya Apply Guarded Character Reference Replacement',
+        function='maya_tools.Animation.reference_swap.apply_swap', mutates_project=True,
+        required=('reference_node','candidate_reference_node','motion_members','frames','expected_context_fingerprint'),
+        input_schema={'type':'object','required':['reference_node','candidate_reference_node','motion_members','frames','expected_context_fingerprint'],
+            'properties':{'reference_node':{'type':'string','minLength':1},'candidate_reference_node':{'type':'string','minLength':1},
+                'motion_members':{'type':'array','items':{'type':'string','minLength':1},'minItems':1,'maxItems':8,'uniqueItems':True},
+                'frames':{'type':'array','items':{'type':'number'},'minItems':3,'maxItems':24,'uniqueItems':True},
+                'expected_context_fingerprint':{'type':'string','minLength':1}},'additionalProperties':False},
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.reference_swap_request',
+                          'target_parameter':'reference_node','existing_target':True},
+        preview={'operation':'scene.preview_reference_swap','prepare_in_plan':True,'require_plan_binding':True,'fingerprint_parameter':'expected_context_fingerprint',
+                 'result_path':'result.context_fingerprint','identity_parameters':['reference_node','candidate_reference_node','motion_members','frames']},
+        inspection={'operation':'scene.inspect_reference_swap_result','result_params':{'audit':'result.audit'},
+                    'assertions':{'ok':{'equals':True}}},
+        description='Switch only the approved loaded Maya character reference to the file of an already-loaded compatible candidate. Preserve the shot connection source identities, sampled input values and sampled transform motion, reference node and namespace, unrelated reference inventory, time and selection. Checks for failed edits, restores original reference and verifies scoped state on mismatch. Does not save files or promise native Undo, arbitrary rig equivalence, or full-mesh deformation.'),
+    'scene.inspect_reference_swap_result': DccOperation(
+        key='scene.inspect_reference_swap_result', label='Maya Inspect Completed Reference Replacement',
+        function='maya_tools.Animation.reference_swap.inspect_swap_result', required=('audit',),
+        input_schema={'type':'object','required':['audit'],'properties':{'audit':{'type':'object'}},'additionalProperties':False},
+        description='Independently re-read the actual reference identity, animation connections, sampled transforms and editor state using the exact previous replacement audit. Does not write or authorize another edit.'),
+    'animation.preview_reference_fbx': DccOperation(
+        key='animation.preview_reference_fbx',label='Maya Preview Referenced Animation Merge',
+        function='maya_tools.Animation.reference_animation.preview_reference_animation',required=('filepath',),
+        optional={'namespace':''},context_read_safe=True,
+        input_schema={'type':'object','required':['filepath'],'properties':{'filepath':{'type':'string','minLength':1},
+            'namespace':{'type':'string'}},'additionalProperties':False},
+        description='Read the exact animation FBX file revision and one selected or explicitly named referenced character namespace, joint ownership/rest data and direct transform-curve revision. No import or edits. Empty namespace resolves the selected reference; it is not an asset-creation namespace. Bound to 64 MiB FBX, 256 joints and 50,000 keys.'),
+    'animation.merge_reference_fbx': DccOperation(
+        key='animation.merge_reference_fbx',label='Maya Merge Animation FBX onto Existing Reference',
+        function='maya_tools.Animation.reference_animation.merge_reference_animation',
+        required=('filepath','expected_context_fingerprint'),optional={'namespace':''},mutates_project=True,
+        input_schema={'type':'object','required':['filepath','expected_context_fingerprint'],'properties':{
+            'filepath':{'type':'string','minLength':1},'expected_context_fingerprint':{'type':'string','minLength':1},
+            'namespace':{'type':'string'}},'additionalProperties':False},
+        preview={'operation':'animation.preview_reference_fbx','prepare_in_plan':True,
+            'fingerprint_parameter':'expected_context_fingerprint','result_path':'result.context_fingerprint',
+            'identity_parameters':['filepath','namespace']},
+        inspection={'operation':'animation.inspect_reference_fbx','result_params':{'audit':'result.audit'},
+                    'assertions':{'ok':{'equals':True}}},
+        invocation_contract={'repeat_effect':'replace_native_state','common':'Merge matching keyed translate/rotate/scale channels from the FBX into the existing selected or explicitly named referenced joint hierarchy. Preserve the reference, skinning, other instances, selection, time, timeline, units, FBX import settings and older undo history. Source data is decoded in a disposable namespace using the native FBX command; the general file-import command is not used. A native undoable curve command applies and verifies every curve, key and intermediate sample, with rollback on failure. Does not save scenes/reference files or retarget animation; constrained, layered, shared or locked destination channels are rejected if needed. Maya Undo must be enabled. Bound to 256 joints, 50,000 keys, 64 MiB FBX and 50,000 scene nodes.'},
+        description='Merge an animation FBX onto the existing referenced character in the selected or explicit namespace. Update matching joint animation without rebuilding the rig, importing a duplicate character, re-skinning or retargeting to controls. Controller-prepared preview, native curve verification, rollback and Undo/Redo preserve existing reference and unrelated work. No saves. Reject ambiguous/mismatched hierarchies and unsupported driven channels.'),
+    'animation.inspect_reference_fbx': DccOperation(
+        key='animation.inspect_reference_fbx',label='Maya Inspect Referenced Animation Merge',
+        function='maya_tools.Animation.reference_animation.inspect_reference_animation',required=('audit',),
+        input_schema={'type':'object','required':['audit'],'properties':{'audit':{'type':'object'}},'additionalProperties':False},
+        description='Independently read the actual referenced hierarchy and updated native transform curves using the merge writer audit. Refuse stale file/reference/curve revisions. Does not import, retarget, skin, edit, pose, save or change selection.'),
     "pipeline.translate_imported_meshes": DccOperation(
         key="pipeline.translate_imported_meshes",
         label="Maya Translate Imported Meshes",
@@ -304,7 +605,7 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         function="maya_tools.Animation.anim_export.bridge_export.export_fbx",
         required=("export_path",),
         optional={"start_frame": 1, "end_frame": 120, "selected_only": True, "nodes": [], "bake_animation": True, "use_animation_range": False},
-        mutates_project=False,
+        mutates_project=True,
         description="Export selected Maya meshes or baked rig animation to FBX.",
     ),
     "rigging.validate_publish_source": DccOperation(
@@ -346,6 +647,10 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
     ),
     "animation.fbx_to_control_rig": DccOperation(
         key="animation.fbx_to_control_rig",
+        invocation_contract={
+            "primary_verbs": ("import", "retarget", "transfer", "bring"),
+            "internal_stages": _MAYA_CONTROL_STAGES,
+        },
         label="Maya FBX to Control Rig",
         function="maya_tools.Rigging.mocap.fbx_to_control_rig.transfer_fbx_animation_to_control_rig",
         required=("animation_fbx", "rig_scene", "target_hik_fbx", "output_scene"),
@@ -362,10 +667,16 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
             "force_discard_scene": False,
         },
         mutates_project=True,
-        description="Transfer a selected animation FBX via HumanIK to a selected Maya control rig; optionally use a characterized sister FBX, then bake animator controls into a saved Maya scene.",
+        description="Retarget animation FBX via HumanIK to an animator control rig using explicit rig-scene, target-HIK and output files. Opens clean work scenes and bakes controls into a saved output scene. This is not a merge into an existing referenced namespace.",
     ),
     "animation.fbx_to_engine": DccOperation(
         key="animation.fbx_to_engine",
+        invocation_contract={
+            "primary_verbs": ("import", "retarget", "transfer", "bring"),
+            "internal_stages": (*_MAYA_CONTROL_STAGES,
+                r"export\s+(?:(?:baked|clean)\s+)?(?:skeleton|engine)\s+fbx"
+                r"(?:\s+(?:\"[^\"\r\n]+\.fbx\"|'[^'\r\n]+\.fbx'|[^\s,;]+\.fbx))?"),
+        },
         label="Maya Retarget Controls and Export Engine FBX",
         function="maya_tools.Rigging.mocap.fbx_to_engine.transfer_fbx_to_engine",
         required=("animation_fbx", "rig_scene", "target_hik_fbx", "output_scene", "output_fbx"),
@@ -390,18 +701,584 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=True,
         description="Create a geometric mesh primitive (cube, sphere, cylinder) in Maya.",
     ),
-    "scene.cleanup": DccOperation(
-        key="scene.cleanup",
-        label="Maya Scene Cleanup",
-        function="maya_tools.Utilities.cleanup",
-        required=(),
-        optional={"delete_history": True, "freeze_transforms": True, "remove_unused_nodes": True},
-        mutates_project=True,
-        description="Clean up scene hierarchy, delete history, and optimize nodes.",
-    ),
 }
 
+MAYA_OPERATIONS['rigging.preview_skin'] = replace(MAYA_OPERATIONS['rigging.preview_skin'],input_schema={
+    **MAYA_OPERATIONS['rigging.auto_skinner'].input_schema,
+    'properties':{name:value for name,value in MAYA_OPERATIONS['rigging.auto_skinner'].input_schema['properties'].items()
+        if name not in {'overwrite_existing_weights','expected_context_fingerprint'}}})
+MAYA_OPERATIONS['rigging.inspect_skin'] = replace(MAYA_OPERATIONS['rigging.inspect_skin'],input_schema={
+    'type':'object','required':['mesh_name'],'properties':{'mesh_name':{'type':'string','minLength':1},
+        'max_influences':{'type':'integer','minimum':1,'maximum':16}},'additionalProperties':False})
+
+_repair_properties={**MAYA_OPERATIONS['rigging.test_skin_poses'].input_schema['properties'],
+    'vertex_indices':{'type':['array','null'],'maxItems':2048,'uniqueItems':True,'items':{'type':'integer','minimum':0}},
+    'max_influences':{'type':'integer','minimum':1,'maximum':16}}
+_repair_defaults={'vertex_indices':None,'max_influences':8,'max_edge_stretch':3.0,'max_collapsed_fraction':.02,'min_movement':.0001}
+def _ring_operation(apply):
+    name = 'apply_ring_weights' if apply else 'preview_ring_weights'
+    required = ('mesh_name', 'center_joints', 'inner_ring', 'main_joint')
+    props = {
+        'mesh_name': {'type':'string','minLength':1},
+        'center_joints': {'type':'object','minProperties':3,'propertyNames':{'pattern':'^(0|[1-9][0-9]*)$'},
+                          'additionalProperties':{'type':'string','minLength':1}},
+        'inner_ring': {'type':'array','minItems':3,'uniqueItems':True,'items':{'type':'integer','minimum':0}},
+        'main_joint': {'type':'string','minLength':1},
+        'outer_steps': {'type':['integer','null'],'minimum':1,'maximum':64},
+        'steps': {'type':'integer','minimum':1,'maximum':64}}
+    if apply:
+        required += ('expected_context_fingerprint',)
+        props['expected_context_fingerprint'] = {'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='rigging.'+name,label='Maya '+name.replace('_',' ').title(),
+        function='maya_tools.Rigging.skin_repair.'+name,required=required,optional={'steps':2,'outer_steps':None},
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.ring_weight_request',
+                          'target_parameter':'mesh_name','existing_target':True} if apply else {},
+        inspection={'operation':'rigging.preview_ring_weights',
+                    'params':{k:k for k in props if k!='expected_context_fingerprint'},
+                    'assertions':{'matches':{'equals':True}}} if apply else {},
+        preview={'operation':'rigging.preview_ring_weights','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':['mesh_name', 'center_joints', 'inner_ring', 'main_joint', 'steps', 'outer_steps']} if apply else {},
+        context_read_safe=not apply, mutates_project=apply,input_schema={'type':'object','required':list(required),
+            'properties':props,'additionalProperties':False},
+        description=('Apply only with matching preview context_fingerprint as expected_context_fingerprint. ' if apply else
+                     'Read-only preview returning context_fingerprint. ')+
+                    'Replace skin weights on concentric eyelid or lip quad loops with linear falloff. steps controls inward depth and defaults outward depth unless outer_steps is supplied. Supply center vertex IDs mapped to joint names, adjacent inner ring IDs and main joint.')
+
+for _apply_ring in (False, True):
+    _ring_op = _ring_operation(_apply_ring)
+    MAYA_OPERATIONS[_ring_op.key] = _ring_op
+
+
+def _live_delta_operation(apply,inspect=False):
+    name='inspect_live_deltas' if inspect else 'apply_live_deltas' if apply else 'preview_live_deltas'
+    props={'sources':{'type':'object','minProperties':1,'maxProperties':64,
+                      'additionalProperties':{'type':'number','minimum':-1,'maximum':1,'not':{'const':0}}},
+           'destination':{'type':'string','minLength':1}}
+    if apply:
+        props['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    required=tuple(props)
+    if not inspect:
+        props['mix_guard']={'type':'object','required':['mix','output','inputs'],'additionalProperties':False,
+            'properties':{'mix':{'type':'string','minLength':1},'output':{'type':'string','minLength':1},
+                          'inputs':{'type':'array','items':{'type':'string'},'minItems':2,'maxItems':65,'uniqueItems':True}}}
+    return DccOperation(key='rigging.'+name,label='Maya '+name.replace('_',' ').title(),
+        function='maya_tools.Rigging.live_sculpt_deltas.'+name,required=required,
+        inspection={'operation':'rigging.inspect_live_deltas','params':{'sources':'sources','destination':'destination'},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'rigging.preview_live_deltas','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':['sources','destination','mix_guard']} if apply else {},
+        context_read_safe=not apply,mutates_project=apply,
+        input_schema={'type':'object','required':list(required),'properties':props,'additionalProperties':False},
+        description='Read actual live sculpt source connections, signed weights, rest connections and envelope. Does not sample deformation.' if inspect else ('Create one undoable blendShape with embedded rest targets after matching preview. ' if apply else
+                     'Read-only topology and sculpt preview returning context_fingerprint. ')+
+                    'Live sculpt propagation or corrective compensation on independent history-free mesh transforms. '
+                    'Map source names to signed nonzero weights from -1 to 1. Destination receives changes relative to setup in local space.')
+
+
+MAYA_OPERATIONS['rigging.inspect_additive_mix'] = DccOperation(
+    key='rigging.inspect_additive_mix', label='Maya Inspect Additive Sculpt Mix',
+    function='maya_tools.Rigging.live_sculpt_deltas.inspect_additive_mix',
+    required=('mix','output','inputs'), context_read_safe=True, mutates_project=False,
+    input_schema={'type':'object','required':['mix','output','inputs'],'additionalProperties':False,
+                  'properties':{'mix':{'type':'string','minLength':1},'output':{'type':'string','minLength':1},
+                                'inputs':{'type':'array','minItems':2,'maxItems':65,'uniqueItems':True,
+                                          'items':{'type':'string','minLength':1}}}},
+    description='Inspect a direct local blendShape mix and require the exact full-strength live primary and corrective inputs, with no in-betweens or painted masks.')
+
+MAYA_OPERATIONS['rigging.inspect_live_deltas']=_live_delta_operation(False,inspect=True)
+for _apply_delta in (False,True):
+    _delta_op=_live_delta_operation(_apply_delta)
+    MAYA_OPERATIONS[_delta_op.key]=_delta_op
+
+
+def _rigid_proxy_operation(name):
+    apply = name == "bind_rigid_proxy_frames"
+    inspect = name == "inspect_rigid_proxy_frames"
+    props = {
+        "proxy_mesh": {"type": "string", "minLength": 1},
+        "bindings": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
+            "type": "object", "required": ["target", "vertex_ids"], "additionalProperties": False,
+            "properties": {"target": {"type": "string", "minLength": 1},
+                           "vertex_ids": {"type": "array", "minItems": 3, "maxItems": 3,
+                                          "uniqueItems": True, "items": {"type": "integer", "minimum": 0}}}}},
+        "prefix": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$"},
+        "maintain_offset": {"type": "boolean"},
+    }
+    identity = list(props)
+    required = tuple(key for key in props if key != "maintain_offset")
+    if apply:
+        props["expected_context_fingerprint"] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        required += ("expected_context_fingerprint",)
+    elif inspect:
+        props, required = {"audit": {"type": "object"}}, ("audit",)
+    return DccOperation(
+        key="rigging." + name, label="Maya " + name.replace("_", " ").title(),
+        function="maya_tools.Rigging.rigid_proxy_frames." + name,
+        required=required, optional={} if inspect else {"maintain_offset": True},
+        input_schema={"type": "object", "properties": props, "required": list(required), "additionalProperties": False},
+        mutates_project=apply, context_read_safe=not inspect and not apply,
+        literal_planning={"parser": "tech_connector.services.dcc_literal_request_service.rigid_proxy_frame_request",
+                          "target_parameter": "proxy_mesh", "existing_target": True,
+                          "steps": [
+                              {"step_id": "inspect_shells", "action": "inspect",
+                               "objective": "Resolve the evaluated proxy, each shell triangle, and the exact destination transforms",
+                               "depends_on": [], "success_condition": "Capture cloth history, noncollinear connected triangles and writable targets"},
+                              {"step_id": "bind_motion", "action": "execute",
+                               "objective": "Drive each rigid destination with a native frame and preserve its original world offset",
+                               "depends_on": ["inspect_shells"], "success_condition": "Initial world matrices match and authored local channels are not edited"},
+                              {"step_id": "verify_graph", "action": "validate",
+                               "objective": "Read back the destination connections and verify the actual driver frames",
+                               "depends_on": ["bind_motion"], "success_condition": "Exact destinations have orthonormal frames and no expression nodes"},
+                          ],
+                          "assumptions": ["The proxy uses fixed topology and destinations have undriven local transform channels.",
+                                          "The graph inspector checks the current frame, not motion across the timeline."],
+                          } if apply else {},
+        preview={"operation": "rigging.preview_rigid_proxy_frames", "require_plan_binding": True,
+                 "prepare_in_plan": True, "result_path": "result.context_fingerprint",
+                 "identity_parameters": identity} if apply else {},
+        inspection={"operation": "rigging.inspect_rigid_proxy_frames", "result_params": {"audit": "result.audit"},
+                    "assertions": {"ok": {"equals": True}}} if apply else {},
+        description={
+            "preview_rigid_proxy_frames": "Read shell connectivity, triangles, exact target transforms, and cloth history. Bind to a snapshot without editing.",
+            "bind_rigid_proxy_frames": "Drive arbitrary local rigid payloads from a live deforming polygon proxy using three vertices on each shell. Preserve reviewed world offsets and authored channels. Use only native dependency graph nodes, no expressions or IK. A matching preview is required.",
+            "inspect_rigid_proxy_frames": "Independently read target identity, graph connections, and orthonormal driver frames from the applied audit. Does not sample motion.",
+        }[name],
+    )
+
+
+for _proxy_name in ("preview_rigid_proxy_frames", "bind_rigid_proxy_frames", "inspect_rigid_proxy_frames"):
+    _proxy_op = _rigid_proxy_operation(_proxy_name)
+    MAYA_OPERATIONS[_proxy_op.key] = _proxy_op
+
+
+def _parent_switch_operation(mode):
+    name={"preview":"preview_parent_constraint_switch","wire":"wire_parent_constraint_switch",
+          "inspect":"inspect_parent_constraint_switch"}[mode]
+    write=mode=="wire"
+    props={
+        "switch":{"type":"string","minLength":3},
+        "bindings":{"type":"array","minItems":1,"maxItems":12,"items":{
+            "type":"object","required":["constraint","fk","ik"],"additionalProperties":False,
+            "properties":{key:{"type":"string","minLength":1} for key in ("constraint","fk","ik")}}},
+        "helper":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_]{0,39}$"},
+        "direct_target":{"type":"string","enum":["fk","ik"]},
+    }
+    identity=list(props)
+    if write:
+        props["expected_context_fingerprint"]={"type":"string","pattern":"^[0-9a-f]{64}$"}
+    if mode=="inspect":
+        props={"audit":{"type":"object"}}
+    required=tuple(props)
+    return DccOperation(
+        key="rigging."+name,label="Maya "+name.replace("_"," ").title(),
+        function="maya_tools.Rigging.constraint_switch."+name,required=required,
+        input_schema={"type":"object","required":list(required),"properties":props,"additionalProperties":False},
+        mutates_project=write,context_read_safe=mode=="preview",
+        literal_planning={"parser":"tech_connector.services.dcc_literal_request_service.parent_constraint_switch_request",
+                          "target_parameter":"switch","existing_target":True} if write else {},
+        preview={"operation":"rigging.preview_parent_constraint_switch","prepare_in_plan":True,"require_plan_binding":True,
+                 "identity_parameters":identity,"result_path":"result.context_fingerprint"} if write else {},
+        inspection={"operation":"rigging.inspect_parent_constraint_switch","result_params":{"audit":"result.audit"},
+                    "assertions":{"ok":{"equals":True}}} if write else {},
+        description={
+            "preview":"Read the exact local parent constraints and weight plugs by native DAG target identity, including sparse logical indices. Refuse existing drivers or locks. No edit.",
+            "wire":"Wire the existing normalized control directly to the requested FK or IK targets, and drive the other targets with the complementary weight through one native reverse node. Do not replace existing inputs or change unrelated constraints. Requires an exact preview.",
+            "inspect":"Read actual FK and IK connections and current weights for every reviewed constraint. Does not sample animation.",
+        }[mode],
+    )
+
+
+for _parent_switch_mode in ("preview","wire","inspect"):
+    _parent_switch_op=_parent_switch_operation(_parent_switch_mode)
+    MAYA_OPERATIONS[_parent_switch_op.key]=_parent_switch_op
+
+
+MAYA_OPERATIONS['rigging.preview_skin_repair']=DccOperation(
+    key='rigging.preview_skin_repair',label='Maya Preview Pose Weight Repair',
+    function='maya_tools.Rigging.skin_repair.preview_skin_repair',required=('mesh_name','poses'),optional=_repair_defaults,
+    mutates_project=True,input_schema={'type':'object','required':['mesh_name','poses'],'properties':_repair_properties,'additionalProperties':False},
+    description='Test real poses, localize distorted vertices, evaluate four bounded topology weight candidates, then restore exact original weights and rig pose. Preserves locks; refuses geometric regressions or frozen movement. Returns candidate and context fingerprint, not a saved edit. Temporary mutation requires approval. No anatomical/artist-quality guarantee.')
+MAYA_OPERATIONS['rigging.repair_skin_from_poses']=DccOperation(
+    key='rigging.repair_skin_from_poses',label='Maya Apply Pose Weight Repair',
+    preview={'operation':'rigging.preview_skin_repair', 'fingerprint_parameter':'expected_context_fingerprint',
+             'result_path':'result.context_fingerprint'},
+    function='maya_tools.Rigging.skin_repair.repair_skin_from_poses',required=('mesh_name','poses','expected_context_fingerprint'),
+    optional={**_repair_defaults,'require_all_poses_pass':True},mutates_project=True,
+    input_schema={'type':'object','required':['mesh_name','poses','expected_context_fingerprint'],
+        'properties':{**_repair_properties,'expected_context_fingerprint':{'type':'string','minLength':1},'require_all_poses_pass':{'type':'boolean'}},'additionalProperties':False},
+    description='Apply a fresh reviewed pose-repair candidate as one native undo step, independently reread weights and rerun all poses. Only local scoped weights change; locks and other vertices remain exact. Rejects stale context and nonimproving candidates. By default every pose must pass. Rollback on validation failure.')
+
+_transfer_properties={'source_meshes':{'type':'array','minItems':1,'maxItems':8,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+    'target_mesh':{'type':'string','minLength':1},'max_influences':{'type':'integer','minimum':1,'maximum':16}}
+MAYA_OPERATIONS['rigging.preview_skin_transfer']=DccOperation(
+    key='rigging.preview_skin_transfer',label='Maya Preview Skin Weight Transfer',
+    function='maya_tools.Rigging.skinning_utils.preview_skin_transfer',required=('source_meshes','target_mesh'),optional={'max_influences':16},
+    context_read_safe=True,
+    input_schema={'type':'object','required':['source_meshes','target_mesh'],'properties':_transfer_properties,'additionalProperties':False},
+    description='Read exact skinned sources and an unskinned target before native closest-point weight transfer. Stream source weight inspection and return a context fingerprint. Reject ambiguous, instanced, already-skinned targets or invalid sources. Does not edit, bind or change selection.')
+MAYA_OPERATIONS['rigging.transfer_skin_weights']=DccOperation(
+    key='rigging.transfer_skin_weights',label='Maya Transfer Skin Weights',
+    preview={'operation':'rigging.preview_skin_transfer', 'fingerprint_parameter':'expected_context_fingerprint',
+             'result_path':'result.context_fingerprint'},
+    function='maya_tools.Rigging.skinning_utils.transfer_skin_weights_verified',required=('source_meshes','target_mesh','expected_context_fingerprint'),optional={'max_influences':16},mutates_project=True,
+    input_schema={'type':'object','required':['source_meshes','target_mesh','expected_context_fingerprint'],
+        'properties':{**_transfer_properties,'expected_context_fingerprint':{'type':'string','minLength':1}},'additionalProperties':False},
+    inspection={'operation':'rigging.inspect_skin','params':{'mesh_name':'target_mesh','max_influences':'max_influences'},'assertions':{'ok':{'equals':True}}},
+    description='Apply the existing native Maya skin transfer to a fresh reviewed unskinned target. Preserve source weights, influence locks, target transforms and selection; independent readback, one native undo step and verified rollback on failure. Source/target fingerprints must match the preview.')
+
+def _camera_transfer_operation(mode):
+    apply = mode=='apply'
+    fields={n:{'type':'string','minLength':1} for n in ('subject','camera','guard','parent')}
+    fields.update(start={'type':'integer'},end={'type':'integer'})
+    identity=list(fields)
+    if apply:
+        fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='animation.'+mode+'_camera_transfer',label='Maya '+mode.title()+' Camera Motion Transfer',
+        function='maya_tools.camera_motion_transfer.'+mode+'_transfer',required=tuple(fields),optional={},
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        context_read_safe=not apply,mutates_project=apply,
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.camera_transfer_request',
+                          'target_parameter':'subject','existing_target':True} if apply else {},
+        inspection={'operation':'animation.inspect_camera_transfer','params':{k:k for k in identity},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'animation.preview_camera_transfer','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        description=mode.title()+' rigid mesh motion transfer onto a selected animated camera at integer frames.')
+
+
+for _mode in ('preview','inspect','apply'):
+    _camera_op = _camera_transfer_operation(_mode)
+    MAYA_OPERATIONS[_camera_op.key] = _camera_op
+
+
+def _neutral_chain_operation(mode):
+    name = mode+'_neutral_chains'
+    apply = mode=='apply'
+    fields={'joints':{'type':'array','minItems':2,'maxItems':64,'uniqueItems':True,
+                      'items':{'type':'string','pattern':'^[A-Za-z_][A-Za-z_0-9]*$'}}}
+    if apply:
+        fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='rigging.'+name,label='Maya '+name.replace('_',' ').title(),
+        function='maya_tools.Rigging.neutral_chains.'+name,required=tuple(fields),optional={},
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        context_read_safe=not apply,mutates_project=apply,
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.neutral_chain_request',
+                          'target_parameter':'joints','existing_target':True} if apply else {},
+        inspection={'operation':'rigging.inspect_neutral_chains','params':{'joints':'joints'},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'rigging.preview_neutral_chains','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':['joints']} if apply else {},
+        description=mode.title()+' independent IK_ and FK_ joint chains from selected direct path, preserving world axes with neutral rotations.')
+
+
+for _mode in ('preview','inspect','apply'):
+    _chain_op = _neutral_chain_operation(_mode)
+    MAYA_OPERATIONS[_chain_op.key] = _chain_op
+
+
+def _skin_rows_operation(apply, indexed=False):
+    name = 'apply_weight_rows' if apply else 'preview_weight_rows'
+    fields = {
+        'mesh_name':{'type':'string','minLength':1},
+        'influences':{'type':'array','minItems':1,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+        'rows':{'type':'array','minItems':1,'items':{'type':'object','additionalProperties':False,
+            'required':['vertex','weights'],'properties':{'vertex':{'type':'integer','minimum':0},
+            'weights':{'type':'array','minItems':1,'items':{'type':'number','minimum':0,'maximum':1}}}}},
+    }
+    if indexed:
+        name = 'apply_index_transfer' if apply else 'preview_index_transfer'
+        fields = {n:{'type':'string','minLength':1} for n in ('source_mesh','target_mesh')}
+    identity = list(fields)
+    if apply:
+        fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='rigging.'+name, label='Maya '+name.replace('_',' ').title(),
+        function='maya_tools.Rigging.skin_transfer.'+name,required=tuple(fields),optional={},
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        context_read_safe=not apply,mutates_project=apply,
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.'+('index_transfer_request' if indexed else 'skin_row_request'),
+                          'target_parameter':'target_mesh' if indexed else 'mesh_name','existing_target':True} if apply else {},
+        inspection={'operation':'rigging.preview_index_transfer' if indexed else 'rigging.preview_weight_rows','params':{k:k for k in identity},
+                    'assertions':{'matches':{'equals':True}}} if apply else {},
+        preview={'operation':'rigging.preview_index_transfer' if indexed else 'rigging.preview_weight_rows','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        description=('Apply' if apply else 'Compare') + (' skin weights by vertex ID between identical topologies, matching joint identity and zeroing extra columns.' if indexed else ' normalized skin rows by vertex ID and explicit joint column order on an existing Maya mesh.'))
+
+
+for _write_rows in (False, True):
+    _indexed_op = _skin_rows_operation(_write_rows, True)
+    MAYA_OPERATIONS[_indexed_op.key] = _indexed_op
+    _rows_op = _skin_rows_operation(_write_rows)
+    MAYA_OPERATIONS[_rows_op.key] = _rows_op
+
+
+_selected_transfer_properties={
+    'source_mesh':{'type':'string','minLength':1}, 'target_mesh':{'type':'string','minLength':1},
+    'vertex_indices':{'type':['array','null'],'minItems':1,'maxItems':2048,'uniqueItems':True,
+                      'items':{'type':'integer','minimum':0}},
+    'max_influences':{'type':'integer','minimum':1,'maximum':16},
+    'max_distance_cm':{'type':'number','exclusiveMinimum':0}}
+_selected_transfer_defaults={'vertex_indices':None,'max_influences':16,'max_distance_cm':10.0}
+MAYA_OPERATIONS['rigging.preview_selected_skin_transfer']=DccOperation(
+    key='rigging.preview_selected_skin_transfer',label='Maya Preview Selected Skin Weight Transfer',
+    function='maya_tools.Rigging.skin_transfer.preview_selected_skin_transfer',required=('source_mesh','target_mesh'),
+    optional=_selected_transfer_defaults,context_read_safe=True,
+    input_schema={'type':'object','required':['source_mesh','target_mesh'],'properties':_selected_transfer_properties,'additionalProperties':False},
+    description='Read-only closest-surface preview from one skinned source onto an already-skinned target. vertex_indices=null uses only the exact currently selected target vertices. Barycentric interpolation in physical world space supports different topology and nonuniform transforms. Preserves unselected weights and locks; refuses missing influences, excessive distance or conflicting locks. Returns context_fingerprint; no bind, scene nodes or weight edits.')
+MAYA_OPERATIONS['rigging.transfer_selected_skin_weights']=DccOperation(
+    key='rigging.transfer_selected_skin_weights',label='Maya Transfer Only Selected Skin Weights',
+    function='maya_tools.Rigging.skin_transfer.transfer_selected_skin_weights',
+    required=('source_mesh','target_mesh','expected_context_fingerprint'), optional=_selected_transfer_defaults,mutates_project=True,
+    input_schema={'type':'object','required':['source_mesh','target_mesh','expected_context_fingerprint'],
+        'properties':{**_selected_transfer_properties,'expected_context_fingerprint':{'type':'string','minLength':1}},'additionalProperties':False},
+    literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.selected_skin_transfer_request',
+                      'target_parameter':'target_mesh','context_target_parameters':['source_mesh','target_mesh'],
+                      'existing_target':True,
+                      'steps':[
+                          {'step_id':'resolve','action':'query','objective':'Resolve both existing skins and preview only the selected target vertices',
+                           'depends_on':[],'success_condition':'Bind exact source, target, vertex IDs and influence locks to a current read.'},
+                          {'step_id':'transfer','action':'execute','objective':'Transfer the previewed source weights to just the selected target vertices',
+                           'depends_on':['resolve'],'success_condition':'One undoable scoped write, no rebind or influence changes.'},
+                          {'step_id':'verify','action':'query','objective':'Re-read copied rows and confirm all preserved state',
+                           'depends_on':['transfer'],'success_condition':'Prove the selected rows and preserved source, unselected rows, rig, locks, selection and time.'}]},
+    preview={'operation':'rigging.preview_selected_skin_transfer','require_plan_binding':True,'prepare_in_plan':True,
+             'result_path':'result.context_fingerprint','identity_parameters':list(_selected_transfer_properties)},
+    inspection={'operation':'rigging.inspect_selected_skin_transfer',
+                'params':{'source_mesh':'source_mesh','target_mesh':'target_mesh'},'result_params':{'audit':'result.audit'},
+                'assertions':{name:{'equals':True} for name in ('selected_rows_match','unselected_rows_preserved',
+                    'source_preserved','rig_and_locks_preserved','selection_and_frame_preserved')}},
+    description='Apply the matching selected-skin preview as one native undoable bulk edit. Uses existing skinClusters and exact shared influence identities. Audits copied rows, exact unselected/source weight preservation, rig/locks/selection/frame; rolls back a failed audit. Requires the preview context_fingerprint and unchanged parameters. No automatic unlocking, pruning, rebinding or influence addition.')
+MAYA_OPERATIONS['rigging.inspect_selected_skin_transfer']=DccOperation(
+    key='rigging.inspect_selected_skin_transfer',label='Maya Read Back Selected Skin Weight Transfer',
+    function='maya_tools.Rigging.skin_transfer.inspect_selected_skin_transfer',
+    required=('source_mesh','target_mesh','audit'),context_read_safe=True,
+    input_schema={'type':'object','required':['source_mesh','target_mesh','audit'],
+        'properties':{**{name:_selected_transfer_properties[name] for name in ('source_mesh','target_mesh')},
+                      'audit':{'type':'object'}},'additionalProperties':False},
+    description='Re-read selected and untouched native rows, source, rig, influence locks, selection and frame against the completed write audit. Does not change the scene.')
+
+
+_corrective_library_properties = {
+    'library_node':{'type':'string','minLength':1},
+    'library_attribute':{'type':'string','pattern':'^[A-Za-z_]\\w*$'},
+    'contract_attribute':{'type':'string','pattern':'^[A-Za-z_]\\w*$'}}
+MAYA_OPERATIONS['geometry.inspect_uv_border_edges'] = DccOperation(
+    key='geometry.inspect_uv_border_edges', label='Maya Inspect UV Border Edges',
+    function='maya_tools.uv_border.inspect_uv_border_edges', required=('mesh_name',),
+    optional={'edge_ids':None,'uv_set':''}, context_read_safe=True,
+    input_schema={'type':'object','required':['mesh_name'],'additionalProperties':False,
+        'properties':{'mesh_name':{'type':'string','minLength':1},
+                      'edge_ids':{'type':['array','null'],'maxItems':8192,'items':{'type':'integer','minimum':0}},
+                      'uv_set':{'type':'string','default':''}}},
+    description='Inspect OpenMaya UV border edges on a mesh, distinguishing UV seams, open edges, continuous edges, unmapped boundaries and nonmanifold edges.')
+MAYA_OPERATIONS['geometry.inspect_pipe_radius'] = DccOperation(
+    key='geometry.inspect_pipe_radius', label='Maya Inspect Pipe Construction Radius',
+    function='maya_tools.construction_history.inspect_pipe_radius', required=('object_name',),
+    optional={'marker_attr':'','radius':None}, context_read_safe=True,
+    description='Read the single upstream polyPipe on a mesh regardless of history node name. Match optional marker_attr and requested radius.')
+MAYA_OPERATIONS['geometry.set_pipe_radius'] = DccOperation(
+    key='geometry.set_pipe_radius', label='Maya Set Pipe Construction Radius',
+    function='maya_tools.construction_history.set_pipe_radius',
+    required=('object_name','radius','expected_context_fingerprint'), optional={'marker_attr':''},
+    mutates_project=True,
+    input_schema={'type':'object','required':['object_name','radius','expected_context_fingerprint'],
+        'properties':{'object_name':{'type':'string','minLength':1},'radius':{'type':'number','exclusiveMinimum':0},
+                      'marker_attr':{'type':'string','default':''},'expected_context_fingerprint':{'type':'string','minLength':1}},
+        'additionalProperties':False},
+    preview={'operation':'geometry.inspect_pipe_radius','require_plan_binding':True,'prepare_in_plan':True,
+             'result_path':'result.context_fingerprint','identity_parameters':['object_name','marker_attr']},
+    literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.pipe_radius_request',
+                      'target_parameter':'object_name','existing_target':True},
+    inspection={'operation':'geometry.inspect_pipe_radius',
+                'params':{'object_name':'object_name','radius':'radius','marker_attr':'marker_attr'},
+                'assertions':{'matches':{'equals':True}}},
+    description='Set a mesh construction pipe radius through the resolved polyPipe node. Requires a fresh inspection; preserves target identity.')
+MAYA_OPERATIONS['rigging.inspect_blendshape_target_weights'] = DccOperation(
+    key='rigging.inspect_blendshape_target_weights',label='Maya Inspect BlendShape Target Vertex Weights',
+    function='maya_tools.Rigging.blendshape_inspection.inspect_target_weights',required=('blendshape',),
+    optional={'geometry_index':0,'target_index':0,'include_dense':False,'max_vertices':100000},context_read_safe=True,
+    input_schema={'type':'object','required':['blendshape'],'properties':{
+        'blendshape':{'type':'string','minLength':1},'geometry_index':{'type':'integer','minimum':0},
+        'target_index':{'type':'integer','minimum':0},'include_dense':{'type':'boolean'},
+        'max_vertices':{'type':'integer','minimum':1,'maximum':100000}},'additionalProperties':False},
+    description='Use native OpenMaya to read per-vertex blendShape targetWeights at exact logical geometry/target indices. Returns actual stored vertex indices/values and the attribute default for missing vertices; include_dense=true expands to the full mesh vertex count. Does not materialize unset elements, prime weights with getAttr/setAttr, confuse physical positions with logical vertex ids, or edit the scene. Polygon meshes up to 100,000 vertices. Not deformer weight aliases or skin influences.')
+_corrective_library_defaults = {'library_attribute':'poseLibrary','contract_attribute':'buildContract'}
+MAYA_OPERATIONS['rigging.preview_corrective_library'] = DccOperation(
+    key='rigging.preview_corrective_library',label='Maya Preview Corrective Library',
+    function='maya_tools.Rigging.corrective_library.preview_corrective_library',required=('library_node',),
+    optional=_corrective_library_defaults,context_read_safe=True,
+    input_schema={'type':'object','required':['library_node'],'properties':_corrective_library_properties,'additionalProperties':False},
+    description='Read one exact corrective library network node. Its JSON poseLibrary declares mesh, skin and posed sculpts with id/drivers/neutral_drivers; buildContract declares output metadata. Returns active/disabled pose ids, real drivers, exact generated-node replacement scope and context_fingerprint without posing. Supports at most 32 poses, 24 scalar drivers and one million sculpt vertices; editable unreferenced rig, unlocked/unconnected drivers only.')
+MAYA_OPERATIONS['rigging.build_corrective_library'] = DccOperation(
+    key='rigging.build_corrective_library',label='Maya Build Data-Driven Corrective Library',
+    function='maya_tools.Rigging.corrective_library.build_corrective_library',
+    required=('library_node','expected_context_fingerprint'),
+    optional={**_corrective_library_defaults,'pose_change':None,'position_tolerance_cm':.0001},mutates_project=True,
+    input_schema={'type':'object','required':['library_node','expected_context_fingerprint'],'properties':{
+        **_corrective_library_properties,'expected_context_fingerprint':{'type':'string','minLength':1},
+        'pose_change':{'type':['object','null'],'required':['id','enabled'],'properties':{
+            'id':{'type':'string','minLength':1},'enabled':{'type':'boolean'}},'additionalProperties':False},
+        'position_tolerance_cm':{'type':'number','exclusiveMinimum':0,'x-controller-default':True}},'additionalProperties':False},
+    preview={'operation':'rigging.preview_corrective_library','fingerprint_parameter':'expected_context_fingerprint',
+        'prepare_in_plan':True,
+        'result_path':'result.context_fingerprint','predecessor_operations':['rigging.build_corrective_library'],
+        'predecessor_result_path':'result.next_context_fingerprint',
+        'identity_parameters':['library_node','library_attribute','contract_attribute']},
+    inspection={'operation':'rigging.inspect_corrective_library','params':{
+        'library_node':'library_node','library_attribute':'library_attribute','contract_attribute':'contract_attribute'},
+        'per_stage':True,
+        'assertions':{'ok':{'equals':True}}},
+    invocation_contract={
+        'common':'One build stage. Derives neutral-space targets from authored posed sculpts with native invertShape, builds a blendShape before skin and linear multi-driver SDKs, validates neutral/full sculpt positions and protected mesh/skin/sculpts, restores context, and returns the next revision. No scene save or artistic-quality claim.',
+        'variants':[
+            {'when':{'properties':{'pose_change':{'type':'null'}}},
+             'effect':'Rebuilds the currently active pose set. Does not disable or restore a pose.'},
+            {'when':{'properties':{'pose_change':{'type':'object','required':['enabled'],'properties':{'enabled':{'const':False}}}}},
+             'effect':'Disables pose_change.id and rebuilds the remaining active poses. Does not build the original complete set or restore a disabled pose.'},
+            {'when':{'properties':{'pose_change':{'type':'object','required':['enabled'],'properties':{'enabled':{'const':True}}}}},
+             'effect':'Restores the previously disabled pose_change.id and rebuilds. Does not disable a pose.'}]},
+    description='One native stage per call. To build, remove one pose and restore it, call three times in order: pose_change=null, pose_change={id:an_actual_pose_id,enabled:false}, then pose_change={id:the_same_id,enabled:true}. Omitting pose_change only rebuilds the current set; it does not demonstrate removal or restoration. Uses native invertShape neutral-space sculpts, blendShape before skin and editable multi-driver linear SDKs. Validates neutral/full sculpt positions, protected skin/rig/sculpt data and restored context on each call. UUID/message ownership, stale-preview rejection, rollback and one native undo/redo. Returns next_context_fingerprint for the same library. No save, RBF or artistic-quality claim.')
+MAYA_OPERATIONS['rigging.inspect_corrective_library'] = DccOperation(
+    key='rigging.inspect_corrective_library',label='Maya Inspect Corrective Library',
+    function='maya_tools.Rigging.corrective_library.inspect_corrective_library',required=('library_node',),
+    optional=_corrective_library_defaults,context_read_safe=True,
+    input_schema={'type':'object','required':['library_node'],'properties':_corrective_library_properties,'additionalProperties':False},
+    description='Independently read current corrective manifest ownership, native deformer history, active/disabled poses and actual driven weights. Returns context_fingerprint. Does not pose the rig; sampled deformation validation is performed by the guarded builder and separate pose tests.')
+
+
+def _available_figure_shapes() -> tuple[str, ...]:
+    """Only advertise additional shapes if the optional tools supply them."""
+    try:
+        from blender_tools.figure_profiles import FIGURE_SHAPES
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("blender_tools", "blender_tools.figure_profiles"):
+            raise
+        return ()
+    return tuple(FIGURE_SHAPES)
+
+
+def _blender_asset_schema():
+    """Describe editable pieces in full dimensions, with named, reusable shaders."""
+    try:
+        from blender_tools.asset_profiles import PROFILE_SHAPES
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("blender_tools", "blender_tools.asset_profiles"):
+            raise
+        PROFILE_SHAPES = ()  # Older installations still support the core primitives.
+    figure_shapes = _available_figure_shapes()
+    name = {"type": "string", "pattern": r"^[A-Za-z](?:[A-Za-z0-9 _-]{0,26}[A-Za-z0-9_-])?$"}
+    unit = {"type": "number", "minimum": 0, "maximum": 1}
+
+    def vector(low, high):
+        return {"type": "array", "minItems": 3, "maxItems": 3,
+                "items": {"type": "number", "minimum": low, "maximum": high}}
+
+    def records(limit, required, fields):
+        return {"type": "array", "minItems": 1, "maxItems": limit,
+                "items": {"type": "object", "required": required, "properties": fields,
+                          "additionalProperties": False}}
+
+    materials = records(64, ["name", "color", "metallic", "roughness"], {
+        "name": name, "color": vector(0, 1), "metallic": unit, "roughness": unit,
+        "bump": {"type": "number", "minimum": 0.00001, "maximum": 1},
+        "emission": {"type": "number", "minimum": 0.00001, "maximum": 1000},
+    })
+    parts = records(128, ["name", "shape", "material", "size", "location"], {
+        "name": name, "shape": {"type": "string", "enum": ["box", "cylinder", "sphere", "cone", "torus", *PROFILE_SHAPES, *figure_shapes]},
+        "material": name, "size": vector(0.00001, 10000), "location": vector(-10000, 10000),
+        "rotation": vector(-360, 360), "bevel": {"type": "number", "minimum": 0.00001},
+        "count": {"type": "integer", "minimum": 2, "maximum": 64}, "step": vector(-10000, 10000),
+    })
+    parts["items"]["dependentRequired"] = {"step": ["count"], "count": ["step"]}
+    return {"type": "object", "required": ["name", "materials", "parts"], "additionalProperties": False,
+            "properties": {"name": name, "materials": materials, "parts": parts},
+            "x-id-references": {"materials.*.name": ["parts.*.material"], "parts.*.name": []}}
+
+
 BLENDER_OPERATIONS: dict[str, DccOperation] = {
+    'rigging.preview_shape_key_propagation': DccOperation(
+        key='rigging.preview_shape_key_propagation',label='Blender Preview Selected Shape-Key Repair',
+        function='blender_tools.Rigging.shape_key_repair.preview_shape_key_propagation',required=('object_name',),
+        optional={'sample_values':None},context_read_safe=True,
+        input_schema={'type':'object','required':['object_name'],'properties':{'object_name':{'type':'string','minLength':1},
+            'sample_values':{'type':['array','null'],'minItems':1,'maxItems':5,'items':{'type':'number','minimum':0,'maximum':1}}},
+            'additionalProperties':False},
+        description='Read exact selected mesh indices and editable relative keys for a Basis-coordinate propagation. Returns context_fingerprint; does not pose, edit, save or change selection. Scope: one local single-user mesh in Object mode, 2-32 keys, at most 100,000 vertices/one million key points and 2,048 selected vertices. Refuses locked target keys and driven/NLA values.'),
+    'rigging.propagate_shape_key_basis': DccOperation(
+        key='rigging.propagate_shape_key_basis',label='Blender Repair Selected Points in Existing Shape Keys',
+        function='blender_tools.Rigging.shape_key_repair.propagate_shape_key_basis',required=('object_name','expected_context_fingerprint'),
+        optional={'sample_values':None,'tolerance':.0001},mutates_project=True,
+        input_schema={'type':'object','required':['object_name','expected_context_fingerprint'],'properties':{
+            'object_name':{'type':'string','minLength':1},'expected_context_fingerprint':{'type':'string','minLength':1},
+            'sample_values':{'type':['array','null'],'minItems':1,'maxItems':5,'items':{'type':'number','minimum':0,'maximum':1}},
+            'tolerance':{'type':'number','exclusiveMinimum':0,'maximum':.01}},'additionalProperties':False},
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.selected_shape_basis_request',
+            'target_parameter':'object_name','context_target_parameters':['object_name'],'existing_target':True,
+            'steps':[
+                {'step_id':'resolve','action':'query','objective':'Confirm the selected vertices, Basis and existing shape keys',
+                 'depends_on':[],'success_condition':'Read exact identities, component indices and requested sample values without edits.'},
+                {'step_id':'repair','action':'execute','objective':'Copy Basis coordinates only to the selected points in existing keys',
+                 'depends_on':['resolve'],'success_condition':'No new keys or changes to facial coordinates, skin, animation or topology.'},
+                {'step_id':'sample','action':'execute','objective':'Independently sample actual deformation and restore the previous pose values',
+                 'depends_on':['repair'],'success_condition':'Selected geometry stays stable at every requested value and everything outside the selection still deforms the same.'}]},
+        preview={'operation':'rigging.preview_shape_key_propagation','fingerprint_parameter':'expected_context_fingerprint',
+            'require_plan_binding':True,'prepare_in_plan':True,'result_path':'result.context_fingerprint',
+            'identity_parameters':['object_name','sample_values']},
+        inspection={'operation':'rigging.inspect_shape_key_propagation','result_params':{'audit':'result.audit'},'assertions':{'ok':{'equals':True}}},
+        invocation_contract={'planning_defaults':['tolerance'],
+            'literal_number_lists':{'sample_values':['sample_values','blend values','deformation at values']},
+            'argument_effects':{'sample_values':{'meaning':'Exact shape-key blend values at which actual evaluated geometry is tested, including selected-point stability and unchanged unselected deformation.', 'null_value':[0,.5,1]}},
+            'common':'Copies the actual reference/Basis coordinates only at selected mesh indices across all existing non-reference relative keys. Evaluates actual geometry at exactly the effective sample_values, checks stable selected points and exact unchanged unselected deformation, restores values/mutes and verifies raw coordinates, rig, weights, animation and context. Returns a bounded undo checkpoint and audit; rolls back on failure. No file save or operators.'},
+        description='Repair late-added geometry (for example a shrinking tail) inside existing relative mesh shape keys by propagating Basis coordinates only to the currently selected vertices. Keeps the existing facial deformation outside that selection, reference key, rig/weights, Actions, topology, selection and time. Performs real pose/deformation checks at sample_values (default [0,0.5,1], must include zero), not merely setter readback. Requires the exact preview fingerprint; bounded native undo/redo and verified rollback. Does not create keys, insert animation keys, reset mask feathers, unbind skin or replace the rig. sample_values are blend values, not frames.'),
+    'rigging.inspect_shape_key_propagation': DccOperation(
+        key='rigging.inspect_shape_key_propagation',label='Blender Verify Shape-Key Repair With Pose Samples',
+        function='blender_tools.Rigging.shape_key_repair.inspect_shape_key_propagation',required=('audit',),mutates_project=True,
+        input_schema={'type':'object','required':['audit'],'properties':{'audit':{'type':'object'}},'additionalProperties':False},
+        invocation_contract={'temporary_inspection_only':True},
+        description='Independently re-read repaired native coordinates and evaluate the actual mesh across the repair audit blend values. Verify selected points are stable and unselected deformation matches the pre-edit hashes; reject stale identities/data. Temporarily samples scalar values and mutes, restoring them, and therefore requires execution approval. Not a planning-time read or an animation edit.'),
+    'rigging.undo_shape_key_propagation': DccOperation(
+        key='rigging.undo_shape_key_propagation',label='Blender Undo Selected Shape-Key Repair',
+        function='blender_tools.Rigging.shape_key_repair.undo_shape_key_propagation',required=('checkpoint_id',),mutates_project=True,
+        input_schema={'type':'object','required':['checkpoint_id'],'properties':{'checkpoint_id':{'type':'string','minLength':1}},'additionalProperties':False},
+        description='Restore exact previous selected-point coordinates from a same-process bounded checkpoint and return a redo checkpoint. Reacquires exact object/mesh/Key identities and refuses any later coordinate edits. Preserves current selection and time; no operators or saved-file changes.'),
+    "scene.project_context": DccOperation(
+        key="scene.project_context", label="Blender Project Context",
+        function="blender_tools.development_context.collect_project_context_batch",
+        optional={"cursor": 0, "batch_size": 128, "focus": []},
+        input_schema={"type": "object", "properties": {"cursor": {"type": "integer", "minimum": 0},
+            "batch_size": {"type": "integer", "minimum": 1, "maximum": 256},
+            "focus": {"type": "array", "maxItems": 2, "items": {"type": "string"}}}, "additionalProperties": False},
+        description="Read a bounded project asset/relationship inventory for background discovery. No geometry evaluation or edits; not an edit freshness proof.",
+    ),
+    "scene.inspect_dependencies": DccOperation(
+        key="scene.inspect_dependencies", label="Blender Inspect Object References",
+        invocation_contract={"selection_defaults":{"targets":[]}},
+        function="blender_tools.development_context.inspect_object_dependencies",
+        optional={"targets": [], "max_objects": 32, "max_edges": 128, "max_depth": 4,
+            "include_pose_constraints": False, "pose_bones": []},
+        context_read_safe=True,
+        input_schema={"type":"object","properties":{
+            "targets":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1}},
+            "max_objects":{"type":"integer","minimum":1,"maximum":64},
+            "max_edges":{"type":"integer","minimum":1,"maximum":256},
+            "max_depth":{"type":"integer","minimum":1,"maximum":16},
+            "include_pose_constraints":{"type":"boolean"},
+            "pose_bones":{"type":"array","maxItems":32,"items":{"type":"string","minLength":1,"maxLength":1024}}},"additionalProperties":False},
+        description="Read a bounded transitive graph of authored parent, modifier and object-level constraint Object references, exact identities, shared data IDs and reference-cycle components. Useful for shrinkwrap/Boolean troubleshooting. include_pose_constraints=true also reads pose-bone constraint settings, target/pole Object pointers, subtargets and Armature multi-target weights. Optional pose_bones focuses up to 32 exact bones on one root armature; otherwise at most 256 bones across visited armatures. Same-armature bone edges are not object cycles. Includes disabled owners and depth frontiers. No geometry evaluation or edits. Reference cycles alone do not prove native depsgraph cycles; bone-cycle analysis, drivers, node graphs, general collections and dependent geometry require separate inspection. Not an edit freshness binding.",
+    ),
+    "scene.development_context": DccOperation(
+        key="scene.development_context", label="Blender Development Context",
+        invocation_contract={"selection_defaults":{"targets":[]}},
+        function="blender_tools.development_context.collect_development_context",
+        optional={"targets": [], "material_targets": [], "candidate_targets": [], "max_objects": 8, "max_chars": 14000, "allow_missing": False},
+        input_schema={"type": "object", "properties": {
+            "targets": {"type": "array", "items": {"type": "string"}},
+            "material_targets": {"type": "array", "items": {"type": "string"}},
+            "candidate_targets":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":1024}},
+            "max_objects": {"type": "integer", "minimum": 1, "maximum": 16},
+            "allow_missing": {"type": "boolean"},
+            "max_chars": {"type": "integer", "minimum": 2000, "maximum": 48000}}, "additionalProperties": False},
+        description="Read exact named objects or current selection, stored local/delta/world transforms, modifier settings, base-mesh fingerprint, bounded shape-key coordinates/settings/selection and Key Action revisions, stored modern hair Curves offsets/numeric attributes with root/tip samples, verified native RNA owner paths, node/socket types/defaults/links plus curve mappings, color ramps and interface socket defaults, active Action revision and selected channel current values, armature hierarchy/local-pose/pose-constraint and direct target revisions and deform-group names. Constraint revisions cap 1024 owners, 65536 RNA fields, 256 foreign target/subtarget pairs, 32 entries per Armature constraint, 256 ancestors per foreign target chain and 2048 unique foreign ancestor bones. No UI changes or writes; oversized reads refuse an edit binding. Hair reads cap 200k points, 20k curves, 64 attributes and 1m components. Excludes unlimited transitive dependencies, NLA blending, drivers, pose-bone custom control properties, target geometry/weights, skin/mask weight values, mesh UVs and evaluated deformation.",
+    ),
     "cinematics.sequence_ui": DccOperation(
         key="cinematics.sequence_ui",
         label="Blender Open Sequence Workspace",
@@ -414,6 +1291,8 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.script_run",
         required=("code",),
         mutates_project=True,
+        script_globals=("bpy",),
+        invocation_contract={"common":"Evaluated Object.to_mesh results are temporary: release them with the same object's to_mesh_clear in finally. A mesh component can be empty while unrealized Geometry Nodes instances are visible; do not equate those observations."},
         description="Run explicit Blender Python code through the direct bridge.",
     ),
     "api.call": DccOperation(
@@ -422,6 +1301,9 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.api_call",
         required=("function",),
         optional={"args": [], "kwargs": {}},
+        input_schema={"type":"object","required":["function"],"properties":{
+            "function":{"type":"string","minLength":1,"description":"One actual qualified bpy/Python callable path, not a script descriptor or retained object. Use script.run for complete Python algorithms."},
+            "args":{"type":"array"},"kwargs":{"type":"object"}},"additionalProperties":False},
         mutates_project=True,
         description="Call a Blender bpy function/operator with explicit args/kwargs.",
     ),
@@ -447,7 +1329,12 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.material_create",
         required=("material_name",),
         optional={"color": None, "use_nodes": True},
+        input_schema={"type": "object", "required": ["material_name"], "properties": {
+            "material_name": {"type": "string"}, "color": {"type": ["array", "null"], "minItems": 3,
+                "maxItems": 4, "items": {"type": "number"}}, "use_nodes": {"type": "boolean"}}, "additionalProperties": False},
         mutates_project=True,
+        inspection={"operation": "material.inspect", "creates_target": True, "context_kind": "material", "params": {"material_name": "material_name"},
+            "checks": {"color": {"parameter": "color", "normalize": "rgba"}}},
         description="Create a Blender material and optionally set its color.",
     ),
     "material.assign": DccOperation(
@@ -456,7 +1343,11 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.material_assign",
         required=("material_name",),
         optional={"objects": []},
+        input_schema={"type": "object", "required": ["material_name"], "properties": {
+            "material_name": {"type": "string"}, "objects": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": False},
         mutates_project=True,
+        inspection={"operation": "material.inspect", "context_kind": "material", "params": {"material_name": "material_name", "objects": "objects"},
+            "checks": {"assigned_objects": "objects"}},
         description="Assign a material to named objects or the current Blender selection.",
     ),
     "material.set_color": DccOperation(
@@ -464,8 +1355,21 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         label="Blender Set Material Color",
         function="ai_studio.blender.generated.material_set_color",
         required=("material_name", "color"),
+        input_schema={"type": "object", "required": ["material_name", "color"], "properties": {
+            "material_name": {"type": "string"}, "color": {"type": "array", "minItems": 3,
+                "maxItems": 4, "items": {"type": "number"}}}, "additionalProperties": False},
         mutates_project=True,
-        description="Set a Blender material base color/diffuse color.",
+        inspection={"operation": "material.inspect", "context_kind": "material", "params": {"material_name": "material_name"},
+            "checks": {"color": {"parameter": "color", "normalize": "rgba"}}},
+        description="Set an existing Blender material base color/diffuse color. For a new material, use material.create first.",
+    ),
+    "material.inspect": DccOperation(
+        key="material.inspect", label="Blender Inspect Material",
+        function="blender_tools.development_context.inspect_material",
+        required=("material_name",), optional={"objects": []},
+        input_schema={"type": "object", "required": ["material_name"], "properties": {
+            "material_name": {"type": "string"}, "objects": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": False},
+        description="Independently read the material shader color and actual assignments on named objects. No UV or animation requirements.",
     ),
     "modeling.create_primitive": DccOperation(
         key="modeling.create_primitive",
@@ -473,17 +1377,159 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.modeling_create_primitive",
         required=("primitive_type",),
         optional={"name": "Primitive", "location": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0)},
+        input_schema={"type": "object", "required": ["primitive_type"], "properties": {
+            "primitive_type": {"type": "string", "x-user-literals": {shape: r"\b" + shape + r"\b" for shape in
+                ("cube", "sphere", "cylinder", "cone", "plane", "torus")}}, "name": {"type": "string"},
+            "location": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+            "scale": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}, "additionalProperties": False},
         mutates_project=True,
         description="Create a basic geometric mesh primitive in Blender.",
+        inspection={"operation": "modeling.inspect_mesh", "creates_target": True, "params": {"name": "name"},
+                    "checks": {"name": "name"},
+                    "assertions": {"vertices": {"truthy": True}, "polygons": {"truthy": True}}},
+    ),
+    "material.preview_metric_uv": DccOperation(
+        key="material.preview_metric_uv", label="Blender Preview Physical Texture Size",
+        function="blender_tools.mesh_inspection.preview_metric_uv",
+        required=("name","width_cm","height_cm"), optional={},
+        input_schema={"type":"object","required":["name","width_cm","height_cm"],"additionalProperties":False,
+                      "properties":{"name":{"type":"string","minLength":1},
+                                    "width_cm":{"type":"number","exclusiveMinimum":0},
+                                    "height_cm":{"type":"number","exclusiveMinimum":0}}},
+        description="Preview planar metric UV bounds and Point mapping scale for a physical texture repeat in centimeters. No mesh or shader edits."),
+    "modeling.build_asset": DccOperation(
+        key="modeling.build_asset", label="Blender Model Detailed Mesh Parts and PBR Shaders",
+        function="blender_tools.asset_assembly.build_asset", required=("name", "materials", "parts"),
+        input_schema=_blender_asset_schema(), mutates_project=True,
+        invocation_contract={"self_inspecting": True, "creation_identity": ["name"],
+            "repeated_members": {"collection": "parts", "label": "name", "count": "count"},
+            "finish_cues": {
+                "materials.emission": ["emitting", "emissive", "glowing", "self-lit", "self-illuminated"],
+                "materials.bump": ["bumpy", "bump map", "noise bump", "bump mapping"],
+                "parts.bevel": ["beveled", "bevelled", "rounded edges", "rounded corners"],
+            },
+            "assembly": {
+            "authoring_verbs": ["model"], "accepts_custom_objects": True,
+            "other_subjects": ["material", "materials", "shader", "shaders", "texture", "textures",
+                               "light", "camera rig", "animation", "keyframe", "armature", "rig",
+                               "node group", "scene", "script", "file", "modifier", "collection"],
+            "authoring_subjects": ["model", "asset", "prop", "mesh", "assembly"],
+            "part_subjects": ["bevel", "bevels", "beveled", "parts", "shader", "shaders", "materials",
+                              "metallic", "roughness", "bump", "emission", "PBR", "repeated details"],
+            "related_operations": ["modeling.inspect_asset"]}},
+        inspection={"operation": "modeling.inspect_asset", "creates_target": True,
+                    "params": {"name": "name"},
+                    "checks": {"name": "name", "part_count": {"parameter": "parts", "normalize": "length"},
+                               "material_count": {"parameter": "materials", "normalize": "length"},
+                               "parts": {"parameter": "parts", "record_fields": True},
+                               "materials": {"parameter": "materials", "record_fields": True}},
+                    "assertions": {"has_geometry": {"equals": True}}},
+        description="Create a new multi-part 3D model or prop with editable mesh objects, bevels, repeated details "
+                    "and shared Principled shader materials. Design the parts and proportions. XYZ size is full "
+                    "dimensions before rotation, location is the center, Z up, X right, front faces negative Y. "
+                    "Place surface details against the outside faces of their support. Cylinders point along Z "
+                    "before XYZ rotation in degrees. Use count with nonzero step for "
+                    "a linear array. Turned and fluted solids and collars face +Z. Surround, graduations and "
+                    "louvers face -Y. Stylized character and creature profiles face -Y with Z up. The facet_ variants use flat shading. Profiles include edge shaping. Only bevel primitives, below half "
+                    "the smallest dimension. Materials use linear RGB color, "
+                    "metallic and roughness from 0 to 1, optional noise bump and emission strength. Omit unused "
+                    "options. Use unique short local names and use every material. Max 512 objects. No overwrite."),
+    "render.preview_asset_draft": DccOperation(
+        key="render.preview_asset_draft", label="Blender Render Temporary Assembly",
+        function="blender_tools.asset_preview.preview_asset_draft",
+        required=("name", "materials", "parts", "filepath"), mutates_project=True,
+        input_schema={**_blender_asset_schema(), "required":["name","materials","parts","filepath"],
+                      "properties": {**_blender_asset_schema()["properties"],
+                                     "filepath": {"type":"string", "minLength":5, "pattern":r"\.[pP][nN][gG]$"}}},
+        description="Measure an assembly draft in a temporary Blender scene. Writes three new PNGs at an absolute "
+                    "path and its _left and _rear siblings. Reports geometry and pixel measurements per view. "
+                    "Use only with preview approval. Does not create an asset in the project."),
+    "modeling.inspect_asset": DccOperation(
+        key="modeling.inspect_asset", label="Blender Inspect Modeled Parts and Shader Networks",
+        function="blender_tools.asset_assembly.inspect_asset", required=("name",), context_read_safe=True,
+        input_schema={"type": "object", "required": ["name"], "additionalProperties": False,
+                      "properties": {"name": _blender_asset_schema()["properties"]["name"]}},
+        description="Measure a modeling.build_asset hierarchy, repeated mesh transforms, evaluated geometry, "
+                    "applied materials and live shader links."),
+    "modeling.create_digit_instance_pool": DccOperation(
+        key="modeling.create_digit_instance_pool", label="Blender Build Editable Digit Instance Pool",
+        function="blender_tools.digit_instance_pool.create_digit_instance_pool",
+        required=("name",), optional={"digits":"0123456789", "columns":12, "rows":12, "seed":7},
+        input_schema={"type":"object","required":["name"],"additionalProperties":False,
+            "properties":{"name":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9 _-]{0,37}$"},
+                          "digits":{"type":"string","pattern":"^[0-9]{1,10}$"},
+                          "columns":{"type":"integer","minimum":2,"maximum":32},
+                          "rows":{"type":"integer","minimum":2,"maximum":32},
+                          "seed":{"type":"integer","minimum":0,"maximum":2147483647}}},
+        mutates_project=True,
+        inspection={"operation":"modeling.inspect_digit_instance_pool","creates_target":True,
+                    "params":{"name":"name"},"checks":{"digits":"digits","columns":"columns","rows":"rows","seed":"seed"},
+                    "assertions":{"uses_live_instance_pool":{"equals":True}}},
+        description="Build a new Geometry Nodes grid object with an editable digit string, seeded Pick Instance and a pool that resizes with the generated glyph curves. Do not overwrite, realize, or save.",
+    ),
+    "modeling.inspect_digit_instance_pool": DccOperation(
+        key="modeling.inspect_digit_instance_pool", label="Blender Inspect Digit Pool Controls and Wiring",
+        function="blender_tools.digit_instance_pool.inspect_digit_instance_pool",
+        required=("name",), context_read_safe=True,
+        description="Read the digit pool string, grid dimensions, seed and graph wiring. This is not evaluated geometry or proof of rendered visibility.",
+    ),
+    "modeling.inspect_mesh": DccOperation(
+        key="modeling.inspect_mesh", label="Blender Inspect Mesh", function="blender_tools.mesh_inspection.inspect_mesh",
+        required=("name",),
+        optional={"surface_metrics":False,"evaluated":True,"planarity_tolerance":1e-6,"instance_summary":False,"edge_attribute":""},
+        context_read_safe=True,
+        input_schema={"type": "object", "required": ["name"], "properties": {"name": {"type": "string"},
+            "edge_attribute":{"type":"string","maxLength":255},"surface_metrics":{"type":"boolean"},"evaluated":{"type":"boolean"},"instance_summary":{"type":"boolean"},
+            "planarity_tolerance":{"type":"number","minimum":1e-12,"maximum":1000}}, "additionalProperties": False},
+        description="Set edge_attribute to a named integer or Boolean edge tag for counts and nonzero local endpoints on evaluated or base geometry. Check completeness flags for truncated results. Read a mesh object's identity, transform, base topology counts and local bounds without changing selection. Optional surface_metrics=true measures world-space polygon side counts, face planarity, edge length range and edge incidence of the actual mesh component, using evaluated modifiers by default (evaluated=true). Unrealized instances and non-mesh Geometry Nodes components are excluded from surface metrics. Optional instance_summary=true separately counts current dependency-graph instances generated by this object, their sources, bounded transform details and union of evaluated mesh-instance bounding boxes without realizing instances. It always uses the current dependency graph, independently of evaluated. Limited to 10k graph entries, 1024 matching instances and 128 sources; detail rows capped at 32 with explicit completeness. Neither measurement proves rendered visibility or nested component coverage. Distances are Blender units; scene unit scale is reported separately. Default reads stay cheap. Deep surface proof is bounded to 100k vertices, 200k edges and 400k corners; both optional reads refuse stale Edit Mode geometry. Temporary meshes are always released. Does not establish self-intersection, winding, CAD import or fabrication readiness.",
+    ),
+    "modeling.create_procedural_wall": DccOperation(
+        key="modeling.create_procedural_wall",
+        label="Blender Create Procedural Wall",
+        function="blender_tools.procedural.create_procedural_wall_json",
+        optional={
+            "name": "ProceduralWall",
+            "path_points": None,
+            "height": None,
+            "thickness": None,
+            "corner_radius": None,
+            "style": None,
+            "collection_name": "TechConnector",
+        },
+        mutates_project=True,
+        description="Create or update a curve-driven Geometry Nodes wall. Height/thickness/radius are meters. Style 0=stone, 1=metal. Editable path and controls remain native assets.",
+        idempotent=True,
+        literal_planning={"parser": "tech_connector.services.dcc_literal_request_service.parse_complete_wall_request",
+                          "target_parameter": "name"},
+        inspection={"operation":"modeling.inspect_procedural_wall","params":{"name":"name"},
+                    "creates_target":True,
+                    "checks":{"controls.height":"height","controls.thickness":"thickness","controls.style":"style",
+                              "controls.corner_radius":"corner_radius",
+                              "path_coordinates":"path_points",
+                              "path_points":{"parameter":"path_points","normalize":"length"}},
+                    "assertions":{"material_style_matches":{"equals":True}}},
+        input_schema={"type":"object","properties":{
+            "name":{"type":"string","minLength":1},"collection_name":{"type":"string","minLength":1,"default":"TechConnector"},
+            "height":{"type":["number","null"],"exclusiveMinimum":0},"thickness":{"type":["number","null"],"exclusiveMinimum":0},
+            "corner_radius":{"type":["number","null"],"minimum":0},"style":{"type":["integer","null"],"enum":[0,1,None]},
+            "path_points":{"type":["array","null"],"minItems":2,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}},
+        },"additionalProperties":False},
+    ),
+    "modeling.inspect_procedural_wall": DccOperation(
+        key="modeling.inspect_procedural_wall", label="Blender Inspect Procedural Wall",
+        function="blender_tools.procedural.inspect_procedural_wall_json", required=("name",),
+        invocation_contract={"result_identity": {"object": "name"}},
+        description="Independently inspect procedural wall path, editable controls, materials, evaluated geometry and dimensions without changing selection.",
+        input_schema={"type":"object","required":["name"],"properties":{"name":{"type":"string"}},"additionalProperties":False},
     ),
     "render.render_scene": DccOperation(
         key="render.render_scene",
         label="Blender Render Scene",
         function="blender_tools.render.render_scene",
         required=("output_path",),
-        optional={"camera_name": "Camera", "resolution": (1920, 1080), "engine": "CYCLES"},
-        mutates_project=False,
-        description="Render the active viewport or camera view in Blender.",
+        optional={"camera_name": "", "resolution": (), "engine": "", "use_viewport": False},
+        mutates_project=True,
+        description="Write a Blender still to a new output path. Use use_viewport=true for a single 3D viewport, otherwise use the active or named scene camera. Empty engine preserves the scene engine.",
     ),
     "io.export_fbx": DccOperation(
         key="io.export_fbx",
@@ -495,11 +1541,21 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
             "apply_unit_scale": True,
             "axis_forward": "-Z",
             "axis_up": "Y",
-            "object_names": [],
+            "object_names": None,
             "bake_animation": True,
+            "add_leaf_bones":False,"start_frame":None,"end_frame":None,"overwrite":False,
         },
-        mutates_project=False,
-        description="Export current scene or selection as FBX.",
+        input_schema={"type":"object","required":["filepath"],"properties":{
+            "filepath":{"type":"string","minLength":1},"selected_only":{"type":"boolean"},
+            "apply_unit_scale":{"type":"boolean"},
+            "axis_forward":{"type":"string","enum":["X","Y","Z","-X","-Y","-Z"]},
+            "axis_up":{"type":"string","enum":["X","Y","Z","-X","-Y","-Z"]},
+            "object_names":{"type":["array","null"],"items":{"type":"string"},"minItems":1,"uniqueItems":True},
+            "bake_animation":{"type":"boolean"},"add_leaf_bones":{"type":"boolean"},
+            "start_frame":{"type":["integer","null"]},"end_frame":{"type":["integer","null"]},
+            "overwrite":{"type":"boolean"}},"additionalProperties":False},
+        mutates_project=True,
+        description="Export current scene, selection or exact object_names as FBX. Optional start_frame/end_frame bind the clip. Restores selection, active object and timeline, publishes a verified nonempty file atomically and protects existing files unless overwrite=true. File existence is not proof of motion, axis or material fidelity; independently reimport and compare those outcomes.",
     ),
     "blender.clean_animation": DccOperation(
         key="blender.clean_animation",
@@ -507,7 +1563,7 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.blender_clean_animation",
         optional={"armature": "", "action": "", "frame_range": [], "cleanup": []},
         mutates_project=True,
-        description="Clean a Blender mocap/action clip by trimming range, simplifying curves, and preserving root-motion/export metadata.",
+        description="Trim keys outside the frame range on one active Action slot and set timeline bounds. Accepts only 'trim frame range' cleanup. Does not filter jitter, simplify or retarget.",
     ),
     "blender.scan_animation": DccOperation(
         key="blender.scan_animation",
@@ -523,7 +1579,7 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.blender.generated.blender_export_fbx",
         required=("output_path",),
         optional={"selection": "", "settings": {"axis_forward": "-Y", "axis_up": "Z", "apply_unit_scale": True, "bake_animation": True}},
-        mutates_project=False,
+        mutates_project=True,
         description="Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
     ),
     "pipeline.process_meshes_for_transfer": DccOperation(
@@ -568,14 +1624,44 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=True,
         description="Auto-map an imported armature, validate the mapping, and build editable Blender controls.",
     ),
+    "animation.export_verified_fbx": DccOperation(
+        key="animation.export_verified_fbx", label="Blender Bake, Export and Verify Skeletal Motion",
+        function="blender_tools.animation_export.export_verified_motion_fbx",
+        required=("armature_name", "filepath", "start_frame", "end_frame"), optional={"tolerance":0.0001},
+        input_schema={"type":"object","required":["armature_name","filepath","start_frame","end_frame"],
+            "properties":{"armature_name":{"type":"string","minLength":1},
+                "filepath":{"type":"string","minLength":1},
+                "start_frame":{"type":"integer","minimum":-1048574,"maximum":1048574},
+                "end_frame":{"type":"integer","minimum":-1048574,"maximum":1048574},
+                "tolerance":{"type":"number","exclusiveMinimum":0,"maximum":0.01}},"additionalProperties":False},
+        mutates_project=True,
+        description="Complete skeletal-motion workflow: bake an exact armature and its constraints onto an independent export copy/Action, export only that skeleton to a NEW FBX, reimport a separate skeleton, and compare every bone world matrix at EVERY integer frame in the clip. Reuses animation.bake and IO tools. Preserves source rig/constraints/Actions, selection and time. Keeps both native copies for review; rolls back generated data and its unchanged published file on failure. Limits: 1,000 frames, 256 bones, 50,000 transforms, 128 MiB FBX. No mesh/skin/material export or second-vendor qualification.",
+        inspection={"operation":"animation.inspect_motion_export", "params":{},
+            "result_params":{"audit":"result.audit"},"assertions":{"ok":{"equals":True}}},
+        invocation_contract={"planning_defaults":["tolerance"]},
+    ),
+    "animation.inspect_motion_export": DccOperation(
+        key="animation.inspect_motion_export",label="Blender Inspect Verified Motion Export",
+        function="blender_tools.animation_export.inspect_motion_export",required=("audit",),
+        input_schema={"type":"object","required":["audit"],"properties":{"audit":{"type":"object"}},"additionalProperties":False},
+        context_read_safe=True,
+        description="Read the exact audit from export_verified_fbx; check native identities, original source revision, file checksum, and actual baked/reimported bone world matrices at every clip frame. Does not create, import, bake or export content.",
+    ),
     "animation.bake": DccOperation(
         key="animation.bake",
         label="Blender Bake Animation",
         function="blender_tools.animation.bake_keyframes",
         required=("start_frame", "end_frame"),
-        optional={"only_selected": True},
+        optional={"only_selected": True,"object_names":None,"sample_step":1,"tolerance":1e-4},
+        input_schema={"type":"object","required":["start_frame","end_frame"],"properties":{
+            "start_frame":{"type":"integer"},"end_frame":{"type":"integer"},
+            "only_selected":{"type":"boolean"},
+            "object_names":{"type":["array","null"],"items":{"type":"string"},"minItems":1,"maxItems":64,"uniqueItems":True},
+            "sample_step":{"type":"integer","minimum":1,"maximum":100},
+            "tolerance":{"type":"number","exclusiveMinimum":0,"maximum":0.01}},"additionalProperties":False},
         mutates_project=True,
-        description="Bake animation keyframes for selected objects/rigs in Blender.",
+        description="Bake evaluated object and complete pose-bone animation onto separate export copies with independent Actions. Returns baked_objects for subsequent export. Preserves source motion, constraints, Actions, selection and time; mutes copied constraints/drivers/NLA and independently compares sampled world transforms. Removes copies on failure. Not texture/material/lightmap baking, mesh deformation or file roundtrip qualification.",
+        invocation_contract={"planning_defaults":["tolerance"]},
     ),
     "animation.set_key": DccOperation(
         key="animation.set_key",
@@ -583,8 +1669,69 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="blender_tools.animation.set_keyframe",
         required=("object_name", "data_path", "frame", "value"),
         optional={"index": -1},
+        input_schema={"type": "object", "required": ["object_name", "data_path", "frame", "value"], "properties": {
+            "object_name": {"type": "string"},
+            "data_path": {"type": "string", "description": 'RNA property path: location, pose.bones["Bone"].rotation_euler, data.shape_keys.key_blocks["Smile"].value, or ["Grip"]. Uses the actual owning Object/Key datablock Action.'},
+            "frame": {"type": "integer"}, "index": {"type": "integer", "minimum": -1},
+            "value": {"type": ["number", "boolean", "string", "array"],
+                "description": "Actual property value, not a type/reference descriptor. Use a 3-number location array with index=-1, or a scalar for a single component index."}}, "additionalProperties": False},
         mutates_project=True,
-        description="Set a Blender property value and insert a keyframe.",
+        inspection={"operation": "animation.inspect_key", "params": {"object_name": "object_name", "data_path": "data_path", "frame": "frame", "index": "index"},
+            "checks": {"value": "value"}, "assertions": {"keyed": {"equals": True}}},
+        description="Set and independently verify a numeric Blender key on an object, pose bone, custom property or shape key. Preserves the owning Action/slot; rejects shared Actions, conflicting layers, drivers and active NLA. Failed insertion/readback restores the property and affected key points/handles.",
+    ),
+    "animation.preview_visibility_keys": DccOperation(
+        key="animation.preview_visibility_keys", label="Blender Preview Timeline Visibility Keys",
+        function="blender_tools.animation.preview_visibility_keys",
+        required=("object_name","channel","keys"), context_read_safe=True,
+        input_schema={'type':'object','additionalProperties':False,'required':['object_name','channel','keys'],
+            'properties':{'object_name':{'type':'string','minLength':1},'channel':{'enum':['viewport','render']},
+                'keys':{'type':'array','minItems':1,'maxItems':64,'items':{'type':'object',
+                    'required':['frame','visible'],'additionalProperties':False,
+                    'properties':{'frame':{'type':'integer','minimum':-1000000,'maximum':1000000},
+                                  'visible':{'type':'boolean'}}}}}},
+        description="Bind the exact editable Blender object, its current Action slot and the explicitly chosen viewport or render visibility channel. Preview exact on/off frames without writing keys or moving time. Reject linked/shared, conflicting, driven or unsupported channels.",
+    ),
+    "animation.apply_visibility_keys": DccOperation(
+        key="animation.apply_visibility_keys", label="Blender Apply Timeline Visibility Keys",
+        function="blender_tools.animation.apply_visibility_keys",
+        required=("object_name","channel","keys","expected_context_fingerprint"), mutates_project=True,
+        input_schema={'type':'object','additionalProperties':False,'required':['object_name','channel','keys','expected_context_fingerprint'],
+            'properties':{'object_name':{'type':'string','minLength':1},'channel':{'enum':['viewport','render']},
+                'keys':{'type':'array','minItems':1,'maxItems':64,'items':{'type':'object',
+                    'required':['frame','visible'],'additionalProperties':False,
+                    'properties':{'frame':{'type':'integer','minimum':-1000000,'maximum':1000000},
+                                  'visible':{'type':'boolean'}}}},'expected_context_fingerprint':{'type':'string','minLength':64,'maxLength':64}}},
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.blender_visibility_schedule_request',
+                         'target_parameter':'object_name','existing_target':True},
+        preview={'operation':'animation.preview_visibility_keys','require_plan_binding':True,'prepare_in_plan':True,
+            'identity_parameters':['object_name','channel','keys'],'result_path':'result.context_fingerprint'},
+        inspection={'operation':'animation.inspect_visibility_keys','result_params':{'audit':'result.audit'},
+                    'assertions':{'ok':{'equals':True}}},
+        description="Author the entire explicit native on/off key schedule on either viewport or render visibility, not both. Preserve other keys, animation and current time. Refresh the value at the unchanged current frame and verify every requested key. Restore the scoped visibility channel if any key or verification fails. Not an Outliner hide toggle or a rendered-frame inspection.",
+    ),
+    "animation.inspect_visibility_keys": DccOperation(
+        key="animation.inspect_visibility_keys", label="Blender Verify Timeline Visibility Keys",
+        function="blender_tools.animation.inspect_visibility_keys", required=("audit",),
+        input_schema={'type':'object','required':['audit'],'additionalProperties':False,'properties':{'audit':{'type':'object'}}},
+        description="Independently evaluate the exact edited visibility curve and current-frame property using its audit, without scrubbing or changing any scene object.",
+    ),
+    "animation.inspect_nla_motion": DccOperation(
+        key="animation.inspect_nla_motion", label="Blender Compare NLA Track Motion",
+        function="blender_tools.animation.inspect_nla_motion", required=("object_name", "start_frame", "end_frame"),
+        optional={}, input_schema={"type": "object", "additionalProperties": False,
+            "required": ["object_name", "start_frame", "end_frame"],
+            "properties": {"object_name": {"type": "string", "minLength": 1},
+                           "start_frame": {"type": "integer"}, "end_frame": {"type": "integer"}}},
+        description="Diagnose NLA tracks playing identical animation on a Blender armature. Compare evaluated deform bones over 2ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ120 shared frames. Temporarily changes time and track mutes, then restores them. Matching motion alone does not justify removing constraints.",
+    ),
+    "animation.inspect_key": DccOperation(
+        key="animation.inspect_key", label="Blender Inspect Keyframe",
+        function="blender_tools.animation.inspect_keyframe", required=("object_name", "data_path", "frame"), optional={"index": -1},
+        input_schema={"type": "object", "required": ["object_name", "data_path", "frame"], "properties": {
+            "object_name": {"type": "string"}, "data_path": {"type": "string"}, "frame": {"type": "integer"},
+            "index": {"type": "integer", "minimum": -1}}, "additionalProperties": False},
+        description="Independently read actual keyframe presence and F-curve value at a frame in the object's active Action slot. Does not require UVs or change the current timeline frame.",
     ),
     "workflow.inspect_generalist_asset": DccOperation(
         key="workflow.inspect_generalist_asset",
@@ -592,6 +1739,9 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         function="blender_tools.validation.inspect_generalist_asset",
         required=("object_name", "material_name"),
         optional={"start_frame": 1, "end_frame": 24},
+        input_schema={"type": "object", "required": ["object_name", "material_name"], "properties": {
+            "object_name": {"type": "string"}, "material_name": {"type": "string"},
+            "start_frame": {"type": "integer"}, "end_frame": {"type": "integer"}}, "additionalProperties": False},
         description="Read back topology, UV/material assignment, and authored animation range.",
     ),
 }
@@ -613,7 +1763,7 @@ SUBSTANCE_PAINTER_OPERATIONS: dict[str, DccOperation] = {
         function="substance_painter_tools.textures.export_textures",
         required=("output_path",),
         optional={"preset_name": "PBR Metallic Roughness", "resolution": 2048},
-        mutates_project=False,
+        mutates_project=True,
         description="Export textured maps to a directory.",
     ),
     "material.apply": DccOperation(
@@ -627,6 +1777,401 @@ SUBSTANCE_PAINTER_OPERATIONS: dict[str, DccOperation] = {
         execution_mode="user_delegated",
     ),
 }
+
+_bone_rename_defaults={'armature_name':'','mode':'flip_sides','name_map':None,'bone_names':None,'strip_digits':False,'selected_only':False}
+def _modular_strip_operation(mode):
+    name = f"{mode}_modular_strip"
+    write = mode == "build"
+    inspect = mode == "inspect"
+    props = {
+        "target": {"type": "string", "minLength": 1, "maxLength": 44},
+        "modules": {"type": "string", "minLength": 1, "maxLength": 44},
+        "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "max_picks": {"type": "integer", "minimum": 1, "maximum": 256},
+    }
+    required = ("target", "modules")
+    identity = list(props)
+    if write:
+        props["expected_context_fingerprint"] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        required += ("expected_context_fingerprint",)
+    elif inspect:
+        props, required = {"audit": {"type": "object"}}, ("audit",)
+    steps = [
+        ("measure", "inspect", "Read the plane and module collection", [],
+         "Capture the exact carrier, collection membership and finite local X bounds"),
+        ("select", "analyze", "Choose modules using the seed and the current pool size", ["measure"],
+         "Each repeat iteration addresses one valid source"),
+        ("place", "execute", "Place each measured module at the running cursor without changing its size", ["select"],
+         "Align each left edge to the prior right edge using local geometry, not object origins"),
+        ("stop", "execute", "Keep only the prefix that fits before the first overshoot", ["place"],
+         "Accept an exact fit, discard the first overflow and disable subsequent picks"),
+        ("readback", "validate", "Read back the resulting Geometry Nodes modifier and its feedback links", ["stop"],
+         "Confirm the exact modifier, collection, seed control and cursor/stop wiring"),
+    ]
+    return DccOperation(
+        key="modeling."+name, label="Blender "+name.replace("_"," ").title(),
+        function="blender_tools.modular_strip."+name, required=required,
+        optional={} if inspect else {"seed":0, "max_picks":128},
+        input_schema={"type":"object", "properties":props, "required":list(required), "additionalProperties":False},
+        mutates_project=write, context_read_safe=mode=="preview",
+        literal_planning={"parser":"tech_connector.services.dcc_literal_request_service.modular_strip_request",
+            "target_parameter":"target", "existing_target":True,
+            "steps":[{"step_id":i, "action":a, "objective":o, "depends_on":d, "success_condition":c}
+                     for i,a,o,d,c in steps],
+            "assumptions":["One straight local-X strip from plain mesh modules. The placement cap bounds evaluation.",
+                           "Planning preview reads bounds. Modifier readback checks wiring; evaluate geometry to check spacing."]
+        } if write else {},
+        preview={"operation":"modeling.preview_modular_strip", "prepare_in_plan":True, "require_plan_binding":True,
+                 "result_path":"result.context_fingerprint", "identity_parameters":identity} if write else {},
+        inspection={"operation":"modeling.inspect_modular_strip", "result_params":{"audit":"result.audit"},
+                    "assertions":{"ok":{"equals":True}}} if write else {},
+        description={
+            "preview":"Read the carrier bounds and live direct collection membership and module lengths. No edits.",
+            "build":"Add an editable native repeat-zone modifier to a plane. Pick a live collection instance per seeded draw, measure its evaluated X width, pack edge to edge, keep a running cursor, and stop without placing the first overshoot. Preserve source objects and output discrete instances. Requires an exact preview.",
+            "inspect":"Read the exact modifier, collection, exposed seed and native feedback links. Does not evaluate spacing or overflow.",
+        }[mode],
+    )
+
+
+for _modular_mode in ("preview","build","inspect"):
+    _modular_op = _modular_strip_operation(_modular_mode)
+    BLENDER_OPERATIONS[_modular_op.key] = _modular_op
+
+
+def _path_spacing_operation(mode):
+    apply = mode=='apply'
+    name = mode+'_path_spacing'
+    fields={n:{'type':'string','minLength':1} for n in ('track',)}
+    fields['count']={'type':'integer','minimum':2,'maximum':128}
+    fields['spacing']={'type':'number','minimum':0.0001,'maximum':10000}
+    identity=list(fields)
+    if apply:
+        fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='animation.'+name,label='Blender '+name.replace('_',' ').title(),
+        function='blender_tools.animation.'+name,required=tuple(fields),optional={},
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        context_read_safe=not apply,mutates_project=apply,
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.path_spacing_request',
+                          'target_parameter':'track','existing_target':True} if apply else {},
+        inspection={'operation':'animation.inspect_path_spacing','params':{k:k for k in identity},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'animation.preview_path_spacing','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        description=mode.title()+' synchronized linear Follow Path offsets for selected cars, preserving keyed positions.')
+
+
+for _mode in ('preview','inspect','apply'):
+    _path_spacing_op = _path_spacing_operation(_mode)
+    BLENDER_OPERATIONS[_path_spacing_op.key] = _path_spacing_op
+
+
+def _strip_operation(mode):
+    apply = mode=='apply'
+    name = mode+'_strip'
+    fields={n:{'type':'string','minLength':1} for n in ('mesh','attribute')}
+    fields['stages']={'type':'integer','minimum':1,'maximum':32}
+    fields['distance']={'type':'number','minimum':0.0001,'maximum':10000}
+    identity=list(fields)
+    if apply:
+        fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='geometry.'+name,label='Blender '+name.replace('_',' ').title(),
+        function='blender_tools.edge_strip.'+name,required=tuple(fields),optional={},
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        context_read_safe=not apply,mutates_project=apply,
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.strip_request',
+                          'target_parameter':'mesh','existing_target':True} if apply else {},
+        inspection={'operation':'geometry.inspect_strip','params':{k:k for k in identity},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'geometry.preview_strip','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        description=mode.title()+' an editable XY edge strip along local Z with numbered top edges and untagged sides.')
+
+
+for _mode in ('preview','inspect','apply'):
+    _strip_op = _strip_operation(_mode)
+    BLENDER_OPERATIONS[_strip_op.key] = _strip_op
+
+
+def _ik_controller_operation(mode):
+    apply = mode=='apply'
+    name = mode+'_ik_controller'
+    fields={n:{'type':'string','minLength':1} for n in ('armature','controller')}
+    fields['count']={'type':'integer','minimum':2,'maximum':32}
+    identity=list(fields)
+    if apply:
+        fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(key='rigging.'+name,label='Blender '+name.replace('_',' ').title(),
+        function='blender_tools.Rigging.ik_controller.'+name,required=tuple(fields),optional={},
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        context_read_safe=not apply,mutates_project=apply,
+        literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.ik_controller_request',
+                          'target_parameter':'armature','existing_target':True} if apply else {},
+        inspection={'operation':'rigging.inspect_ik_controller','params':{k:k for k in identity},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'rigging.preview_ik_controller','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        description=mode.title()+' one empty controller for independent non-stretch two-bone IK chains, retaining distinct sockets.')
+
+
+for _mode in ('preview','inspect','apply'):
+    _ik_op = _ik_controller_operation(_mode)
+    BLENDER_OPERATIONS[_ik_op.key] = _ik_op
+
+
+def _hair_profile_operation(mode):
+    name = mode + '_hair_profile'
+    apply = mode == 'apply'
+    identity = ['hair', 'surface', 'profile', 'vertex_group']
+    fields = {k: {'type':'string', 'minLength':1} for k in identity}
+    if apply:
+        fields['expected_context_fingerprint'] = {'type':'string','pattern':'^[0-9a-f]{64}$'}
+    return DccOperation(
+        key='geometry.'+name, label='Blender '+name.replace('_',' ').title(),
+        function='blender_tools.hair_profile.'+name, required=tuple(fields), optional={},
+        inspection={'operation':'geometry.inspect_hair_profile','params':{k:k for k in identity},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'geometry.preview_hair_profile','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        context_read_safe=not apply, mutates_project=apply,
+        input_schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False},
+        description=mode.title()+' editable hair geometry driven by surface weights and a closed curve profile.')
+
+
+for _hair_mode in ('preview','inspect','apply'):
+    _hair_op = _hair_profile_operation(_hair_mode)
+    BLENDER_OPERATIONS[_hair_op.key] = _hair_op
+
+
+def _metric_panel_operation(apply,inspect=False):
+    name = 'inspect_metric_panels' if inspect else 'apply_metric_panels' if apply else 'preview_metric_panels'
+    fields = {
+        'names': {'type':'array','items':{'type':'string','minLength':1},
+                  'uniqueItems':True,'minItems':1,'maxItems':64},
+        'width_cm': {'type':'number','exclusiveMinimum':0},
+        'height_cm': {'type':'number','exclusiveMinimum':0},
+    }
+    if apply:
+        fields['expected_context_fingerprint'] = {'type':'string','pattern':'^[0-9a-f]{64}$'}
+    required=tuple(fields)
+    identity=['names','width_cm','height_cm','material_name','image_name']
+    fields.update(material_name={'type':'string'},image_name={'type':'string'})
+    return DccOperation(
+        key='material.'+name,label='Blender '+name.replace('_',' ').title(),
+        function='blender_tools.mesh_inspection.'+name,required=required,optional={'material_name':'','image_name':''},
+        inspection={'operation':'material.inspect_metric_panels','params':{k:k for k in identity},
+                    'assertions':{'ok':{'equals':True}}} if apply else {},
+        preview={'operation':'material.preview_metric_panels','require_plan_binding':True,'prepare_in_plan':True,
+                 'result_path':'result.context_fingerprint','identity_parameters':identity} if apply else {},
+        context_read_safe=not apply, mutates_project=apply,
+        input_schema={'type':'object','properties':fields,'required':list(required),'additionalProperties':False},
+        description='Read back panel UVs and mapping scale against expected repeat distances and optional material_name and image_name.' if inspect else ('Replace active render UVs and shared Point scale using the matching preview context_fingerprint as expected_context_fingerprint. '
+                     if apply else 'Read-only shared material preview returning context_fingerprint for apply_metric_panels. ')+
+                    'Include every planar panel using the material. Specify horizontal and vertical image repeats in centimeters. Requires a flat repeating image with UV to Point mapping.')
+
+BLENDER_OPERATIONS['material.inspect_metric_panels']=_metric_panel_operation(False,True)
+for _panel_apply in (False,True):
+    _panel_op = _metric_panel_operation(_panel_apply)
+    BLENDER_OPERATIONS[_panel_op.key] = _panel_op
+
+
+for _key, _handler, _label, _required, _defaults, _options in (
+    ("mesh.image_to_relief", "image_to_relief", "Create a textured heightfield mesh from a loaded image",
+     ("image_name","object_name"), {"resolution":64,"depth":0.2,"alpha_threshold":0.0,"solid_thickness":0.0},
+     {"resolution":{"type":"integer","minimum":2,"maximum":256},"depth":{"type":"number","minimum":0},
+      "alpha_threshold":{"type":"number","minimum":0,"maximum":1},"solid_thickness":{"type":"number","minimum":0}}),
+    ("rigging.rig_mesh_chain", "rig_mesh_chain", "Fit a weighted deform chain along an elongated mesh",
+     ("mesh_name","rig_name"), {"bone_count":4}, {"bone_count":{"type":"integer","minimum":2,"maximum":32}}),
+    ("animation.animate_from_movie_track", "animate_from_movie_track", "Animate an object's position from a tracked video marker",
+     ("clip_name","track_name","object_name"), {"units_per_frame_width":1.0},
+     {"units_per_frame_width":{"type":"number","exclusiveMinimum":0}}),
+):
+    BLENDER_OPERATIONS[_key] = DccOperation(
+        key=_key, label=_label, description=_label, function="blender_tools.creator_assets."+_handler,
+        required=_required, optional=_defaults, mutates_project=True,
+        input_schema={"type":"object","properties":{**{n:{"type":"string","minLength":1} for n in _required},**_options},
+                      "required":list(_required),"additionalProperties":False})
+
+BLENDER_OPERATIONS["animation.track_video_markers"] = DccOperation(
+    key="animation.track_video_markers",label="Track colored landmarks in a new Blender Movie Clip",
+    function="ai_studio.blender.generated.track_video_markers",mutates_project=True,
+    description="Create an editable Movie Clip with named joint tracks from one local video. Identify each colored "
+                "marker by RGB. Decode all markers together and reject missing observations before creating the clip.",
+    required=("video_path","clip_name","markers"),optional={"tolerance":40},
+    input_schema={"type":"object","required":["video_path","clip_name","markers"],"additionalProperties":False,
+                  "properties":{"clip_name":{"type":"string","minLength":1},"video_path":{"type":"string","minLength":1},
+                                "markers":{"type":"object","minProperties":1,"maxProperties":16,
+                                           "propertyNames":{"type":"string","minLength":1,"maxLength":55},
+                                           "additionalProperties":{"type":"array","minItems":3,"maxItems":3,
+                                           "items":{"type":"integer","minimum":0,"maximum":255}}},
+                                "tolerance":{"type":"integer","minimum":0,"maximum":100}}})
+
+BLENDER_OPERATIONS["animation.animate_chain_from_movie_tracks"] = DccOperation(
+    key="animation.animate_chain_from_movie_tracks",label="Animate a connected bone chain from movie tracks",
+    function="blender_tools.creator_assets.animate_chain_from_movie_tracks",mutates_project=True,
+    description="Retarget in-plane joint motion from ordered tracked points to rotation keys on a neutral Blender FK chain. "
+                "Use N+1 synchronized tracks for N consecutive bones, in parent-to-child order.",
+    required=("clip_name","track_names","rig_name","bone_names"),optional={"plane":"XY"},
+    input_schema={"type":"object","required":["clip_name","track_names","rig_name","bone_names"],"additionalProperties":False,
+                  "properties":{"clip_name":{"type":"string","minLength":1},"rig_name":{"type":"string","minLength":1},
+                                "track_names":{"type":"array","items":{"type":"string"},"uniqueItems":True,"minItems":2,"maxItems":33},
+                                "bone_names":{"type":"array","items":{"type":"string"},"uniqueItems":True,"minItems":1,"maxItems":32},
+                                "plane":{"enum":["XY","XZ","YZ"]}}})
+
+BLENDER_OPERATIONS["animation.animate_from_video_marker"] = DccOperation(
+    key="animation.animate_from_video_marker", label="Animate from a visible video marker",
+    description="Track one uniquely colored marker in a local video and key the target object's XZ translation. "
+                "Use an unparented editable object without previous animation. Discontinuous or ambiguous tracks stop before editing.",
+    function="ai_studio.blender.generated.animate_from_video_marker", mutates_project=True,
+    required=("video_path","object_name","marker_rgb"), optional={"tolerance":40,"units_per_frame_width":1.0},
+    input_schema={"type":"object","required":["video_path","object_name","marker_rgb"],"additionalProperties":False,
+                  "properties":{"video_path":{"type":"string","minLength":1},"object_name":{"type":"string","minLength":1},
+                                "marker_rgb":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":255}},
+                                "tolerance":{"type":"integer","minimum":0,"maximum":100},
+                                "units_per_frame_width":{"type":"number","exclusiveMinimum":0}}})
+
+BLENDER_OPERATIONS['rigging.inspect_skinning']=DccOperation(
+    key='rigging.inspect_skinning',label='Blender Inspect Skinning',function='blender_tools.Rigging.skin_quality.inspect_skinning',
+    optional={'armature_name':'','max_bones':128},input_schema={'type':'object','properties':{
+        'armature_name':{'type':'string'},'max_bones':{'type':'integer','minimum':1,'maximum':2048}},'additionalProperties':False},
+    context_read_safe=True,description='Read actual linked-mesh weight fingerprints, nonzero per-bone weight/vertex counts, bone use_deform flags, unweighted vertices and Armature modifier switches. Empty armature_name resolves the active armature or active mesh\'s unique rig. No poses, time, weights, mode or selection are changed. Bounded to 32 meshes, 500,000 vertices and two million assignments. Does not prove evaluated pose quality.')
+_bone_rename_properties={
+    'armature_name':{'type':'string'}, 'mode':{'enum':['flip_sides','explicit']},
+    'name_map':{'type':['object','null'],'maxProperties':2048,'additionalProperties':{'type':'string','minLength':1}},
+    'bone_names':{'type':['array','null'],'maxItems':2048,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+    'strip_digits':{'type':'boolean'},'selected_only':{'type':'boolean'}}
+BLENDER_OPERATIONS['rigging.preview_bone_rename']=DccOperation(
+    key='rigging.preview_bone_rename',label='Blender Preview Bone Rename',
+    function='blender_tools.Rigging.bone_rename.preview_bone_rename',optional=_bone_rename_defaults,
+    input_schema={'type':'object','properties':_bone_rename_properties,'additionalProperties':False},context_read_safe=True,
+    description='Read-only preview of explicit name_map or flip_sides using Blender naming rules. Empty armature_name resolves the active armature; bone_names=null covers all its bones. Returns exact changes and context_fingerprint. Checks destination/group collisions, shared/linked data, weights, action ownership and native references. No rig rebuild, mode change or selection change.')
+BLENDER_OPERATIONS['rigging.rename_bones']=DccOperation(
+    key='rigging.rename_bones',label='Blender Rename Bones and Native Rig References',
+    function='blender_tools.Rigging.bone_rename.rename_bones',required=('expected_context_fingerprint',),optional=_bone_rename_defaults,
+    input_schema={'type':'object','required':['expected_context_fingerprint'],
+        'properties':{**_bone_rename_properties,'expected_context_fingerprint':{'type':'string','minLength':1}},'additionalProperties':False},mutates_project=True,
+    preview={'operation':'rigging.preview_bone_rename','fingerprint_parameter':'expected_context_fingerprint','result_path':'result.context_fingerprint'},
+    inspection={'operation':'rigging.inspect_bones','params':{'armature_name':'armature_name'},'assertions':{'ok':{'equals':True}}},
+    description='Apply the matching reviewed bone-rename preview. Two-phase native renames swap left/right or arbitrary explicit names while native vertex groups, Action paths and constraint/driver/bone-parent references follow physical bones. Audits exact weights, base geometry, rest/pose channels, keys and references; compares current-frame evaluated deformation and rolls back failed audits. Returns checkpoint_id for guarded undo. Custom strings/external files are not rewritten.')
+BLENDER_OPERATIONS['rigging.inspect_bones']=DccOperation(
+    key='rigging.inspect_bones',label='Blender Inspect Actual Rig Names',function='blender_tools.Rigging.bone_rename.inspect_bones',
+    optional={'armature_name':''},input_schema={'type':'object','properties':{'armature_name':{'type':'string'}},'additionalProperties':False},
+    context_read_safe=True,description='Read actual bone names, associated skinned meshes and a bounded native rig/weight/animation/reference state fingerprint. No names or scene state are edited.')
+BLENDER_OPERATIONS['rigging.undo_bone_rename']=DccOperation(
+    key='rigging.undo_bone_rename',label='Blender Undo Reviewed Bone Rename',function='blender_tools.Rigging.bone_rename.undo_bone_rename',
+    required=('checkpoint_id',),input_schema={'type':'object','required':['checkpoint_id'],'properties':{'checkpoint_id':{'type':'string','minLength':1}},'additionalProperties':False},
+    mutates_project=True,description='Revert a retained rename only when the same rig, weights, animation and references still match its post-edit checkpoint. Keeps 16 checkpoints in this host process. Returns a new redo_checkpoint_id. Never overwrites later rig edits.')
+
+
+_duplicate_key_properties = {'object_name':{'type':'string','minLength':1},
+    'destination_frame':{'type':['number','null'],'minimum':-1048574,'maximum':1048574},
+    'mirror_value':{'type':['number','null']}}
+_duplicate_key_defaults = {'destination_frame':None,'mirror_value':None}
+_shape_driver_keys = ('source_object', 'source_key', 'target_object', 'target_key')
+_shape_driver_properties = {key: {'type': 'string', 'minLength': 1, 'maxLength': 255} for key in _shape_driver_keys}
+for _role, _verb, _description in (
+    ('preview', 'Preview', 'Read the exact two relative shape keys, their identities, slider range and animation ownership. No changes.'),
+    ('inspect', 'Inspect', 'Read the native cross-object driver binding and current evaluated destination value without changing sliders.'),
+):
+    BLENDER_OPERATIONS[f'animation.{_role}_shape_key_driver'] = DccOperation(
+        key=f'animation.{_role}_shape_key_driver', label=f'Blender {_verb} Cross-Object Shape Key Driver',
+        function=f'blender_tools.shape_key_driver.{_role}_shape_key_driver', required=_shape_driver_keys,
+        context_read_safe=True, input_schema={'type':'object', 'required':list(_shape_driver_keys),
+            'properties':_shape_driver_properties, 'additionalProperties':False}, description=_description)
+BLENDER_OPERATIONS['animation.link_shape_key_driver'] = DccOperation(
+    key='animation.link_shape_key_driver', label='Blender Link Cross-Object Shape Key Driver',
+    function='blender_tools.shape_key_driver.link_shape_key_driver',
+    required=(*_shape_driver_keys, 'expected_context_fingerprint'), mutates_project=True,
+    input_schema={'type':'object', 'required':[*_shape_driver_keys, 'expected_context_fingerprint'],
+                  'properties':{**_shape_driver_properties, 'expected_context_fingerprint':{'type':'string', 'minLength':1}},
+                  'additionalProperties':False},
+    literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.shape_key_driver_request',
+                      'target_parameter':'target_object','existing_target':True},
+    preview={'operation':'animation.preview_shape_key_driver','require_plan_binding':True,'prepare_in_plan':True,
+             'result_path':'result.context_fingerprint','identity_parameters':list(_shape_driver_keys)},
+    inspection={'operation':'animation.inspect_shape_key_driver','params':{key:key for key in _shape_driver_keys},
+                'assertions':{'exact_native_link':{'equals':True},'current_values_match':{'equals':True}}},
+    description='Keep the source shape-key slider manually editable and link just the exact destination key to it one-to-one. Use a native Key target with no intermediary property. Do not replace drivers, change selection, move sliders, or save. Verify current evaluated values after wiring.')
+_cache_phase_keys = ('phases','cache_start','period','scene_start')
+BLENDER_OPERATIONS['animation.inspect_cache_phases'] = DccOperation(
+    key='animation.inspect_cache_phases',label='Blender Inspect Alembic Playback Phases',
+    function='blender_tools.cache_phase.inspect_cache_phases',required=_cache_phase_keys,context_read_safe=True,
+    description='Read per-object Alembic cache bindings, loop drivers, and playback phase fingerprints without changing the scene.')
+BLENDER_OPERATIONS['animation.apply_cache_phases'] = DccOperation(
+    key='animation.apply_cache_phases',label='Blender Apply Independent Alembic Playback Phases',
+    function='blender_tools.cache_phase.apply_cache_phases',required=(*_cache_phase_keys,'expected_context_fingerprint'),
+    mutates_project=True,
+    literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.cache_phase_request',
+                      'target_parameter':'phases','target_mapping_keys':True,'existing_target':True},
+    preview={'operation':'animation.inspect_cache_phases','require_plan_binding':True,'prepare_in_plan':True,
+             'result_path':'result.context_fingerprint','identity_parameters':list(_cache_phase_keys)},
+    inspection={'operation':'animation.inspect_cache_phases','params':{key:key for key in _cache_phase_keys},
+                'assertions':{'matches':{'equals':True}}},
+    description='Loop the shared Alembic mesh cache at an explicit period, giving named meshes independent frame offsets. Positive phase advances playback. Keep disk file and untargeted cache bindings unchanged.')
+BLENDER_OPERATIONS['animation.inspect_mask_visibility_driver'] = DccOperation(
+    key='animation.inspect_mask_visibility_driver', label='Blender Inspect Mask Visibility Driver',
+    function='blender_tools.visibility_driver.inspect_mask_visibility_driver',
+    required=('object_name','modifier_name'), optional={'inverted':False}, context_read_safe=True,
+    description='Inspect the existing single Boolean property driver on a Mask modifier viewport toggle.')
+BLENDER_OPERATIONS['animation.set_mask_visibility_driver'] = DccOperation(
+    key='animation.set_mask_visibility_driver', label='Blender Set Mask Visibility Driver',
+    function='blender_tools.visibility_driver.set_mask_visibility_driver',
+    required=('object_name','modifier_name','expected_context_fingerprint'), optional={'inverted':False},
+    mutates_project=True,
+    preview={'operation':'animation.inspect_mask_visibility_driver','require_plan_binding':True,'prepare_in_plan':True,
+             'result_path':'result.context_fingerprint','identity_parameters':['object_name','modifier_name']},
+    literal_planning={'parser':'tech_connector.services.dcc_literal_request_service.mask_visibility_driver_request',
+                      'target_parameter':'object_name','existing_target':True},
+    inspection={'operation':'animation.inspect_mask_visibility_driver',
+                'params':{'object_name':'object_name','modifier_name':'modifier_name','inverted':'inverted'},
+                'assertions':{'matches':{'equals':True}}},
+    description='Set direct or inverted Boolean viewport visibility on an existing Mask modifier driver without changing the source binding.')
+BLENDER_OPERATIONS['animation.preview_key_duplicate'] = DccOperation(
+    key='animation.preview_key_duplicate',label='Blender Preview Selected Key Duplication',
+    function='blender_tools.animation.preview_keyframe_duplicate',required=('object_name',),optional=_duplicate_key_defaults,
+    context_read_safe=True,input_schema={'type':'object','required':['object_name'],'properties':_duplicate_key_properties,'additionalProperties':False},
+    description='Read exact active-Action slot selection and preview duplicating up to 64 selected keys/handles at destination_frame (null=current frame/subframe), optionally mirroring only copies around mirror_value. Reports collisions and context_fingerprint; no operators or edits. Keeps original keys/handles, unselected channels, selection and time.')
+BLENDER_OPERATIONS['animation.duplicate_selected_keys'] = DccOperation(
+    key='animation.duplicate_selected_keys',label='Blender Duplicate and Optionally Mirror Selected Keys',
+    function='blender_tools.animation.duplicate_selected_keyframes',required=('object_name','expected_context_fingerprint'),
+    optional=_duplicate_key_defaults,mutates_project=True,
+    input_schema={'type':'object','required':['object_name','expected_context_fingerprint'],'properties':{
+        **_duplicate_key_properties,'expected_context_fingerprint':{'type':'string','minLength':1}},'additionalProperties':False},
+    preview={'operation':'animation.preview_key_duplicate','require_plan_binding':True,'prepare_in_plan':True,'fingerprint_parameter':'expected_context_fingerprint',
+        'result_path':'result.context_fingerprint','identity_parameters':['object_name','destination_frame','mirror_value']},
+    inspection={'operation':'animation.inspect_key_duplicate','params':{'object_name':'object_name'},
+        'result_params':{'audit':'result.audit'},'per_stage':True,'assertions':{'ok':{'equals':True}}},
+    invocation_contract={'common':'Duplicates only selected native active-Action keys/handles, translating the earliest copy to destination_frame (null=current time). Preserves original key data, unselected channels, Action/slot, frame and selection. Audits actual keys/handles, rolls back on failure, retains bounded guarded undo. No context-dependent operators.',
+        'variants':[{'when':{'properties':{'mirror_value':{'type':'null'}}},'effect':'Copies keys and handles without mirroring their values.'},
+            {'when':{'properties':{'mirror_value':{'type':'number'}}},'effect':'Also mirrors only the duplicated values AND Bezier handles around the specified mirror_value, preserving their frame offsets and key metadata.'}]},
+    description='In one guarded native operation, duplicate selected animation keys and optionally mirror ONLY the copies and their Bezier handles around mirror_value. Set mirror_value to the requested center; null copies without mirroring. Uses this object bound Action slot across Blender versions. Earliest pasted key starts at destination_frame, null=current frame/subframe. Preserves original keys/handles, unselected channels, selection/time; refuses collisions, shared Actions, drivers/NLA and automatic-handle changes. Actual native readback, rollback, compressed undo/redo checkpoints (8 entries, 16 MiB total). At most 64 selected and 50,000 total keys; no operators.')
+for _insert in (False, True):
+    _name = 'insert_selected_channels' if _insert else 'preview_channel_insert'
+    _fields = {'object_name': {'type':'string','minLength':1}}
+    if _insert:
+        _fields['expected_context_fingerprint']={'type':'string','pattern':'^[0-9a-f]{64}$'}
+    BLENDER_OPERATIONS['animation.'+_name] = DccOperation(
+        key='animation.'+_name,label='Blender '+_name.replace('_',' ').title(),
+        function='blender_tools.animation.'+_name,required=tuple(_fields),
+        context_read_safe=not _insert,mutates_project=_insert,
+        input_schema={'type':'object','required':list(_fields),'properties':_fields,'additionalProperties':False},
+        preview={'operation':'animation.preview_channel_insert','prepare_in_plan':True,'require_plan_binding':True,
+                 'fingerprint_parameter':'expected_context_fingerprint','result_path':'result.context_fingerprint',
+                 'identity_parameters':['object_name']} if _insert else {},
+        inspection={'operation':'animation.inspect_key_duplicate','params':{'object_name':'object_name'},
+                    'result_params':{'audit':'result.audit'},'per_stage':True,'assertions':{'ok':{'equals':True}}} if _insert else {},
+        description=('Insert current values as keys' if _insert else 'Preview key insertion')+
+                    ' on selected editable animation channels of the active object at current time. Refuses existing keys and shared Actions.')
+BLENDER_OPERATIONS['animation.inspect_key_duplicate'] = DccOperation(
+    key='animation.inspect_key_duplicate',label='Blender Inspect Duplicated Animation Keys',
+    function='blender_tools.animation.inspect_keyframe_duplicate',required=('object_name','audit'),
+    input_schema={'type':'object','required':['object_name','audit'],'properties':{'object_name':{'type':'string','minLength':1},'audit':{'type':'object'}},'additionalProperties':False},
+    description='Compare actual native Action/slot, all key/handle metadata and original context against the audit returned by the exact duplicate operation. The controller binds that actual result; no guessed audit, no edits.')
+BLENDER_OPERATIONS['animation.undo_key_duplicate'] = DccOperation(
+    key='animation.undo_key_duplicate',label='Blender Undo or Redo Reviewed Key Duplication',
+    function='blender_tools.animation.undo_keyframe_duplicate',required=('checkpoint_id',),mutates_project=True,
+    input_schema={'type':'object','required':['checkpoint_id'],'properties':{'checkpoint_id':{'type':'string','minLength':1}},'additionalProperties':False},
+    description='Restore a retained key-duplication checkpoint only when the same Action/slot and exact key/handle state still match. Preserves current scene selection/time. Returns redo_checkpoint_id. Keeps 8 checkpoints with a 16 MiB compressed memory budget; never overwrites later animation edits.')
+
 
 HOUDINI_OPERATIONS: dict[str, DccOperation] = {
     "scene.select": DccOperation(
@@ -654,8 +2199,19 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=True,
         description="Create a Houdini node of a given type inside a network.",
     ),
+    "node.inspect_parameter": DccOperation(
+        key="node.inspect_parameter", label="Inspect Houdini parameter",
+        function="houdini_tools.operations.inspect_parameter", required=("node_path","parm_name"),
+        context_read_safe=True,description="Read back the evaluated parameter at an absolute path."),
+    "node.inspect_connection": DccOperation(
+        key="node.inspect_connection", label="Inspect Houdini wiring",
+        function="houdini_tools.operations.inspect_connection", required=("source_path","destination_path"),
+        optional={"output_index":0,"input_index":0},context_read_safe=True,
+        description="Check both ends and port indices of a Houdini wire."),
     "node.set_parm": DccOperation(
         key="node.set_parm",
+        inspection={"operation":"node.inspect_parameter","params":{"node_path":"node_path","parm_name":"parm_name"},
+                    "required_checks":["value"],"checks":{"node_path":"node_path","parm_name":"parm_name","value":"value"}},
         label="Houdini Set Parameter",
         function="houdini_tools.operations.node_set_parm",
         required=("node_path", "parm_name", "value"),
@@ -664,6 +2220,12 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
     ),
     "node.connect": DccOperation(
         key="node.connect",
+        inspection={"operation":"node.inspect_connection",
+                    "params":{k:k for k in ("source_path","destination_path","input_index","output_index")},
+                    "parameter_defaults":{"output_index":0,"input_index":0},
+                    "checks":{"source_path":"source_path","destination_path":"destination_path",
+                              "output_index":"output_index","input_index":"input_index"},
+                    "assertions":{"connected":{"equals":True}}},
         label="Houdini Connect Nodes",
         function="houdini_tools.operations.node_connect",
         required=("source_path", "destination_path"),
@@ -686,7 +2248,7 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
         function="houdini_tools.geometry.export_file",
         required=("node_path", "filepath"),
         optional={"frame": 1},
-        mutates_project=False,
+        mutates_project=True,
         description="Export geometry from a Houdini SOP node to a file.",
     ),
     "render.submit": DccOperation(
@@ -695,7 +2257,7 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
         function="houdini_tools.render.submit",
         required=("rop_path",),
         optional={"start_frame": 1, "end_frame": 100, "step": 1},
-        mutates_project=False,
+        mutates_project=True,
         description="Submit a render through a Houdini ROP node.",
     ),
     "simulation.run": DccOperation(
@@ -730,7 +2292,7 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
         function="houdini_tools.usd.export",
         required=("filepath",),
         optional={"node_path": "/obj", "frame_range": None},
-        mutates_project=False,
+        mutates_project=True,
         description="Export the Houdini scene or selected network as a USD file.",
     ),
     "workflow.inspect_procedural_fx": DccOperation(
@@ -747,6 +2309,9 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
         function="houdini_tools.operations.api_call",
         required=("function",),
         optional={"args": [], "kwargs": {}},
+        input_schema={"type":"object","required":["function"],"properties":{
+            "function":{"type":"string","minLength":1,"description":"One actual qualified hou/Python callable path, not a script descriptor or retained object."},
+            "args":{"type":"array"},"kwargs":{"type":"object"}},"additionalProperties":False},
         mutates_project=True,
         description="Call a Houdini Python hou API function with explicit args/kwargs.",
     ),
@@ -756,6 +2321,7 @@ HOUDINI_OPERATIONS: dict[str, DccOperation] = {
         function="houdini_tools.operations.script_run",
         required=("code",),
         mutates_project=True,
+        script_globals=("hou",),
         description="Run explicit Houdini Python code (hou module) through the direct bridge.",
     ),
 }
@@ -802,7 +2368,7 @@ MOTIONBUILDER_OPERATIONS: dict[str, DccOperation] = {
         function="motionbuilder_tools.io.export_fbx",
         required=("filepath",),
         optional={"selected_only": False},
-        mutates_project=False,
+        mutates_project=True,
         description="Export the active MotionBuilder scene/selection to FBX.",
     ),
 }
@@ -915,7 +2481,7 @@ MAX_OPERATIONS: dict[str, DccOperation] = {
     ),
     "io.export": DccOperation(
         "io.export", "3ds Max Export Scene", "max_tools.operations.io_export",
-        required=("filepath",), optional={"selected_only": False},
+        required=("filepath",), optional={"selected_only": False}, mutates_project=True,
         description="Export the 3ds Max scene or selection to an explicit path.",
     ),
     "animation.set_key": DccOperation(
@@ -936,11 +2502,15 @@ MAX_OPERATIONS: dict[str, DccOperation] = {
     "api.call": DccOperation(
         "api.call", "3ds Max API Call", "max_tools.operations.api_call",
         required=("function",), optional={"args": [], "kwargs": {}}, mutates_project=True,
+        input_schema={"type":"object","required":["function"],"properties":{
+            "function":{"type":"string","minLength":1,"description":"One actual qualified pymxs/Python callable path, not a script descriptor or retained object."},
+            "args":{"type":"array"},"kwargs":{"type":"object"}},"additionalProperties":False},
         description="Call an explicit verified pymxs or 3ds Max Python API function.",
     ),
     "script.run": DccOperation(
         "script.run", "3ds Max Run Python", "max_tools.operations.script_run",
         required=("code",), mutates_project=True,
+        script_globals=("pymxs",),
         description="Run an explicit Python script inside the connected 3ds Max process.",
     ),
 }
@@ -1043,6 +2613,326 @@ DESKTOP_OPERATIONS: dict[str, DccOperation] = {
 }
 
 
+def figure_schema():
+    """Portable character contract in metres, Z up, facing -Y."""
+    schema = _blender_asset_schema()
+    fields = schema["properties"]
+    fields["name"]["pattern"] = r"^[A-Za-z][A-Za-z0-9_]{0,27}$"
+    part = fields["parts"]["items"]
+    part["properties"].pop("bevel")
+    part["properties"]["shape"]["enum"] = [*_available_figure_shapes(), "box", "cylinder", "cone", "sphere", "torus"]
+    return schema
+
+
+def figure_inspection(reader):
+    import copy
+    result = copy.deepcopy(BLENDER_OPERATIONS["modeling.build_asset"].inspection)
+    result["operation"] = reader
+    return result
+
+
+def _register_figures(registry, module, title):
+    schema = figure_schema()
+    writer, reader = "modeling.build_figure", "modeling.inspect_figure"
+    registry[writer] = DccOperation(
+        key=writer, label=title + " Create Editable Character or Creature",
+        function=module + ".build_figure", required=("name", "materials", "parts"),
+        input_schema=schema, mutates_project=True, inspection=figure_inspection(reader),
+        invocation_contract={"creation_identity":["name"], "self_inspecting":True,
+            "repeated_members":{"collection":"parts", "label":"name", "count":"count"},
+            "assembly":{"authoring_verbs":["model","sculpt"], "part_subjects":["character","creature"],
+                        "related_operations":[reader]}},
+        description="Create a new editable static humanoid or four-legged creature with individually "
+                    "shaded native parts. XYZ metres in the shared Z-up frame, front -Y. XYZ rotation "
+                    "in degrees. Linear RGB, metallic, roughness, optional noise bump. No overwrite.")
+    registry[reader] = DccOperation(
+        key=reader, label=title + " Inspect Editable Figure", function=module + ".inspect_figure",
+        required=("name",), context_read_safe=True,
+        input_schema={"type":"object", "required":["name"], "additionalProperties":False,
+                      "properties":{"name":schema["properties"]["name"]}},
+        description="Measure saved figure topology, native transforms and material assignments.")
+
+
+_register_figures(MAYA_OPERATIONS, "maya_tools.styled_figure", "Maya")
+_register_figures(MAX_OPERATIONS, "max_tools.styled_figure", "3ds Max")
+
+
+def _register_selection_reader(operations, package):
+    writer = operations["scene.select"]
+    field_name, = writer.required
+    operations["scene.inspect_selection"] = DccOperation(
+        "scene.inspect_selection", "Inspect selected targets", package + ".selection_readback.inspect_selection",
+        required=writer.required, optional=dict(writer.optional), context_read_safe=True,
+        description="Resolve unique target identities and inspect current membership. Count extra selections in replace mode.")
+    operations[writer.key] = replace(writer, inspection={
+        "operation": "scene.inspect_selection", "params": {field_name: field_name, "replace": "replace"},
+        "parameter_defaults": dict(writer.optional),
+        "checks": {"matched": {"parameter": field_name, "exact": True}},
+        "assertions": {"unexpected_count": {"equals": 0}}})
+
+
+_register_selection_reader(MAYA_OPERATIONS, "maya_tools")
+_register_selection_reader(BLENDER_OPERATIONS, "blender_tools")
+_register_selection_reader(MAX_OPERATIONS, "max_tools")
+_register_selection_reader(HOUDINI_OPERATIONS, "houdini_tools")
+
+
+def _register_translation_reader(operations, writer_key, key, function, target, *, derived=False):
+    """Position checks need an independent pre-edit baseline to resolve relative movement."""
+    def rows(schema):
+        return {"type": "array", "minItems": 1, "items": schema}
+
+    def vectors(width):
+        return rows({"type": "array", "minItems": width, "maxItems": width, "items": {"type": "number"}})
+
+    text = {"type": "string", "minLength": 1}
+    fields = {"scene": text, "time": text, "positions": vectors(3), "basis": vectors(9),
+              "identities": {**rows(text), "uniqueItems": True}}
+    operations[key] = DccOperation(
+        key, "Inspect World Positions", function, required=(target,), context_read_safe=True,
+        input_schema={"type": "object", "required": [target], "additionalProperties": False,
+                      "properties": {target: {**rows(text), "uniqueItems": True}}},
+        invocation_contract={
+            "result_fields": list(fields),
+            "output_schema": {"type": "object", "required": list(fields),
+                              "properties": fields, "additionalProperties": False},
+        },
+        description="Read ordered identities, world XYZ positions and nine linear basis values at the current scene/time.",
+    )
+    writer = operations[writer_key]
+    operations[writer_key] = replace(writer, invocation_contract={
+        **writer.invocation_contract, "translation_inspection": {
+            "operation": key, "target_parameter": target, "derived_targets": derived,
+        },
+    })
+
+
+_register_translation_reader(MAYA_OPERATIONS, "scene.move", "scene.inspect_positions",
+                             "maya_tools.operation_readback.inspect_positions", "objects")
+_register_translation_reader(MAYA_OPERATIONS, "pipeline.translate_imported_meshes", "pipeline.inspect_mesh_positions",
+                             "maya_tools.operation_readback.inspect_mesh_positions", "objects", derived=True)
+_register_translation_reader(MAX_OPERATIONS, "scene.move", "scene.inspect_positions",
+                             "max_tools.operations.inspect_positions", "nodes")
+
+
+def _register_write_readers(operations, module, definitions):
+    """Bind live measurements to the original inputs, never to a mutation's receipt.
+
+    Every verifier runs immediately after its write. Reconciliation can perform
+    the same read without invoking the writer or enabling automatic replay.
+    """
+    for writer_key, key, function, inputs, identities, checks, assertions in definitions:
+        writer = operations[writer_key]
+        if not writer.mutates_project or writer.inspection:
+            raise ValueError(f"Duplicate or invalid writer inspection for {writer_key}")
+        params = inputs.split()
+        required = tuple(k for k in params if k not in writer.optional)
+        optional = {k: writer.optional[k] for k in params if k in writer.optional}
+        fields = sorted(set(checks) | set(assertions))
+        if key in operations:
+            raise ValueError(f"Duplicate inspector {key}")
+        operations[key] = DccOperation(
+            key, "Inspect " + writer.label, module + "." + function,
+            required=required, optional=optional, context_read_safe=True,
+            input_schema=writer.input_schema if set(params) == set(writer.required) | set(writer.optional) else {},
+            invocation_contract={"result_fields": fields},
+            description=f"Read {', '.join(fields)} for {writer_key} from the exact reviewed targets.",
+        )
+        operations[writer_key] = replace(writer, inspection={
+            "operation": key, "per_stage": True,
+            "identity_params": identities.split(), "params": {k: k for k in params},
+            "parameter_defaults": optional, "checks": checks,
+            "assertions": {k: {"equals": v} for k, v in assertions.items()},
+        })
+
+
+_register_write_readers(MAYA_OPERATIONS, "maya_tools.Rigging.skin_repair", (
+    ("rigging.repair_skin_from_poses", "rigging.inspect_pose_repair", "inspect_pose_repair",
+     "mesh_name poses expected_context_fingerprint vertex_indices max_influences max_edge_stretch "
+     "max_collapsed_fraction min_movement require_all_poses_pass", "mesh_name poses expected_context_fingerprint",
+     {}, {"same_binding": True, "all_weights_match": True, "evaluated_geometry_matches": True}),
+))
+
+_register_write_readers(MAYA_OPERATIONS, "maya_tools.operation_readback", (
+    ("maya.adjust_facial_control_rig", "maya.inspect_facial_controls", "inspect_facial_controls",
+     "controls expression frame_range export_path", "controls", {},
+     {"incorrect_keys": [], "time_preserved": True}),
+    ("constraints.create", "constraints.inspect_created", "inspect_constraint",
+     "constraint_type targets driven maintain_offset", "targets driven", {},
+     {"targets_match": True, "weights_active": True, "offset_matches": True, "selection_matches": True}),
+    ("scene.create_locator", "scene.inspect_locator", "inspect_locator", "name select", "name",
+     {}, {"shape_type": "locator", "selection_matches": True}),
+    ("scene.create_control", "scene.inspect_control", "inspect_control", "name select", "name",
+     {"position": "position"}, {"is_circle": True, "selection_matches": True}),
+    ("modeling.create_primitive", "modeling.inspect_primitive", "inspect_primitive", "name", "name",
+     {"primitive_type": "primitive_type", "size": "size"}, {"dimensions_consistent": True, "has_faces": True}),
+    ("animation.set_key", "animation.inspect_key", "inspect_key", "object_name attribute frame", "object_name",
+     {"key_value": "value", "evaluated_value": "value"}, {}),
+    ("material.create", "material.inspect_shader", "inspect_shader", "material_name color", "material_name",
+     {"shader_type": "shader_type"}, {"color_matches": True, "has_surface": True}),
+    ("material.set_color", "material.inspect_color", "inspect_shader", "material_name color", "material_name",
+     {}, {"color_matches": True}),
+    ("material.assign", "material.inspect_assignment", "inspect_material_assignment",
+     "material_name objects", "material_name objects", {}, {"wrong_assignments": []}),
+    ("skin.bind", "skin.inspect_binding", "inspect_skin_binding", "mesh influences", "mesh influences",
+     {"maximum_influences": "maximum_influences"}, {"influences_match": True}),
+    ("skin.add_influence", "skin.inspect_added_influence", "inspect_added_influence",
+     "mesh influence", "mesh influence", {"minimum": "weight", "maximum": "weight"}, {}),
+    ("skin.remove_influence", "skin.inspect_influence", "inspect_influence",
+     "mesh influence", "mesh influence", {}, {"bound": False}),
+    ("skin.set_weights", "skin.inspect_weights", "inspect_weights",
+     "mesh influence components", "mesh influence components", {"minimum": "weight", "maximum": "weight"}, {}),
+))
+
+_register_write_readers(MAX_OPERATIONS, "max_tools.operations", (
+    ("animation.set_key", "animation.inspect_key", "inspect_key", "node attribute frame", "node",
+     {"value": "value"}, {}),
+    ("material.create", "material.inspect_created", "inspect_material", "material_name color", "material_name",
+     {}, {"standard": True, "color_matches": True}),
+    ("mesh.create_box", "mesh.inspect_box", "inspect_box", "name", "name",
+     {"size": "size"}, {"box": True}),
+    ("mesh.apply_modifier", "mesh.inspect_modifier", "inspect_modifier", "node modifier parameters", "node",
+     {"modifier": "modifier", "parameters": "parameters"}, {}),
+    ("material.assign", "material.inspect_assignment", "inspect_assignment", "material_name nodes",
+     "material_name nodes", {}, {"wrong_assignments": []}),
+))
+
+_register_write_readers(HOUDINI_OPERATIONS, "houdini_tools.operations", (
+    ("node.create", "node.inspect_created", "inspect_created_node", "parent name", "name",
+     {"name": "name", "node_type": "node_type"}, {}),
+    ("material.create", "material.inspect_shader", "inspect_material", "network material_name", "material_name",
+     {"name": "material_name", "shader_type": "shader_type"}, {}),
+    ("material.assign", "material.inspect_assignment", "inspect_material_assignment",
+     "node_path material_path", "node_path material_path", {"node_path": "node_path", "value": "material_path"}, {}),
+    ("geometry.import", "geometry.inspect_file", "inspect_file_geometry", "parent name filepath", "filepath",
+     {}, {"source_matches": True, "geometry_loaded": True}),
+))
+
+_register_write_readers(MOTIONBUILDER_OPERATIONS, "motionbuilder_tools.character", (
+    ("character.create_character", "character.inspect_slots", "inspect_character_slots",
+     "character_name definition_file", "character_name", {}, {"characterized": True, "incorrect_slots": []}),
+))
+
+_register_write_readers(BLENDER_OPERATIONS, "blender_tools.Rigging.rigging_host_adapter", (
+    ("rigging.build_control_rig_from_import", "rigging.inspect_imported_controls", "inspect_imported_controls",
+     "armatures set_t_pose ik_fk_blend", "armatures", {}, {"control_errors": [], "pose_errors": []}),
+))
+
+_register_write_readers(BLENDER_OPERATIONS, "blender_tools.animation", (
+    ("animation.bake", "animation.inspect_baked_motion", "inspect_baked_motion",
+     "start_frame end_frame only_selected object_names sample_step tolerance", "object_names", {},
+     {"matrix_errors": 0, "independent_actions": True}),
+    ("blender.clean_animation", "blender.inspect_trimmed_action", "inspect_trimmed_action",
+     "armature action frame_range cleanup", "armature action", {},
+     {"same_action_slot": True, "keys_match": True, "range_matches": True}),
+))
+
+_register_write_readers(BLENDER_OPERATIONS, "blender_tools.pipeline_transfer", (
+    ("pipeline.process_meshes_for_transfer", "pipeline.inspect_transfer_meshes", "inspect_transfer_meshes",
+     "objects clean_names apply_transforms lod_count ensure_material_slots create_collision bevel_width bevel_segments",
+     "objects", {}, {"transfer_mismatches": [], "selection_restored": True}),
+))
+
+_register_write_readers(BLENDER_OPERATIONS, "blender_tools.creator_assets", (
+    ("mesh.image_to_relief", "mesh.inspect_image_relief", "inspect_image_relief",
+     "image_name object_name resolution depth alpha_threshold solid_thickness", "image_name object_name",
+     {}, {"surface_errors": 0, "image_connected": True, "thickness_matches": True}),
+    ("rigging.rig_mesh_chain", "rigging.inspect_mesh_chain", "inspect_mesh_chain", "mesh_name rig_name bone_count",
+     "mesh_name rig_name", {"bone_count": "bone_count"}, {"bind_matches": True, "invalid_vertices": 0}),
+    ("animation.animate_from_movie_track", "animation.inspect_marker_motion", "inspect_marker_motion",
+     "clip_name track_name object_name units_per_frame_width", "clip_name track_name object_name",
+     {}, {"motion_mismatches": 0}),
+    ("animation.animate_chain_from_movie_tracks", "animation.inspect_tracked_chain", "inspect_tracked_chain",
+     "clip_name track_names rig_name bone_names plane", "clip_name track_names rig_name bone_names",
+     {}, {"motion_mismatches": 0}),
+))
+
+_register_write_readers(BLENDER_OPERATIONS, "ai_studio.blender.generated", (
+    ("animation.track_video_markers", "animation.inspect_video_markers", "inspect_video_markers",
+     "video_path clip_name markers tolerance", "video_path clip_name", {}, {"marker_mismatches": 0}),
+    ("animation.animate_from_video_marker", "animation.inspect_video_motion", "inspect_video_motion",
+     "video_path object_name marker_rgb tolerance units_per_frame_width", "video_path object_name",
+     {}, {"motion_mismatches": 0}),
+))
+
+_register_write_readers(BLENDER_OPERATIONS, "blender_tools.undo_readback", (
+    ("rigging.undo_shape_key_propagation", "rigging.inspect_restored_shapes", "inspect_restored_shapes",
+     "checkpoint_id", "checkpoint_id", {}, {"coordinates_restored": True, "protected_unchanged": True}),
+    ("rigging.undo_bone_rename", "rigging.inspect_restored_bones", "inspect_restored_bones",
+     "checkpoint_id", "checkpoint_id", {}, {"rig_and_bindings_restored": True}),
+    ("animation.undo_key_duplicate", "animation.inspect_restored_keys", "inspect_restored_keys",
+     "checkpoint_id", "checkpoint_id", {}, {"same_action_slot": True, "curves_restored": True}),
+))
+
+_register_write_readers(SUBSTANCE_PAINTER_OPERATIONS, "substance_painter_tools.textures", (
+    ("textures.export", "textures.inspect_exported", "inspect_exported_textures",
+     "output_path preset_name resolution", "output_path", {"decoded_resolution": "resolution"},
+     {"all_maps_match": True}),
+))
+
+_register_write_readers(GODOT_OPERATIONS, "godot.command", (
+    ("scene.create_node", "scene.inspect_created_node", "scene.inspect_created_node", "parent_path name", "name",
+     {"name": "name", "type": "type"}, {}),
+    ("scene.select_node", "scene.inspect_selection", "scene.inspect_selection", "node_path", "node_path",
+     {}, {"selected_alone": True}),
+    ("scene.set_transform", "scene.inspect_transform", "scene.inspect_transform", "node_path", "node_path",
+     {"position": "position", "rotation_degrees": "rotation_degrees", "scale": "scale"}, {}),
+))
+
+_register_write_readers(UNITY_OPERATIONS, "unity.command", (
+    ("assets.import_fbx", "assets.inspect_import", "assets.inspect_import",
+     "filepath destination_path instantiate gameobject_name", "filepath", {}, {"matches": True}),
+    ("material.create", "material.inspect", "material.inspect", "material_name shader_name destination_path",
+     "material_name", {}, {"matches": True}),
+    ("material.assign", "material.inspect_assignment", "material.inspect_assignment", "gameobject_name material_path",
+     "gameobject_name material_path", {}, {"matches": True}),
+    ("prefab.create", "prefab.inspect_source", "prefab.inspect_source", "gameobject_name destination_path",
+     "gameobject_name destination_path", {}, {"matches": True}),
+    ("scene.add_prefab", "scene.inspect_instance", "scene.inspect_instance", "prefab_path instance_name position",
+     "prefab_path", {}, {"matches": True}),
+))
+
+_register_write_readers(GIMP_OPERATIONS, "gimp.command", (
+    ("image.convert_batch", "image.inspect_conversions", "inspect_conversions", "files target_format", "files",
+     {"verified_files": {"parameter": "files", "normalize": "length"}}, {}),
+    ("texture.pack_pbr", "texture.inspect_packed_channels", "inspect_packed_channels",
+     "roughness_path metallic_path ao_path output_path", "output_path",
+     {}, {"matched_channels": ["roughness", "metallic", "ao"]}),
+))
+
+
+# Bridge methods are already available for these hosts. Publish only the
+# parameters their implementations actually consume, never session controls.
+_SNAPSHOT_FIELDS = {
+    "gimp": (),
+    "substance_painter": ("include_materials", "limit"),
+    "unity": ("selected_only", "include_geometry", "include_materials", "limit"),
+    "houdini": ("selected_only", "include_geometry", "include_materials", "limit"),
+    "motionbuilder": ("selected_only", "include_geometry", "include_materials", "limit"),
+    "3dsmax": ("selected_only", "include_materials", "limit"),
+}
+
+
+def _bridge_reads(host):
+    if host not in _SNAPSHOT_FIELDS:
+        return {}
+    defaults = {"include_geometry": False, "include_materials": True, "selected_only": False, "limit": 500}
+    fields = {field:defaults[field] for field in _SNAPSHOT_FIELDS[host]}
+    properties = {name:({"type":"integer","minimum":1,"maximum":2000}
+                        if name == "limit" else {"type":"boolean"}) for name in fields}
+    return {
+        "session.info": DccOperation("session.info", "Session Info", "bridge.session_info",
+            idempotent=True, context_read_safe=True, description="Read the connected application session metadata.",
+            input_schema={"type":"object","properties":{},"additionalProperties":False}),
+        "scene.snapshot": DccOperation("scene.snapshot", "Scene Snapshot", "bridge.get_scene_snapshot",
+            optional=fields, idempotent=True, context_read_safe=True,
+            input_schema={"type":"object","properties":properties,"additionalProperties":False},
+            description={"gimp":"Read image dimensions, layers and visibility from the first open image.",
+                         "substance_painter":"Read project texture sets and material assignments."}.get(
+                             host, "Read the scene hierarchy and supported object properties without editing.")),
+    }
+
+
 def dcc_operation_registry(host: str) -> dict[str, Any]:
     """
         Return the authoritative operation registry for a supported host.
@@ -1050,6 +2940,9 @@ def dcc_operation_registry(host: str) -> dict[str, Any]:
     :return: result
     """
     normalized = str(host or "").strip().lower()
+    if normalized == "tech_connector":
+        from tech_connector.services.engine_editor_operation_service import editor_operation_registry
+        return editor_operation_registry()
     if normalized == "unreal":
         try:
             from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
@@ -1057,8 +2950,7 @@ def dcc_operation_registry(host: str) -> dict[str, Any]:
             return dict(UNREAL_OPERATIONS)
         except Exception:
             return {}
-    return dict(
-        {
+    return {**_bridge_reads(normalized), **{
             "maya": MAYA_OPERATIONS,
             "blender": BLENDER_OPERATIONS,
             "substance_painter": SUBSTANCE_PAINTER_OPERATIONS,
@@ -1071,8 +2963,7 @@ def dcc_operation_registry(host: str) -> dict[str, Any]:
             "gimp": GIMP_OPERATIONS,
             "godot": GODOT_OPERATIONS,
             "desktop": DESKTOP_OPERATIONS,
-        }.get(normalized, {})
-    )
+        }.get(normalized, {})}
 
 
 def registered_dcc_operation(host: str, operation: str) -> Any | None:
@@ -1082,7 +2973,255 @@ def registered_dcc_operation(host: str, operation: str) -> Any | None:
     :param operation: operation
     :return: result
     """
-    return dcc_operation_registry(host).get(str(operation or "").strip())
+    key = str(operation or "").strip()
+    if str(host or "").strip().lower() == "tech_connector":
+        from tech_connector.services.engine_editor_operation_service import editor_operation_registry
+        return editor_operation_registry(only=key).get(key)
+    return dcc_operation_registry(host).get(key)
+
+
+def normalize_inspection_expected(value: Any, normalizer: str = "") -> Any:
+    """Apply only registered, declarative parameter-to-readback conversions."""
+    if not normalizer:
+        return value
+    if normalizer == "rgba" and isinstance(value, (list, tuple)) and len(value) in {3, 4}:
+        return list(value) + ([1.0] if len(value) == 3 else [])
+    if normalizer == "length" and isinstance(value, (list, tuple)):
+        return len(value)
+    raise ValueError(f"Invalid value for inspection normalizer {normalizer!r}")
+
+
+def dcc_receipt_inputs(host):
+    """Opaque readback objects produced by writers, unlike public scalar IDs."""
+    registry = dcc_operation_registry(host)
+    fields = {}
+    for writer in registry.values():
+        inspection = writer.inspection or {}
+        reader = registry.get(inspection.get("operation"))
+        if not reader:
+            continue
+        properties = (reader.input_schema or {}).get("properties", {})
+        for key in inspection.get("result_params") or {}:
+            if key in reader.required and properties.get(key, {}).get("type") == "object":
+                fields.setdefault(reader.key, set()).add(key)
+    return fields
+
+
+def validate_dcc_operation_arguments(host: str, operation: str, params: dict[str, Any], *,
+                                     explicit_target: bool = False, allow_result_references: bool = True) -> list[str]:
+    """Validate the catalog's literal parameter contract without importing a DCC."""
+    import math
+
+    registered = registered_dcc_operation(host, operation)
+    if not isinstance(params, dict):
+        return [f"{operation}: parameters must be an object."]
+    if getattr(registered, "execution_mode", "") == "user_delegated":
+        return [f"{operation} requires a user handoff in {host} and cannot be dispatched automatically."]
+    if registered is None and operation != "native_api.transaction":
+        return [f"Operation {operation!r} is not registered for host {host!r}."]
+    from tech_connector.services.dcc_argument_schema_service import (
+        declared_id_findings, dependent_length_findings, executable_argument_contract,
+    )
+    schema, contract = executable_argument_contract(host, registered) if registered else ({}, {})
+    errors = list(contract.get("findings") or [])
+    if registered and any(params.get(key) == {} for key in registered.required):
+        for key in dcc_receipt_inputs(host).get(operation, ()):
+            if params.get(key) == {}:
+                errors.append(f"{operation}.{key}: expected a real upstream result, not an empty receipt.")
+    if registered and not registered.input_schema:
+        errors.extend(f"Missing required parameter: {key}" for key in registered.required
+                      if key in params and params[key] in (None, ""))
+    if operation=='native_api.transaction':
+        from tech_connector.services.dcc.native_api_catalog_service import NATIVE_API_ROOTS, has_native_readback, validate_native_transaction
+        if host not in NATIVE_API_ROOTS:
+            return [f"Native Python transactions are unavailable for host {host!r}."]
+        try:
+            steps=validate_native_transaction(host,params.get('steps'))
+            if not has_native_readback(steps):
+                errors.append("Native development needs a fresh host read after its final edit. "
+                              "Check that read directly or use its $ref in a check.")
+        except (TypeError,ValueError) as exc:errors.append(str(exc))
+    if operation=='script.run' and registered is not None:
+        import ast
+        code=params.get('code')
+        if not isinstance(code,str) or not code.strip():errors.append('script.run.code: supply complete Python source as a string')
+        else:
+            try:
+                tree=ast.parse(code)
+                if not tree.body:errors.append('script.run.code: source has no executable statements; return real Python newlines, not a comment containing literal \\n text')
+                from tech_connector.services.dcc_script_scope_service import script_scope_findings
+                errors.extend(script_scope_findings(code, getattr(registered, 'script_globals', None)))
+            except (SyntaxError,ValueError) as exc:errors.append('script.run.code: invalid Python source: '+str(exc))
+    def visit(value, spec, path):
+        # An in-process object cannot cross the JSON bridge, including through a reference.
+        if spec.get("x-tc-validation") == "native_object_required" and (
+                value is not None or spec.get("type") != "null"):
+            errors.append(f"{path}: requires a native application object, not a JSON value.")
+            return
+        # Canonical cross-action outputs are resolved immediately before execution.
+        if isinstance(value, dict) and set(value) == {"from_action", "result_path"}:
+            if path == operation:
+                errors.append(f"{path}: bind upstream results to named parameters, not the entire argument object.")
+            elif not all(isinstance(child, str) and child.strip() for child in value.values()):
+                errors.append(f"{path}: from_action and result_path require nonblank strings.")
+            return
+        for combinator in ('anyOf','oneOf','allOf'):
+            branches=spec.get(combinator)
+            if not branches:continue
+            matches=0
+            for branch in branches:
+                start=len(errors);visit(value,branch,path)
+                matches+=len(errors)==start
+                del errors[start:]
+            if ((combinator=='anyOf' and matches==0) or (combinator=='oneOf' and
+                    (matches == 0 or (matches > 1 and not has_reference(value))))
+                    or (combinator=='allOf' and matches!=len(branches))):
+                errors.append(f'{path}: does not satisfy {combinator}')
+        kinds = spec.get("type")
+        kinds = [kinds] if isinstance(kinds, str) else kinds or []
+        predicates = {"object":lambda:isinstance(value,dict),"array":lambda:isinstance(value,(list,tuple)),
+                      "string":lambda:isinstance(value,str),"boolean":lambda:isinstance(value,bool),
+                      "integer":lambda:isinstance(value,int) and not isinstance(value,bool),
+                      "number":lambda:isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value),
+                      "null":lambda:value is None}
+        if kinds and not any(predicates.get(kind,lambda:False)() for kind in kinds):
+            errors.append(f"{path}: expected {' or '.join(kinds)}, got {type(value).__name__}")
+            return
+        if "enum" in spec and value not in spec["enum"]:
+            errors.append(f"{path}: expected one of {spec['enum']!r}")
+        if 'const' in spec and value!=spec['const']:
+            errors.append(f'{path}: expected its declared constant')
+        if isinstance(value,str):
+            if len(value)<spec.get('minLength',0) or len(value)>spec.get('maxLength',float('inf')):
+                errors.append(f'{path}: string length is outside its declared bounds')
+            if 'pattern' in spec and not re.search(spec['pattern'],value):
+                guide = str(spec.get("description") or "")[:320]
+                errors.append(f'{path}: string does not match its declared pattern' + (f". {guide}" if guide else ""))
+        if isinstance(value,dict):
+            properties = spec.get("properties") or {}
+            errors.extend(dependent_length_findings(value, spec, path))
+            if "x-id-references" in spec:
+                errors.extend(declared_id_findings(value, spec, path))
+            if len(value)<spec.get('minProperties',0) or len(value)>spec.get('maxProperties',float('inf')):
+                errors.append(f'{path}: object size is outside its declared bounds')
+            for key in spec.get("required") or []:
+                if key not in value:
+                    errors.append(f"{path}.{key}: required parameter is missing")
+            if spec.get("additionalProperties") is False:
+                errors.extend(f"{path}.{key}: unknown parameter" for key in value.keys()-properties.keys())
+            for key, child in value.items():
+                if key in properties:
+                    visit(child,properties[key],path+"."+key)
+                elif isinstance(spec.get('additionalProperties'),dict):
+                    visit(child,spec['additionalProperties'],path+'.'+key)
+        if isinstance(value,(list,tuple)):
+            if len(value) < spec.get("minItems",0) or len(value) > spec.get("maxItems",float('inf')):
+                errors.append(f"{path}: array length is outside its declared bounds")
+            if spec.get('uniqueItems') and len({json.dumps(v,sort_keys=True,default=str) for v in value})!=len(value):
+                errors.append(f'{path}: array items must be unique')
+            for index, child in enumerate(value):
+                visit(child,spec.get("items") or {},f"{path}[{index}]")
+        if isinstance(value,(float,int)) and not isinstance(value,bool):
+            for key, invalid in (("minimum",lambda x:value<x),("maximum",lambda x:value>x),
+                                 ("exclusiveMinimum",lambda x:value<=x),("exclusiveMaximum",lambda x:value>=x)):
+                if key in spec and invalid(spec[key]):
+                    errors.append(f"{path}: violates {key}={spec[key]}")
+    def has_reference(value):
+        if isinstance(value, dict):
+            return set(value) == {"from_action", "result_path"} or any(has_reference(v) for v in value.values())
+        return isinstance(value, (list, tuple)) and any(has_reference(v) for v in value)
+
+    if explicit_target:
+        def check_identifiers(value, field, path):
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    check_identifiers(child, str(key), f"{path}.{key}")
+            elif isinstance(value, (list, tuple)):
+                for i, child in enumerate(value):
+                    check_identifiers(child, field, f"{path}[{i}]")
+            elif isinstance(value, str) and re.search(
+                    r"(?:^|_)(?:name|path|id|target|mesh|asset|object|bone|joint|node|actor|material|component|directory)s?$",
+                    field, re.I):
+                if re.fullmatch(r"(?:\.{3}|tbd|replace[_ ]me|<[^<>]+>|\{[A-Z_]+\})", value.strip(), re.I) or re.search(
+                        r"[/\\](?:<[^<>]+>|\{[A-Z_]+\})(?:[/\\]|$)", value):
+                    errors.append(f"{path}: unresolved target placeholder. Inspect the host or bind an earlier result.")
+        check_identifiers(params, "", operation)
+
+    if schema:
+        visit(params, schema, operation)
+        deferred = has_reference(params)
+        if deferred and not allow_result_references:
+            errors.append(f"{operation}: resolve upstream result references before calling the host.")
+        elif not errors and (registered.input_schema or any(
+                set(field) & {"anyOf", "oneOf", "allOf", "not", "items", "prefixItems", "properties"}
+                for field in schema.get("properties", {}).values())):
+            # Host SDK callers may supply tuples for JSON arrays. Check the transport
+            # representation against the entire declared schema, including local refs.
+            from jsonschema import Draft202012Validator
+            from referencing import Registry
+            from referencing.exceptions import Unresolvable
+            try:
+                literal = json.loads(json.dumps(params, allow_nan=False))
+                from tech_connector.services.dcc_argument_schema_service import deferred_input_validator
+                validator = deferred_input_validator() if deferred else Draft202012Validator
+                finding = next(validator(schema, registry=Registry()).iter_errors(literal), None)
+                if finding:
+                    errors.append(f"{operation}{finding.json_path[1:]}: violates the declared {finding.validator} constraint. "
+                                  f"{finding.message[:320]}")
+            except (TypeError, ValueError, Unresolvable) as exc:
+                errors.append(f"{operation}: cannot validate the literal input contract ({type(exc).__name__}).")
+    if (operation in ("modeling.build_figure", "editor.build_figure") and not errors
+            and not has_reference(params)):
+        from blender_tools.asset_assembly import validate_asset
+        try:
+            if host == "maya":
+                from maya_tools.styled_figure import validate_figure
+                validate_figure(**params)
+            elif host in ("3dsmax", "max"):
+                from max_tools.styled_figure import validate_figure
+                validate_figure(**params)
+            else:
+                validate_asset(**params)
+            for rows in (params["parts"], params["materials"]):
+                if len({r["name"].casefold() for r in rows}) != len(rows):
+                    raise ValueError("Figure names must be unique ignoring case.")
+        except ValueError as exc:
+            errors.append(f"{operation}: {exc}")
+    if (host == "blender" and operation in {"modeling.build_asset", "render.preview_asset_draft"}
+            and not errors and not has_reference(params)):
+        from blender_tools.asset_assembly import validate_asset
+        try:
+            validate_asset(**{key: value for key, value in params.items() if key != "filepath"})
+        except ValueError as exc:
+            errors.append(f"{operation}: {exc}")
+    if host == "unreal" and operation in {"input.create_action", "input.create_mapping_context",
+                                         "input.add_mapping", "input.inspect_mapping_context"}:
+        from tech_connector.bridges.unreal.unreal_enhanced_input import VALUE_TYPES, _asset_path
+        for name in ("asset_path","mapping_context_path","action_path"):
+            if isinstance(params.get(name), str):
+                try:
+                    _asset_path(params[name])
+                except ValueError as exc:
+                    errors.append(f"{operation}.{name}: {exc}")
+        value_type = params.get("value_type", "boolean")
+        if isinstance(value_type, str) and value_type.lower().replace("_", "") not in VALUE_TYPES:
+            errors.append(f"{operation}.value_type: expected Boolean, Axis1D, Axis2D or Axis3D")
+    if host == "unreal" and operation == "blueprint.create_variable" and str(params.get("variable_type") or "").lower() in {"bool", "boolean"}:
+        default = params.get("default_value")
+        reference = lambda value: isinstance(value, dict) and set(value) == {"from_action", "result_path"}
+        if default is not None and not reference(default) and type(params.get("is_array", False)) is bool:
+            values = default if params.get("is_array") else [default]
+            if not isinstance(values, (list, tuple)) or any(type(value) is not bool and not reference(value) for value in values):
+                errors.append(f"{operation}.default_value: Boolean members require Boolean defaults, not strings or descriptor objects")
+    if explicit_target and registered and registered.mutates_project:
+        # SDK defaults remain supported. A generated/reviewed edit must name its
+        # actual target instead of silently creating an extra default object.
+        inspection = getattr(registered, "inspection", {}) or {}
+        identities = set(inspection.get("identity_params", inspection.get("params", {}).values()))
+        for identity in sorted(identities):
+            if identity not in params or params[identity] in (None, ""):
+                errors.append(f"{operation}.{identity}: name the concrete edit target explicitly")
+    return errors
 
 
 def resolve_registered_dcc_operation_key(host: str, operation: str) -> str:
@@ -1207,291 +3346,135 @@ def build_dcc_capability_gap_plan(
     }
 
 
-DCC_HOST_ALIASES = {
-    "maya": ("maya",),
-    "blender": ("blender",),
-    "3dsmax": ("3ds max", "3dsmax", "3d studio max"),
-    "substance_painter": ("substance painter", "substance", "painter"),
-    "motionbuilder": ("motionbuilder", "motion builder", "mobu"),
-    "unity": ("unity",),
-    "godot": ("godot", "gdscript", "tscn"),
-    "houdini": ("houdini", "hou", "hip", "hdri"),
-    "photoshop": ("photoshop", "adobe photoshop"),
-    "gimp": ("gimp", "gnu image manipulation program"),
-}
-
-DCC_TOOL_DOMAINS = {
-    "maya": "maya_tools",
-    "blender": "blender_tools",
-    "substance_painter": "substance_painter_tools",
-    "motionbuilder": "motionbuilder_tools",
-    "unity": "unity_tools",
-    "godot": "godot.command",
-    "houdini": "houdini_tools",
-}
-
-PROTOTYPE_VERBS = (
-    "prototype",
-    "create",
-    "implement",
-    "build",
-    "make",
-    "add",
-    "set up",
-    "setup",
-)
-
-DEBUG_TERMS = (
-    "debug",
-    "diagnose",
-    "what is broken",
-    "what's broken",
-    "broken",
-    "fix",
-    "validate",
-    "errors",
-    "warnings",
-    "not working",
-    "failing",
-    "full project",
-    "whole project",
-)
-
-PROTOTYPE_CONTEXT_TERMS = (
-    "feature",
-    "prototype",
-    "tool",
-    "rig",
-    "animation",
-    "graph",
-    "slot",
-    "system",
-    "mechanic",
-    "ability",
-    "setup",
-    "set up",
-    "shader",
-    "material",
-    "asset",
-    "scene",
-    "prefab",
-    "workflow",
-    "pipeline",
-)
-
-FEATURE_ALIASES = {
-    "rock_climbing": ("rock climbing", "climbing", "climb", "ledge grab", "mantle", "mantling"),
-    "motion_matching_locomotion": ("motion matching", "pose search", "motion matched"),
-    "combat_combo": ("combat combo", "combo attack", "melee combo", "attack chain"),
-    "retargeting_setup": ("retarget", "retargeting", "hik", "human ik"),
-    "material_variants": ("material variant", "shader variant", "texture set"),
-    "scene_cleanup": ("scene cleanup", "cleanup", "clean up"),
-}
+@lru_cache(maxsize=32)
+def _stage_surfaces(pairs: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """Cache only immutable operation wording. Changed tools get a new key."""
+    return tuple((phrase.casefold(), phrase) for pair in pairs for phrase in pair if phrase)
 
 
-def detect_dcc_host(text: str) -> str:
-    """
-        Detects dcc host.
-    :param text: text
-    :return: result
-    """
-    q = (text or "").lower()
-    for host, aliases in DCC_HOST_ALIASES.items():
-        if any(alias in q for alias in aliases):
-            return host
-    return ""
-
-
-def is_dcc_prototype_request(text: str, host: str = "") -> bool:
-    """
-        Is dcc prototype request.
-    :param text: text
-    :param host: host
-    :return: result
-    """
-    q = (text or "").lower()
-    if not host:
-        host = detect_dcc_host(text)
-    if not host:
-        return False
-    try:
-        from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
-        if classify_prompt_route(text).route != "dcc_prototype":
-            return False
-    except Exception:
-        pass
-    if not any(verb in q for verb in PROTOTYPE_VERBS):
-        return False
-    return any(term in q for term in PROTOTYPE_CONTEXT_TERMS)
-
-
-def is_dcc_debug_request(text: str, host: str = "") -> bool:
-    """
-        Is dcc debug request.
-    :param text: text
-    :param host: host
-    :return: result
-    """
-    q = (text or "").lower()
-    if not host:
-        host = detect_dcc_host(text)
-    if not host:
-        return False
-    return any(term in q for term in DEBUG_TERMS)
-
-
-def infer_dcc_template(text: str) -> str:
-    """
-        Infer dcc template.
-    :param text: text
-    :return: result
-    """
-    q = (text or "").lower()
-    for template, aliases in FEATURE_ALIASES.items():
-        if any(alias in q for alias in aliases):
-            return template
-    match = re.search(
-        r"\b(?:prototype|create|implement|build|make|add|set up|setup)\s+(?:a|an|the|new)?\s*([A-Za-z0-9 _-]{3,60}?)(?:\s+(?:feature|tool|system|mechanic|ability|prototype|in|for|inside|with)\b|$)",
-        text or "",
-        re.IGNORECASE,
+def _split_dcc_stages(text: str, host: str) -> tuple[list[str], dict[str, Any]]:
+    """Split actions and pass the same registry snapshot on to the resolver."""
+    # A submitted script is one executable unit. Semicolons, newlines, and
+    # words such as "then" inside its code are not independent user outcomes.
+    fenced: list[str] = []
+    def protect(match):
+        fenced.append(match.group(0))
+        return f"TCFENCEDBLOCK{len(fenced)-1}TOKEN"
+    protected = re.sub(r"```.*?```", protect, str(text or ""), flags=re.S)
+    protected, preservation_nouns = protect_dcc_preservation_nouns(protected)
+    protected = re.sub(r"\s+(?=TCFENCEDBLOCK\d+TOKEN)", " ", protected)
+    surfaces: list[str] = []
+    registry: dict[str, Any] = {}
+    if host:
+        if str(host).strip().lower() == "tech_connector":
+            from tech_connector.services.engine_editor_operation_service import editor_operation_phrases
+            pairs = editor_operation_phrases()
+        else:
+            registry = dcc_operation_registry(host)
+            pairs = ((op.label, op.description) for op in registry.values())
+        folded = protected.casefold()
+        def protect_surface(match):
+            surfaces.append(match.group(0))
+            return f"TCREGISTEREDSURFACE{len(surfaces)-1}TOKEN"
+        for key, phrase in _stage_surfaces(tuple(pairs)):
+            if key in folded:
+                protected = re.sub(re.escape(phrase), protect_surface, protected, flags=re.I)
+                folded = protected.casefold()
+    action = r"(?:create|build|add|rig(?!\s+(?:controls?|data|versions?|modules?)\b)|skin(?!\s+(?:weights?|data)\b)|unwrap|texture(?!\s+(?:sets?|coordinates?|maps?)\b)|animate|retarget|simulate|render|export|import|configure|bake|save|connect|attach|generate|set|change|revise|edit|update|modify|delete|remove|rename|move|rotate|scale|duplicate|parent|apply|assign|enable|disable|extrude|subdivide|bevel|inspect|compare|verify|validate|measure|profile)"
+    parts = re.split(
+        rf"\s*(?:;|\n+|\bthen\b|\bafter that\b|\band\s+(?={action}\b)|\.\s+(?={action}\b))\s*",
+        protected,
+        flags=re.I,
     )
-    raw = match.group(1) if match else "dcc_feature"
-    slug = re.sub(r"[^A-Za-z0-9]+", "_", raw.strip().lower()).strip("_")
-    return slug or "dcc_feature"
+    if (fenced or surfaces) and len(parts) == 1:
+        return [str(text).strip(" ,.")], registry
+    stages = []
+    for part in parts:
+        if not part.strip(" ,."):
+            continue
+        stage = " ".join(part.strip(" ,.").split())
+        for index, block in enumerate(fenced):
+            stage = stage.replace(f"TCFENCEDBLOCK{index}TOKEN", block)
+        for index, surface in enumerate(surfaces):
+            stage = stage.replace(f"TCREGISTEREDSURFACE{index}TOKEN", surface)
+        for token, noun in preservation_nouns:
+            stage = stage.replace(token,noun)
+        stages.append(stage)
+    return stages, registry
 
 
-def build_dcc_prototype_params(host: str, text: str, context: str = "") -> dict[str, Any]:
-    """
-        Builds dcc prototype params.
-    :param host: host
-    :param text: text
-    :param context: context
-    :return: result
-    """
-    template = infer_dcc_template(text)
-    return {
-        "host": host,
-        "template": template,
-        "target_path": f"/AIStudio/Prototypes/{template}",
-        "parameters": {
-            "feature_goal": text,
-            "mode": "prototype_or_create_or_implement",
-            "context_excerpt": (context or "")[:16000],
-            "previous_ai_work_context": "",
-            "research_mode": {},
-            "awareness": {
-                "scan_scene_first": True,
-                "inspect_selection": True,
-                "inspect_assets_or_dependencies": True,
-                "inspect_variables": True,
-                "inspect_functions": True,
-                "scan_connectable_properties": True,
-                "prefer_existing_assets": True,
-            },
-            "requested_outputs": [
-                "operation_plan",
-                "created_or_modified_assets",
-                "changed_nodes_or_graphs",
-                "new_slots_or_parameters",
-                "validation_report",
-                "rollback_token",
-            ],
-        },
-    }
-
-
-def attach_operation_context(
-    params: dict[str, Any],
-    *,
-    previous_work_context: str = "",
-    research_mode: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """
-        Attach optional shared planning context to a DCC operation payload.
-    :param params: list of params
-    :param previous_work_context: previous work context
-    :param research_mode: research mode
-    :return: result
-    """
-    updated = dict(params or {})
-    parameters = dict(updated.get("parameters") or {})
-    parameters["previous_ai_work_context"] = (previous_work_context or "")[:8000]
-    parameters["research_mode"] = dict(research_mode or {})
-    updated["parameters"] = parameters
-    return updated
-
-
-def build_dcc_debug_params(host: str, text: str, context: str = "") -> dict[str, Any]:
-    """
-        Builds dcc debug params.
-    :param host: host
-    :param text: text
-    :param context: context
-    :return: result
-    """
-    q = (text or "").lower()
-    return {
-        "host": host,
-        "paths": [],
-        "save": False,
-        "parameters": {
-            "debug_goal": text,
-            "scope": "full_project" if any(term in q for term in ("full project", "whole project", "everything", "all")) else "scene_or_selection",
-            "context_excerpt": (context or "")[:16000],
-            "requested_report": [
-                "missing_references",
-                "invalid_connections",
-                "broken_nodes",
-                "compile_or_script_errors",
-                "missing_assets",
-                "dependency_issues",
-                "recommended_fix_order",
-                "safe_fix_operations",
-            ],
-        },
-    }
-
-
-def dcc_operation_function(host: str, mode: str) -> str:
-    """
-        Dcc operation function.
-    :param host: host
-    :param mode: mode
-    :return: result
-    """
-    domain = DCC_TOOL_DOMAINS.get(host, f"{host}_tools")
-    function_name = "prototype_from_template" if mode == "prototype" else "debug_project"
-    return f"{domain}.ai_studio.{function_name}"
-
-
-def is_painter_multi_operation_prompt(prompt: str) -> bool:
-    """
-        Recognize an ordered Painter authoring request before single-op routing.
-    :param prompt: prompt
-    :return: result
-    """
-    lower = str(prompt or "").lower()
-    if not re.search(r"\b(?:substance\s+painter|substance_painter)\b", lower):
+def _covers_internal_stages(contract: dict[str, Any], stages: list[str]) -> bool:
+    """Only consume complete, ordered continuations declared by this operation."""
+    patterns = contract.get("internal_stages")
+    if not patterns or len(stages) - 1 > len(patterns):
         return False
-    material = bool(re.search(r"\b(?:apply|add|assign|use)\b.{0,32}\b(?:smart\s+)?material\b", lower))
-    project = bool(re.search(r"\b(?:create|new|start)\b.{0,20}\bproject\b", lower))
-    export = bool(re.search(r"\bexport\b.{0,24}\b(?:textures?|maps?)\b", lower))
-    return material and (project or export)
+    # Each pattern may occur at most once. A skipped step is implicit, but
+    # repeating or reordering a step needs its own plan.
+    remaining = iter(patterns)
+    if not all(any(re.fullmatch(pattern, stage, re.I) for pattern in remaining)
+               for stage in stages[1:]):
+        return False
+    return dcc_request_primary_verb(stages[0]) in contract.get("primary_verbs", ())
 
 
-def is_blender_process_export_prompt(prompt: str) -> bool:
+def dcc_request_stages(text: str, *, host: str = "") -> list[str]:
+    """Keep the original wording when one registered operation covers every action."""
+    stages, registry = _split_dcc_stages(text, host)
+    if len(stages) > 1 and registry and _resolve_dcc_stages(
+        host, text, stages, registry, problem_formulation={"action_mode": "execute"}
+    ):
+        return [text.strip()]
+    return stages
+
+
+def dcc_operation_uncovered_outcomes(
+    host: str, operation_key: str, text: str, *, registry: dict[str, Any] | None = None
+) -> list[str]:
+    """Catch common modifiers that a matching base operation cannot implement.
+
+    This is a conservative fast-path guard, not a general semantic proof. The
+    planner still owns complete outcome coverage and live postconditions.
     """
-        Recognize a scene-preparation plus FBX-export request in Blender.
-    :param prompt: prompt
-    :return: result
-    """
-    lower = str(prompt or "").lower()
-    return bool(
-        re.search(r"\bblender\b", lower)
-        and re.search(r"\b(?:clean|rename|apply\s+transforms?|freeze\s+transforms?|lods?|collision|material\s+slots?)\b", lower)
-        and re.search(r"\bexport\b.{0,80}(?:\bfbx\b|\.fbx\b)", lower)
-        and not re.search(r"\b(?:implement|write|code|script|function)\b", lower)
+    operation = (registry if registry is not None else dcc_operation_registry(host)).get(operation_key)
+    if operation is None or operation_key in {"api.call", "script.run", "tool.call"}:
+        return []
+    q = str(text or "").casefold()
+    if host == "blender" and operation_key == "render.render_scene" and _blender_still_options(text, _blender_render_paths(text)) is None:
+        return ["single_still_cannot_cover_requested_render"]
+    primary = dcc_request_primary_verb(text)
+    if operation_key == 'navigation.frame_selection' and primary not in {'frame', 'zoom', 'focus'} and operation_key not in q:
+        return ['navigation_is_not_the_primary_request']
+    if operation_key == 'modeling.create_primitive' and primary in {'fix', 'repair', 'diagnose', 'inspect', 'edit', 'modify'}:
+        return ['primitive_creation_does_not_implement_existing_object_work']
+    if not operation.mutates_project:
+        # A readback can be a useful first step; it cannot fulfill a requested
+        # repair, retarget, publish or other change by itself.
+        return ['requested_change_not_implemented_by_query'] if primary in DCC_CHANGE_REQUEST_VERBS else []
+    if operation_key=='rigging.auto_skinner' and re.search(r'\b(?:preserv\w*|retain\w*|keep\w*|updat\w*|rebuild\w*)\b',q) and re.search(r'\b(?:skin\s+)?weights\b',q):
+        return ['existing_skin_preservation_requires_update_workflow']
+    if host == 'maya' and operation_key == 'rigging.transfer_skin_weights' and re.search(
+            r'\b(?:selected|unselected)\s+(?:[\w-]+\s+){0,4}(?:vertices|verts|components)\b|'
+            r'\b(?:only|subset)\b[^.!?]{0,60}\b(?:vertices|verts|components)\b|'
+            r'\b(?:preserve|keep|retain)\b[^.!?]{0,60}\bunselected\s+weights\b', q):
+        return ['selected_component_transfer_requires_scoped_update_workflow']
+    if host == 'maya' and operation_key == 'io.import_fbx' and re.search(
+            r'\b(?:merge|retarget|replace|onto)\b', q) and re.search(r'\b(?:animation|rig|joints?|namespace)\b', q):
+        return ['asset_import_adds_nodes_and_does_not_merge_existing_animation']
+    # The catalog label names the requested capability. Inspect additional
+    # qualifiers for unmet outcomes without reinterpreting words in that label.
+    q = re.sub(r"(?<!\w)" + re.escape(operation.label.casefold()) + r"(?!\w)", " ", q, count=1)
+    fields = set(operation.required) | set(operation.optional)
+    key = operation_key.casefold()
+    rules = (
+        ("material_color", r"\b(?:red|green|blue|yellow|orange|purple|pink|white|black|cyan|magenta|colou?red)\b", {"color", "base_color", "diffuse_color"}, ("material",)),
+        ("bevel_or_rounding", r"\b(?:bevel|bevelled|beveled|rounded)\b", {"bevel_width", "corner_radius"}, ("bevel",)),
+        ("rig_and_controls", r"\b(?:rigged|control\s+rig|rig\s+it|with\s+(?:a\s+)?(?:rig|controls))\b", set(), ("rigging", "control_rig", "rigged")),
+        ("animation", r"\b(?:animated|keyframed|keyframes)\b", {"keyframes", "animation", "frame_range"}, ("animation", "sequencer")),
+        ("collision_or_physics", r"\b(?:collidable|rigid\s*body|ragdoll|damage\s+physics)\b", {"create_collision", "collision", "physics"}, ("physics", "collision", "rigidbody")),
     )
+    return [name for name, pattern, supported_fields, domains in rules
+            if re.search(pattern, q) and not fields.intersection(supported_fields)
+            and not any(domain in key for domain in domains)]
 
 
 def dcc_prompt_to_operation(
@@ -1500,315 +3483,46 @@ def dcc_prompt_to_operation(
     *,
     decision: dict[str, Any] | None = None,
     problem_formulation: dict[str, Any] | None = None,
+    require_complete_outcome: bool = True,
 ) -> str | None:
-    """Resolve an explicit DCC operation only after problem formulation.
-
-    Source-code questions such as "what file creates rig" must never become a
-    live rig-creation operation merely because they contain the words
-    "create rig".
-    :param host: host
-    :param text: text
-    :param decision: decision
-    :param problem_formulation: problem formulation
-    :return: result
-    """
-    q = (text or "").lower()
-    decision = dict(decision or {})
-    formulation = dict(
-        problem_formulation
-        or decision.get("problem_formulation")
-        or {}
+    stages, registry = _split_dcc_stages(text, host)
+    # The editor's lightweight phrase list has no multi-stage contracts.
+    # Only load its full registry when selecting a single operation.
+    if not registry and len(stages) <= 1 and str(host).strip().lower() == "tech_connector":
+        registry = dcc_operation_registry(host)
+    return _resolve_dcc_stages(
+        host, text, stages, registry, decision=decision,
+        problem_formulation=problem_formulation, require_complete_outcome=require_complete_outcome,
     )
-    action_mode = str(formulation.get("action_mode") or "")
-    deliverables = set(str(item) for item in formulation.get("deliverables") or [])
 
-    if not formulation:
-        try:
-            from tech_connector.services.reasoning.problem_formulation_service import build_problem_formulation
-            formulation = build_problem_formulation(
-                text,
-                decision,
-                context={
-                    "host": host,
-                    "active_file": decision.get("active_file") or "",
-                    "conversation_entities": decision.get("conversation_entities") or {},
-                    "context_momentum": decision.get("context_momentum") or {},
-                },
-            ).to_dict()
-            action_mode = str(formulation.get("action_mode") or "")
-            deliverables = set(str(item) for item in formulation.get("deliverables") or [])
-        except Exception:
-            formulation = {}
 
-    source_question = bool(
-        re.match(r"^\s*(what|which|where|find|show|list|identify|explain)\b", q)
-        and re.search(r"\b(file|files|function|functions|method|methods|class|classes|code|source|implementation)\b", q)
+def _resolve_dcc_stages(
+    host: str, text: str, stages: list[str], registry: dict[str, Any], *,
+    decision: dict[str, Any] | None = None,
+    problem_formulation: dict[str, Any] | None = None,
+    require_complete_outcome: bool = True,
+) -> str | None:
+    """Apply the same coverage and read-only checks for routing and planning."""
+    if len(stages) > 1:
+        eligible = {
+            key for key, op in registry.items()
+            if (contract := getattr(op, "invocation_contract", None))
+            and contract.get("internal_stages")
+            and _covers_internal_stages(contract, stages)
+        }
+        if not eligible:
+            return None
+    candidate = _dcc_prompt_to_operation_candidate(
+        host, text, registry=registry, decision=decision, problem_formulation=problem_formulation,
     )
-    guidance_question = bool(
-        re.match(r"^\s*(?:explain|describe|teach|tell\s+me|how\s+(?:do|can|would|should))\b", q)
-    )
-    # Read-only host queries still resolve to registered DCC operations. Only
-    # source-code questions and non-executable design/understanding requests
-    # are excluded here.
-    if action_mode == "design" or source_question or guidance_question:
+    if len(stages) > 1 and candidate not in eligible:
         return None
-    if deliverables.intersection({"files", "functions", "methods", "classes", "explanation", "function_design"}):
+    operation = registry.get(candidate)
+    if operation and operation.mutates_project and dcc_request_is_diagnostic(text):
         return None
-    if re.match(r"^\s*(?:do\s+not|don't|dont|never)\b", q):
+    if candidate and require_complete_outcome and dcc_operation_uncovered_outcomes(host, candidate, text, registry=registry):
         return None
-
-    # Every registered operation has a scene-independent, deterministic prompt
-    # surface.  This is intentionally checked only after source/design questions
-    # are excluded: an exact label or key is an explicit execution request, not
-    # permission to turn a question about implementation into a host mutation.
-    # Host-specific conversational rules below remain the preferred path for
-    # casual wording and parameter extraction.
-    registry = dcc_operation_registry(host)
-    compact_query = re.sub(r"[^a-z0-9]+", " ", q).strip()
-    full_description_matches: list[tuple[int, str]] = []
-    for operation_key, operation in registry.items():
-        description = re.sub(
-            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
-        ).strip()
-        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
-            full_description_matches.append((len(description), operation_key))
-    if full_description_matches:
-        longest = max(length for length, _key in full_description_matches)
-        winners = {key for length, key in full_description_matches if length == longest}
-        if len(winners) == 1:
-            return next(iter(winners))
-    exact_key_matches = [
-        operation_key for operation_key in registry
-        if re.search(
-            rf"(?<![a-z0-9_]){re.escape(str(operation_key).lower())}(?![a-z0-9_])",
-            q,
-        )
-    ]
-    if len(exact_key_matches) == 1:
-        return exact_key_matches[0]
-    explicit_matches: list[str] = []
-    for operation_key, operation in registry.items():
-        key_text = re.sub(r"[^a-z0-9]+", " ", str(operation_key).lower()).strip()
-        label_text = re.sub(r"[^a-z0-9]+", " ", str(operation.label or "").lower()).strip()
-        if (
-            (label_text and re.search(rf"\b{re.escape(label_text)}\b", compact_query))
-            or (key_text and re.search(rf"\b{re.escape(key_text)}\b", compact_query))
-        ):
-            explicit_matches.append(operation_key)
-    if len(set(explicit_matches)) == 1:
-        return explicit_matches[0]
-    description_matches: list[tuple[int, str]] = []
-    for operation_key, operation in registry.items():
-        description = re.sub(
-            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
-        ).strip()
-        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
-            description_matches.append((len(description), operation_key))
-    if description_matches:
-        longest = max(length for length, _key in description_matches)
-        winners = {key for length, key in description_matches if length == longest}
-        if len(winners) == 1:
-            return next(iter(winners))
-    if host == "maya":
-        if re.search(r"\b(?:run|execute|call)\b", q) and re.search(r"```(?:python|py)\s*\n", text or "", re.IGNORECASE):
-            return "script.run"
-        if (re.search(r"\b(report|show|list|inspect|find|what|which|get|check|determine)\b", q)
-                and re.search(r"\b(animation|keyframe|clip)\b", q)
-                and (re.search(r"\b(frame|range|timing)\b", q)
-                     or re.search(r"\bfirst\b.*\blast\b", q))):
-            return "animation.inspect_range"
-        if (re.search(r"\b(scan|inspect|audit)\b", q)
-                and re.search(r"\b(facial|face)\b", q)
-                and re.search(r"\b(rig|controls?|ctrls?)\b", q)):
-            return "maya.scan_facial_rig"
-        if re.search(
-            r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\s+(?:for\s+)?"
-            r"[A-Za-z_][A-Za-z0-9_:|.-]*\s+"
-            r"(?:translate|location|rotation|rotate|scale)\s+[xyz]\s+(?:to|=)\s*"
-            r"-?\d+(?:\.\d+)?\s+(?:at|on)\s+(?:(?:the\s+)?(?:first|last)\s+frame|frame\s+\d+)\b", q
-        ):
-            return "animation.set_key"
-        if (re.search(r"\b(frame selected|frame selection|zoom selected|focus selected|frame\s+[A-Za-z0-9_:|.-]+)\b", q)
-                and not re.search(r"\bexport\s+anim(?:ation)?\b|\banim_export\b", q)):
-            return "navigation.frame_selection"
-        if re.search(r"\b(what|which|list|show|get|report)\b", q) and re.search(r"\b(selection|selected|currently selected)\b", q):
-            return "scene.ls"
-        if re.search(r"\b(what|which|list|show|find|get|report)\b", q) and re.search(
-            r"\b(mesh|meshes|camera|cameras|light|lights|constraint|constraints|control|controls|ctrl|ctrls|locator|locators|curve|curves|node|nodes|transform|transforms|material|materials|shader|shaders)\b",
-            q,
-        ):
-            return "scene.ls"
-        if re.search(r"\b(what|which|list|show|find|get|first)\b", q) and re.search(r"\b(bone|bones|joint|joints|skeleton)\b", q):
-            return "scene.list_joints"
-        if re.search(r"\b(open|show)\s+(outliner|node editor|graph editor|hypershade|script editor|connection editor|attribute editor|channel box)\b", q):
-            return "navigation.open_panel"
-        if re.search(r"\b(create|make|new|add)\s+(?:a\s+|an\s+)?locator\b", q):
-            return "scene.create_locator"
-        if re.search(r"\b(create|make|new|add)\b", q) and re.search(r"\b(control|ctrl|nurbs\s+circle|circle\s+control)\b", q):
-            return "scene.create_control"
-        if re.search(r"\b(select|highlight)\s+([A-Za-z0-9_:|.,\s-]+)\b", q) and "selection" not in q:
-            return "scene.select"
-        if re.search(r"\b(connect|wire|link)\b", q) and re.search(r"[A-Za-z_][A-Za-z0-9_:|.-]*\.[A-Za-z_][A-Za-z0-9_]*", text or ""):
-            return "node.connect_attr"
-        if re.search(r"\b(disconnect|unwire|unlink)\b", q) and re.search(r"[A-Za-z_][A-Za-z0-9_:|.-]*\.[A-Za-z_][A-Za-z0-9_]*", text or ""):
-            return "node.disconnect_attr"
-        if re.search(r"\b(parent|orient|point|scale|aim)\s+(constraint|constrain|constrian|consrain)\b", q):
-            return "constraints.create"
-        if re.search(r"\b(move|translate|offset|nudge)\b", q) and re.search(r"\b[A-Za-z_][A-Za-z0-9_:|.-]*\b", text or ""):
-            return "scene.move"
-        if re.search(r"\b(create|make|new)\s+(?:a\s+|an\s+)?(?:[a-z]+\s+){0,2}(material|shader)\b", q):
-            return "material.create"
-        if re.search(r"\b(assign|apply|set)\s+(material|shader)\b", q):
-            return "material.assign"
-        if re.search(r"\b(set|change|edit)\s+.*\b(material|shader)\s+.*\b(color|colour)\b", q):
-            return "material.set_color"
-        if re.search(r"\b(bind skin|skin bind|smooth bind|bind)\b", q) and re.search(r"\b(skin|mesh|joint|joints|influence|influences)\b", q):
-            return "skin.bind"
-        if re.search(r"\b(add influence|add joint influence)\b", q):
-            return "skin.add_influence"
-        if re.search(r"\b(remove influence|remove joint influence)\b", q):
-            return "skin.remove_influence"
-        if re.search(r"\b(set|paint|edit|change)\s+.*\b(weight|weights|skinPercent|skin percent)\b", q):
-            return "skin.set_weights"
-        if re.search(r"\b(openmaya|open maya|maya\.api\.openmaya|maya\.openmaya|om\.|om2\.)\b", q):
-            return "api.call"
-        if re.search(r"\b(maya python|python script|run script|execute script|script editor)\b", q):
-            return "script.run"
-        if re.search(r"\b(maya\.cmds|cmds\.|api call|call api|python api)\b", q):
-            return "api.call"
-        if re.search(r"\b(maya_tools\.|tool call|call tool|run tool)\b", q):
-            return "tool.call"
-        if (
-            (
-                "create_rig" in q
-                or re.search(r"\b(?:create|make|build)\s+(?:a\s+)?rig\b", q)
-                or re.search(r"\b(?:create|make|build)\s+(?:a\s+)?(?:full\s+)?(?:biped\s+)?control\s+rig\b", q)
-                or re.search(r"\b(?:rig|rigging)\s+(?:the\s+)?(?:current|open|selected|biped|template|skeleton)\b", q)
-                or "create control rig" in q
-                or "build control rig" in q
-            )
-            and re.search(r"\b(run|execute|call|create|build|make)\b", q)
-            and not re.search(r"^\s*(what|which|where|find|show|list|identify|explain)\b", q)
-        ):
-            return "rigging.create_rig"
-        if (
-            re.search(r"\b(load|import|reference|bring in|add)\b", q)
-            and re.search(r"\b(biped|rig template|template rig|rfl|reverse foot|reverse-foot)\b", q)
-        ):
-            return "rigging.load_biped_template"
-        if "auto_skinner" in q or "auto skin" in q or "skin weights" in q or "skinning" in q or "smooth skin" in q:
-            return "rigging.auto_skinner"
-        if (
-            re.search(r"\b(?:transfer|retarget|retargeting|bake|bring)\b", q)
-            and re.search(r"\b(?:fbx|mocap|animation)\b", q)
-            and re.search(r"\b(?:control\s*rig|(?:maya|animator|rig)\s+controls?)\b", q)
-            and re.search(r"\bexport\b.{0,40}\b(?:engine|baked|skeleton)\s+fbx\b", q)
-        ):
-            return "animation.fbx_to_engine"
-        if (
-            re.search(r"\b(?:transfer|retarget|retargeting|bake|bring)\b", q)
-            and re.search(r"\b(?:fbx|mocap|animation)\b", q)
-            and re.search(r"\b(?:control\s*rig|(?:maya|animator|rig)\s+controls?)\b", q)
-        ):
-            return "animation.fbx_to_control_rig"
-        if re.search(r"\b(retarget|retargeting)\b", q) and re.search(r"\b(hik|human\s*ik|fbx|animation)\b", q):
-            return "animation.hik_retarget"
-        if (re.search(r"\b(import|load|merge)\b", q)
-                and re.search(r"\bfbx\b", q)
-                and not re.search(r"\bexport\b", q)):
-            return "io.import_fbx"
-        if "export anim" in q or "anim_export" in q or "export animation" in q:
-            return "animation.export"
-        if any(term in q for term in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "primitive")):
-            return "modeling.create_primitive"
-        if "cleanup" in q or "clean scene" in q or "freeze transform" in q or "delete history" in q:
-            return "scene.cleanup"
-    elif host == "blender":
-        if re.search(r"\b(bpy\.|blender python|python script|run script|execute script)\b", q):
-            if re.search(r"\bbpy\.[A-Za-z_][A-Za-z0-9_.]*\b", text or "") and not re.search(r"\b(code|script)\s*[:=]", q):
-                return "api.call"
-            return "script.run"
-        if re.search(r"\b(?:build|create|make|remake)\b", q) and re.search(
-            r"\b(?:control\s+rig|rig\s+controls?|controls?\s+for\s+(?:the\s+)?(?:imported\s+)?(?:rig|character|armature))\b", q
-        ):
-            return "rigging.build_control_rig_from_import"
-        if re.search(r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\b", q):
-            return "animation.set_key"
-        if re.search(r"\b(frame selected|frame selection|zoom selected|focus selected|frame\s+[A-Za-z0-9_.-]+)\b", q):
-            return "navigation.frame_selection"
-        if re.search(r"\b(select|highlight)\s+([A-Za-z0-9_. ,'-]+)\b", q) and "selection" not in q:
-            return "scene.select"
-        if re.search(r"\b(create|make|new)\s+(?:a\s+|an\s+)?(?:[a-z]+\s+){0,2}(material|shader)\b", q):
-            return "material.create"
-        if re.search(r"\b(assign|apply|set)\s+(material|shader)\b", q):
-            return "material.assign"
-        if re.search(r"\b(set|change|edit)\s+.*\b(material|shader)\s+.*\b(color|colour)\b", q):
-            return "material.set_color"
-        if re.search(r"\bexport\b.{0,120}\bfbx\b|\bsave\s+as\s+fbx\b", q):
-            return "io.export_fbx"
-        if any(re.search(rf"\b{term}\b", q) for term in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "primitive")):
-            return "modeling.create_primitive"
-        if "render" in q or "screenshot" in q or "capture viewport" in q:
-            return "render.render_scene"
-        if "import fbx" in q or "load fbx" in q or "open fbx" in q:
-            return "io.import_fbx"
-        if "bake" in q or "bake keyframes" in q or "bake anim" in q:
-            return "animation.bake"
-    elif host == "substance_painter":
-        if "create_project" in q or "create project" in q or "new project" in q:
-            return "project.create"
-        if "export texture" in q or "export textures" in q or "export maps" in q:
-            return "textures.export"
-        if "apply material" in q or "apply smart material" in q or "set material" in q:
-            return "material.apply"
-    elif host == "motionbuilder":
-        if "create_character" in q or "create character" in q or "characterize" in q:
-            return "character.create_character"
-        if "plot anim" in q or "plot animation" in q or "bake anim" in q or "bake animation" in q:
-            return "character.plot_animation"
-        if "import fbx" in q or "load fbx" in q or "open fbx" in q or "merge fbx" in q:
-            return "io.import_fbx"
-        if "export fbx" in q or "save fbx" in q or "save scene as fbx" in q:
-            return "io.export_fbx"
-    elif host == "unity":
-        if "import fbx" in q or "load fbx" in q or "bring in fbx" in q:
-            return "assets.import_fbx"
-        if "create prefab" in q or "make prefab" in q:
-            return "prefab.create"
-        if "create material" in q or "make material" in q:
-            return "material.create"
-        if "add prefab" in q or "instantiate prefab" in q or "spawn prefab" in q:
-            return "scene.add_prefab"
-    elif host == "houdini":
-        if re.search(r"\b(hou\.|houdini python|python script|run script|execute script)\b", q):
-            return "script.run"
-        if re.search(r"\b(hou\.node|node\.parm|createNode|set_parm|setparm)\b", q):
-            return "api.call"
-        if re.search(r"\b(select|highlight)\s+([A-Za-z0-9_./]+)\b", q) and "selection" not in q:
-            return "scene.select"
-        if re.search(r"\b(list|show|display|scan)\s+(nodes?|objects?|networks?|scene)\b", q):
-            return "scene.list"
-        if re.search(r"\b(create|make|new|add)\s+(?:a\s+|an\s+)?(?:node|geo|sop|dop|rop|cop|vop|lop|material|mat|light|camera|rig|object)\b", q):
-            return "node.create"
-        if re.search(r"\b(set|change|edit|modify)\s+(param|parameter|parm)\b", q) or re.search(r"\bset parm\b", q):
-            return "node.set_parm"
-        if re.search(r"\b(connect|wire|link)\s+(nodes?|sops?|networks?)\b", q):
-            return "node.connect"
-        if "import geo" in q or "import obj" in q or "import fbx" in q or "load geo" in q or "load file" in q:
-            return "geometry.import"
-        if "export geo" in q or "save geo" in q or "write geo" in q:
-            return "geometry.export"
-        if "render" in q or "submit render" in q or "cook rop" in q:
-            return "render.submit"
-        if "simulation" in q or "sim" in q or "dop" in q or "flip" in q or "pyro" in q or "vellum" in q:
-            return "simulation.run"
-        if re.search(r"\b(create|make|new)\s+(material|shader|principled)\b", q):
-            return "material.create"
-        if re.search(r"\b(assign|apply|set)\s+(material|shader)\b", q):
-            return "material.assign"
-        if "export usd" in q or "save usd" in q or "usd" in q:
-            return "usd.export"
-    return None
+    return candidate
 
 
 def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str, Any]:
@@ -1821,7 +3535,24 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
     """
     q = (text or "").lower()
     params = {}
+    if host == "maya" and operation == "pipeline.create_rigged_proxy":
+        named = re.search(r"\b(?:named|called|prefix(?:\s+(?:of|is))?)\s*[=:]?\s*[\"'`]?([A-Za-z_][A-Za-z0-9_:]*)", text or "", re.I)
+        frames = re.search(r"\bframes?\s+(\d+)\s*(?:to|through|-)\s*(\d+)\b", text or "", re.I)
+        travel = re.search(r"\broot\s+(?:travel|motion)(?:\s+distance)?\s*(?:of|is|=|:)?\s*(-?\d+(?:\.\d+)?)\b", text or "", re.I)
+        if named:
+            params["name_prefix"] = named.group(1)
+        if frames:
+            params.update(start_frame=int(frames.group(1)), end_frame=int(frames.group(2)))
+        if travel:
+            params["travel_distance"] = float(travel.group(1))
     if host == "blender" and operation == "animation.set_key":
+        vector_key = re.search(r'\bSet\s+(?:an?\s+)?(location|rotation_euler|scale)\s+keyframe\s+on\s+([A-Za-z_][\w.-]*)\s+at\s+frame\s+(\d+)\s+with\s+value\s*(\[[^\]]+\])',text or '',re.I)
+        if vector_key:
+            try:
+                value=json.loads(vector_key.group(4))
+                if len(value)==3 and all(type(v) in (int,float) for v in value):
+                    params.update(object_name=vector_key.group(2),data_path=vector_key.group(1).lower(),frame=int(vector_key.group(3)),value=value,index=-1)
+            except (ValueError,TypeError):pass
         key_match = re.search(
             r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\s+(?:for\s+)?"
             r"([A-Za-z_][A-Za-z0-9_.-]*)\s+"
@@ -1890,23 +3621,7 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
             params["name"] = name_match.group(1)
     if host == "maya" and operation == "scene.ls":
         params["selection"] = bool(re.search(r"\b(selection|selected|currently selected)\b", q))
-        maya_type_aliases = {
-            "joint": ("joint", "joints", "bone", "bones", "skeleton"),
-            "mesh": ("mesh", "meshes", "geometry", "geo"),
-            "camera": ("camera", "cameras"),
-            "light": ("light", "lights"),
-            "locator": ("locator", "locators"),
-            "nurbsCurve": ("curve", "curves", "nurbs curve", "nurbs curves"),
-            "transform": ("transform", "transforms"),
-            "parentConstraint": ("parent constraint", "parent constraints"),
-            "orientConstraint": ("orient constraint", "orient constraints"),
-            "pointConstraint": ("point constraint", "point constraints"),
-            "scaleConstraint": ("scale constraint", "scale constraints"),
-            "aimConstraint": ("aim constraint", "aim constraints"),
-            "skinCluster": ("skincluster", "skin cluster", "skin clusters"),
-            "shadingEngine": ("shading engine", "shading engines", "materials", "material", "shader", "shaders"),
-        }
-        for maya_type, aliases in maya_type_aliases.items():
+        for maya_type, aliases in _MAYA_TYPE_ALIASES.items():
             if any(_word_in_text(q, alias) for alias in aliases):
                 params["type"] = maya_type
                 break
@@ -1944,40 +3659,17 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
         params["flatten"] = bool(re.search(r"\b(flatten|components?)\b", q))
             
     # Try to extract file paths or asset paths
-    paths = []
-    # Match Windows paths or Unix paths or Unreal-like package paths
-    for match in re.finditer(r"([A-Za-z]:[\\/][^'\"\s]+|/[A-Za-z0-9_/.-]+|['\"][^'\"\s]+\.[A-Za-z0-9]+['\"])", text):
-        path = match.group(1).strip("'\"").rstrip(".,;:)").replace("\\", "/")
-        if path not in paths:
-            paths.append(path)
-            
+    paths = _blender_render_paths(text) if host == "blender" and operation == "render.render_scene" else _dcc_paths(text)
     if host == "maya" and operation in MAYA_OPERATIONS:
         params.update(_build_maya_operation_params(operation, text))
     elif host == "blender" and operation in BLENDER_OPERATIONS:
         params.update(_build_blender_operation_params(operation, text))
 
     if operation == "rigging.create_rig":
-        char_match = re.search(r"\b(?:character|model|rig)\s+([A-Za-z0-9_]+)\b", text, re.IGNORECASE)
-        if char_match:
-            val = char_match.group(1)
-            ignored_names = {"for", "the", "a", "an", "in", "of", "to", "with", "at", "my", "current", "currently", "open", "template", "skeleton", "mesh", "rig"}
-            if val.lower() in ignored_names or val.lower() == "character":
-                char_spec = re.search(r"\b(?:character|model)\s+([A-Za-z0-9_]+)\b", text, re.IGNORECASE)
-                if char_spec and char_spec.group(1).lower() not in ignored_names:
-                    val = char_spec.group(1)
-                else:
-                    val = ""
-            if val and val.lower() not in ignored_names:
-                params["character_name"] = val
-        # Suffix/naming heuristic
-        name_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text, re.IGNORECASE)
-        if name_match:
-            params["character_name"] = name_match.group(1)
-        if paths:
-            params["mesh_path"] = paths[0]
-            if len(paths) > 1:
-                params["skeleton_path"] = paths[1]
-                
+        root = re.search(r"\broot(?:[ _]joint)?\s*(?:[:=]\s*|\s+)['\"]?([|:\w]+)", text, re.I)
+        if root:
+            params["root_joint"] = root.group(1)
+
     elif operation == "rigging.auto_skinner":
         mesh_match = re.search(r"\b(?:mesh|weights|skin)\s+([A-Za-z0-9_]+)\b", text, re.IGNORECASE)
         if mesh_match and mesh_match.group(1).lower() not in {"mesh", "skeleton", "rig"}:
@@ -1986,7 +3678,7 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
         if name_match:
             params["mesh_name"] = name_match.group(1)
 
-    elif operation in ("animation.export", "io.export_fbx", "io.import_fbx", "render.render_scene", "project.create", "textures.export", "assets.import_fbx", "scene.add_prefab"):
+    elif operation in ("animation.export", "io.export_fbx", "io.import_fbx",'animation.preview_reference_fbx','animation.merge_reference_fbx', "render.render_scene", "project.create", "textures.export", "assets.import_fbx", "scene.add_prefab"):
         path_key = "export_path" if operation == "animation.export" else (
             "mesh_path" if operation == "project.create" else (
                 "output_path" if operation in ("render.render_scene", "textures.export") else (
@@ -1996,7 +3688,13 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
         )
         if paths:
             params[path_key] = paths[0]
-            
+        if host == "blender" and operation == "render.render_scene":
+            still = _blender_still_options(text, paths)
+            if still is None:
+                params.pop("output_path", None)
+            else:
+                params.update(still)
+
     elif operation == "material.apply" and host == "substance_painter":
         mat_match = re.search(
             r"\b(?:smart\s+)?material\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z0-9_]+))",
@@ -2028,18 +3726,15 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
         if name_match:
             params[key_name] = name_match.group(1)
             
-    # Try to extract frames
-    frames = re.findall(r"\b(\d+)\b", text)
-    if frames:
-        if operation == "animation.bake":
-            params["start_frame"] = int(frames[0])
-            if len(frames) > 1:
-                params["end_frame"] = int(frames[1])
-            else:
-                params["end_frame"] = int(frames[0]) + 100
+    if operation == "animation.bake":
+        frame_range=re.search(r'\bframes?\s+(-?\d+)\s*(?:to|through|[-ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“])\s*(?:frame\s+)?(-?\d+)\b',text,re.I)
+        if frame_range:params.update(start_frame=int(frame_range[1]),end_frame=int(frame_range[2]))
+        for name in ('start_frame','end_frame'):
+            literal=re.search(r'\b'+name+r'\s*[:=]\s*(-?\d+)\b',text,re.I)
+            if literal:params[name]=int(literal[1])
     if operation == "animation.export" and host == "maya":
         range_match = re.search(
-            r"\b(?:from\s+)?frames?\s+(-?\d+)\s*(?:to|through|[-–])\s*"
+            r"\b(?:from\s+)?frames?\s+(-?\d+)\s*(?:to|through|[-ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ])\s*"
             r"(?:frames?\s+)?(-?\d+)\b", text or "", re.IGNORECASE,
         )
         if range_match:
@@ -2048,1325 +3743,8 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
         else:
             params["use_animation_range"] = True
 
+    from tech_connector.services.dcc_literal_request_service import registered_number_list_bindings
+    descriptor = registered_dcc_operation(host, operation)
+    if descriptor:
+        params.update({name:binding['values'] for name,binding in registered_number_list_bindings(text, descriptor).items()})
     return params
-
-
-def _strip_quotes(value: str) -> str:
-    """
-        Strip quotes.
-    :param value: value
-    :return: result
-    """
-    return str(value or "").strip().strip("'\"`")
-
-
-def _split_maya_names(raw: str) -> list[str]:
-    """
-        Split maya names.
-    :param raw: raw
-    :return: result
-    """
-    raw = re.split(
-        r"\b(?:so|to verify|to check|if|only if|when|while|because|and report|report|but|then)\b",
-        raw or "",
-        maxsplit=1,
-        flags=re.IGNORECASE,
-    )[0]
-    cleaned = re.sub(r"\b(objects?|nodes?|transforms?|joints?|influences?)\b", "", raw or "", flags=re.IGNORECASE)
-    cleaned = re.sub(r"\b(?:with|without|no)\s+offset\b", "", cleaned, flags=re.IGNORECASE)
-    cleaned = cleaned.replace(" and ", ",")
-    names: list[str] = []
-    for token in re.split(r"[,\s]+", cleaned):
-        token = _strip_quotes(token)
-        if not token:
-            continue
-        if token.lower() in {
-            "maya", "the", "to", "from", "with", "a", "an", "selected",
-            "selection", "current", "object", "objects", "mesh", "joint",
-            "joints", "influence", "influences", "using", "use", "bind",
-            "skin", "smooth", "control", "exists", "existing", "verify", "check", "report",
-        }:
-            continue
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_:|.-]*$", token):
-            names.append(token)
-    return names
-
-
-def _extract_maya_plugs(text: str) -> list[str]:
-    """
-        Extract maya plugs.
-    :param text: text
-    :return: result
-    """
-    return re.findall(r"\b[A-Za-z_][A-Za-z0-9_:|.-]*\.[A-Za-z_][A-Za-z0-9_]*\b", text or "")
-
-
-def _extract_json_tail(text: str) -> dict[str, Any]:
-    """
-        Extract json tail.
-    :param text: text
-    :return: result
-    """
-    raw = (text or "").strip()
-    start = raw.find("{")
-    if start < 0:
-        return {}
-    try:
-        value = json.loads(raw[start:])
-    except Exception:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def _labeled_maya_file(text: str, label: str, suffixes: str) -> str | None:
-    """
-        Extract only a file explicitly paired with a role; never guess by path order.
-    :param text: text
-    :param label: label
-    :param suffixes: list of suffixes
-    :return: result
-    """
-    matches = re.finditer(
-        rf"\b(?:{label})\b\s*(?:file\s*)?(?:=|:|from\s+|at\s+|to\s+)?"
-        rf"(?:\"([^\"\r\n]+\.(?:{suffixes}))\"|'([^'\r\n]+\.(?:{suffixes}))'|"
-        rf"([^\s,;]+\.(?:{suffixes})))",
-        text or "",
-        re.IGNORECASE,
-    )
-    values = {next(part for part in match.groups() if part) for match in matches}
-    return next(iter(values)) if len(values) == 1 else None
-
-
-def _maya_file_as_role(text: str, label: str, suffixes: str) -> str | None:
-    """
-        Accept an explicit `path.fbx as target/source HIK` role, if unambiguous.
-    :param text: text
-    :param label: label
-    :param suffixes: list of suffixes
-    :return: result
-    """
-    matches = re.finditer(
-        rf"(?:\"([^\"\r\n]+\.(?:{suffixes}))\"|'([^'\r\n]+\.(?:{suffixes}))'|"
-        rf"([^\s,;]+\.(?:{suffixes})))\s+as\s+(?:{label})\b",
-        text or "",
-        re.IGNORECASE,
-    )
-    values = {next(part for part in match.groups() if part) for match in matches}
-    return next(iter(values)) if len(values) == 1 else None
-
-
-def _parse_scalar(value: str) -> Any:
-    """
-        Parses scalar.
-    :param value: value
-    :return: result
-    """
-    raw = _strip_quotes(value)
-    if re.fullmatch(r"-?\d+", raw):
-        return int(raw)
-    if re.fullmatch(r"-?\d+\.\d+", raw):
-        return float(raw)
-    if raw.lower() in {"true", "false"}:
-        return raw.lower() == "true"
-    return raw
-
-
-def _extract_arg_list(text: str) -> list[Any]:
-    """
-        Extract arg list.
-    :param text: text
-    :return: result
-    """
-    match = re.search(r"\b(?:args?|with args?)\s*[:=]\s*(\[[^\]]*\])", text or "", re.IGNORECASE)
-    if match:
-        try:
-            value = json.loads(match.group(1).replace("'", '"'))
-            if isinstance(value, list):
-                return value
-        except Exception:
-            pass
-    return []
-
-
-def _extract_kwargs(text: str) -> dict[str, Any]:
-    """
-        Extract kwargs.
-    :param text: text
-    :return: result
-    """
-    match = re.search(r"\b(?:kwargs?|with kwargs?)\s*[:=]\s*(\{[^}]*\})", text or "", re.IGNORECASE)
-    if match:
-        try:
-            value = json.loads(match.group(1).replace("'", '"'))
-            if isinstance(value, dict):
-                return value
-        except Exception:
-            pass
-    pairs = {}
-    for key, value in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^,\s]+)", text or ""):
-        if key not in {"args", "kwargs"}:
-            pairs[key] = _parse_scalar(value)
-    return pairs
-
-
-def _extract_function_path(text: str) -> str:
-    """
-        Extract function path.
-    :param text: text
-    :return: result
-    """
-    patterns = [
-        r"\b((?:maya\.cmds|cmds|maya\.api\.OpenMaya(?:Anim|UI)?|maya\.OpenMaya|om2?|maya_tools)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
-        r"\b(?:call|run|execute)\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
-    ]
-    for pattern in patterns:
-        match = re.search(pattern, text or "", re.IGNORECASE)
-        if match:
-            path = match.group(1)
-            if path.startswith("cmds."):
-                return "maya.cmds." + path[len("cmds."):]
-            if path.startswith("om2."):
-                return "maya.api.OpenMaya." + path[len("om2."):]
-            if path.startswith("om."):
-                return "maya.OpenMaya." + path[len("om."):]
-            return path
-    return ""
-
-
-def _extract_color(text: str) -> Any:
-    """
-        Extract color.
-    :param text: text
-    :return: result
-    """
-    lower = (text or "").lower()
-    named = {
-        "red": (1.0, 0.0, 0.0),
-        "green": (0.0, 1.0, 0.0),
-        "blue": (0.0, 0.0, 1.0),
-        "yellow": (1.0, 1.0, 0.0),
-        "orange": (1.0, 0.5, 0.0),
-        "purple": (0.5, 0.0, 1.0),
-        "black": (0.0, 0.0, 0.0),
-        "white": (1.0, 1.0, 1.0),
-        "gray": (0.5, 0.5, 0.5),
-        "grey": (0.5, 0.5, 0.5),
-    }
-    for name, rgb in named.items():
-        if _word_in_text(lower, name):
-            return rgb
-    hex_match = re.search(r"#?([0-9A-Fa-f]{6})\b", text or "")
-    if hex_match:
-        raw = hex_match.group(1)
-        return tuple(int(raw[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-    nums = re.findall(r"\b(?:0(?:\.\d+)?|1(?:\.0+)?|[2-9](?:\.\d+)?)\b", text or "")
-    if len(nums) >= 3:
-        vals = [float(v) for v in nums[:3]]
-        if any(v > 1.0 for v in vals):
-            vals = [max(0.0, min(v / 255.0, 1.0)) for v in vals]
-        return tuple(vals)
-    return None
-
-
-def _word_in_text(text: str, word: str) -> bool:
-    """
-        Word in text.
-    :param text: text
-    :param word: word
-    :return: result
-    """
-    return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])", text or ""))
-
-
-def _build_maya_operation_params(operation: str, text: str) -> dict[str, Any]:
-    """
-        Builds maya operation params.
-    :param operation: operation
-    :param text: text
-    :return: result
-    """
-    params: dict[str, Any] = {}
-    json_payload = _extract_json_tail(text)
-    if json_payload:
-        params.update(json_payload)
-
-    if operation in {"animation.fbx_to_control_rig", "animation.fbx_to_engine"}:
-        labels = {
-            "animation_fbx": (r"(?:animation|motion|mocap)\s+fbx", "fbx"),
-            "rig_scene": (r"(?:(?:maya|animator)\s+)?control\s+rig|rig\s+scene", "ma|mb"),
-            "target_hik_fbx": (r"target\s+(?:hik|human\s*ik)(?:\s+fbx)?", "fbx"),
-            "source_hik_fbx": (r"(?:source|sister|companion)\s+(?:hik|human\s*ik)(?:\s+fbx)?|sister\s+fbx", "fbx"),
-            "output_scene": (r"(?:output|saved?|baked)\s+scene|save(?:\s+(?:as|to))?", "ma|mb"),
-        }
-        for key, (label, suffixes) in labels.items():
-            value = _labeled_maya_file(text, label, suffixes)
-            if value:
-                params.setdefault(key, value)
-        reversed_roles = {
-            "target_hik_fbx": r"target\s+(?:hik|human\s*ik)(?:\s+(?:fbx|skeleton))?",
-            "source_hik_fbx": r"(?:source|sister(?:\s+source)?|companion)\s+(?:hik|human\s*ik)(?:\s+(?:fbx|skeleton))?",
-        }
-        for key, label in reversed_roles.items():
-            value = _maya_file_as_role(text, label, "fbx")
-            if value:
-                params.setdefault(key, value)
-        if not params.get("animation_fbx"):
-            value = _labeled_maya_file(
-                text,
-                r"(?:import|retarget|transfer)(?:\s+(?:an?\s+)?(?:animation|motion|mocap))?(?:\s+fbx)?",
-                "fbx",
-            )
-            if value and value not in {
-                params.get("target_hik_fbx"), params.get("source_hik_fbx")
-            }:
-                params["animation_fbx"] = value
-        if not params.get("rig_scene"):
-            value = _labeled_maya_file(
-                text, r"onto(?:\s+(?:maya\s+)?(?:control\s+)?rig)?", "ma|mb"
-            )
-            if value and value != params.get("output_scene"):
-                params["rig_scene"] = value
-        if operation == "animation.fbx_to_engine":
-            value = _labeled_maya_file(
-                text,
-                r"export\s+(?:(?:baked|clean)\s+)?(?:skeleton\s+|engine\s+)?fbx|(?:output|engine)\s+fbx",
-                "fbx",
-            )
-            if value:
-                params.setdefault("output_fbx", value)
-        return params
-
-    if operation == "navigation.frame_selection":
-        match = re.search(r"\b(?:frame|focus|zoom)\s+(?:on\s+)?(.+)$", text or "", re.IGNORECASE)
-        if match and "selected" not in match.group(1).lower() and "selection" not in match.group(1).lower():
-            params["objects"] = _split_maya_names(match.group(1))
-
-    elif operation == "navigation.open_panel":
-        panel_aliases = {
-            "outliner": "outliner",
-            "node editor": "node_editor",
-            "graph editor": "graph_editor",
-            "hypershade": "hypershade",
-            "script editor": "script_editor",
-            "connection editor": "connection_editor",
-            "attribute editor": "attribute_editor",
-            "channel box": "channel_box",
-        }
-        lower = (text or "").lower()
-        for alias, panel in panel_aliases.items():
-            if alias in lower:
-                params["panel"] = panel
-                break
-
-    elif operation == "scene.select":
-        match = re.search(r"\b(?:select|highlight)\s+(.+)$", text or "", re.IGNORECASE)
-        if match:
-            params["objects"] = _split_maya_names(match.group(1))
-
-    elif operation == "scene.move":
-        match = re.search(r"\b(?:move|translate|offset|nudge)\s+([A-Za-z_][A-Za-z0-9_:|.-]*)\b", text or "", re.IGNORECASE)
-        if match:
-            params["objects"] = [match.group(1)]
-        amount_match = re.search(r"\b(?:up|down|left|right|forward|back|backward)?\s*(-?\d+(?:\.\d+)?)\s*(?:units?)?\s*(?:on|in|along)?\s*([XYZ])?\b", text or "", re.IGNORECASE)
-        amount = float(amount_match.group(1)) if amount_match else 0.0
-        lower = (text or "").lower()
-        axis = (amount_match.group(2).lower() if amount_match and amount_match.group(2) else "")
-        if not axis:
-            axis = "y" if re.search(r"\b(up|down)\b", lower) else ("x" if re.search(r"\b(left|right)\b", lower) else "z")
-        if "down" in lower or "left" in lower or "back" in lower:
-            amount = -abs(amount)
-        params["translation"] = {
-            "x": [amount, 0.0, 0.0],
-            "y": [0.0, amount, 0.0],
-            "z": [0.0, 0.0, amount],
-        }.get(axis, [0.0, amount, 0.0])
-        params["relative"] = True
-        if re.search(r"\b(?:keep|leave|make)\s+(?:it|them|the object|the objects)?\s*selected\b|\bselect\s+(?:it|them)\b", text or "", re.IGNORECASE):
-            params["select_after"] = True
-
-    elif operation == "scene.create_locator":
-        name_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_:|.-]*)['\"]?", text or "", re.IGNORECASE)
-        if name_match:
-            params["name"] = name_match.group(1)
-        if re.search(r"\b(do not|don't|dont)\s+select\b", text or "", re.IGNORECASE):
-            params["select"] = False
-
-    elif operation == "scene.create_control":
-        name_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_:|.-]*)['\"]?", text or "", re.IGNORECASE)
-        if name_match:
-            params["name"] = name_match.group(1)
-        if re.search(r"\b(circle|nurbs\s+circle)\b", text or "", re.IGNORECASE):
-            params["shape"] = "circle"
-        if re.search(r"\bif\b.{0,80}\b(?:does\s+not|doesn't|doesnt|not)\s+exist\b|\bif\b.{0,80}\bmissing\b", text or "", re.IGNORECASE):
-            params["if_missing"] = True
-        xyz = {}
-        for axis, value in re.findall(r"\b([XYZ])\s*(-?\d+(?:\.\d+)?)\b", text or "", re.IGNORECASE):
-            xyz[axis.lower()] = float(value)
-        if len(xyz) == 3:
-            params["position"] = [xyz["x"], xyz["y"], xyz["z"]]
-        if re.search(r"\b(do not|don't|dont)\s+select\b", text or "", re.IGNORECASE):
-            params["select"] = False
-        elif re.search(r"\bselect\b", text or "", re.IGNORECASE):
-            params["select"] = True
-
-    elif operation in {"node.connect_attr", "node.disconnect_attr"}:
-        plugs = _extract_maya_plugs(text)
-        if len(plugs) >= 2:
-            params["source_attr"] = plugs[0]
-            params["destination_attr"] = plugs[1]
-        if "without force" in (text or "").lower() or "no force" in (text or "").lower():
-            params["force"] = False
-
-    elif operation == "constraints.create":
-        lower = (text or "").lower()
-        for ctype in ("parent", "orient", "point", "scale", "aim"):
-            if re.search(rf"\b{ctype}\s+(?:constraint|constrain|constrian|consrain)\b", lower):
-                params["constraint_type"] = ctype
-                break
-        match = re.search(
-            r"\b(?:parent|orient|point|scale|aim)\s+(?:constraint|constrain|constrian|consrain)\s+"
-            r"(?:the\s+)?(?P<driven>[A-Za-z_][A-Za-z0-9_:|.-]*)\s+to\s+(?P<targets>.+)$",
-            text or "",
-            re.IGNORECASE,
-        )
-        if match:
-            params["driven"] = match.group("driven")
-            params["targets"] = _split_maya_names(match.group("targets"))
-        else:
-            names = _split_maya_names(text or "")
-            if len(names) >= 2:
-                params.setdefault("targets", names[:-1])
-                params.setdefault("driven", names[-1])
-        params["maintain_offset"] = "no offset" not in lower and "without offset" not in lower
-
-    elif operation in {"material.create", "material.assign", "material.set_color"}:
-        name_match = re.search(r"\b(?:material|shader|mat)\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text or "", re.IGNORECASE)
-        called_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text or "", re.IGNORECASE)
-        if name_match:
-            params["material_name"] = name_match.group(1).rstrip(".,;:")
-        if called_match:
-            params["material_name"] = called_match.group(1).rstrip(".,;:")
-        shader_match = re.search(r"\b(lambert|blinn|phong|standardSurface|aiStandardSurface)\b", text or "", re.IGNORECASE)
-        if shader_match:
-            params["shader_type"] = shader_match.group(1)
-        color = _extract_color(text)
-        if color is not None:
-            params["color"] = color
-        if operation == "material.assign":
-            object_match = re.search(r"\b(?:to|onto|on)\s+(.+)$", text or "", re.IGNORECASE)
-            if object_match and "selection" not in object_match.group(1).lower():
-                params["objects"] = _split_maya_names(object_match.group(1))
-
-    elif operation in {"skin.bind", "skin.add_influence", "skin.remove_influence", "skin.set_weights"}:
-        mesh_match = re.search(r"\b(?:mesh|geometry|skin)\s+([A-Za-z_][A-Za-z0-9_:|.-]*)\b", text or "", re.IGNORECASE)
-        if mesh_match and mesh_match.group(1).lower() not in {"to", "with", "using", "mesh"}:
-            params["mesh"] = mesh_match.group(1)
-        names = _split_maya_names(text or "")
-        joint_like = [name for name in names if re.search(r"(?:_jnt|jnt_|joint|bind|root|spine|clav|arm|leg|hand|foot)", name, re.IGNORECASE)]
-        if operation == "skin.bind":
-            if not params.get("mesh") and names:
-                params["mesh"] = names[0]
-            influences = [name for name in names if name != params.get("mesh")]
-            params["influences"] = joint_like or influences
-            params["to_selected"] = "selected" in (text or "").lower() or "selection" in (text or "").lower()
-        elif operation in {"skin.add_influence", "skin.remove_influence"}:
-            if joint_like:
-                params["influence"] = joint_like[-1]
-            elif names:
-                params["influence"] = names[-1]
-        elif operation == "skin.set_weights":
-            if joint_like:
-                params["influence"] = joint_like[-1]
-            weight_match = re.search(r"\b(?:weight|value)\s+([01](?:\.\d+)?|\.\d+)\b", text or "", re.IGNORECASE)
-            if weight_match:
-                params["weight"] = float(weight_match.group(1))
-            component_matches = re.findall(r"\b[A-Za-z_][A-Za-z0-9_:|.-]*\.vtx\[[^\]]+\]", text or "")
-            if component_matches:
-                params["components"] = component_matches
-
-    elif operation == "rigging.load_biped_template":
-        path_match = re.search(r"([A-Za-z]:[\\/][^\"'\n\r]+?\.(?:ma|mb))", text or "", re.IGNORECASE)
-        if path_match:
-            params["template_path"] = path_match.group(1).replace("\\", "/")
-        namespace_match = re.search(r"\b(?:namespace|ns)\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text or "", re.IGNORECASE)
-        if namespace_match:
-            params["namespace"] = namespace_match.group(1)
-        lower = (text or "").lower()
-        if "reference" in lower:
-            params["reference"] = True
-        if "merge namespace" in lower or "merge namespaces" in lower:
-            params["merge_namespaces_on_clash"] = True
-
-    elif operation == "script.run":
-        fenced_code = re.search(r"```(?:python|py)\s*\n(.*?)\n?```", text or "", re.IGNORECASE | re.DOTALL)
-        code_match = re.search(r"\b(?:code|script)\s*[:=]\s*(.+)$", text or "", re.IGNORECASE | re.DOTALL)
-        if fenced_code:
-            params["code"] = fenced_code.group(1).strip()
-        elif code_match:
-            params["code"] = code_match.group(1).strip()
-        elif "cmds." in (text or ""):
-            params["code"] = (text or "")[(text or "").find("cmds."):]
-        elif "maya." in (text or ""):
-            params["code"] = (text or "")[(text or "").find("maya."):]
-
-    elif operation in {"api.call", "tool.call"}:
-        function = _extract_function_path(text)
-        if operation == "tool.call" and function and not function.startswith("maya_tools."):
-            function = "maya_tools." + function
-        if function:
-            params["function"] = function
-        args = _extract_arg_list(text)
-        kwargs = _extract_kwargs(text)
-        if args:
-            params["args"] = args
-        if kwargs:
-            params["kwargs"] = kwargs
-
-    return params
-
-
-def maya_operation_code(operation: str, params: dict[str, Any]) -> str:
-    """
-        Generate reviewed Maya Python for built-in Tech Connector Maya operations.
-    :param operation: operation
-    :param params: list of params
-    :return: result
-    """
-    params = dict(params or {})
-    payload = json.dumps(params, default=str)
-    return f"""
-import importlib
-import json
-import traceback
-
-import maya.cmds as cmds
-
-try:
-    import maya.api.OpenMaya as om2
-except Exception:
-    om2 = None
-try:
-    import maya.OpenMaya as om
-except Exception:
-    om = None
-
-params = json.loads({payload!r})
-operation = {operation!r}
-
-def _as_list(value):
-    if value is None or value == "":
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-def _require_objects(names):
-    missing = [name for name in _as_list(names) if not cmds.objExists(name)]
-    if missing:
-        raise RuntimeError("Missing Maya object(s): " + ", ".join(missing))
-
-def _skin_cluster_for(mesh):
-    history = cmds.listHistory(mesh) or []
-    clusters = cmds.ls(history, type="skinCluster") or []
-    if not clusters:
-        raise RuntimeError("No skinCluster found for " + mesh)
-    return clusters[0]
-
-def _material_sg(material):
-    sgs = cmds.listConnections(material, type="shadingEngine") or []
-    if sgs:
-        return sgs[0]
-    sg = cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name=material + "SG")
-    cmds.connectAttr(material + ".outColor", sg + ".surfaceShader", force=True)
-    return sg
-
-def _coerce_color(value):
-    if not value:
-        return None
-    if isinstance(value, str):
-        named = {{
-            "red": (1.0, 0.0, 0.0), "green": (0.0, 1.0, 0.0), "blue": (0.0, 0.0, 1.0),
-            "yellow": (1.0, 1.0, 0.0), "orange": (1.0, 0.5, 0.0), "purple": (0.5, 0.0, 1.0),
-            "black": (0.0, 0.0, 0.0), "white": (1.0, 1.0, 1.0), "gray": (0.5, 0.5, 0.5), "grey": (0.5, 0.5, 0.5),
-        }}
-        if value.lower() in named:
-            return named[value.lower()]
-    vals = list(value)
-    if len(vals) < 3:
-        raise RuntimeError("Color must contain three values")
-    vals = [float(v) for v in vals[:3]]
-    if any(v > 1.0 for v in vals):
-        vals = [max(0.0, min(v / 255.0, 1.0)) for v in vals]
-    return tuple(vals)
-
-def _import_callable(path):
-    if path.startswith("cmds."):
-        path = "maya.cmds." + path[len("cmds."):]
-    if path.startswith("om2."):
-        path = "maya.api.OpenMaya." + path[len("om2."):]
-    if path.startswith("om."):
-        path = "maya.OpenMaya." + path[len("om."):]
-    parts = path.split(".")
-    if len(parts) < 2 or not all(part.isidentifier() for part in parts):
-        raise ValueError("Invalid Python function path")
-    for split in range(len(parts) - 1, 0, -1):
-        module_name = ".".join(parts[:split])
-        try:
-            target = importlib.import_module(module_name)
-        except ModuleNotFoundError as exc:
-            if exc.name != module_name and not module_name.startswith(exc.name + "."):
-                raise
-            continue
-        for attribute in parts[split:]:
-            target = getattr(target, attribute)
-        return target
-    raise ModuleNotFoundError(path)
-
-try:
-    if operation == "navigation.frame_selection":
-        objects = _as_list(params.get("objects"))
-        if objects:
-            _require_objects(objects)
-            cmds.select(objects, replace=True)
-        cmds.viewFit()
-        print("Framed Maya selection: " + str(cmds.ls(selection=True)))
-
-    elif operation == "navigation.open_panel":
-        panel = str(params.get("panel") or "").lower()
-        commands = {{
-            "outliner": lambda: cmds.OutlinerWindow(),
-            "node_editor": lambda: cmds.NodeEditorWindow(),
-            "graph_editor": lambda: cmds.GraphEditor(),
-            "hypershade": lambda: cmds.HypershadeWindow(),
-            "script_editor": lambda: cmds.ScriptEditor(),
-            "connection_editor": lambda: cmds.ConnectionEditor(),
-            "attribute_editor": lambda: cmds.AttributeEditor(),
-            "channel_box": lambda: cmds.ChannelBoxWindow(),
-        }}
-        if panel not in commands:
-            raise RuntimeError("Unknown Maya panel: " + panel)
-        commands[panel]()
-        print("Opened Maya panel: " + panel)
-
-    elif operation == "scene.select":
-        objects = _as_list(params.get("objects"))
-        if not objects:
-            raise RuntimeError("No objects supplied")
-        _require_objects(objects)
-        cmds.select(objects, replace=bool(params.get("replace", True)))
-        print("Selected Maya objects: " + str(cmds.ls(selection=True)))
-
-    elif operation == "scene.move":
-        objects = _as_list(params.get("objects"))
-        translation = _as_list(params.get("translation"))
-        if len(translation) != 3:
-            raise RuntimeError("translation must be [x, y, z]")
-        _require_objects(objects)
-        channels = ("translateX", "translateY", "translateZ")
-        driven = {{
-            obj: [channel for channel, delta in zip(channels, translation)
-                  if float(delta) and cmds.listConnections(
-                      obj + "." + channel, source=True, destination=False, plugs=True
-                  )]
-            for obj in objects
-        }}
-        driven = {{obj: names for obj, names in driven.items() if names}}
-        if driven:
-            raise RuntimeError(
-                "Maya move would be overwritten by driven animation: " + str(driven)
-                + ". Use a keyframe prompt for an edit at a specific frame."
-            )
-        before = {{obj: cmds.xform(obj, q=True, ws=True, t=True) for obj in objects}}
-        cmds.move(
-            float(translation[0]),
-            float(translation[1]),
-            float(translation[2]),
-            objects,
-            relative=bool(params.get("relative", True)),
-        )
-        if bool(params.get("select_after", False)):
-            cmds.select(objects, replace=True)
-        after = {{obj: cmds.xform(obj, q=True, ws=True, t=True) for obj in objects}}
-        print("Moved Maya objects: " + str({{"before": before, "after": after, "translation": translation}}))
-
-    elif operation == "scene.list_joints":
-        paths = cmds.ls(type="joint", long=True) or []
-        descendant_counts = {{path: sum(other.startswith(path + "|") for other in paths)
-                             for path in paths}}
-        paths.sort(key=lambda path: (-descendant_counts[path], path.lower()))
-        joints = paths if params.get("long") else [path.rsplit("|", 1)[-1] for path in paths]
-        limit = 1 if params.get("first_only") else int(params.get("limit") or 20)
-        items = joints[:limit] if limit > 0 else joints
-        print(json.dumps({{"ok": True, "kind": "maya.joints", "items": items,
-                          "count": len(items), "total_count": len(joints),
-                          "first_joint": joints[0] if joints else ""}}))
-
-    elif operation == "scene.ls":
-        flags = {{}}
-        if params.get("selection"):
-            flags["selection"] = True
-        if params.get("type"):
-            flags["type"] = params.get("type")
-        if params.get("long"):
-            flags["long"] = True
-        if params.get("flatten"):
-            flags["flatten"] = True
-        patterns = _as_list(params.get("name_patterns"))
-        items = []
-        if patterns:
-            for pattern in patterns:
-                for item in cmds.ls(pattern, **flags) or []:
-                    if item not in items:
-                        items.append(item)
-        else:
-            items = cmds.ls(**flags) or []
-        limit = int(params.get("limit") or 50)
-        if limit > 0:
-            items = items[:limit]
-        print(json.dumps({{"kind": "maya.cmds.ls", "items": items, "count": len(items), "flags": flags, "patterns": patterns}}))
-
-    elif operation == "scene.create_locator":
-        name = str(params.get("name") or "locator")
-        created = cmds.spaceLocator(name=name)
-        if bool(params.get("select", True)):
-            cmds.select(created[0], replace=True)
-        print("Created Maya locator: " + created[0])
-
-    elif operation == "scene.create_control":
-        name = str(params.get("name") or "control_ctrl")
-        shape = str(params.get("shape") or "circle").lower()
-        if bool(params.get("if_missing", False)) and cmds.objExists(name):
-            created = name
-        else:
-            if shape not in {{"circle"}}:
-                raise RuntimeError("Unsupported control shape: " + shape)
-            created = cmds.circle(name=name, normal=(0, 1, 0), radius=1.0)[0]
-        position = params.get("position")
-        if position:
-            if len(position) != 3:
-                raise RuntimeError("position must be [x, y, z]")
-            cmds.xform(created, ws=True, t=[float(position[0]), float(position[1]), float(position[2])])
-        if bool(params.get("select", True)):
-            cmds.select(created, replace=True)
-        print(json.dumps({{"created_or_reused": created, "position": cmds.xform(created, q=True, ws=True, t=True), "selection": cmds.ls(selection=True) or []}}))
-
-    elif operation == "maya.scan_facial_rig":
-        patterns = _as_list(params.get("control_patterns")) or ["*_ctrl", "*CTRL*", "*face*", "*jaw*", "*brow*", "*eye*", "*mouth*"]
-        controls = []
-        seen = set()
-        for pattern in patterns:
-            for node in cmds.ls(pattern, type="transform") or []:
-                if node in seen:
-                    continue
-                seen.add(node)
-                attrs = cmds.listAttr(node, keyable=True) or []
-                controls.append({{"name": node, "keyable_attrs": attrs[:40]}})
-        result = {{
-            "ok": True,
-            "controls": controls[:200],
-            "control_count": len(controls),
-            "selection": cmds.ls(selection=True) or [],
-            "playback_range": [cmds.playbackOptions(q=True, min=True), cmds.playbackOptions(q=True, max=True)],
-        }}
-        print(json.dumps(result))
-
-    elif operation == "maya.adjust_facial_control_rig":
-        controls = params.get("controls") or {{}}
-        expression = str(params.get("expression") or "")
-        frame_range = params.get("frame_range") or []
-        export_path = str(params.get("export_path") or "")
-        keyed = []
-        missing = []
-        if not controls and expression:
-            controls = {{}}
-        for plug, value in controls.items():
-            node = str(plug).split(".", 1)[0]
-            if not cmds.objExists(node):
-                missing.append(str(plug))
-                continue
-            try:
-                cmds.setAttr(str(plug), float(value))
-                cmds.setKeyframe(str(plug))
-                keyed.append({{"plug": str(plug), "value": value}})
-            except Exception as exc:
-                missing.append(str(plug) + ": " + str(exc))
-        exported = False
-        if export_path:
-            try:
-                selected = cmds.ls(selection=True) or []
-                kwargs = {{"force": True, "type": "FBX export", "exportSelected": bool(selected)}}
-                cmds.file(export_path, **kwargs)
-                exported = True
-            except Exception as exc:
-                missing.append("export: " + str(exc))
-        print(json.dumps({{"ok": not missing, "expression": expression, "frame_range": frame_range, "keyed": keyed, "export_path": export_path, "exported": exported, "warnings": missing}}))
-
-    elif operation == "modeling.create_primitive":
-        primitive = str(params.get("primitive_type") or "cube").lower()
-        name = params.get("name") or primitive
-        size = float(params.get("size", 1.0))
-        commands = {{
-            "cube": lambda: cmds.polyCube(name=name, width=size, height=size, depth=size),
-            "sphere": lambda: cmds.polySphere(name=name, radius=size * 0.5),
-            "cylinder": lambda: cmds.polyCylinder(name=name, radius=size * 0.5, height=size),
-            "cone": lambda: cmds.polyCone(name=name, radius=size * 0.5, height=size),
-            "plane": lambda: cmds.polyPlane(name=name, width=size, height=size),
-            "torus": lambda: cmds.polyTorus(name=name, majorRadius=size * 0.5, minorRadius=size * 0.125),
-        }}
-        if primitive not in commands:
-            raise RuntimeError("Unsupported primitive type: " + primitive)
-        created = commands[primitive]()
-        cmds.select(created[0], replace=True)
-        print("Created Maya primitive: " + created[0])
-
-    elif operation == "node.connect_attr":
-        source = params.get("source_attr")
-        dest = params.get("destination_attr")
-        if not source or not dest:
-            raise RuntimeError("source_attr and destination_attr are required")
-        cmds.connectAttr(source, dest, force=bool(params.get("force", True)))
-        print("Connected " + source + " -> " + dest)
-
-    elif operation == "node.disconnect_attr":
-        source = params.get("source_attr")
-        dest = params.get("destination_attr")
-        if not source or not dest:
-            raise RuntimeError("source_attr and destination_attr are required")
-        cmds.disconnectAttr(source, dest)
-        print("Disconnected " + source + " -> " + dest)
-
-    elif operation == "constraints.create":
-        ctype = str(params.get("constraint_type") or "parent").lower()
-        targets = _as_list(params.get("targets"))
-        driven = params.get("driven")
-        _require_objects(targets + [driven])
-        commands = {{
-            "parent": cmds.parentConstraint,
-            "orient": cmds.orientConstraint,
-            "point": cmds.pointConstraint,
-            "scale": cmds.scaleConstraint,
-            "aim": cmds.aimConstraint,
-        }}
-        if ctype not in commands:
-            raise RuntimeError("Unsupported constraint type: " + ctype)
-        result = commands[ctype](targets, driven, maintainOffset=bool(params.get("maintain_offset", True)))
-        cmds.select(driven, replace=True)
-        print("Created " + ctype + " constraint: " + str(result[0] if result else ""))
-
-    elif operation == "material.create":
-        name = params.get("material_name")
-        if not name:
-            raise RuntimeError("material_name is required")
-        shader = params.get("shader_type") or "lambert"
-        material = name if cmds.objExists(name) else cmds.shadingNode(shader, asShader=True, name=name)
-        sg = _material_sg(material)
-        color = _coerce_color(params.get("color"))
-        if color is not None and cmds.attributeQuery("color", node=material, exists=True):
-            cmds.setAttr(material + ".color", color[0], color[1], color[2], type="double3")
-        print("Created Maya material: " + material + " shadingGroup=" + sg)
-
-    elif operation == "material.assign":
-        material = params.get("material_name")
-        if not material or not cmds.objExists(material):
-            raise RuntimeError("Material does not exist: " + str(material))
-        objects = _as_list(params.get("objects")) or cmds.ls(selection=True)
-        if not objects:
-            raise RuntimeError("No objects selected or supplied for material assignment")
-        _require_objects(objects)
-        sg = _material_sg(material)
-        cmds.sets(objects, edit=True, forceElement=sg)
-        print("Assigned material " + material + " to " + str(objects))
-
-    elif operation == "material.set_color":
-        material = params.get("material_name")
-        if not material or not cmds.objExists(material):
-            raise RuntimeError("Material does not exist: " + str(material))
-        color = _coerce_color(params.get("color"))
-        if color is None:
-            raise RuntimeError("color is required")
-        cmds.setAttr(material + ".color", color[0], color[1], color[2], type="double3")
-        print("Set material color " + material + " -> " + str(color))
-
-    elif operation == "skin.bind":
-        mesh = params.get("mesh")
-        influences = _as_list(params.get("influences"))
-        if params.get("to_selected") and (not mesh or not influences):
-            selected = cmds.ls(selection=True) or []
-            if len(selected) >= 2:
-                mesh = selected[-1]
-                influences = selected[:-1]
-        _require_objects(influences + [mesh])
-        cluster = cmds.skinCluster(
-            influences,
-            mesh,
-            toSelectedBones=True,
-            maximumInfluences=int(params.get("maximum_influences", 4)),
-            dropoffRate=float(params.get("dropoff_rate", 4.0)),
-        )
-        print("Bound skinCluster: " + str(cluster[0] if cluster else ""))
-
-    elif operation == "skin.add_influence":
-        mesh = params.get("mesh")
-        influence = params.get("influence")
-        _require_objects([mesh, influence])
-        cluster = _skin_cluster_for(mesh)
-        cmds.skinCluster(cluster, edit=True, addInfluence=influence, weight=float(params.get("weight", 0.0)))
-        print("Added influence " + influence + " to " + cluster)
-
-    elif operation == "skin.remove_influence":
-        mesh = params.get("mesh")
-        influence = params.get("influence")
-        _require_objects([mesh, influence])
-        cluster = _skin_cluster_for(mesh)
-        cmds.skinCluster(cluster, edit=True, removeInfluence=influence)
-        print("Removed influence " + influence + " from " + cluster)
-
-    elif operation == "skin.set_weights":
-        mesh = params.get("mesh")
-        influence = params.get("influence")
-        weight = params.get("weight")
-        _require_objects([mesh, influence])
-        if weight is None:
-            raise RuntimeError("weight is required")
-        cluster = _skin_cluster_for(mesh)
-        components = _as_list(params.get("components")) or cmds.ls(selection=True, flatten=True) or [mesh]
-        cmds.skinPercent(cluster, components, transformValue=[(influence, float(weight))])
-        print("Set skin weight " + str(weight) + " for " + influence + " on " + str(components))
-
-    elif operation == "rigging.load_biped_template":
-        from maya_tools.Rigging import rig_template
-        result = rig_template.load_biped_rig_template(
-            template_path=str(params.get("template_path") or rig_template.DEFAULT_BIPED_RIG_TEMPLATE),
-            namespace=str(params.get("namespace") or ""),
-            reference=bool(params.get("reference", False)),
-            merge_namespaces_on_clash=bool(params.get("merge_namespaces_on_clash", False)),
-        )
-        print(json.dumps(result))
-
-    elif operation == "rigging.create_rig":
-        from maya_tools.Rigging.mocap import setup_hik
-        from maya_tools.Rigging import create_rig
-        root_joint = str(params.get("root_joint") or "")
-        before_controls = set(cmds.ls("*ctrl*", type="transform") or [])
-        before_nodes = set(cmds.ls() or [])
-        cmds.undoInfo(openChunk=True, chunkName="Prompt Create Rig")
-        try:
-            body_joint_map, face_joint_map = setup_hik.create_rig_mapping(root_joint or None)
-            if not body_joint_map:
-                raise RuntimeError("No body joint mapping could be resolved from the current Maya scene.")
-            result = create_rig.create_rig_from_mapping(body_joint_map, face_joint_map)
-        finally:
-            try:
-                cmds.undoInfo(closeChunk=True)
-            except Exception:
-                pass
-        after_controls = set(cmds.ls("*ctrl*", type="transform") or [])
-        after_nodes = set(cmds.ls() or [])
-        mapped_body = [
-            {{"slot": key, "joint": value.get("joint") if isinstance(value, dict) else value}}
-            for key, value in sorted((body_joint_map or {{}}).items())
-        ]
-        mapped_face_count = len(face_joint_map or {{}})
-        created_controls = sorted(after_controls - before_controls)
-        created_nodes = sorted(after_nodes - before_nodes)
-        print(json.dumps({{
-            "ok": True,
-            "result": result,
-            "root_joint": root_joint,
-            "body_mapping_count": len(body_joint_map or {{}}),
-            "face_mapping_count": mapped_face_count,
-            "mapped_body_sample": mapped_body[:40],
-            "created_control_count": len(created_controls),
-            "created_controls": created_controls[:120],
-            "created_node_count": len(created_nodes),
-            "created_node_sample": created_nodes[:120],
-        }}))
-
-    elif operation == "script.run":
-        code = str(params.get("code") or "")
-        if not code.strip():
-            raise RuntimeError("code is required")
-        exec(code, {{"cmds": cmds, "om": om, "om2": om2, "json": json}})
-
-    elif operation in {{"api.call", "tool.call"}}:
-        function = params.get("function")
-        if not function:
-            raise RuntimeError("function is required")
-        callable_obj = _import_callable(function)
-        result = callable_obj(*_as_list(params.get("args")), **(params.get("kwargs") or {{}}))
-        print(result)
-
-    else:
-        raise RuntimeError("Unsupported Maya generated operation: " + operation)
-except Exception:
-    traceback.print_exc()
-    raise
-"""
-
-
-def _build_blender_operation_params(operation: str, text: str) -> dict[str, Any]:
-    """
-        Builds blender operation params.
-    :param operation: operation
-    :param text: text
-    :return: result
-    """
-    params: dict[str, Any] = {}
-    json_payload = _extract_json_tail(text)
-    if json_payload:
-        params.update(json_payload)
-
-    if operation == "script.run":
-        code_match = re.search(r"\b(?:code|script)\s*[:=]\s*(.+)$", text or "", re.IGNORECASE | re.DOTALL)
-        if code_match:
-            params["code"] = code_match.group(1).strip()
-        elif "bpy." in (text or ""):
-            params["code"] = (text or "")[(text or "").find("bpy."):]
-
-    elif operation == "api.call":
-        function = _extract_blender_function_path(text)
-        if function:
-            params["function"] = function
-        args = _extract_arg_list(text)
-        kwargs = _extract_kwargs(text)
-        if args:
-            params["args"] = args
-        if kwargs:
-            params["kwargs"] = kwargs
-
-    elif operation == "navigation.frame_selection":
-        match = re.search(r"\b(?:frame|focus|zoom)\s+(?:on\s+)?(.+)$", text or "", re.IGNORECASE)
-        if match and "selected" not in match.group(1).lower() and "selection" not in match.group(1).lower():
-            params["objects"] = _split_blender_names(match.group(1))
-
-    elif operation == "scene.select":
-        match = re.search(r"\b(?:select|highlight)\s+(.+)$", text or "", re.IGNORECASE)
-        if match:
-            params["objects"] = _split_blender_names(match.group(1))
-
-    elif operation in {"material.create", "material.assign", "material.set_color"}:
-        name_match = re.search(r"\b(?:material|shader|mat)\s+['\"]?([A-Za-z_][A-Za-z0-9_.-]*)['\"]?", text or "", re.IGNORECASE)
-        called_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_.-]*)['\"]?", text or "", re.IGNORECASE)
-        if name_match:
-            params["material_name"] = name_match.group(1).rstrip(".,;:")
-        if called_match:
-            params["material_name"] = called_match.group(1).rstrip(".,;:")
-        color = _extract_color(text)
-        if color is not None:
-            params["color"] = color
-        if operation == "material.assign":
-            object_match = re.search(r"\b(?:to|onto|on)\s+(.+)$", text or "", re.IGNORECASE)
-            if object_match and "selection" not in object_match.group(1).lower():
-                object_text = re.split(r"\s+in\s+Blender\b", object_match.group(1),
-                                       maxsplit=1, flags=re.IGNORECASE)[0]
-                params["objects"] = _split_blender_names(object_text.rstrip(".,;:"))
-
-    return params
-
-
-def _split_blender_names(raw: str) -> list[str]:
-    """
-        Split blender names.
-    :param raw: raw
-    :return: result
-    """
-    cleaned = re.sub(r"\b(objects?|meshes?|nodes?)\b", "", raw or "", flags=re.IGNORECASE)
-    cleaned = cleaned.replace(" and ", ",")
-    names: list[str] = []
-    for token in re.split(r"[,\n]+|\s{2,}", cleaned):
-        token = _strip_quotes(token.strip())
-        if not token:
-            continue
-        if token.lower() in {"blender", "the", "to", "from", "with", "a", "an", "selected", "selection", "current"}:
-            continue
-        token = re.sub(r"^(?:to|on|onto|and)\s+", "", token, flags=re.IGNORECASE).strip()
-        if token:
-            names.append(token)
-    if len(names) == 1 and " " in names[0]:
-        maybe = [
-            _strip_quotes(item)
-            for item in re.split(r"\s+", names[0])
-            if item.lower() not in {"to", "on", "onto", "and", "the"}
-        ]
-        if len(maybe) > 1:
-            return maybe
-    return names
-
-
-def _extract_blender_function_path(text: str) -> str:
-    """
-        Extract blender function path.
-    :param text: text
-    :return: result
-    """
-    match = re.search(r"\b(bpy(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b", text or "")
-    return match.group(1) if match else ""
-
-
-def blender_operation_code(operation: str, params: dict[str, Any]) -> str:
-    """
-        Generate reviewed Blender Python for built-in Tech Connector Blender operations.
-    :param operation: operation
-    :param params: list of params
-    :return: result
-    """
-    params = dict(params or {})
-    payload = json.dumps(params, default=str)
-    return f"""
-import importlib
-import json
-import traceback
-from pathlib import Path
-
-import bpy
-
-params = json.loads({payload!r})
-operation = {operation!r}
-
-def _as_list(value):
-    if value is None or value == "":
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-def _objects(names):
-    result = []
-    missing = []
-    for name in _as_list(names):
-        obj = bpy.data.objects.get(str(name))
-        if obj:
-            result.append(obj)
-        else:
-            missing.append(str(name))
-    if missing:
-        raise RuntimeError("Missing Blender object(s): " + ", ".join(missing))
-    return result
-
-def _selected_or_named(names):
-    return _objects(names) if _as_list(names) else list(bpy.context.selected_objects)
-
-def _coerce_color(value):
-    if not value:
-        return None
-    if isinstance(value, str):
-        named = {{
-            "red": (1.0, 0.0, 0.0, 1.0), "green": (0.0, 1.0, 0.0, 1.0), "blue": (0.0, 0.0, 1.0, 1.0),
-            "yellow": (1.0, 1.0, 0.0, 1.0), "orange": (1.0, 0.5, 0.0, 1.0), "purple": (0.5, 0.0, 1.0, 1.0),
-            "black": (0.0, 0.0, 0.0, 1.0), "white": (1.0, 1.0, 1.0, 1.0), "gray": (0.5, 0.5, 0.5, 1.0), "grey": (0.5, 0.5, 0.5, 1.0),
-        }}
-        if value.lower() in named:
-            return named[value.lower()]
-    vals = list(value)
-    if len(vals) < 3:
-        raise RuntimeError("Color must contain at least three values")
-    vals = [float(v) for v in vals[:4]]
-    if any(v > 1.0 for v in vals[:3]):
-        vals[:3] = [max(0.0, min(v / 255.0, 1.0)) for v in vals[:3]]
-    if len(vals) == 3:
-        vals.append(1.0)
-    return tuple(vals[:4])
-
-def _resolve_callable(path):
-    if not path.startswith("bpy."):
-        raise RuntimeError("Only bpy.* calls are supported by Blender api.call")
-    obj = bpy
-    for part in path.split(".")[1:]:
-        obj = getattr(obj, part)
-    if not callable(obj):
-        raise RuntimeError(path + " is not callable")
-    return obj
-
-try:
-    if operation == "script.run":
-        code = params.get("code") or ""
-        if not code.strip():
-            raise RuntimeError("code is required")
-        exec(code, {{"bpy": bpy}})
-        print("Executed Blender script.")
-
-    elif operation == "api.call":
-        function = params.get("function") or ""
-        callable_obj = _resolve_callable(function)
-        result = callable_obj(*_as_list(params.get("args")), **(params.get("kwargs") or {{}}))
-        print(result)
-
-    elif operation == "navigation.frame_selection":
-        objects = _objects(params.get("objects")) if _as_list(params.get("objects")) else list(bpy.context.selected_objects)
-        if objects:
-            bpy.ops.object.select_all(action="DESELECT")
-            for obj in objects:
-                obj.select_set(True)
-            bpy.context.view_layer.objects.active = objects[-1]
-        for area in bpy.context.screen.areas:
-            if area.type == "VIEW_3D":
-                with bpy.context.temp_override(area=area, region=next((r for r in area.regions if r.type == "WINDOW"), None)):
-                    bpy.ops.view3d.view_selected(use_all_regions=False)
-                break
-        print("Framed Blender selection: " + str([obj.name for obj in bpy.context.selected_objects]))
-
-    elif operation == "scene.select":
-        objects = _objects(params.get("objects"))
-        if not objects:
-            raise RuntimeError("objects is required")
-        if params.get("replace", True):
-            bpy.ops.object.select_all(action="DESELECT")
-        for obj in objects:
-            obj.select_set(True)
-        bpy.context.view_layer.objects.active = objects[-1]
-        print("Selected Blender objects: " + str([obj.name for obj in objects]))
-
-    elif operation == "blender.scan_animation":
-        actions = []
-        if bool(params.get("include_actions", True)):
-            for action in bpy.data.actions:
-                actions.append({{"name": action.name, "frame_range": [float(action.frame_range[0]), float(action.frame_range[1])], "fcurve_count": len(action.fcurves)}})
-        armatures = []
-        for obj in bpy.data.objects:
-            if obj.type == "ARMATURE":
-                active_action = getattr(getattr(obj, "animation_data", None), "action", None)
-                armatures.append({{"name": obj.name, "action": active_action.name if active_action else "", "scale": list(obj.scale)}})
-        result = {{
-            "ok": True,
-            "armatures": armatures,
-            "actions": actions,
-            "selection": [obj.name for obj in bpy.context.selected_objects] if bool(params.get("include_selected", True)) else [],
-            "frame_range": [int(bpy.context.scene.frame_start), int(bpy.context.scene.frame_end)],
-            "unit_scale": float(bpy.context.scene.unit_settings.scale_length),
-        }}
-        print(json.dumps(result))
-
-    elif operation == "blender.clean_animation":
-        armature_name = str(params.get("armature") or "")
-        action_name = str(params.get("action") or "")
-        frame_range = params.get("frame_range") or []
-        cleanup = params.get("cleanup") or []
-        armature = bpy.data.objects.get(armature_name) if armature_name else bpy.context.object
-        if armature is None:
-            raise RuntimeError("No armature/object supplied or selected")
-        action = bpy.data.actions.get(action_name) if action_name else getattr(getattr(armature, "animation_data", None), "action", None)
-        if action is None:
-            raise RuntimeError("No action supplied or active on armature/object")
-        if frame_range and len(frame_range) >= 2:
-            start, end = int(frame_range[0]), int(frame_range[1])
-        else:
-            start, end = int(action.frame_range[0]), int(action.frame_range[1])
-        removed_keys = 0
-        for fcurve in action.fcurves:
-            points = list(fcurve.keyframe_points)
-            for key in points:
-                if key.co.x < start or key.co.x > end:
-                    fcurve.keyframe_points.remove(key)
-                    removed_keys += 1
-            try:
-                fcurve.update()
-            except Exception:
-                pass
-        bpy.context.scene.frame_start = start
-        bpy.context.scene.frame_end = end
-        print(json.dumps({{"ok": True, "armature": armature.name, "action": action.name, "frame_range": [start, end], "cleanup": cleanup, "removed_keys": removed_keys}}))
-
-    elif operation == "blender.export_fbx":
-        output_path = str(params.get("output_path") or params.get("filepath") or "")
-        if not output_path:
-            raise RuntimeError("output_path is required")
-        target = Path(output_path).expanduser().resolve()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        selection = params.get("selection")
-        settings = params.get("settings") or {{}}
-        if selection:
-            objects = _objects(selection)
-            bpy.ops.object.select_all(action="DESELECT")
-            for obj in objects:
-                obj.select_set(True)
-            bpy.context.view_layer.objects.active = objects[-1]
-        if not bpy.context.selected_objects:
-            raise RuntimeError("Blender FBX export resolved no selected objects")
-        kwargs = {{
-            "filepath": str(target),
-            "use_selection": True,
-            "axis_forward": settings.get("axis_forward", "-Y"),
-            "axis_up": settings.get("axis_up", "Z"),
-            "apply_unit_scale": bool(settings.get("apply_unit_scale", True)),
-            "use_mesh_modifiers": True,
-            "bake_anim": bool(settings.get("bake_animation", True)),
-        }}
-        status = bpy.ops.export_scene.fbx(**kwargs)
-        if status is not None and "FINISHED" not in status:
-            raise RuntimeError("Blender FBX export did not finish: " + str(status))
-        if not target.is_file() or target.stat().st_size <= 0:
-            raise RuntimeError("Blender FBX export produced no non-empty file: " + str(target))
-        print(json.dumps({{"ok": True, "output_path": str(target), "file_bytes": target.stat().st_size, "settings": kwargs, "selected": [obj.name for obj in bpy.context.selected_objects]}}))
-
-    elif operation == "modeling.create_primitive":
-        primitive = str(params.get("primitive_type") or "cube").lower()
-        name = params.get("name") or primitive
-        location = params.get("location") or (0.0, 0.0, 0.0)
-        scale = params.get("scale") or (1.0, 1.0, 1.0)
-        ops = {{
-            "cube": bpy.ops.mesh.primitive_cube_add,
-            "sphere": bpy.ops.mesh.primitive_uv_sphere_add,
-            "cylinder": bpy.ops.mesh.primitive_cylinder_add,
-            "cone": bpy.ops.mesh.primitive_cone_add,
-            "plane": bpy.ops.mesh.primitive_plane_add,
-            "torus": bpy.ops.mesh.primitive_torus_add,
-        }}
-        if primitive not in ops:
-            raise RuntimeError("Unsupported primitive type: " + primitive)
-        ops[primitive](location=location)
-        obj = bpy.context.object
-        obj.name = name
-        obj.scale = scale
-        print("Created Blender primitive: " + obj.name)
-
-    elif operation == "material.create":
-        name = params.get("material_name")
-        if not name:
-            raise RuntimeError("material_name is required")
-        mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-        mat.use_nodes = bool(params.get("use_nodes", True))
-        color = _coerce_color(params.get("color"))
-        if color is not None:
-            mat.diffuse_color = color
-            if mat.use_nodes:
-                bsdf = mat.node_tree.nodes.get("Principled BSDF")
-                if bsdf and "Base Color" in bsdf.inputs:
-                    bsdf.inputs["Base Color"].default_value = color
-        print("Created Blender material: " + mat.name)
-
-    elif operation == "material.assign":
-        name = params.get("material_name")
-        mat = bpy.data.materials.get(str(name))
-        if mat is None:
-            raise RuntimeError("Material does not exist: " + str(name))
-        objects = _selected_or_named(params.get("objects"))
-        if not objects:
-            raise RuntimeError("No objects selected or supplied for material assignment")
-        for obj in objects:
-            if hasattr(obj.data, "materials"):
-                if mat.name not in [slot.name for slot in obj.data.materials]:
-                    obj.data.materials.append(mat)
-                obj.active_material = mat
-        print("Assigned Blender material " + mat.name + " to " + str([obj.name for obj in objects]))
-
-    elif operation == "material.set_color":
-        name = params.get("material_name")
-        mat = bpy.data.materials.get(str(name))
-        if mat is None:
-            raise RuntimeError("Material does not exist: " + str(name))
-        color = _coerce_color(params.get("color"))
-        if color is None:
-            raise RuntimeError("color is required")
-        mat.diffuse_color = color
-        if mat.use_nodes:
-            bsdf = mat.node_tree.nodes.get("Principled BSDF")
-            if bsdf and "Base Color" in bsdf.inputs:
-                bsdf.inputs["Base Color"].default_value = color
-        print("Set Blender material color " + mat.name + " -> " + str(color))
-
-    else:
-        raise RuntimeError("Unsupported Blender generated operation: " + operation)
-except Exception:
-    traceback.print_exc()
-    raise
-"""

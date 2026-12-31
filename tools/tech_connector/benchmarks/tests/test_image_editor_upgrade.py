@@ -8,13 +8,13 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, r"C:\depot\tools")
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QPainterPath
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from tech_connector.services.image_share_service import attach_png_to_jira_issue, send_png_to_discord
 from tech_connector.ui.image_viewer.adjustments import apply_hsv_vibrance, apply_levels, make_drop_shadow
-from tech_connector.ui.image_viewer.canvas import ImageLayer, LayerStack
+from tech_connector.ui.image_viewer.canvas import ImageLayer, ImageViewerGraphicsView, LayerStack
 from tech_connector.ui.image_viewer.editor import ImageEditorWidget
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-for-request-inspection"
@@ -39,6 +39,30 @@ class ImageEditorUpgradeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_canvas_guides_render_independently_of_perspective(self):
+        view = ImageViewerGraphicsView()
+        self.addCleanup(view.close)
+        view.perspective_mode = "Off"
+        blank = QImage(320, 180, QImage.Format_ARGB32)
+        blank.fill(Qt.transparent)
+        view.pixmap_item.setPixmap(QPixmap.fromImage(blank))
+        for option, setting in (
+            ("show_golden_ratio_overlay", True),
+            ("camera_aspect_mode", "1:1 Square"),
+            ("camera_fov_mode", "50mm Standard (47°)"),
+        ):
+            with self.subTest(overlay=option):
+                previous = getattr(view, option)
+                setattr(view, option, setting)
+                image = blank.copy()
+                painter = QPainter(image)
+                try:
+                    view.drawForeground(painter, QRectF(image.rect()))
+                finally:
+                    painter.end()
+                    setattr(view, option, previous)
+                self.assertNotEqual(image, blank)
 
     def test_layer_controls_and_undo(self):
         editor = ImageEditorWidget()

@@ -144,13 +144,12 @@ class PhysicsReplicationSession:
             return
         frame = int(payload.get("frame", -1))
         state = payload.get("state")
-        inputs = payload.get("inputs") or ()
-        if frame <= self.latest_authoritative_frame or not isinstance(state, dict) or not isinstance(inputs, list):
+        # Impacts and support loss advance state even when no player supplied input.
+        inputs = payload.get("inputs")
+        if (frame <= self.latest_authoritative_frame or not isinstance(state, dict)
+                or not isinstance(inputs, list) or not all(isinstance(item, dict) for item in inputs)):
             return
-        recorded = self.recorder.record(frame, state, inputs)
-        if recorded.state_hash != str(payload.get("state_hash") or ""):
-            self.recorder.frames.pop()
-            raise ValueError(f"Authoritative physics frame {frame} failed its state hash.")
+        self.recorder.record(frame, state, inputs, expected_state_hash=str(payload.get("state_hash") or ""))
         self.latest_authoritative_frame = frame
 
 

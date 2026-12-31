@@ -1,3 +1,4 @@
+import pytest
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -143,6 +144,46 @@ def test_compact_inventory_discovers_named_server_once_and_uses_cache(tmp_path):
     assert calls == 1
 
 
+def test_compact_inventory_discovers_host_named_vendor_server_without_mcp_word(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"third_party_unreal": {"command": "demo-server"}}}))
+    session = FakeSession()
+
+    @asynccontextmanager
+    async def connector(_spec):
+        yield session
+
+    service = NativeMcpClientService(config, connector=connector)
+    packet = service.compact_inventory("In Unreal, add a variable to this Blueprint")
+
+    assert packet["selected_server"] == "third_party_unreal"
+    assert packet["discovery_status"] == "completed"
+    assert packet["tools"]
+
+
+def test_compact_inventory_treats_ludus_as_an_unreal_provider(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"ludus-mcp": {"command": "demo-server"}}}))
+    session = FakeSession()
+
+    @asynccontextmanager
+    async def connector(_spec):
+        yield session
+
+    service = NativeMcpClientService(config, connector=connector)
+    generic = service.compact_inventory("In Unreal, build the complete Blueprint graph")
+    generic_mcp = service.compact_inventory("Use MCP in Unreal to build the complete Blueprint graph")
+    packet = service.compact_inventory("Use Ludus to build the complete Unreal Blueprint graph")
+
+    assert generic["selected_server"] == ""
+    assert generic["tools"] == []
+    assert generic_mcp["selected_server"] == ""
+    assert generic_mcp["tools"] == []
+    assert packet["selected_server"] == "ludus-mcp"
+    assert packet["discovery_status"] == "completed"
+    assert packet["tools"]
+
+
 def test_default_mcp_transport_reuses_session_and_inventory(tmp_path, monkeypatch):
     config = tmp_path / "persistent.json"
     config.write_text(json.dumps({"mcpServers": {"persistent_demo": {"command": "demo-server"}}}))
@@ -262,7 +303,7 @@ def test_native_mcp_plan_survives_route_and_provider_compilation():
     assert plan["actions"][0]["args"]["tool"] == "maya_status"
 
 
-def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
+def test_host_mcp_compact_profile_keeps_full_api_behind_one_gateway(monkeypatch):
     from tech_connector.bridges.host_mcp_server import create_host_mcp_server
     from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
 
@@ -277,6 +318,7 @@ def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
 
             return decorate
 
+    monkeypatch.delenv("TECH_CONNECTOR_MCP_TOOL_PROFILE", raising=False)
     server = create_host_mcp_server("maya", fastmcp_class=FakeFastMcp)
     names = {name for name, _options in server.tools}
 
@@ -285,19 +327,32 @@ def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
     assert "maya_run_indexed_tool" in names
     assert "maya_native_api_catalog" in names
     assert "maya_native_api_schema" in names
+    assert "maya_native_api_schemas" in names
     assert "maya_run_native_api" in names
-    assert "maya_operation_scene_ls" in names
-    assert "maya_operation_rigging_create_rig" in names
+    assert "maya_run_native_transaction" in names
+    assert "maya_official_api_catalog" in names
+    assert "maya_resolve_api_request" in names
+    assert "maya_api_gateway" in names
+    assert "maya_operation_scene_ls" not in names
+    assert "maya_operation_rigging_create_rig" not in names
     operation_tools = {
         name
         for name in names
         if name.startswith("maya_operation_") and name != "maya_operation_catalog"
     }
-    assert len(operation_tools) == len(dcc_operation_registry("maya"))
-    assert len(names) == 16 + len(dcc_operation_registry("maya"))
+    assert len(operation_tools) == 0
+    assert "maya_project_context" in names
+    assert len(names) == 23
+
+    monkeypatch.setenv("TECH_CONNECTOR_MCP_TOOL_PROFILE", "full")
+    full_server = create_host_mcp_server("maya", fastmcp_class=FakeFastMcp)
+    full_names = {name for name, _options in full_server.tools}
+    assert "maya_operation_scene_ls" in full_names
+    assert names <= full_names
+    assert len(full_names - names) == len(dcc_operation_registry("maya"))
 
 
-def test_every_host_mcp_exposes_shared_discovery_and_control_tools():
+def test_every_host_mcp_exposes_shared_discovery_and_control_tools(monkeypatch):
     from tech_connector.bridges.host_mcp_server import create_host_mcp_server
     from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
     from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
@@ -313,6 +368,7 @@ def test_every_host_mcp_exposes_shared_discovery_and_control_tools():
 
             return decorate
 
+    monkeypatch.delenv("TECH_CONNECTOR_MCP_TOOL_PROFILE", raising=False)
     for host in MCP_HOSTS:
         server = create_host_mcp_server(host, fastmcp_class=FakeFastMcp)
         prefix = host.replace("3dsmax", "max").replace("_", "")
@@ -321,8 +377,13 @@ def test_every_host_mcp_exposes_shared_discovery_and_control_tools():
         assert f"{prefix}_run_indexed_tool" in names
         assert f"{prefix}_native_api_catalog" in names
         assert f"{prefix}_run_native_api" in names
+        assert f"{prefix}_run_native_transaction" in names
+        assert f"{prefix}_official_api_catalog" in names
+        assert f"{prefix}_resolve_api_request" in names
+        assert f"{prefix}_api_gateway" in names
         assert f"{prefix}_operation_catalog" in names
-        assert len(names) == 16 + len(dcc_operation_registry(host))
+        assert f"{prefix}_project_context" in names
+        assert len(names) == 23
 
 
 def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
@@ -524,3 +585,84 @@ def test_host_mcp_status_distinguishes_open_port_from_authenticated_session():
     assert status["verified_ports"] == []
     assert status["selected_port"] is None
     assert "valid local Tech Connector bridge session" in status["session_errors"]["7001"]
+
+def _approval_fixture(transport):
+    from tech_connector.services.host_mcp_facade_service import HostMcpFacade, MUTATION_ENV, RAW_EXECUTION_ENV
+
+    bridge = SimpleNamespace(safe_call=transport, execute=transport, execute_command=transport)
+    return HostMcpFacade("unreal", bridge=bridge, environment={MUTATION_ENV: "1", RAW_EXECUTION_ENV: "1"})
+
+
+def _apply_asset_edit(facade, approval):
+    return facade.run_operation("asset.rename", {"asset_path": "/Game/Source", "new_name": "Result"},
+                                approved=approval)
+
+
+@pytest.mark.parametrize("approval", ["false", "true", 1, {"accepted": True}])
+def test_only_boolean_approval_can_dispatch_mutations(approval):
+    def unexpected(*args, **kwargs):
+        pytest.fail("No host writes before approval")
+
+    facade = _approval_fixture(unexpected)
+    assert _apply_asset_edit(facade, approval)["status"] == "approval_required"
+    assert facade.execute_python("pass", approved=approval)["status"] == "approval_required"
+    assert facade.run_native_api("unreal.EditorAssetLibrary.load_asset", approved=approval)["status"] == "approval_required"
+    facade.host = "photoshop"
+    assert facade.run_native_transaction([{"descriptor": {"_obj": "make"}}],
+                                         approved=approval)["status"] == "approval_required"
+
+
+def test_suggested_call_requires_a_separate_approval():
+    facade = _approval_fixture(lambda *args, **kwargs: pytest.fail("Discovery must not authorize execution"))
+    details = facade.api_gateway("describe", tool="asset.rename")
+    assert not details["next_call"].get("approved")
+
+
+@pytest.mark.parametrize("reply", [
+    (True, False), (True, None), ("false", {"ok": True}),
+    {"ok": "false", "result": {"ok": True}},
+    {"ok": True, "verified": False, "result": {"ok": True}},
+    {"ok": True, "exit_code": 4, "result": {"ok": True}},
+    (True, {"status": "queued"}),
+    (True, {"ok": True, "result": json.dumps({"dry_run": True})}),
+    (True, {"result": {"ok": True}, "data": {"success": False}}),
+])
+def test_unconfirmed_writes_keep_reconciliation_evidence(reply):
+    facade = _approval_fixture(lambda *args, **kwargs: reply)
+    for result in (_apply_asset_edit(facade, True), facade.execute_python("pass", approved=True)):
+        assert result["ok"] is False
+        assert result["requires_reconciliation"] is True
+        assert result["retryable"] is False
+
+
+def test_read_only_false_values_remain_data():
+    facade = _approval_fixture(lambda *args, **kwargs: (True, False))
+    receipt = facade.run_operation("level.scan_loaded")
+    assert receipt["ok"] is True and receipt["result"] is False
+    assert _apply_asset_edit(_approval_fixture(lambda *a, **kw: (True, {"path": "/Game/Result"})), True)["ok"]
+
+
+def test_successful_nested_transaction_cannot_override_failed_transport():
+    response = {"ok": False, "result": {"schema": "tech_connector.native_api_transaction_receipt.v1",
+                                         "ok": True, "status": "completed", "steps": []}}
+    facade = _approval_fixture(lambda *args, **kwargs: response)
+    facade.host = "blender"
+    result = facade.run_native_transaction([{"action": "get", "path": "bpy", "member": "data"}], approved=True)
+    assert not result["ok"] and result["status"] != "completed"
+    assert result["requires_reconciliation"] and not result["retryable"]
+
+
+@pytest.mark.parametrize("structured", [{"status": "queued"}, {"ok": "false"}, {"ok": True, "verified": False},
+                                         {"exit_code": 5}, False, None])
+def test_native_mcp_mutations_reject_ambiguous_tool_replies(tmp_path, structured):
+    service, session = _service(tmp_path)
+
+    async def send(name, args):
+        session.calls.append((name, args))
+        return SimpleNamespace(isError=False, structuredContent=structured, content=[])
+
+    session.call_tool = send
+    receipt = service.call_tool("demo", "modify", {})
+    assert receipt["ok"] is False
+    assert receipt["requires_reconciliation"] and not receipt["retryable"]
+    assert len(session.calls) == 1

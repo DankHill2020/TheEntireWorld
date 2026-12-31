@@ -8,11 +8,58 @@ runtime manifests without teaching each editor its own private format.
 from __future__ import annotations
 
 from copy import deepcopy
+from collections import deque
 from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
-import os
+
+
+def directional_grid_route(grid, start, goal, heading, action_tiles):
+    """Shortest command sequence. North increases y. Entry triggers exactly one warp."""
+    names = ("north", "east", "south", "west")
+    vectors = ((0, 1), (1, 0), (0, -1), (-1, 0))
+    def clear(x, y):
+        return 0 <= y < len(grid) and 0 <= x < len(grid[0]) and grid[y][x] == "."
+    if heading not in names or not clear(*start) or not clear(*goal):
+        raise ValueError("Choose a cardinal heading and open endpoints")
+    tiles = [] if action_tiles is None else action_tiles
+    if not isinstance(tiles, list) or len(tiles) > len(grid)*len(grid[0]):
+        raise ValueError("Expected at most one action per tile")
+    jumps = {}
+    for row in tiles:
+        if not isinstance(row, list) or len(row) != 4 or any(type(n) is not int for n in row):
+            raise ValueError("Use [entry_x, entry_y, exit_x, exit_y]")
+        src, dst = tuple(row[:2]), tuple(row[2:])
+        if src in jumps or not clear(*src) or not clear(*dst):
+            raise ValueError("Action tiles need unique entries and open endpoints")
+        jumps[src] = dst
+    root = (*start, names.index(heading))
+    queue = deque([root])
+    parents = {root: None}
+    while queue:
+        state = queue.popleft()
+        x, y, direction = state
+        if (x, y) == tuple(goal):
+            moves = []
+            while state != root:
+                state, move = parents[state]
+                moves.append(move)
+            return dict(reachable=True, moves=moves[::-1], cost=len(moves))
+        dx, dy = vectors[direction]
+        for turn, command in ((0, "forward"), (-1, "left"), (1, "right")):
+            facing = (direction + turn) % 4
+            sx, sy = vectors[facing] if turn else (0, 0)
+            entry = (x + dx + sx, y + dy + sy)
+            if not clear(*entry):
+                continue
+            landing = jumps.get(entry, entry)
+            nxt = (*landing, facing)
+            if nxt not in parents:
+                parents[nxt] = state, dict(command=command, entry=list(entry),
+                                           landing=list(landing), heading=names[facing])
+                queue.append(nxt)
+    return dict(reachable=False, moves=[], cost=None)
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -25,6 +72,10 @@ from tech_connector.game_engine.authoring.procedural_biome_service import (
     thermal_erode_heightfield,
 )
 
+from tech_connector.game_engine.authoring.procedural_spatial_service import HeightField
+
+from .asset_metadata_service import _write_asset_json
+from .asset_family_types import WORLD_ASSET_TYPES, WORLD_PRODUCT_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -32,16 +83,6 @@ from .asset_schema_service import default_asset_properties
 
 WORLD_ASSET_SCHEMA = "tech_connector.world_asset.v1"
 WORLD_RUNTIME_SCHEMA = "tech_connector.world_runtime.v1"
-WORLD_PRODUCT_TYPES = frozenset({
-    "tc.level_instance", "tc.world_template", "tc.spline_asset", "tc.landscape_layer",
-    "tc.landscape_material_layer", "tc.water_body", "tc.sky_atmosphere_profile",
-    "tc.navigation_query_filter", "tc.navigation_link_set", "tc.spawn_set",
-    "tc.streaming_source_profile", "tc.world_data_registry", "tc.procedural_content_rule_set",
-})
-WORLD_ASSET_TYPES = frozenset({
-    "tc.terrain", "tc.foliage_type", "tc.biome", "tc.navigation_mesh",
-    "tc.lighting_scenario", "tc.data_layer", "tc.hlod_layer", "tc.world_partition",
-}) | WORLD_PRODUCT_TYPES
 WORLD_EXECUTABLE_TYPES = WORLD_ASSET_TYPES
 
 
@@ -194,9 +235,7 @@ class WorldAssetService:
         properties = defaults_for_world_asset(record.asset_type) if replace else self.properties(asset_id)
         properties.update(deepcopy(dict(values or {})))
         payload["properties"] = properties
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         dependencies = tuple((reference, "world_reference") for reference in sorted(_asset_references(properties))
                              if reference != asset_id and self.database.asset(reference) is not None)
         self.database.register_asset(record.source_path, record.asset_type, asset_id=asset_id,
@@ -235,13 +274,13 @@ class WorldAssetService:
         values = self.properties(asset_id)
         payload = compile_world_payload(record.asset_type, values, platform=platform, quality=quality)
         if record.asset_type == "tc.terrain":
-            cap = {"mobile": 129, "web": 129, "switch": 129}.get(str(platform).casefold(), 513)
+            cap = _resolution_cap(platform, quality)
             payload["generated"] = _build_terrain(values, maximum_resolution=cap)
         elif record.asset_type == "tc.biome":
             terrain_id = str(values.get("terrain_asset_id") or "")
             terrain = self.database.asset(terrain_id)
             if terrain is not None and terrain.asset_type == "tc.terrain":
-                terrain_payload = _build_terrain(self.properties(terrain_id), maximum_resolution=129)
+                terrain_payload = _build_terrain(self.properties(terrain_id), maximum_resolution=_resolution_cap(platform, quality))
                 payload["generated"] = _build_biome(values, terrain_payload, self)
         extension = ".tcworldbin"
         return self.database.store_derived(
@@ -283,6 +322,9 @@ def validate_world_asset(type_id: str, values: Mapping[str, Any]) -> list[WorldA
         elif any((int(value) - 1) & (int(value) - 2) for value in resolution):
             issues.append(WorldAssetIssue("warning", "patch_alignment",
                                           "Power-of-two-plus-one terrain dimensions stream most efficiently.", "resolution"))
+        heights = values.get("height_data") or ()
+        if heights and len(resolution) == 2 and len(heights) != int(resolution[0]) * int(resolution[1]):
+            error("height_data", "Painted height count does not match terrain resolution.", "height_data")
         if float(values.get("cell_size", 0.0)) <= 0.0:
             error("cell_size", "Terrain cell size must be positive.", "cell_size")
         layers = [dict(row) for row in values.get("layers") or ()]
@@ -315,6 +357,10 @@ def validate_world_asset(type_id: str, values: Mapping[str, Any]) -> list[WorldA
         if any(not name for name in agent_names) or len(set(agent_names)) != len(agent_names):
             error("agent_names", "Navigation agent names must be present and unique.", "agents")
         for row in agents:
+            size = row.get("footprint_cells", (1, 1))
+            if (not isinstance(size, (list, tuple)) or len(size) != 2
+                    or any(type(v) is not int or v < 1 for v in size)):
+                error("agent_footprint", "Use positive integer width and depth in cells.", "agents")
             if float(row.get("radius", 0.0)) <= 0.0 or float(row.get("height", 0.0)) <= 0.0:
                 error("agent_size", "Navigation agents require positive radius and height.", str(row.get("name") or "agents"))
             if float(row.get("step_height", 0.0)) < 0.0 or not 0.0 <= float(row.get("maximum_slope", 0.0)) <= 90.0:
@@ -405,12 +451,13 @@ def compile_world_payload(type_id: str, values: Mapping[str, Any], *, platform: 
     runtime.pop("draw", None)
     if type_id == "tc.terrain":
         runtime.pop("height_data", None)
+        runtime.pop("height_data_erosion", None)
         runtime.pop("layer_weights", None)
     if type_id == "tc.world_partition":
         budgets = dict(runtime.get("budgets") or {})
         scale = {"low": 0.5, "medium": 0.75, "high": 1.0, "epic": 1.25}.get(str(quality).casefold(), 1.0)
         budgets["maximum_loaded_cells"] = max(1, int(float(budgets.get("maximum_loaded_cells", 256)) * scale))
-        budgets["memory_mb"] = max(64, int(float(budgets.get("memory_mb", 2048)) * scale))
+        budgets["memory_mb"] = max(1.0, float(budgets.get("memory_mb", 2048)) * scale)
         runtime["budgets"] = budgets
     return {"schema": WORLD_RUNTIME_SCHEMA, "type_id": type_id, "platform": str(platform),
             "quality": str(quality), "runtime": runtime}
@@ -422,18 +469,21 @@ def apply_terrain_brush(
 ) -> dict[str, Any]:
     """Apply a normalized UV-space sculpt or paint stroke to editable terrain samples."""
     result = deepcopy(dict(values))
+    amount = float(strength)
+    if amount == 0.0:
+        return result
     generated = _editable_terrain(result)
     width, depth = int(generated["width"]), int(generated["depth"])
     heights = [float(value) for value in generated["heights"]]
     cx = max(0.0, min(1.0, float(center[0]))) * (width - 1)
     cz = max(0.0, min(1.0, float(center[1]))) * (depth - 1)
     sample_radius = max(0.5, float(radius) * max(width - 1, depth - 1))
-    amount = float(strength)
     source = list(heights)
     weights = deepcopy(dict(result.get("layer_weights") or {}))
     paint_values = [float(value) for value in weights.get(str(layer), [0.0] * (width * depth))]
     if len(paint_values) != width * depth:
         paint_values = [0.0] * (width * depth)
+    changed = False
     for z in range(max(0, int(cz - sample_radius)), min(depth, int(cz + sample_radius) + 2)):
         for x in range(max(0, int(cx - sample_radius)), min(width, int(cx + sample_radius) + 2)):
             distance = math.hypot(x - cx, z - cz) / sample_radius
@@ -442,7 +492,9 @@ def apply_terrain_brush(
             falloff = (1.0 - distance) ** 2 * (3.0 - 2.0 * (1.0 - distance))
             index = z * width + x
             if mode == "paint":
-                paint_values[index] = max(0.0, min(1.0, paint_values[index] + amount * falloff))
+                old = paint_values[index]
+                paint_values[index] = max(0.0, min(1.0, old + amount * falloff))
+                changed |= old != paint_values[index]
             elif mode == "flatten":
                 target = float(target_height if target_height is not None else source[int(round(cz)) * width + int(round(cx))])
                 heights[index] += (target - heights[index]) * max(0.0, min(1.0, abs(amount) * falloff))
@@ -456,10 +508,15 @@ def apply_terrain_brush(
                 direction = -1.0 if mode == "lower" else 1.0
                 heights[index] += direction * abs(amount) * falloff * float(result.get("height_scale", 1.0)) * 0.02
     if mode == "paint":
+        if not changed:
+            return result
         weights[str(layer)] = paint_values
         result["layer_weights"] = weights
     else:
+        if heights == source:
+            return result
         result["height_data"] = heights
+        result["height_data_erosion"] = deepcopy(dict(result.get("erosion") or {}))
         result["source"] = "painted"
     result["edit_revision"] = int(result.get("edit_revision", 0)) + 1
     return result
@@ -526,6 +583,12 @@ def build_navigation_preview(values: Mapping[str, Any], *, extent: tuple[float, 
                           "center": [center[0], center[1]], "area": area_name, "cost": cost,
                           "color": str(descriptor.get("color") or "#45d6bb"),
                           "state": "built" if cost >= 0.0 else "blocked"})
+    for cell in values.get("blocked_cells", ()):
+        if (not isinstance(cell, (tuple, list)) or len(cell) != 2
+                or any(type(v) is not int or not 0 <= v < n for v, n in zip(cell, (columns, rows)))):
+            raise ValueError("Blocked cell outside navigation grid")
+        x, z = cell
+        tiles[z * columns + x].update(cost=-1.0, state="blocked", area="Blocked", color="#b94a48")
     return {"schema": "tech_connector.navigation_preview.v1", "columns": columns, "rows": rows,
             "tiles": tiles, "agents": deepcopy(list(values.get("agents") or ())),
             "areas": list(areas.values()), "modifiers": deepcopy(modifiers),
@@ -540,9 +603,34 @@ def query_navigation_path(
     preview = build_navigation_preview(values, extent=extent)
     columns, rows = int(preview["columns"]), int(preview["rows"])
     agents = [dict(row) for row in preview.get("agents") or ()]
-    chosen = next((row for row in agents if str(row.get("name") or "") == str(agent_name)), agents[0] if agents else {})
+    if agent_name:
+        matches = [row for row in agents if row.get("name") == agent_name]
+        if len(matches) != 1:
+            raise ValueError("Expected one navigation profile named " + str(agent_name))
+        chosen = matches[0]
+    else:
+        chosen = agents[0] if agents else {}
     start_cell = _navigation_cell(start, columns, rows); goal_cell = _navigation_cell(goal, columns, rows)
     tiles = {(int(row["x"]), int(row["z"])): row for row in preview["tiles"]}
+    # A cell denotes the low-x, low-z corner of an explicitly sized agent.
+    # Integral image keeps clearance checks constant-time even for large footprints.
+    size = chosen.get("footprint_cells", (1, 1))
+    if (not isinstance(size, (list, tuple)) or len(size) != 2
+            or any(type(v) is not int or v < 1 for v in size)):
+        raise ValueError("footprint_cells requires positive integer width and depth")
+    width, depth = size
+    if width > 1 or depth > 1:
+        blocked = [[0] * (columns + 1) for _ in range(rows + 1)]
+        for z in range(rows):
+            total = 0
+            for x in range(columns):
+                total += tiles[x, z]["cost"] < 0
+                blocked[z+1][x+1] = blocked[z][x+1] + total
+        for (x,z), tile in tiles.items():
+            right, bottom = x + width, z + depth
+            if (right > columns or bottom > rows or
+                    blocked[bottom][right] - blocked[z][right] - blocked[bottom][x] + blocked[z][x]):
+                tile["cost"] = -1.0
     if tiles[start_cell]["cost"] < 0.0 or tiles[goal_cell]["cost"] < 0.0:
         return {"schema": "tech_connector.navigation_query.v1", "status": "blocked", "agent": chosen,
                 "start": list(start), "goal": list(goal), "cells": [], "points": [], "cost": None,
@@ -592,7 +680,7 @@ def query_navigation_path(
         if link_id: used_links.append(link_id)
         cells.append(parent)
     cells.reverse(); used_links.reverse()
-    points = [[(x + 0.5) / columns, (z + 0.5) / rows] for x, z in cells]
+    points = [[(x + width * 0.5) / columns, (z + depth * 0.5) / rows] for x, z in cells]
     return {"schema": "tech_connector.navigation_query.v1", "status": "success", "agent": chosen,
             "start": list(start), "goal": list(goal), "cells": [list(cell) for cell in cells],
             "points": points, "cost": round(best[goal_cell], 6), "visited": visited,
@@ -686,33 +774,53 @@ def build_hlod_preview(values: Mapping[str, Any], *, source_triangles: int = 100
             "transition_distance": float(values.get("transition_distance", 50000.0))}
 
 
+def _resolution_cap(platform: str, quality: str) -> int:
+    platform_cap = {"mobile": 129, "web": 129, "switch": 129}.get(str(platform).casefold(), 513)
+    quality_cap = {"low": 65, "medium": 129, "high": 257, "epic": 513}.get(str(quality).casefold(), 257)
+    return min(platform_cap, quality_cap)
+
+
 def _build_terrain(values: Mapping[str, Any], *, maximum_resolution: int) -> dict[str, Any]:
     resolution = list(values.get("resolution") or [129, 129])
-    width, depth = min(int(resolution[0]), maximum_resolution), min(int(resolution[1]), maximum_resolution)
+    width, depth = int(resolution[0]), int(resolution[1])
+    if min(width, depth, maximum_resolution) < 2:
+        raise ValueError("Terrain requires at least two samples per axis.")
+    authored = values.get("height_data") or ()
+    if authored and len(authored) != width * depth:
+        raise ValueError("Painted height count does not match terrain resolution.")
+
     noise = dict(values.get("noise") or {})
-    authored_heights = list(values.get("height_data") or ())
+    erosion = dict(values.get("erosion") or {})
+    mode = str(erosion.get("mode") or "none")
+    if authored and values.get("height_data_erosion") == erosion:
+        # A sculpt stroke edits the displayed, already-eroded surface.
+        mode = "none"
+    # Nonlinear erosion must precede downsampling. Keep a common bounded work
+    # grid across quality levels, even when an import exceeds the editor limit.
+    work_limit = max(513, maximum_resolution) if mode in {"thermal", "hydraulic"} else maximum_resolution
+    work_width, work_depth = min(width, work_limit), min(depth, work_limit)
+    spacing = float(values.get("cell_size", 100.0))
     field = generate_noise_heightfield(
-        width, depth, cell_size=float(values.get("cell_size", 100.0)), seed=int(values.get("seed", 0)),
+        work_width, work_depth, source_resolution=(width, depth), cell_size=spacing, seed=int(values.get("seed", 0)),
         amplitude=float(values.get("height_scale", 2000.0)), frequency=float(noise.get("frequency", 0.018)),
         octaves=int(noise.get("octaves", 6)), lacunarity=float(noise.get("lacunarity", 2.0)),
         gain=float(noise.get("gain", 0.5)),
     )
-    if len(authored_heights) == width * depth:
-        from tech_connector.game_engine.authoring.procedural_spatial_service import HeightField
-        field = HeightField(width, depth, field.cell_size, tuple(float(value) for value in authored_heights),
-                            field.origin, dict(field.attributes))
-    erosion = dict(values.get("erosion") or {})
-    mode = str(erosion.get("mode") or "none")
+    if authored:
+        painted = HeightField(width, depth, spacing, tuple(map(float, authored))).resample(work_width, work_depth)
+        field = HeightField(work_width, work_depth, painted.cell_size, painted.heights,
+                            field.origin, field.attributes, painted.cell_size_z)
     if mode == "thermal":
         field = thermal_erode_heightfield(field, iterations=int(erosion.get("iterations", 8)),
                                           strength=float(erosion.get("strength", 0.35)))
     elif mode == "hydraulic":
         field = hydraulic_erode_heightfield(field, iterations=int(erosion.get("iterations", 16)))
+    field = field.resample(min(width, maximum_resolution), min(depth, maximum_resolution))
     return {"schema": "tech_connector.terrain_heightfield.v1", "width": field.width, "depth": field.depth,
-            "cell_size": field.cell_size, "origin": list(field.origin), "heights": list(field.heights),
+            "cell_size": field.cell_size, "cell_size_z": field.spacing_z,
+            "origin": list(field.origin), "heights": list(field.heights),
             "attributes": {key: list(rows) for key, rows in field.attributes.items()},
-            "source_resolution": [int(resolution[0]), int(resolution[1])],
-            "preview_limited": width != int(resolution[0]) or depth != int(resolution[1])}
+            "source_resolution": [width, depth], "preview_limited": (field.width, field.depth) != (width, depth)}
 
 
 def _editable_terrain(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -723,7 +831,6 @@ def _editable_terrain(values: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _build_biome(values: Mapping[str, Any], terrain: Mapping[str, Any], service: WorldAssetService) -> dict[str, Any]:
-    from tech_connector.game_engine.authoring.procedural_spatial_service import HeightField
     species: list[BiomeSpecies] = []
     for entry in values.get("species") or ():
         row = dict(entry); foliage_id = str(row.get("foliage_type_id") or "")
@@ -745,9 +852,7 @@ def _build_biome(values: Mapping[str, Any], terrain: Mapping[str, Any], service:
             scale_range=tuple(float(value) for value in foliage.get("scale_range", [1.0, 1.0])),
             generation_grid=float(values.get("partition_cell_size", 6400.0)),
         ))
-    field = HeightField(int(terrain["width"]), int(terrain["depth"]), float(terrain["cell_size"]),
-                        tuple(float(value) for value in terrain["heights"]), tuple(terrain["origin"]),
-                        {key: tuple(float(value) for value in rows) for key, rows in dict(terrain["attributes"]).items()})
+    field = HeightField.from_dict(terrain)
     result = scatter_biome(field, BiomeDefinition("Biome", tuple(species),
                            int(values.get("samples_per_cell", 1)), float(values.get("density", 1.0)),
                            int(values.get("seed", 0))))

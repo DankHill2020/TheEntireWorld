@@ -56,3 +56,16 @@ def test_editor_world_streaming_preserves_source_priority_and_motion_prediction(
     assert receipt.loaded == ("Priority",)
     assert receipt.resident == ("Priority",)
     assert receipt.dropped_requests == 1
+
+
+def test_hysteresis_never_spends_the_incoming_cell_budget():
+    from tech_connector.game_engine.runtime.world_streaming_runtime_service import StreamingCellState
+    for count, memory in [(1, 16), (3, 4)]:
+        runtime = WorldStreamingRuntime([
+            StreamingCellState("old", (0, 0, 1, 1), 4),
+            StreamingCellState("incoming", (5, 0, 6, 1), 4),
+        ], maximum_loaded_cells=count, memory_mb=memory, unload_hysteresis_frames=8)
+        assert runtime.tick([StreamingSource("player", (.5, .5), 0)]).resident == ("old",)
+        result = runtime.tick([StreamingSource("player", (5.5, .5), 0)])
+        assert result.resident == ("incoming",) and result.unloaded == ("old",)
+        assert result.memory_mb == 4

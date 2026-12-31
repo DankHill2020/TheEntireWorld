@@ -77,44 +77,69 @@ def configure_cloth_quality(world: Any, profile_id: str = "realtime", *,
         "canonical_surface_preserved": True,
     })
     world.cloth_settings = settings
+    vertices = _cloth_vertices(world)
     if key in {"hero", "cinematic"}:
         settings["exclude_topological_neighbors"] = True
         world.cloth_settings = settings
         enable_dihedral_bending(world)
         strain_limit = 1.12 if key == "hero" else 1.08
         for constraint in world.constraints:
-            if constraint.constraint_type in {"stretch", "shear", "seam"}:
+            if (constraint.constraint_type in {"stretch", "shear", "seam"}
+                    and constraint.first in vertices and constraint.second in vertices):
                 constraint.strain_limit = strain_limit
     else:
         settings["exclude_topological_neighbors"] = False
         world.cloth_settings = settings
-        world.bending_constraints.clear()
+        _clear_cloth_bends(world, vertices)
         for constraint in world.constraints:
-            if constraint.constraint_type in {"stretch", "shear", "seam"}:
+            if (constraint.constraint_type in {"stretch", "shear", "seam"}
+                    and constraint.first in vertices and constraint.second in vertices):
                 constraint.strain_limit = 0.0
     for particle in world.particles:
         if str(getattr(particle, "phase", "")) == "cloth":
             attributes = particle.effect_attributes
             base = float(attributes.setdefault("cloth_base_radius", particle.radius))
-            particle.radius = base * float(collision_thickness_scale)
+            particle.radius = base * float(collision_thickness_scale) * max(
+                0.05, float(attributes.get("cloth_collision_thickness", 1.0)))
     return cloth_diagnostics(world)
 
 
+def _cloth_vertices(world: Any) -> dict[int, int]:
+    """Map simulation particle indices to the compact painted vertex order."""
+    return {index: slot for slot, index in enumerate(
+        i for i, particle in enumerate(world.particles) if particle.phase == "cloth"
+    )}
+
+
+def _cloth_values(world, vertices, values, name):
+    # Existing scenes can store one row per world particle. Accept that layout
+    # as well as a compact map, but never apply a row to an unrelated domain.
+    if len(values) == len(world.particles):
+        return tuple(values[index] for index in vertices)
+    if len(values) and len(values) != len(vertices):
+        raise ValueError(f"Cloth {name} map must match the cloth vertex or world particle count.")
+    return tuple(values)
+
+
 def apply_cloth_property_maps(world: Any, maps: ClothPropertyMaps | Mapping[str, Sequence[float]]) -> dict[str, Any]:
-    """Apply paintable pin, mass, stiffness, thickness, and drag controls."""
+    """Apply cloth-only maps in garment order or legacy world-particle order."""
     values = maps if isinstance(maps, ClothPropertyMaps) else ClothPropertyMaps(**{
         key: tuple(float(item) for item in value) for key, value in maps.items()
     })
-    count = len(world.particles)
-    data = {key: tuple(getattr(values, key)) for key in ClothPropertyMaps.__dataclass_fields__}
+    vertices = _cloth_vertices(world)
+    count = len(vertices)
+    if not count:
+        raise ValueError("Property maps require cloth vertices.")
+    data = {key: _cloth_values(world, vertices, getattr(values, key), key)
+            for key in ClothPropertyMaps.__dataclass_fields__}
+    normalized_maps = {
+        "skin_simulation", "animation_drive", "pin", "stretch_stiffness",
+        "bend_stiffness", "collision_thickness", "drag",
+    }
+    distance_maps = {"max_distance", "backstop_distance", "backstop_radius"}
     for name, items in data.items():
-        if items and len(items) != count:
-            raise ValueError(f"Cloth {name} map must match the particle count.")
-        normalized_maps = {
-            "skin_simulation", "animation_drive", "pin", "stretch_stiffness",
-            "bend_stiffness", "collision_thickness", "drag",
-        }
-        distance_maps = {"max_distance", "backstop_distance", "backstop_radius"}
+        if any(not math.isfinite(float(item)) for item in items):
+            raise ValueError(f"Cloth {name} values must be finite.")
         if name in normalized_maps and any(not 0.0 <= float(item) <= 1.0 for item in items):
             raise ValueError(f"Cloth {name} values must be between zero and one.")
         if name == "mass_scale" and any(float(item) <= 0.0 for item in items):
@@ -122,39 +147,50 @@ def apply_cloth_property_maps(world: Any, maps: ClothPropertyMaps | Mapping[str,
         if name in distance_maps and any(float(item) < 0.0 for item in items):
             raise ValueError(f"Cloth {name} values cannot be negative.")
 
-    world.attachments[:] = [item for item in world.attachments if getattr(item, "tag", "") != "cloth_pin_map"]
-    simulation = data["skin_simulation"] or (1.0,) * count
+    world.attachments[:] = [
+        item for item in world.attachments
+        if getattr(item, "tag", "") != "cloth_pin_map" or item.particle not in vertices
+    ]
+    zeros, ones = (0.0,) * count, (1.0,) * count
+    simulation = data["skin_simulation"] or ones
     # Simulation influence is the artist-facing inverse of attachment. An
     # explicit pin map remains available for seams and hard authoring masks.
-    pin = data["pin"] or tuple(1.0 - float(value) for value in simulation)
-    mass_scale = data["mass_scale"] or (1.0,) * count
-    collision = data["collision_thickness"] or (1.0,) * count
-    drag = data["drag"] or (0.0,) * count
-    for index, particle in enumerate(world.particles):
+    pin = data["pin"] or tuple(1.0 - float(value) for value in data["skin_simulation"])
+    mass_scale = data["mass_scale"] or ones
+    collision = data["collision_thickness"] or ones
+    drag = data["drag"] or zeros
+    animation_drive = data["animation_drive"] or zeros
+    max_distance = data["max_distance"] or zeros
+    backstop_distance = data["backstop_distance"] or zeros
+    backstop_radius = data["backstop_radius"] or zeros
+    thickness_scale = float((getattr(world, "cloth_settings", {}) or {}).get("collision_thickness_scale", 1.0))
+    for particle_index, index in vertices.items():
+        particle = world.particles[particle_index]
         attributes = particle.effect_attributes
         base_inverse_mass = float(attributes.setdefault("cloth_base_inverse_mass", particle.inverse_mass))
         base_radius = float(attributes.setdefault("cloth_base_radius", particle.radius))
-        pin_weight = float(pin[index])
+        base_pin = attributes.setdefault("cloth_base_pinned", particle.pinned)
+        pin_weight = float(pin[index] if pin else base_pin)
         particle.pinned = pin_weight >= 0.999
         particle.inverse_mass = 0.0 if particle.pinned else base_inverse_mass / float(mass_scale[index])
-        particle.radius = base_radius * max(0.05, float(collision[index]))
+        particle.radius = base_radius * thickness_scale * max(0.05, float(collision[index]))
         attributes["cloth_pin"] = pin_weight
         attributes["cloth_skin_simulation"] = float(simulation[index])
-        attributes["cloth_animation_drive"] = float((data["animation_drive"] or (0.0,) * count)[index])
-        attributes["cloth_max_distance"] = float((data["max_distance"] or (0.0,) * count)[index])
-        attributes["cloth_backstop_distance"] = float((data["backstop_distance"] or (0.0,) * count)[index])
-        attributes["cloth_backstop_radius"] = float((data["backstop_radius"] or (0.0,) * count)[index])
+        attributes["cloth_animation_drive"] = float(animation_drive[index])
+        attributes["cloth_max_distance"] = float(max_distance[index])
+        attributes["cloth_backstop_distance"] = float(backstop_distance[index])
+        attributes["cloth_backstop_radius"] = float(backstop_radius[index])
         attributes["cloth_mass_scale"] = float(mass_scale[index])
         attributes["cloth_drag"] = float(drag[index])
         attributes["cloth_collision_thickness"] = float(collision[index])
         if 0.0 < pin_weight < 0.999:
             compliance = 2.5e-4 * ((1.0 - pin_weight) / pin_weight) ** 2
             world.attachments.append(AttachmentConstraint(
-                index, particle.position, compliance=compliance, tag="cloth_pin_map",
+                particle_index, particle.position, compliance=compliance, tag="cloth_pin_map",
             ))
 
-    _apply_constraint_stiffness(world, data["stretch_stiffness"], {"stretch", "shear", "seam"})
-    _apply_constraint_stiffness(world, data["bend_stiffness"], {"bend"})
+    _apply_constraint_stiffness(world, vertices, data["stretch_stiffness"], {"stretch", "shear", "seam"})
+    _apply_constraint_stiffness(world, vertices, data["bend_stiffness"], {"bend"})
     settings = dict(getattr(world, "cloth_settings", {}) or {})
     settings["property_maps"] = {name: list(items) for name, items in data.items() if items}
     settings["painted_controls"] = [name for name, items in data.items() if items]
@@ -168,17 +204,17 @@ def create_cloth_seams(world: Any, vertex_pairs: Iterable[Sequence[int]], *,
     if compliance < 0.0 or break_threshold < 0.0:
         raise ValueError("Cloth seam compliance and break threshold cannot be negative.")
     created: list[int] = []
-    seen: set[tuple[int, int]] = set()
+    vertices = _cloth_vertices(world)
+    edges: dict[tuple[int, int], tuple[int, int]] = {}
     for pair in vertex_pairs:
         if len(pair) != 2:
             raise ValueError("Every cloth seam entry must contain exactly two vertex indices.")
         first, second = int(pair[0]), int(pair[1])
-        if first == second or min(first, second) < 0 or max(first, second) >= len(world.particles):
+        if first == second or first not in vertices or second not in vertices:
             raise IndexError(f"Invalid cloth seam pair: {(first, second)}")
         edge = tuple(sorted((first, second)))
-        if edge in seen:
-            continue
-        seen.add(edge)
+        edges.setdefault(edge, (first, second))
+    for first, second in edges.values():
         a, b = world.particles[first].position, world.particles[second].position
         rest = math.sqrt(sum((a[axis] - b[axis]) ** 2 for axis in range(3)))
         world.constraints.append(DistanceConstraint(
@@ -187,15 +223,25 @@ def create_cloth_seams(world: Any, vertex_pairs: Iterable[Sequence[int]], *,
         ))
         created.append(len(world.constraints) - 1)
     settings = dict(getattr(world, "cloth_settings", {}) or {})
-    settings["seam_count"] = sum(item.constraint_type == "seam" for item in world.constraints)
+    settings["seam_count"] = sum(item.constraint_type == "seam" and item.first in vertices and item.second in vertices
+                                 for item in world.constraints)
     settings["seams_editable"] = True
     world.cloth_settings = settings
     return created
 
 
+def _cloth_bend(item, vertices) -> bool:
+    return all(i in vertices for i in (item.edge_first, item.edge_second, item.opposite_first, item.opposite_second))
+
+
+def _clear_cloth_bends(world, vertices) -> None:
+    world.bending_constraints[:] = [item for item in world.bending_constraints if not _cloth_bend(item, vertices)]
+
+
 def enable_dihedral_bending(world: Any, *, compliance: float | None = None) -> list[int]:
     """Build true adjacent-triangle angle constraints from the cloth surface."""
-    triangles = _triangulate(world.surface_faces)
+    vertices = _cloth_vertices(world)
+    triangles = _triangulate(face for face in world.surface_faces if all(i in vertices for i in face))
     edge_faces: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
     for first, second, third in triangles:
         for edge_first, edge_second, opposite in (
@@ -204,7 +250,8 @@ def enable_dihedral_bending(world: Any, *, compliance: float | None = None) -> l
             edge_faces.setdefault(tuple(sorted((edge_first, edge_second))), []).append(
                 (edge_first, edge_second, opposite)
             )
-    world.bending_constraints.clear()
+    _clear_cloth_bends(world, vertices)
+    start = len(world.bending_constraints)
     for entries in edge_faces.values():
         if len(entries) != 2:
             continue
@@ -230,9 +277,9 @@ def enable_dihedral_bending(world: Any, *, compliance: float | None = None) -> l
         ))
     settings = dict(getattr(world, "cloth_settings", {}) or {})
     settings["dihedral_bending"] = True
-    settings["dihedral_constraint_count"] = len(world.bending_constraints)
+    settings["dihedral_constraint_count"] = len(world.bending_constraints) - start
     world.cloth_settings = settings
-    return list(range(len(world.bending_constraints)))
+    return list(range(start, len(world.bending_constraints)))
 
 
 def configure_cloth_collision_layers(
@@ -243,19 +290,22 @@ def configure_cloth_collision_layers(
     mode: str = "all",
 ) -> dict[str, Any]:
     """Assign garment collision layers and resolution priorities per vertex."""
-    count = len(world.particles)
-    if len(layer_indices) != count or (priorities and len(priorities) != count):
-        raise ValueError("Cloth collision layers and priorities must match the particle count.")
+    vertices = _cloth_vertices(world)
+    if not vertices or not len(layer_indices):
+        raise ValueError("Cloth collision layers require a layer per cloth vertex.")
+    layer_indices = _cloth_values(world, vertices, layer_indices, "collision layer")
+    priorities = _cloth_values(world, vertices, priorities, "collision priority")
     layers = tuple(int(value) for value in layer_indices)
     if any(value < 0 or value > 30 for value in layers):
         raise ValueError("Cloth collision layers must be between zero and 30.")
     priority_values = tuple(float(value) for value in priorities) if priorities else tuple(float(value) for value in layers)
-    if any(value < 0.0 for value in priority_values):
+    if any(not math.isfinite(value) or value < 0.0 for value in priority_values):
         raise ValueError("Cloth collision priorities cannot be negative.")
     collision_mode = str(mode).strip().lower()
     if collision_mode not in {"all", "same_layer", "adjacent_layers"}:
         raise ValueError("Cloth collision layer mode must be all, same_layer, or adjacent_layers.")
-    for particle, layer, priority in zip(world.particles, layers, priority_values):
+    for index, layer, priority in zip(vertices, layers, priority_values):
+        particle = world.particles[index]
         group = 1 << layer
         if collision_mode == "same_layer":
             mask = group
@@ -280,8 +330,10 @@ def configure_cloth_collision_layers(
 
 
 def cloth_diagnostics(world: Any) -> dict[str, Any]:
-    cloth_particles = [item for item in world.particles if str(getattr(item, "phase", "")) == "cloth"]
-    constraints = [item for item in world.constraints if item.constraint_type in {"stretch", "shear", "bend", "seam"}]
+    vertices = _cloth_vertices(world)
+    cloth_particles = [world.particles[index] for index in vertices]
+    constraints = [item for item in world.constraints if item.constraint_type in {"stretch", "shear", "bend", "seam"}
+                   and item.first in vertices and item.second in vertices]
     strains: list[float] = []
     by_type: dict[str, int] = {}
     broken = 0
@@ -302,10 +354,11 @@ def cloth_diagnostics(world: Any) -> dict[str, Any]:
         "particle_count": len(cloth_particles),
         "constraint_count": len(constraints),
         "constraints_by_type": by_type,
-        "dihedral_constraints": len(getattr(world, "bending_constraints", ())),
+        "dihedral_constraints": sum(_cloth_bend(item, vertices) for item in getattr(world, "bending_constraints", ())),
         "dihedral_iterations_per_substep": int(settings.get("dihedral_iterations_per_substep", 0)),
         "pinned_vertices": sum(bool(item.pinned) for item in cloth_particles),
-        "soft_pins": sum(getattr(item, "tag", "") == "cloth_pin_map" for item in world.attachments),
+        "soft_pins": sum(getattr(item, "tag", "") == "cloth_pin_map" and item.particle in vertices
+                         for item in world.attachments),
         "broken_constraints": broken,
         "maximum_strain": maximum,
         "strain_rms": rms,
@@ -364,15 +417,15 @@ def cloth_authoring_schema() -> dict[str, Any]:
     }
 
 
-def _apply_constraint_stiffness(world: Any, paint: tuple[float, ...], kinds: set[str]) -> None:
+def _apply_constraint_stiffness(world: Any, vertices: dict[int, int], paint: tuple[float, ...], kinds: set[str]) -> None:
     if not paint:
         return
     for item in world.constraints:
-        if item.constraint_type not in kinds:
+        if item.constraint_type not in kinds or item.first not in vertices or item.second not in vertices:
             continue
         base = float(getattr(item, "_cloth_base_compliance", item.compliance))
         item._cloth_base_compliance = base
-        strength = 0.5 * (float(paint[item.first]) + float(paint[item.second]))
+        strength = 0.5 * (float(paint[vertices[item.first]]) + float(paint[vertices[item.second]]))
         item.compliance = max(base, 1.0e-9) / max(0.0025, strength * strength)
 
 

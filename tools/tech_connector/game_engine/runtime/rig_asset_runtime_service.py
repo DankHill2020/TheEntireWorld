@@ -155,22 +155,78 @@ def _blend_shapes(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[st
                     resolved_weights=dict(telemetry.resolved_weights), active_targets=telemetry.active_targets)
 
 
+def _ordered_deformers(values: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Preserve authored stack order. Never guess which stage an ID refers to."""
+    rows = list(values.get("deformers") or ())
+    if any(not isinstance(row, Mapping) or type(row.get("enabled", True)) is not bool for row in rows):
+        raise ValueError("Each deformer must be an object with a Boolean enabled flag.")
+    order = values.get("evaluation_order")
+    if not order:
+        return rows
+    if not isinstance(order, (tuple, list)):
+        raise ValueError("Deformer evaluation_order must be a list of stage names or IDs.")
+    aliases = {}
+    for index, row in enumerate(rows):
+        for field in ("native_id", "id", "name"):
+            key = str(row.get(field) or "")
+            if key and aliases.setdefault(key, index) != index:
+                raise ValueError(f"Ambiguous deformer identity {key!r}.")
+    indices = [aliases.get(str(key)) for key in order]
+    if None in indices or len(indices) != len(set(indices)):
+        raise ValueError("Deformer evaluation_order contains an unknown or repeated stage.")
+    active = {i for i, row in enumerate(rows) if row.get("enabled", True)}
+    if active.difference(indices):
+        raise ValueError("Deformer evaluation_order omits an enabled stage.")
+    return [rows[i] for i in indices]
+
+
 def _deformers(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
-    positions = list(runtime.get("positions") or ()); executed = []; skipped = []
-    for raw in values.get("deformers") or ():
-        if not isinstance(raw, Mapping) or not bool(raw.get("enabled", True)): continue
-        row = dict(raw); kind = str(row.get("type") or "").casefold(); name = str(row.get("name") or kind)
-        if kind == "blend_shape":
-            settings = dict(row.get("settings") or row)
-            positions = evaluate_blend_shape(positions, list(settings.get("targets") or ()),
-                                             weights=dict(settings.get("weights") or runtime.get("weights") or {}),
-                                             driver_values=dict(settings.get("driver_values") or runtime.get("driver_values") or {}),
-                                             frame=settings.get("frame", runtime.get("frame")))
+    """Only a complete stack can succeed. Keep the valid prefix for recovery."""
+    positions = list(runtime.get("positions") or ())
+    executed, skipped = [], []
+    missing_positions = False
+    for row in _ordered_deformers(values):
+        if not row.get("enabled", True):
+            continue
+        kind = str(row.get("type") or "unknown").casefold()
+        name = str(row.get("name") or row.get("native_id") or row.get("id") or kind)
+        settings = row.get("settings") or row
+        if skipped:
+            reason = f"Blocked by {skipped[0]['name']!r} upstream."
+        elif values.get("connections"):
+            reason = "Resolve graph connections in the source application or supply a baked stack."
+        elif row.get("source_owned"):
+            reason = "Evaluate in the source application and supply the baked geometry."
+        elif kind != "blend_shape":
+            reason = f"The portable stack cannot evaluate {kind!r}. Bake this stage before continuing."
+        elif not isinstance(settings, Mapping) or not settings.get("targets"):
+            reason = "Provide blend shape targets or bake this stage."
+        elif not positions:
+            missing_positions = True
+            reason = "Supply upstream vertex positions before evaluating the stack."
+        else:
+            positions = evaluate_blend_shape(
+                positions, settings["targets"],
+                weights=dict(settings.get("weights") or runtime.get("weights") or {}),
+                driver_values=dict(settings.get("driver_values") or runtime.get("driver_values") or {}),
+                frame=settings.get("frame", runtime.get("frame")),
+            )
             executed.append(name)
-        else: skipped.append({"name": name, "type": kind, "bake_policy": str(row.get("bake_policy") or "")})
+            continue
+        skipped.append({"name": name, "type": kind, "bake_policy": str(row.get("bake_policy") or ""),
+                        "reason": reason})
     runtime["positions"] = positions
-    return _receipt("tc.deformer_graph", "succeeded" if executed or not skipped else "requires_bake", runtime,
-                    positions=positions, executed_deformers=executed, skipped_deformers=skipped)
+    status = "succeeded"
+    details = {}
+    if skipped:
+        first = skipped[0]
+        status = "partial" if executed else "requires_bake"
+        if missing_positions:
+            status = "missing_slots"
+        details = {"success": False, "error": f"{first['name']}: {first['reason']}",
+                   "resume_from": first["name"]}
+    return _receipt("tc.deformer_graph", status, runtime, positions=positions,
+                    executed_deformers=executed, skipped_deformers=skipped, **details)
 
 
 def _correctives(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:

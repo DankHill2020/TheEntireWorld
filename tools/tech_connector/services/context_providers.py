@@ -223,8 +223,8 @@ class CppWrapperContextProvider:
             return []
 
         try:
-            from tech_connector.services.unreal.unreal_cpp_wrapper_service import plan_wrapper
-        except Exception as exc:
+            from tech_connector.services.unreal.unreal_cpp_wrapper_service import create_unreal_cpp_wrapper_plan
+        except ImportError as exc:
             return [ContextItem(
                 source=self.name,
                 title="C++ Wrapper Planner Unavailable",
@@ -234,11 +234,11 @@ class CppWrapperContextProvider:
             )]
 
         try:
-            plan = plan_wrapper(text, project_root=project_root)
-            if hasattr(plan, "to_dict"):
-                plan_data = plan.to_dict()
-            else:
-                plan_data = plan
+            plan_data = create_unreal_cpp_wrapper_plan(
+                project_root=project_root or ".",
+                request_text=text,
+                apply=False,
+            ).to_dict()
             return [ContextItem(
                 source=self.name,
                 title="Unreal C++ Wrapper Feasibility",

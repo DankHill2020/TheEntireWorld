@@ -13,6 +13,14 @@ Rectangle {
     property real cloudCoverage: 0.42
     property real cloudDensity: 0.72
     property string lightingModel: "physically_based"
+    property string toneCurve: "classic"
+    property real lookSaturation: 1.0
+    property real lookContrast: 1.0
+    property real lookVignette: 0.0
+    property real lookBloom: 0.0
+    property real lookBloomThreshold: 1.05
+    property real contactShade: 0.35
+    property bool pointTextures: false
     property string viewportMode: "shaded"
     property real viewportExposure: 1.0
     property bool showEditorGrid: true
@@ -29,6 +37,7 @@ Rectangle {
     property vector3d cameraTarget: Qt.vector3d(0, 0, 0)
     property real cameraFov: 45
     property real cameraAspect: 0
+    property bool leftHandedCamera: false
     property color materialColor: "#7d91aa"
     property real materialRoughness: 0.5
     property real materialMetalness: 0.0
@@ -274,11 +283,17 @@ Rectangle {
     }
 
     View3D {
+        id: sceneView
         objectName: "sceneView"
         anchors.centerIn: parent
         width: root.cameraAspect > 0 ? Math.min(root.width, root.height * root.cameraAspect) : root.width
         height: root.cameraAspect > 0 ? Math.min(root.height, root.width / root.cameraAspect) : root.height
         renderMode: View3D.Offscreen
+        // Quick3D is right-handed. Reflect just the scene, preserving UI text and overlays.
+        transform: Scale {
+            origin.x: sceneView.width / 2
+            xScale: root.leftHandedCamera ? -1 : 1
+        }
 
         environment: ExtendedSceneEnvironment {
             backgroundMode: root.realisticSky ? SceneEnvironment.Transparent : SceneEnvironment.Color
@@ -286,20 +301,26 @@ Rectangle {
             antialiasingMode: SceneEnvironment.MSAA
             antialiasingQuality: root.largeScenePerformanceMode
                 ? SceneEnvironment.Medium : SceneEnvironment.High
-            tonemapMode: SceneEnvironment.TonemapModeAces
+            tonemapMode: root.toneCurve === "filmic" ? SceneEnvironment.TonemapModeFilmic
+                       : root.toneCurve === "linear" ? SceneEnvironment.TonemapModeLinear
+                       : SceneEnvironment.TonemapModeAces
+            colorAdjustmentsEnabled: root.lookSaturation !== 1 || root.lookContrast !== 1
+            adjustmentSaturation: root.lookSaturation
+            adjustmentContrast: root.lookContrast
+            vignetteEnabled: root.lookVignette > 0
+            vignetteStrength: root.lookVignette
             // Temporal accumulation blurs thin rig controls and moving mesh
             // edges while orbiting, then visibly snaps sharp after release.
             // High-quality MSAA is stable on every interactive camera frame.
             temporalAAEnabled: false
-            // Keep asset colors legible in the editor. Bloom washed out neutral
-            // source materials and obscured the difference between gray faces.
-            glowEnabled: false
-            glowStrength: 1.25
-            glowBloom: 0.35
-            glowHDRMinimumValue: 0.8
+            // Plain DCC materials opt out. Dense scenes retain interactive orbit.
+            glowEnabled: !root.largeScenePerformanceMode && root.lookBloom > 0
+            glowStrength: root.lookBloom
+            glowBloom: 0
+            glowHDRMinimumValue: root.lookBloomThreshold
             ditheringEnabled: true
-            aoEnabled: !root.largeScenePerformanceMode
-            aoStrength: 35
+            aoEnabled: !root.largeScenePerformanceMode && root.contactShade > 0
+            aoStrength: root.contactShade * 100
             probeExposure: root.environmentExposure * root.viewportExposure
             lightProbe: root.environmentTexture.toString().length > 0 ? environmentProbe : null
         }
@@ -395,8 +416,9 @@ Rectangle {
                         sourceItem: root.viewportMode !== "lighting_only" && !root.proceduralTextureReady && baseColorMedia.animated ? baseColorMedia : null
                         textureData: root.viewportMode !== "lighting_only" && root.proceduralTextureReady ? proceduralTextureData : null
                         generateMipmaps: true
-                        minFilter: Texture.LinearMipMapLinear
-                        magFilter: Texture.Linear
+                        minFilter: root.pointTextures ? Texture.Nearest : Texture.Linear
+                        mipFilter: root.pointTextures ? Texture.Nearest : Texture.Linear
+                        magFilter: root.pointTextures ? Texture.Nearest : Texture.Linear
                     }
                     normalMap: root.normalTexture.toString().length > 0 || normalMedia.animated ? sceneNormalMap : null
                     roughnessMap: root.roughnessTexture.toString().length > 0 || roughnessMedia.animated ? sceneRoughnessMap : null

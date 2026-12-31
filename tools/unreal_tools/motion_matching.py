@@ -46,8 +46,14 @@ def _channel_class_path(channel_name, channel_type):
     return known[key]
 
 
-def inspect_database(asset_path):
+def inspect_database(asset_path=None, *, database_path: str = ""):
     import unreal
+
+    if asset_path and database_path and asset_path != database_path:
+        raise ValueError("The requested database paths disagree.")
+    asset_path = asset_path or database_path
+    if not asset_path:
+        raise ValueError("Supply a Pose Search Database asset path.")
 
     asset = _load(unreal, asset_path)
     fields = {}

@@ -185,3 +185,45 @@ def test_rig_test_pose_muscles_and_retarget_execute_portably(tmp_path):
     assert retarget_result["target_pose"]["upperarm_l"] == {
         "translation": [2.0, 4.0, 6.0], "rotation": [10.0, 20.0, 30.0],
     }
+
+
+def test_deformer_graph_stops_at_first_bake_and_keeps_valid_prefix(tmp_path):
+    from tech_connector.game_engine.integration.native_editor_operation_service import execute_native_editor_operation
+
+    api = _api(tmp_path)
+    target = {"name": "shape", "frames": [{"weight": 1., "deltas": {"0": [0., 0., .3]}}]}
+    shape = {"name": "Lift", "native_id": "lift", "type": "blend_shape", "targets": [target]}
+    graph = api.create_first_class_rig_asset("tc.deformer_graph", "Weighted", properties={
+        "deformers": [
+            {"name": "Slide", "type": "muscle", "bake_policy": "geometry_cache"},
+            {"name": "Inactive", "type": "opaque", "enabled": False},
+            dict(shape, name="End", native_id="end"), shape,
+        ],
+        "evaluation_order": ["lift", "Slide", "end"],
+    })
+    context = {"positions": [[1., 0., 0.]], "weights": {"shape": 1.}}
+    receipt = api.execute_rig_asset(graph.asset_id, context=context)
+    assert receipt["status"] == "partial" and not receipt["success"]
+    assert receipt["executed_deformers"] == ["Lift"]
+    assert receipt["resume_from"] == "Slide"
+    assert [s["name"] for s in receipt["skipped_deformers"]] == ["Slide", "End"]
+    assert receipt["skipped_deformers"][0]["bake_policy"] == "geometry_cache"
+    assert "Slide" in receipt["skipped_deformers"][1]["reason"]
+    assert receipt["positions"] == [(1., 0., .3)]
+    assert context["positions"] == [[1., 0., 0.]]
+    with pytest.raises(ValueError, match="Slide"):
+        execute_native_editor_operation(str(tmp_path), api.database, "native.execute_rig_asset",
+                                        {"asset_id": graph.asset_id, "context": context})
+
+
+def test_required_deformer_cannot_be_ignored_or_reordered():
+    from tech_connector.game_engine.runtime.rig_asset_runtime_service import execute_rig_asset
+    from tech_connector.services.execution_contracts import receipt_problem
+
+    graph = {"deformers": [{"name": "Smooth", "type": "delta_mush"}]}
+    result = execute_rig_asset("tc.deformer_graph", graph, {"positions": [[0., 0., 0.]]})
+    assert result["status"] == "requires_bake" and receipt_problem(result, require_signal=False)
+    assert result["executed_deformers"] == []
+    for order in [["missing"], ["Smooth", "Smooth"]]:
+        with pytest.raises(ValueError, match="evaluation_order"):
+            execute_rig_asset("tc.deformer_graph", dict(graph, evaluation_order=order))

@@ -1152,6 +1152,45 @@ def _active_mode(expert: DomainExpert, settings: dict[str, Any] | None) -> str:
     return mode if mode in EXPERT_MODES else expert.mode
 
 
+def _score_expert(
+    expert: DomainExpert,
+    text: str,
+    token_set: set[str],
+    host: str,
+    route: str,
+    mutation: str,
+) -> tuple[float, list[str], list[str]]:
+    """Collect the evidence and term matches used to rank one active expert."""
+    evidence: list[str] = []
+    score = 0.0
+    term_hits = [term for term in expert.trigger_terms if _term_hit(text, term)]
+    if host and expert.application == host:
+        score += 0.15
+        evidence.append(f"host={host}")
+    elif host and expert.application not in {host, "project", "pipeline", "python", "production", "review"}:
+        score -= 0.3
+    if expert.application in {"production", "review"} and term_hits:
+        score += 0.25
+        evidence.append("cross-cutting senior system expert")
+    if expert.application == "pipeline" and ("pipeline" in route or "graph" in route):
+        score += 0.35
+        evidence.append(f"route={route}")
+    if expert.application == "project" and route in {"project_search", "target_discovery", "project_health", "quality_audit"}:
+        score += 0.35
+        evidence.append(f"route={route}")
+    if expert.application == "python" and (route in {"code_edit", "project_search"} or "py" in token_set):
+        score += 0.25
+        evidence.append("code route or Python target")
+    if term_hits:
+        score += min(0.5, 0.16 * len(term_hits))
+        evidence.extend(f"term={term}" for term in term_hits[:4])
+    if expert.domain.endswith(("node_editor", "blueprint_graph", "materials", "hypershade")) and "graph" in text:
+        score += 0.1
+    if mutation and mutation != "read_only":
+        evidence.append(f"mutation={mutation}")
+    return score, evidence, term_hits
+
+
 def select_domain_experts(
     prompt: str,
     decision: dict[str, Any] | None = None,
@@ -1182,33 +1221,7 @@ def select_domain_experts(
         mode = _active_mode(expert, settings)
         if mode == "disabled":
             continue
-        evidence: list[str] = []
-        score = 0.0
-        term_hits = [term for term in expert.trigger_terms if _term_hit(text, term)]
-        if host and expert.application == host:
-            score += 0.15
-            evidence.append(f"host={host}")
-        elif host and expert.application not in {host, "project", "pipeline", "python", "production", "review"}:
-            score -= 0.3
-        if expert.application in {"production", "review"} and term_hits:
-            score += 0.25
-            evidence.append("cross-cutting senior system expert")
-        if expert.application == "pipeline" and ("pipeline" in route or "graph" in route):
-            score += 0.35
-            evidence.append(f"route={route}")
-        if expert.application == "project" and route in {"project_search", "target_discovery", "project_health", "quality_audit"}:
-            score += 0.35
-            evidence.append(f"route={route}")
-        if expert.application == "python" and (route in {"code_edit", "project_search"} or "py" in token_set):
-            score += 0.25
-            evidence.append("code route or Python target")
-        if term_hits:
-            score += min(0.5, 0.16 * len(term_hits))
-            evidence.extend(f"term={term}" for term in term_hits[:4])
-        if expert.domain.endswith(("node_editor", "blueprint_graph", "materials", "hypershade")) and "graph" in text:
-            score += 0.1
-        if mutation and mutation != "read_only":
-            evidence.append(f"mutation={mutation}")
+        score, evidence, term_hits = _score_expert(expert, text, token_set, host, route, mutation)
         if score < 0.25:
             continue
         expert_with_mode = DomainExpert(**{**expert.to_dict(), "mode": mode})

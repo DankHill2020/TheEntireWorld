@@ -62,7 +62,7 @@ def resolve_single_class_plan(manifest: list[dict[str,Any]], ledger: list[dict[s
     if os.environ.get('TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE', '1') != '1':
         return [],unresolved
     from tech_connector.services.class_surface_evidence_service import has_explicit_class_callable
-    from tech_connector.services.project_edit_agent_part_04 import _chunk_manifest_declarations
+    from tech_connector.services.project_edit.planning.chunks import _chunk_manifest_declarations
     from tech_connector.services.file_scope_requirement_service import is_file_scope_requirement
     declarations=_chunk_manifest_declarations(manifest)
     text=' '.join(str(row.get('text') or '') for row in ledger)

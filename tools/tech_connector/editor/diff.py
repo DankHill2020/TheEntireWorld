@@ -132,14 +132,19 @@ def apply_patch(patch: dict):
     Apply a pending editor patch.
     Returns (success, message, updated_file_text_or_none).
     """
-    path = Path(patch["path"])
-    if not path.exists():
-        return False, f"File not found: {path}", None
+    from tech_connector.services.project_edit.publication import write_reviewed_file
 
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        path = Path(patch["path"])
         old = patch["old"]
         new = patch["new"]
+        text = path.read_text(encoding="utf-8")
+        if text != patch.get("reviewed_source", old):
+            return False, "The reviewed source changed. Generate a new patch.", None
+        if patch.get("action", "replace") not in {"insert_after", "replace"}:
+            return False, "Unsupported editor patch action.", None
+        if not old or text.count(old) != 1:
+            return False, "The original block must occur exactly once.", None
         safety = analyze_patch_safety(patch)
         if not safety["safe"] and not patch.get("force_apply"):
             return (
@@ -148,16 +153,9 @@ def apply_patch(patch: dict):
                 None,
             )
 
-        if old not in text:
-            return (
-                False,
-                "The original code block was not found. The file may have changed. Re-open the file and ask again.",
-                None,
-            )
-
         backup = path.with_suffix(path.suffix + ".tew_backup")
         if not backup.exists():
-            backup.write_text(text, encoding="utf-8")
+            write_reviewed_file(backup, None, text)
 
         action = patch.get("action", "replace")
         if action == "insert_after":
@@ -165,7 +163,9 @@ def apply_patch(patch: dict):
         else:
             updated = text.replace(old, new, 1)
 
-        path.write_text(updated, encoding="utf-8")
+        write_reviewed_file(path, text, updated)
+        if path.read_text(encoding="utf-8") != updated:
+            return False, "The file changed during publication. Review its current contents.", None
 
         msg = (
             f"File: {path}\n"

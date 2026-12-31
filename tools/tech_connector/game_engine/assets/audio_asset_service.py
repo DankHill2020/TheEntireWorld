@@ -7,13 +7,12 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import struct
 from typing import Any, Iterable, Mapping, Sequence
 
 from .asset_database_service import AssetDatabase, DerivedArtifact
-from .asset_metadata_service import read_asset_metadata, write_asset_metadata
+from .asset_metadata_service import _write_asset_json, read_asset_metadata, write_asset_metadata
 from .asset_operations_service import AssetOperationsService
 
 
@@ -169,7 +168,11 @@ class AudioAssetService:
     def update(self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False) -> dict[str, Any]:
         record = self.database.asset(asset_id)
         if record and record.asset_type == "tc.audio_clip": return self.set_clip_settings(asset_id, values)
-        _record, current = self._load(asset_id); authored = {} if replace else current; authored.update(deepcopy(dict(values or {}))); self._save(asset_id, authored); return self.properties(asset_id)
+        record, current = self._load(asset_id)
+        authored = {} if replace else current
+        authored.update(deepcopy(dict(values or {})))
+        self._save(asset_id, authored, original=record)
+        return self.properties(asset_id)
 
     def validate(self, asset_id: str) -> list[AudioIssue]:
         record = self._require(asset_id, AUDIO_ASSET_TYPES); return validate_audio_asset(record.asset_type, self.properties(asset_id))
@@ -206,17 +209,8 @@ class AudioAssetService:
         return self._convert("unity", payload, folder)
 
     def _convert(self, provider: str, payload: Mapping[str, Any], folder: str | Path) -> AudioConversionReceipt:
-        diagnostics: list[AudioIssue] = []
-        rows, version = _convert_unreal_audio(payload, diagnostics) if provider == "unreal" else _convert_unity_audio(payload, diagnostics)
-        created = []; mapping = {}
-        priority = {"tc.audio_mixer": 0, "tc.audio_attenuation": 1, "tc.audio_reverb": 2, "tc.sound_cue": 3}
-        for row in sorted(rows, key=lambda value: priority.get(str(value.get("type_id")), 9)):
-            type_id = str(row["type_id"]); name = _safe_name(str(row.get("name") or "AudioAsset")); target = self.project_root / Path(folder); suffix = 2; base = name
-            extension = {"tc.sound_cue": ".soundcue.tcasset", "tc.audio_mixer": ".audiomixer.tcasset", "tc.audio_attenuation": ".attenuation.tcasset", "tc.audio_reverb": ".reverb.tcasset"}[type_id]
-            while (target / f"{name}{extension}").exists(): name, suffix = f"{base}_{suffix}", suffix + 1
-            receipt = self.operations.create_asset(type_id, name, folder=folder); self._save(receipt.asset_id, _replace_refs(dict(row.get("properties") or {}), mapping)); created.append(receipt.asset_id); mapping[str(row.get("source_id") or name)] = receipt.asset_id
-        for asset_id in created: self._save(asset_id, _replace_refs(self.properties(asset_id), mapping))
-        return AudioConversionReceipt(provider, version, tuple(created), tuple(diagnostics), mapping)
+        from .asset_batch_readback import publish_conversion
+        return publish_conversion(self, f"convert_{provider}_audio", payload, folder)
 
     def _create(self, type_id: str, name: str, defaults: dict[str, Any], properties: Mapping[str, Any] | None, folder: str | Path):
         receipt = self.operations.create_asset(type_id, name, folder=folder); defaults.update(deepcopy(dict(properties or {}))); self._save(receipt.asset_id, defaults); return receipt
@@ -233,10 +227,12 @@ class AudioAssetService:
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc: raise ValueError(f"Audio source is unreadable: {record.source_path}") from exc
         return record, _normalize_audio(record.asset_type, dict(payload.get("properties") or {}))
 
-    def _save(self, asset_id: str, properties: Mapping[str, Any]) -> None:
-        record = self._require(asset_id, self._AUTHORED_TYPES); values = _normalize_audio(record.asset_type, properties)
-        payload = json.loads(record.source_path.read_text(encoding="utf-8")); payload["schema"] = _schema(record.asset_type); payload["properties"] = values
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp"); temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, record.source_path)
+    def _save(self, asset_id: str, properties: Mapping[str, Any], *, original=None) -> None:
+        record = original or self._require(asset_id, self._AUTHORED_TYPES)
+        if record.asset_id != asset_id:
+            raise ValueError("Audio asset identity changed.")
+        values = _normalize_audio(record.asset_type, properties)
+        self.database.write_properties(record, values, schema=_schema(record.asset_type))
         edges = [(value, kind) for value, kind in _audio_references(record.asset_type, values) if self.database.asset(value) is not None and value != asset_id]
         self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata, dependencies=edges)
 
@@ -487,6 +483,22 @@ def _convert_unity_audio(payload: Mapping[str, Any], diagnostics: list[AudioIssu
         if source.get("spatial_blend", source.get("spatialBlend", 0.0)):
             attenuation = attenuation_defaults(); attenuation.update({"spatial_blend": float(source.get("spatial_blend", source.get("spatialBlend", 1.0))), "minimum_distance": float(source.get("minimum_distance", source.get("minDistance", 1.0))), "maximum_distance": float(source.get("maximum_distance", source.get("maxDistance", 50.0))), "doppler_scale": float(source.get("doppler_level", source.get("dopplerLevel", 1.0))), "spread_degrees": float(source.get("spread", 0.0))}); attenuation_id = str(source.get("guid") or source.get("id") or source.get("name")) + ":attenuation"; cue["attenuation_asset_id"] = attenuation_id; rows.append({"source_id": attenuation_id, "name": str(source.get("name") or "AudioSource") + "_Attenuation", "type_id": "tc.audio_attenuation", "properties": attenuation})
     return rows, version
+
+
+def _plan_conversion(plan, payload):
+    diagnostics = []
+    translate = _convert_unreal_audio if plan.provider == "unreal" else _convert_unity_audio
+    rows, version = translate(payload, diagnostics)
+    priority = {"tc.audio_mixer": 0, "tc.audio_attenuation": 1, "tc.audio_reverb": 2, "tc.sound_cue": 3}
+    rows.sort(key=lambda row: priority[row["type_id"]])
+    paths = [plan.reserve(row["type_id"], _safe_name(row["name"]), row["source_id"], suffix=True)
+             for row in rows]
+    plan.bind()
+    for path, row in zip(paths, rows):
+        kind = row["type_id"]
+        values = _normalize_audio(kind, _replace_refs(row["properties"], plan.mapping))
+        plan.document(path, _schema(kind), values, _audio_references(kind, values))
+    return AudioConversionReceipt(plan.provider, version, tuple(plan.ids.values()), tuple(diagnostics), plan.mapping)
 
 
 def _replace_refs(value: Any, mapping: Mapping[str, str]) -> Any:

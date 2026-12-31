@@ -31,6 +31,26 @@ from tech_connector.services.modular_provider_utils import DCCBridgeDelegateMixi
 LOGGER = logging.getLogger(__name__)
 
 
+def _parse_python_stdout(stdout: Any) -> Any:
+    """Read a complete JSON document or the last JSON value among editor logs."""
+    output = str(stdout or "").strip()
+    if not output:
+        return None
+    try:
+        return json.loads(output)
+    except (TypeError, ValueError):
+        pass
+    for line in reversed(output.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            return json.loads(line)
+        except (TypeError, ValueError, RecursionError):
+            continue
+    return None
+
+
 class UnrealBridge(DCCBridgeDelegateMixin):
     """Deterministic Unreal communication via HTTP bridge."""
 
@@ -100,7 +120,20 @@ class UnrealBridge(DCCBridgeDelegateMixin):
         return any(marker in text for marker in transient_markers)
 
     @staticmethod
-    def _is_safe_retry(function_path: str, label: str = "") -> bool:
+    def _is_safe_retry(function_path: str, label: str = "", *, explicitly_safe: bool = False) -> bool:
+        from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+
+        # A lost reply can leave the edit running. The HTTP server queues each
+        # POST independently, even if the same request ID is supplied twice.
+        matches = [op for op in UNREAL_OPERATIONS.values() if op.function == function_path]
+        if any(op.mutates_project for op in matches):
+            return False
+        if explicitly_safe:
+            return True
+        if not matches:
+            return False
+        # Keep the existing exclusions for operations such as file exports
+        # which have side effects outside the project.
         text = f"{function_path} {label}".lower()
         destructive_markers = (
             "delete",
@@ -200,7 +233,7 @@ class UnrealBridge(DCCBridgeDelegateMixin):
         parsed: Any = None
         status_code = None
         port = self.find_port(self.HOST)
-        endpoint = f"http://{self.HOST}:{port or self.DEFAULT_PORT}"
+        endpoint = f"http://{self.HOST}:{port or self._forced_port or self.DEFAULT_PORT}"
         payload = json.dumps(
             {
                 "function": function_path,
@@ -213,8 +246,8 @@ class UnrealBridge(DCCBridgeDelegateMixin):
         ).encode("utf-8")
         payload_size = self._payload_size_bytes(payload)
         attempts = max(1, int(retries) + 1)
-        if retry_safe is None:
-            retry_safe = self._is_safe_retry(function_path, label)
+        if attempts > 1 and retry_safe is not False:
+            retry_safe = self._is_safe_retry(function_path, label, explicitly_safe=retry_safe is True)
         if not retry_safe:
             attempts = 1
 
@@ -225,7 +258,7 @@ class UnrealBridge(DCCBridgeDelegateMixin):
                 operation=operation or function_path,
                 data={},
                 errors=[
-                    f"Unreal HTTP bridge not found on port {self.DEFAULT_PORT}. Start your Unreal HTTP server first."
+                    f"Unreal HTTP bridge not found on port {self._forced_port or self.DEFAULT_PORT}. Start your Unreal HTTP server first."
                 ],
                 duration_ms=elapsed_ms(started),
                 response_size=0,
@@ -513,6 +546,11 @@ print(json.dumps(result))
         In that case, fall back to the bridge server's legacy `eval` endpoint.
         """
         runner = response.get("python_runner")
+        if isinstance(runner, dict):
+            # A runner receipt proves the submitted script already started.
+            # Its own imports may fail after mutations; never replay that
+            # script through another entry point based on traceback text.
+            return False
         haystack = " ".join((
             str(response.get("error") or ""),
             str(runner.get("error") or "") if isinstance(runner, dict) else "",
@@ -571,21 +609,18 @@ print(json.dumps(result))
             if "ok" in data and any(k in data for k in ("stdout", "stderr", "traceback")):
                 runner = data
                 out["python_runner"] = runner
-                out["python_ok"] = bool(runner.get("ok"))
-                out["python_result"] = runner.get("result")
+                out["python_ok"] = runner.get("ok") is True
                 out["python_stdout"] = runner.get("stdout")
                 out["python_stderr"] = runner.get("stderr")
 
-                parsed_payload = None
-                for line in reversed(str(runner.get("stdout") or "").splitlines()):
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        parsed_payload = json.loads(line)
-                        break
-                    except Exception:
-                        pass
+                from tech_connector.services.execution_contracts import is_completion_receipt
+
+                parsed_payload = _parse_python_stdout(runner.get("stdout"))
+                # A print-only runner has no second return channel. Keep the raw
+                # runner for diagnostics, and never mask a conflicting return.
+                if (runner.get("result") is not None or not out["python_ok"]
+                        or not is_completion_receipt(parsed_payload)):
+                    out["python_result"] = runner.get("result")
                 if parsed_payload is None:
                     parsed_payload = self._parse_raw(runner.get("result"))
 
@@ -704,7 +739,7 @@ print(json.dumps(result))
         limit: int = 500,
         **_kwargs,
     ) -> str:
-        from tech_connector.game_engine.integration.scene_snapshot_provider import unreal_scene_snapshot_code
+        from tech_connector.bridges.unreal.scene_snapshot import unreal_scene_snapshot_code
 
         return unreal_scene_snapshot_code(
             selected_only=selected_only,
@@ -1379,7 +1414,7 @@ print(json.dumps(out))
         result["port"] = port
         if not port:
             result["error"] = (
-                f"Unreal HTTP bridge not found on port {self.DEFAULT_PORT}."
+                f"Unreal HTTP bridge not found on port {self._forced_port or self.DEFAULT_PORT}."
             )
             result["checks"].append(
                 {
@@ -1676,23 +1711,54 @@ print(json.dumps(state))
         self._health_cache.set(cache_key, dict(result))
         return result
 
+    def _read_current_editor(self, timeout, selectors=None):
+        """Bind readback to one request, without touching the user's script globals."""
+        challenge = uuid.uuid4().hex
+        packet = self.safe_call(
+            "unreal_tools.change_inspection._editor_observation",
+            kwargs={"challenge": challenge, "selectors": selectors},
+            timeout=timeout, retries=0, retry_safe=True,
+        )
+        state = packet.get("data") if isinstance(packet, dict) else None
+        if (not isinstance(state, dict) or packet.get("ok") is not True or state.get("error")
+                or state.get("challenge") != challenge or not isinstance(state.get("observation"), dict)):
+            detail = packet.get("error") if isinstance(packet, dict) else None
+            raise ValueError(detail or "Missing or stale Unreal inspection response")
+        result = state["observation"]
+        if selectors is not None:
+            from tech_connector.services.unreal.unreal_readback_contracts import readback_conflict
+
+            problem = readback_conflict("verification.inspect_effect", selectors, result)
+            if problem:
+                raise ValueError(problem)
+        return result
+
     def session_info(self, port: int | None = None, timeout: float = 3.0) -> dict[str, Any]:
-        port = int(port or self.find_port() or 0)
+        port = int(port or self._forced_port or self.find_port() or 0)
         if not port:
             return {"ok": False, "error": "No Unreal HTTP bridge found."}
         bridge = self if self._forced_port == port else type(self)(forced_port=port)
         health = dict(bridge.health_check(timeout=timeout) or {})
-        health["ok"] = bool(health.get("connected") and health.get("python_available"))
-        health["port"] = port
-        project = str(health.get("project_dir") or health.get("project_name") or "unknown-project")
-        engine = str(health.get("engine_version") or "unknown-engine")
-        # Qualification samples the endpoint repeatedly and must be able to
-        # prove that every response came from the same editor session. Unreal's
-        # HTTP health payload has no process ID, so bind identity to the exact
-        # endpoint, project, and engine instance contract instead of falling
-        # back to a potentially duplicated level name.
-        health["session_id"] = f"unreal:{engine}:{project}:{port}"
-        health["scene"] = str(health.get("loaded_level") or "")
+        # Health is cached for UI discovery. The loaded package and editor
+        # lifetime must be sampled on every guard, even for the same port.
+        health.update(ok=False, port=port, session_id="", scene="")
+        try:
+            state = bridge._read_current_editor(timeout)
+        except ValueError as exc:
+            health["error"] = str(exc)
+            return health
+        pid, lifetime = state.get("pid"), state.get("lifetime")
+        project, scene = state.get("project_dir"), state.get("scene")
+        if (type(pid) is not int or pid <= 0 or not isinstance(lifetime, str) or len(lifetime) != 32
+                or any(c not in "0123456789abcdef" for c in lifetime)
+                or not isinstance(project, str) or not project.strip()
+                or not isinstance(scene, str) or not scene.startswith("/") or scene.count("/") < 2):
+            health["error"] = "Incomplete Unreal process, project or world package identity."
+            return health
+        health.update(ok=True, connected=True, python_available=True, pid=pid, scene=scene,
+                      project_dir=project, project_name=os.path.basename(project.rstrip("/\\")),
+                      loaded_level=scene.rsplit("/", 1)[-1],
+                      session_id=f"unreal:{pid}:{lifetime}:{project}:{port}")
         return health
 
     def sessions(self, host=HOST) -> list[dict[str, Any]]:
@@ -1708,6 +1774,16 @@ print(json.dumps(state))
         retry_safe: bool | None = None,
         operation: str | None = None,
     ) -> tuple[bool, str]:
+        if function_path == "unreal_tools.change_inspection.inspect_effect":
+            try:
+                from inspect import signature
+                from unreal_tools.change_inspection import inspect_effect
+
+                selectors = signature(inspect_effect).bind(*(args or []), **(kwargs or {}))
+                result = self._read_current_editor(timeout, dict(selectors.arguments))
+                return True, json.dumps(result, indent=2)
+            except (TypeError, ValueError) as exc:
+                return False, str(exc)
         response = self.safe_call(
             function_path,
             args=args or [],

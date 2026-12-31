@@ -13,91 +13,31 @@ import textwrap
 from pathlib import Path
 
 from tech_connector.services.file_index_service import FileIndexService
+from tech_connector.services.project_search_ranking import (
+    _required_args_from_signature as _required_args_from_signature,
+    _function_location_terms as _function_location_terms,
+    _function_location_active_scope_requested as _function_location_active_scope_requested,
+    _function_location_domain_hints as _function_location_domain_hints,
+    _requested_function_name as _requested_function_name,
+    _should_clarify_function_location as _should_clarify_function_location,
+    _dedupe_function_location_rows as _dedupe_function_location_rows,
+    _function_location_score as _function_location_score,
+    _signature_arg_count as _signature_arg_count,
+    _member_behavior_terms as _member_behavior_terms,
+    _score_member_behavior as _score_member_behavior,
+)
 from tech_connector.services.tool_discovery_service import (
     extract_symbols_from_file,
-    resolve_local_star_import_paths,
+    resolve_local_reexports,
+    resolve_local_star_import_paths,  # retained for callers of this module
 )
 
 
-@contextmanager
-def _connect_index_readonly(db_path: Path, timeout: int | float = 5):
-    uri = db_path.resolve().as_uri() + "?mode=ro&immutable=1"
-    conn = sqlite3.connect(uri, timeout=timeout, uri=True)
-    try:
-        conn.execute("PRAGMA query_only = ON")
-        conn.row_factory = sqlite3.Row
-        yield conn
-    finally:
-        conn.close()
-
-
-def _active_project_roots(active_path: str | None = None) -> list[str]:
-    roots: list[str] = []
-    authoritative_root = ""
-    configured_root = str(os.environ.get("TECH_CONNECTOR_PROJECT_ROOT") or "").strip()
-    if configured_root:
-        try:
-            resolved_configured_root = Path(configured_root).expanduser().resolve()
-            if resolved_configured_root.is_dir():
-                authoritative_root = str(resolved_configured_root)
-                roots.append(authoritative_root)
-        except (OSError, RuntimeError, ValueError):
-            pass
-    try:
-        from tech_connector.services.settings_service import load_settings
-        from tech_connector.models.project import project_roots
-        settings = load_settings()
-        roots.extend(project_roots(settings))
-    except Exception:
-        pass
-
-    if active_path:
-        try:
-            p = Path(active_path).expanduser().resolve()
-            start = p.parent if p.is_file() else p
-            probe = start
-            while probe != probe.parent:
-                if (
-                    (probe / ".git").exists()
-                    or (probe / "app").exists()
-                    or (probe / "pyproject.toml").exists()
-                    or (probe / ".uproject").exists()
-                    or any(probe.glob("*.uproject"))
-                ):
-                    val = str(probe)
-                    if val not in roots:
-                        roots.insert(0, val)
-                    break
-                probe = probe.parent
-        except Exception:
-            pass
-    try:
-        from tech_connector.models.constants import TOOLS_ROOT
-
-        tools_root = str(Path(TOOLS_ROOT).resolve())
-        if Path(tools_root).is_dir() and tools_root not in roots:
-            roots.append(tools_root)
-    except Exception:
-        pass
-    if authoritative_root in roots:
-        roots.remove(authoritative_root)
-        roots.insert(0, authoritative_root)
-    return roots
-
-
-def detect_search_scope(question: str) -> str:
-    lower = (question or "").lower()
-    if any(x in lower for x in ("everything", "all indexed", "entire indexed", "global search", "including stdlib", "including engine", "including unreal", "including maya")):
-        return "all"
-    if any(x in lower for x in ("unreal engine", "engine source")):
-        return "engine"
-    if any(x in lower for x in (" in unreal", " for unreal", "unreal project", "ue5", "ue4")):
-        return "unreal_project"
-    if "maya install" in lower or "maya installation" in lower:
-        return "maya"
-    if any(x in lower for x in (" in maya", " for maya", "maya project")):
-        return "maya_project"
-    return "project"
+from tech_connector.services.project_search_scope import (
+    _connect_index_readonly as _connect_index_readonly,
+    _active_project_roots as _active_project_roots,
+    detect_search_scope as detect_search_scope,
+)
 
 
 class ProjectSearchMode:
@@ -136,6 +76,8 @@ def is_project_scope_request(question: str) -> bool:
 
 
 _EXCLUDED_REL_PREFIXES = (
+    ".tech_connector/acceptance/",
+    ".tech_connector/qualification/",
     ".ai_studio/",
     ".continue/",
     ".git/",
@@ -153,7 +95,7 @@ def _is_excluded_index_path(path: str) -> bool:
     normalized = str(path or "").replace("\\", "/").lower()
     if re.search(r"(?:^|/)pytest_[^/]+/", normalized):
         return True
-    if re.search(r"/python\d*/lib/", normalized) or re.search(r"/python\d+/lib/", normalized):
+    if re.search(r"/python\d*/lib/", normalized):
         return True
     if "/site-packages/" in normalized or "/dist-packages/" in normalized:
         return True
@@ -482,30 +424,20 @@ def _symbol_rows_for_file(file_path: str, *, kinds: tuple[str, ...] = ("function
         return []
 
 
-def _signature_from_ast(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    def default_text(default: ast.AST) -> str:
-        try:
-            return ast.unparse(default)
-        except Exception:
-            return "..."
-
-    names = [arg.arg for arg in [*node.args.posonlyargs, *node.args.args]]
-    defaults = [None] * (len(names) - len(node.args.defaults)) + list(node.args.defaults)
-    parts: list[str] = []
-    for name, default in zip(names, defaults):
-        if default is None:
-            parts.append(name)
-        else:
-            parts.append(f"{name}={default_text(default)}")
-    if node.args.vararg:
-        parts.append("*" + node.args.vararg.arg)
-    elif node.args.kwonlyargs:
-        parts.append("*")
-    for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults or []):
-        parts.append(arg.arg if default is None else f"{arg.arg}={default_text(default)}")
-    if node.args.kwarg:
-        parts.append("**" + node.args.kwarg.arg)
-    return f"{node.name}({', '.join(parts)})"
+from tech_connector.services.python_function_details import (
+    _signature_from_ast as _signature_from_ast,
+    _find_ast_symbol as _find_ast_symbol,
+    _callable_signature_from_ast as _callable_signature_from_ast,
+    _parameter_rows_from_ast as _parameter_rows_from_ast,
+    _function_behavior_summary as _function_behavior_summary,
+    _function_callees as _function_callees,
+    _call_name as _call_name,
+    _target_name as _target_name,
+    _usage_lines as _usage_lines,
+    _nearby_mapping_builders as _nearby_mapping_builders,
+    _return_summary as _return_summary,
+    _walk_function_body_without_nested_defs as _walk_function_body_without_nested_defs,
+)
 
 
 def _active_file_symbol_rows(active_path: str | None, *, limit: int = 80) -> list[dict]:
@@ -536,131 +468,6 @@ def _active_file_symbol_rows(active_path: str | None, *, limit: int = 80) -> lis
             }
         )
     return rows[: max(1, int(limit or 80))]
-
-
-def _required_args_from_signature(signature: str) -> list[str]:
-    match = re.search(r"\((.*)\)", signature or "")
-    if not match:
-        return []
-    required: list[str] = []
-    for raw in match.group(1).split(","):
-        part = raw.strip()
-        if not part or part in {"self", "cls", "*", "/"} or part.startswith("**") or part.startswith("*"):
-            continue
-        name = part.split(":", 1)[0].split("=", 1)[0].strip()
-        if "=" not in part and name:
-            required.append(name)
-    return required
-
-
-def _function_location_terms(question: str, active_path: str | None = None) -> list[str]:
-    text = question or ""
-    lower = text.lower()
-    query_lower = re.split(
-        r"\b(?:return|respond|format|output|do not|don't|without)\b",
-        lower,
-        maxsplit=1,
-    )[0].strip() or lower
-    stop = {
-        "what", "which", "where", "file", "files", "has", "have", "contains", "contain",
-        "function", "functions", "method", "methods", "for", "to", "that", "does", "do",
-        "a", "an", "the", "my", "project", "codebase", "path", "located", "location",
-        "with", "in", "inside", "maya", "unreal", "blender", "houdini", "motionbuilder",
-        "can", "could", "would", "i", "use", "using", "name", "names", "and", "paths",
-        "only", "edit", "anything", "return", "respond", "format", "output",
-        "should", "from", "existing", "exist", "give", "me",
-    }
-    phrase = ""
-    match = re.search(
-        r"\b(?:function|method)\s+(?:for|to|that|which)?\s*(?:is\s+)?([A-Za-z0-9_ -]+)",
-        query_lower,
-    )
-    if match:
-        phrase = match.group(1)
-    if not phrase:
-        match = re.search(r"\b(?:file|path)\s+(?:for|to)\s+([A-Za-z_][A-Za-z0-9_ -]+)", query_lower)
-        if match:
-            phrase = match.group(1)
-    if not phrase:
-        phrase = query_lower
-
-    terms: list[str] = []
-
-    def add(term: str):
-        term = (term or "").strip("_ ").lower()
-        if len(term) < 3 or term in stop or term in terms:
-            return
-        terms.append(term)
-
-    for raw in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", phrase):
-        word = raw.lower()
-        word = {
-            "exports": "export", "exported": "export",
-            "imports": "import", "imported": "import",
-            "retargets": "retarget", "retargeted": "retarget",
-            "bakes": "bake", "baked": "bake",
-            "publishes": "publish", "published": "publish",
-            "batches": "batch", "batched": "batch",
-        }.get(word, word)
-        if word.endswith("ing") and len(word) > 5:
-            word = word[:-3]
-            if word.endswith("at"):
-                word += "e"
-            elif word == "creat":
-                word = "create"
-            elif word == "mapp":
-                word = "mapping"
-        add(word)
-
-    generic_action_terms = {"create", "make", "build", "generate", "add", "setup", "set_up"}
-    explicit_names = re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+\b", text)
-    for name in explicit_names:
-        add(name)
-    try:
-        from tech_connector.services.capability_service import expand_terms
-        context = " ".join(str(part or "") for part in (question, active_path))
-        return [term for term in expand_terms(terms, context=context) if len(term) >= 3 and term not in stop]
-    except Exception:
-        return terms
-
-
-def _function_location_active_scope_requested(question: str) -> bool:
-    lower = (question or "").lower()
-    return bool(
-        re.search(r"\b(this|current|active|open|selected)\s+(?:file|script|module)\b", lower)
-        or re.search(r"\bin\s+(?:this|current|active|open|selected)\s+(?:file|script|module)\b", lower)
-        or re.search(r"\bfunctions?\s+are\s+in\s+this\s+file\b", lower)
-    )
-
-
-def _function_location_domain_hints(question: str) -> set[str]:
-    lower = (question or "").lower()
-    hints: set[str] = set()
-    for host in ("maya", "unreal", "blender", "houdini", "motionbuilder", "substance"):
-        if host in lower:
-            hints.add(host)
-    if re.search(r"\brig(?:ging)?\b", lower):
-        hints.add("rigging")
-    if re.search(r"\bcontrol|ctrl\b", lower):
-        hints.add("control")
-    return hints
-
-
-def _requested_function_name(question: str) -> str:
-    """Find an explicit snake_case callable named by a function lookup request."""
-    patterns = (
-        r"^\s*(?:find|locate|show|where\s+is)\s+(?:the\s+)?(?:Blender|Maya|Unreal|MotionBuilder|Houdini)\s+([A-Za-z_]\w*_\w+)\b",
-        r"^\s*(?:find|locate|show|where\s+is)\s+(?:the\s+)?(?:Blender|Maya|Unreal|MotionBuilder|Houdini)\s+([A-Za-z_]\w*_\w+)\b",
-        r"\b(?:function|method|callable)\s+(?:named\s+|called\s+)?([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\b",
-        r"\b([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\s+(?:function|method|callable)\b",
-        r"^\s*(?:find|locate|show|where\s+is)\s+(?:the\s+)?"
-        r"([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\b",
-    )
-    for pattern in patterns:
-        match = re.search(pattern, question or "", re.IGNORECASE)
-        if match:
-            return match.group(1).lower()
-    return ""
 
 
 def _answer_function_location_question(
@@ -744,37 +551,6 @@ def _answer_function_location_question(
     lines.extend(["", "Source: local project knowledge index."])
     lines.append("Next: ask `show functions in that file` or use Open in Editor on the matched path.")
     return "\n".join(lines)
-
-
-def _should_clarify_function_location(question: str, rows: list[dict]) -> bool:
-    if len(rows) < 2:
-        return False
-    if re.search(r"\b(?:what|which)\s+file\s+has\s+a\s+function\s+to\b", question or "", re.IGNORECASE):
-        return False
-    if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+\b", question or ""):
-        return False
-    scores = [int(row.get("match_score") or 0) for row in rows[:3]]
-    if len(scores) >= 2 and scores[0] - scores[1] <= 15:
-        return True
-    if len(scores) >= 3 and scores[0] < 320 and scores[0] - scores[2] <= 35:
-        return True
-    return False
-
-
-def _dedupe_function_location_rows(rows: list[dict]) -> list[dict]:
-    deduped: list[dict] = []
-    seen: set[tuple[str, str]] = set()
-    for row in rows:
-        path = os.path.normcase(os.path.abspath(str(row.get("path") or row.get("rel_path") or "")))
-        key = (
-            str(row.get("qualname") or row.get("name") or "").lower(),
-            path,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(row)
-    return deduped
 
 
 def _refresh_function_location_rows(
@@ -1036,165 +812,6 @@ def _function_location_rows(
         project_roots,
         limit=max(1, int(limit or 8)),
     )
-
-
-def _function_location_score(
-    row: dict,
-    terms: list[str],
-    active_resolved: str = "",
-    *,
-    domain_hints: set[str] | None = None,
-) -> int:
-    name = str(row.get("name") or "").lower()
-    qualname = str(row.get("qualname") or "").lower()
-    signature = str(row.get("signature") or "").lower()
-    docstring = str(row.get("docstring") or "").lower()
-    kind = str(row.get("kind") or "").lower()
-    path = str(row.get("path") or "")
-    rel = str(row.get("rel_path") or path).replace("\\", "/").lower()
-    text = " ".join([name, qualname, signature, docstring])
-    is_active_file = bool(active_resolved and path and str(Path(path)).lower() == active_resolved.lower())
-    word_match_text = " ".join([name, qualname, signature, docstring])
-    gate_text = word_match_text
-    score = 0
-    snake_terms = [term for term in terms if "_" in term]
-    word_terms = [term for term in terms if "_" not in term]
-    generic_action_terms = {"create", "make", "build", "generate", "add", "setup", "set_up"}
-    domain_terms = [term for term in word_terms if term not in generic_action_terms]
-    exact_identifier = any(name == term or qualname.endswith("." + term) for term in snake_terms)
-    if domain_terms and not exact_identifier and not any(term in gate_text for term in domain_terms):
-        return 0
-    if exact_identifier:
-        score += 1000
-    requested_operations = {term for term in word_terms if term in {"export", "import", "retarget", "bake", "publish", "batch"}}
-    for operation in requested_operations:
-        if name == operation or name.startswith(operation + "_"):
-            score += 240
-        elif operation in name:
-            score += 90
-        elif any(name.startswith(other + "_") for other in {"export", "import", "retarget", "bake", "publish", "batch", "create", "remove"} - {operation}):
-            score -= 150
-    name_parts = set(name.split("_"))
-    score += 160 * sum(
-        term in name_parts for term in word_terms
-        if term not in requested_operations and len(term) >= 4
-    )
-    hints = domain_hints or set()
-    action_terms = [term for term in word_terms if term in generic_action_terms]
-    for term in snake_terms:
-        if name == term or qualname.endswith("." + term):
-            score += 140
-        elif term in name or (term in rel and not is_active_file):
-            score += 100
-        if not is_active_file and Path(rel).name.lower().startswith(term):
-            score += 160
-    if word_terms and all(term in word_match_text for term in word_terms):
-        score += 90
-    for term in word_terms:
-        if term in name:
-            score += 35
-        elif term in qualname:
-            score += 25
-        elif term in signature:
-            score += 16
-        elif term in docstring:
-            score += 14
-        elif term in gate_text:
-            score += 5
-    arg_count = _signature_arg_count(signature)
-    for action in action_terms:
-        for domain in domain_terms:
-            if f"{action}_{domain}" in name:
-                score += 95
-            elif action in name and domain in name:
-                score += 35
-    if any(term in {"create", "make", "build", "generate", "setup", "set_up"} for term in action_terms):
-        if any(term in {"rig", "rigging"} for term in domain_terms) and "mapping" in name:
-            score += 45
-            if name.startswith("create_rig_from"):
-                score += 140
-            elif name == "create_rig_mapping" or name.endswith(".create_rig_mapping"):
-                score -= 40
-        if arg_count and arg_count <= 2:
-            score += 30
-        elif arg_count and arg_count >= 6:
-            score -= 20
-    if any(term in {"rig", "rigging"} for term in word_terms):
-        if name == "create_full_rig" or name.endswith(".create_full_rig"):
-            score += 150
-        if "adapter" in name or "bridge" in name:
-            score -= 140
-        if any(narrow in name for narrow in ("surface", "finger", "space_switch", "eye_", "brow_")) and not any(
-            narrow.replace("_", "") in "".join(word_terms) for narrow in ("surface", "finger", "space_switch", "eye", "brow")
-        ):
-            score -= 45
-    if "full" in name or "entire" in docstring or "entire character" in docstring:
-        if any(term in {"rig", "rigging"} for term in word_terms):
-            score += 45
-    if any(term in {"create", "make", "generate", "add", "setup", "set_up"} for term in word_terms):
-        if re.match(r"^(create|make|generate|add|setup|set_up)_", name):
-            score += 75
-        elif re.match(r"^build_", name):
-            score += 40
-    if "build" in word_terms:
-        if re.match(r"^build_", name):
-            score += 75
-        elif re.match(r"^(create|make|generate|add|setup|set_up)_", name):
-            score += 35
-    if "maya" in hints and ("maya_tools" in rel or "/maya" in rel or "\\maya" in rel):
-        score += 90
-    if "unreal" in hints and ("unreal" in rel or "/content/python/" in rel):
-        score += 90
-    if "blender" in hints and "blender" in rel:
-        score += 90
-    if "motionbuilder" in hints and "motionbuilder" in rel:
-        score += 130
-    if "substance" in hints and "substance" in rel:
-        score += 130
-    if "rigging" in hints and ("rigging" in rel or "rig" in name or "rig" in docstring):
-        score += 80
-    if "control" in hints and ("ctrl" in name or "control" in name or "ctrl" in docstring or "control" in docstring):
-        score += 55
-    if any(term in name for term in ("space_switch", "switch", "helper")):
-        if any(term in {"rig", "rigging"} for term in word_terms):
-            score -= 25
-    if any(term in generic_action_terms for term in word_terms):
-        if kind == "function" and not signature.startswith("(self") and "self," not in signature:
-            score += 55
-        elif kind == "method" or signature.startswith("(self") or "self," in signature:
-            score -= 45
-    if name.startswith("_") and any(term in generic_action_terms for term in word_terms):
-        score -= 120
-    if re.search(r"\b(?:tab|ui|window|panel)\b", name) and any(term in {"rig", "rigging", "mapping"} for term in word_terms):
-        score -= 90
-    if any(term in generic_action_terms for term in word_terms):
-        if re.search(r"\b(remove|delete|clear|cleanup|destroy|disconnect|uninstall)\b", name):
-            score -= 90
-    if any(term in {"remove", "delete", "clear", "cleanup"} for term in word_terms):
-        if re.search(r"\b(create|build|make|generate|add|setup)\b", name):
-            score -= 90
-    if is_active_file and any(term in rel for term in snake_terms):
-        score += 220
-    if active_resolved and path and any(term in str(Path(path)).lower() for term in snake_terms):
-        score += 160
-    if "workflows/" in rel or rel.startswith("workflows\\"):
-        score -= 80
-    if "engine/source" in rel or "/content/python/" in rel or "\\content\\python\\" in rel:
-        score -= 80
-    if "test" in rel or "/tests/" in rel:
-        score -= 25
-    return score
-
-
-def _signature_arg_count(signature: str) -> int:
-    match = re.search(r"\((.*)\)", signature or "")
-    if not match:
-        return 0
-    raw = match.group(1).strip()
-    if not raw:
-        return 0
-    parts = [part.strip() for part in raw.split(",") if part.strip()]
-    return len([part for part in parts if part not in {"self", "cls"}])
 
 
 def _answer_file_symbol_equivalence_question(question: str, active_path: str | None = None) -> str | None:
@@ -1504,25 +1121,27 @@ def _resolve_explicit_python_symbol(
             if not candidate.exists() or not candidate.is_file():
                 continue
             try:
-                source = candidate.read_text(encoding="utf-8", errors="replace")
+                source = candidate.read_text(encoding="utf-8-sig", errors="replace")
                 tree = ast.parse(source)
             except Exception:
                 continue
-            node = _find_ast_symbol(tree, symbol_tail)
-            if node is None and symbol_tail:
-                node = _find_ast_symbol(tree, [symbol_tail[-1]])
+            node = _find_ast_symbol(tree, symbol_tail, exact=True)
             if node is not None:
                 rel = str(rel_file).replace("\\", "/")
                 return candidate, rel, node, source, symbol_tail
-            for implementation_path in resolve_local_star_import_paths(candidate, tree):
-                try:
-                    implementation_source = implementation_path.read_text(encoding="utf-8", errors="replace")
-                    implementation_tree = ast.parse(implementation_source)
-                except Exception:
+            # Follow only symbols actually exposed by this facade. Falling back
+            # to the last name can select a different class or a private helper.
+            qualified = ".".join(symbol_tail)
+            for binding in extract_symbols_from_file(candidate):
+                if not binding.get("reexported") or binding["qualified_name"] != qualified:
                     continue
-                implementation_node = _find_ast_symbol(implementation_tree, symbol_tail)
-                if implementation_node is None and symbol_tail:
-                    implementation_node = _find_ast_symbol(implementation_tree, [symbol_tail[-1]])
+                implementation_path = Path(binding["implementation_file_path"])
+                try:
+                    implementation_source = implementation_path.read_text(encoding="utf-8-sig", errors="replace")
+                    implementation_tree = ast.parse(implementation_source)
+                except (OSError, SyntaxError, ValueError):
+                    continue
+                implementation_node = _find_ast_symbol(implementation_tree, symbol_tail, exact=True)
                 if implementation_node is not None:
                     try:
                         implementation_rel = implementation_path.relative_to(root)
@@ -1536,184 +1155,6 @@ def _resolve_explicit_python_symbol(
                         symbol_tail,
                     )
     return None
-
-
-def _find_ast_symbol(tree: ast.AST, symbol_tail: list[str]) -> ast.AST | None:
-    if not symbol_tail:
-        return None
-    if len(symbol_tail) == 1:
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == symbol_tail[0]:
-                return node
-        return None
-    current: ast.AST = tree
-    for part in symbol_tail:
-        body = getattr(current, "body", [])
-        found = None
-        for child in body:
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and child.name == part:
-                found = child
-                break
-        if found is None:
-            return None
-        current = found
-    return current
-
-
-def _callable_signature_from_ast(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    return _signature_from_ast(node)
-
-
-def _parameter_rows_from_ast(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[tuple[str, bool]]:
-    args = list(node.args.posonlyargs) + list(node.args.args)
-    if args and args[0].arg in {"self", "cls"}:
-        args = args[1:]
-    default_start = len(args) - len(node.args.defaults)
-    rows = [(arg.arg, index >= default_start) for index, arg in enumerate(args)]
-    rows.extend((arg.arg, default is not None) for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults))
-    return rows
-
-
-def _function_behavior_summary(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
-    summary: list[str] = []
-    calls: list[str] = []
-    host_effects: set[str] = set()
-    raises = False
-    for child in _walk_function_body_without_nested_defs(node):
-        if isinstance(child, ast.Call):
-            name = _call_name(child.func)
-            if name and name not in calls:
-                calls.append(name)
-            if name.startswith("cmds.") or name.startswith("maya.cmds."):
-                host_effects.add("Uses Maya cmds and can mutate/query the current Maya scene.")
-        elif isinstance(child, ast.Raise):
-            raises = True
-
-    maya_scene_calls = any(
-        name.startswith(("cmds.", "maya.cmds."))
-        for name in calls
-    )
-    if maya_scene_calls and any(
-        name.endswith((".get", ".objExists", ".nodeType", ".listRelatives"))
-        for name in calls
-    ):
-        summary.append("Resolves mapped scene objects and validates that the required Maya nodes/hierarchy exist before building.")
-    stage_calls = [
-        name for name in calls
-        if name.rsplit(".", 1)[-1].startswith(("create_", "setup_", "build_", "bake_", "save_"))
-    ]
-    if stage_calls:
-        summary.append(
-            "Runs the main build stages through "
-            + ", ".join(f"`{name}`" for name in stage_calls[:12])
-            + "."
-        )
-    other_calls = [
-        name for name in calls
-        if name not in stage_calls
-        and not name.startswith(("cmds.", "maya.cmds."))
-        and name not in {"print", "len", "zip", "all", "RuntimeError"}
-    ]
-    if other_calls and not stage_calls:
-        summary.append("Calls project helpers including " + ", ".join(f"`{name}`" for name in other_calls[:10]) + ".")
-    summary.extend(sorted(host_effects))
-    if raises:
-        summary.append("Raises an error when required source data or scene structure is invalid instead of silently producing a partial result.")
-    if not summary:
-        summary.append("The body is small or mostly declarative; inspect the implementation excerpt for exact behavior.")
-    return summary[:6]
-
-
-def _function_callees(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
-    calls: list[str] = []
-    for child in _walk_function_body_without_nested_defs(node):
-        if not isinstance(child, ast.Call):
-            continue
-        name = _call_name(child.func)
-        if name and name not in calls:
-            calls.append(name)
-    return calls[:40]
-
-
-def _call_name(node: ast.AST) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        parent = _call_name(node.value)
-        return f"{parent}.{node.attr}" if parent else node.attr
-    return ""
-
-
-def _target_name(node: ast.AST) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return _call_name(node)
-    if isinstance(node, (ast.Tuple, ast.List)):
-        return ", ".join(filter(None, (_target_name(item) for item in node.elts)))
-    return ""
-
-
-def _usage_lines(symbol: str, node: ast.FunctionDef | ast.AsyncFunctionDef, source: str, path: Path) -> list[str]:
-    params = [name for name, _defaulted in _parameter_rows_from_ast(node)]
-    example_args = ", ".join(f"{name}={name}" for name in params)
-    lines = [f"Call it as `{symbol}({example_args})`." if example_args else f"Call it as `{symbol}()`."]
-    if params:
-        lines.append("Provide " + ", ".join(f"`{name}`" for name in params) + " before calling it.")
-    related = _nearby_mapping_builders(source, node.name)
-    if related:
-        lines.append("Nearby source also defines likely prerequisite/helper functions: " + ", ".join(f"`{name}`" for name in related[:6]) + ".")
-    lines.append(f"Because this comes from `{path.name}`, run it in the host/context expected by that module; inspect imports and helper calls before invoking it outside that environment.")
-    return lines
-
-
-def _nearby_mapping_builders(source: str, target_name: str) -> list[str]:
-    try:
-        tree = ast.parse(source)
-    except Exception:
-        return []
-    names = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if node.name == target_name:
-            continue
-        lowered = node.name.lower()
-        if "mapping" in lowered or "map" in lowered:
-            names.append(node.name)
-    return names
-
-
-def _return_summary(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    values: list[str] = []
-    has_bare = False
-    for child in _walk_function_body_without_nested_defs(node):
-        if not isinstance(child, ast.Return):
-            continue
-        if child.value is None:
-            has_bare = True
-            continue
-        try:
-            text = ast.unparse(child.value)
-        except Exception:
-            text = type(child.value).__name__
-        if text not in values:
-            values.append(text)
-    if values:
-        return "Returns " + ", ".join(f"`{value}`" for value in values[:8]) + "."
-    if has_bare:
-        return "Contains a bare `return`; no explicit value is returned from that path."
-    return "No explicit `return` value was detected, so Python returns `None` unless helper calls raise."
-
-
-def _walk_function_body_without_nested_defs(node: ast.FunctionDef | ast.AsyncFunctionDef):
-    stack = list(reversed(node.body))
-    while stack:
-        child = stack.pop()
-        if child is not node and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            continue
-        yield child
-        stack.extend(reversed(list(ast.iter_child_nodes(child))))
 
 
 def _find_symbol_callers(path: Path, function_name: str, project_roots: list[str] | tuple[str, ...], *, limit: int = 8) -> list[str]:
@@ -1770,7 +1211,7 @@ def _find_symbol_callers(path: Path, function_name: str, project_roots: list[str
             break
         scanned += 1
         try:
-            source = candidate.read_text(encoding="utf-8", errors="replace")
+            source = candidate.read_text(encoding="utf-8-sig", errors="replace")
             if function_name not in source:
                 continue
             if (
@@ -1994,7 +1435,7 @@ def answer_exact_symbol_callers_question(
     try:
         indexed_source = str(definition.get("source") or "")
         source = indexed_source or definition_path.read_text(
-            encoding="utf-8", errors="replace"
+            encoding="utf-8-sig", errors="replace"
         )
         tree = ast.parse(textwrap.dedent(source))
         node = _find_ast_symbol(tree, [symbol])
@@ -2173,128 +1614,6 @@ def _resolve_scoped_container_file(
         )
     )
     return scored[0] if scored else None
-
-
-def _member_behavior_terms(behavior: str) -> list[str]:
-    noise = {
-        "a", "an", "the", "to", "that", "which", "and", "or", "in", "from",
-        "function", "functions", "method", "methods", "class", "classes",
-        "helper", "helpers",
-    }
-    terms: list[str] = []
-    for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", behavior or ""):
-        low = token.lower()
-        if len(low) < 3 or low in noise:
-            continue
-        if low.endswith("ing") and len(low) > 5:
-            low = low[:-3]
-            if low == "creat":
-                low = "create"
-        elif low.endswith("s") and len(low) > 4:
-            low = low[:-1]
-        if low not in terms:
-            terms.append(low)
-    return terms[:10]
-
-
-def _score_member_behavior(
-    row: dict,
-    *,
-    behavior: str,
-    member_type: str,
-) -> tuple[float, list[str]]:
-    name = str(row.get("name") or row.get("qualname") or "").lower()
-    signature = str(row.get("signature") or "").lower()
-    doc = str(row.get("docstring") or "").lower()
-    source = str(row.get("source") or "").lower()
-    kind = str(row.get("kind") or "").lower()
-    terms = _member_behavior_terms(behavior)
-
-    score = 0.0
-    evidence: list[str] = []
-
-    expected_kinds = {
-        "function": {"function"},
-        "method": {"method"},
-        "class": {"class"},
-        "helper": {"function", "method"},
-        "symbol": {"function", "method", "class"},
-    }.get(member_type, {"function", "method", "class"})
-    if kind in expected_kinds:
-        score += 4.0
-        evidence.append(f"kind:{kind}")
-    else:
-        score -= 8.0
-
-    action_terms = {
-        "create": ("create", "build", "make", "generate", "setup"),
-        "build": ("build", "create", "make", "setup"),
-        "find": ("find", "get", "resolve", "collect", "filter", "list"),
-        "detect": ("detect", "identify", "find", "classify", "filter"),
-        "resolve": ("resolve", "find", "get", "map"),
-        "handle": ("handle", "process", "dispatch", "route"),
-        "validate": ("validate", "verify", "check", "compile", "test"),
-    }
-    verb = terms[0] if terms else ""
-    alternatives = action_terms.get(verb, (verb,) if verb else ())
-
-    if any(name.startswith(prefix + "_") or f"_{prefix}_" in name for prefix in alternatives):
-        score += 18.0
-        evidence.append("action in symbol name")
-    elif any(prefix in name for prefix in alternatives):
-        score += 7.0
-        evidence.append("related action in symbol name")
-    elif any(prefix in doc for prefix in alternatives):
-        score += 3.0
-        evidence.append("action in docstring")
-
-    object_terms = [
-        term for term in terms
-        if term not in set(alternatives)
-    ]
-    matched_object_terms: list[str] = []
-    for term_index, term in enumerate(object_terms):
-        primary_weight = term_index == 0 and len(object_terms) > 1
-        if term in name:
-            score += 16.0 if primary_weight else 10.0
-            evidence.append(f"name:{term}")
-            matched_object_terms.append(term)
-        elif term in signature:
-            score += 8.0 if primary_weight else 4.0
-            evidence.append(f"signature:{term}")
-            matched_object_terms.append(term)
-        elif term in doc:
-            score += 6.0 if primary_weight else 3.0
-            evidence.append(f"docstring:{term}")
-            matched_object_terms.append(term)
-        elif term in source:
-            score += 3.0 if primary_weight else 1.0
-            evidence.append(f"source:{term}")
-            matched_object_terms.append(term)
-
-    if len(object_terms) > 1:
-        if object_terms[0] not in matched_object_terms:
-            score -= 10.0
-            evidence.append(f"missing primary behavior term:{object_terms[0]}")
-        elif len(set(matched_object_terms)) == len(set(object_terms)):
-            score += 6.0
-            evidence.append("complete behavior phrase coverage")
-
-    if verb in {"create", "build", "make", "generate"}:
-        if any(token in name for token in ("full", "from_mapping", "entire")):
-            score += 8.0
-            evidence.append("full-operation naming")
-        narrow_tokens = (
-            "space_switch", "surface", "finger", "eye", "brow",
-            "control", "ctrl", "driver",
-        )
-        if any(token in name for token in narrow_tokens) and not any(
-            token in object_terms for token in narrow_tokens
-        ):
-            score -= 7.0
-            evidence.append("narrow subsystem")
-
-    return round(score, 2), list(dict.fromkeys(evidence))
 
 
 def answer_scoped_member_behavior_question(
@@ -3151,311 +2470,17 @@ def answer_simple_project_index_question(
     )
 
 
-def _maya_qt_ui_evidence_rows(
-    active_path: str | None = None,
-    project_roots: list[str] | tuple[str, ...] | None = None,
-) -> list[dict]:
-    """Return first-party Qt classes and launchers relevant to Maya UI planning."""
-    from tech_connector.knowledge.search import search_index_classes, search_index_symbols
-
-    resolved_project_roots = list(project_roots or _active_project_roots(active_path))
-    classes: list[dict] = []
-    seen: set[tuple[str, str, int]] = set()
-    raw_classes: list[dict] = []
-    for base_term in ("QtWidgets.QDialog", "QtWidgets.QWidget", "QtWidgets.QMainWindow"):
-        raw_classes.extend(
-            search_index_classes(
-                terms=[base_term],
-                limit=120,
-                active_path=active_path,
-                scope=detect_search_scope("Maya project UI classes"),
-                project_roots=resolved_project_roots,
-            )
-        )
-    raw_classes.extend(
-        FileIndexService(db_path=Path()).find_python_declaration_candidates(
-            ["QtWidgets", "QDialog", "QWidget", "QMainWindow"],
-            resolved_project_roots,
-            kinds=("class",),
-            path_hints=("maya", "custom_qt", "qt", "ui"),
-            limit=160,
-        )
-    )
-    for row in raw_classes:
-        path = str(row.get("path") or "")
-        normalized_path = path.replace("\\", "/").lower()
-        if "/maya_tools/" not in normalized_path and "/custom_qt/" not in normalized_path:
-            continue
-        source = str(row.get("source") or "")
-        declaration = source.splitlines()[0] if source else str(row.get("signature") or "")
-        base_match = re.search(r"^class\s+[^(:]+\(([^)]*)\)", declaration.strip())
-        if not base_match:
-            base_match = re.search(r"^[A-Za-z_]\w*\(([^)]*)\)", str(row.get("signature") or ""))
-        base_class = base_match.group(1).strip() if base_match else ""
-        if not re.search(r"\b(?:QtWidgets\.)?Q(?:Dialog|Widget|MainWindow)\b", base_class):
-            continue
-        key = (
-            path.lower(),
-            str(row.get("qualname") or row.get("name") or "").lower(),
-            int(row.get("start_line") or 0),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        item = dict(row)
-        item["base_class"] = base_class
-        item["maya_hosted"] = "/maya_tools/" in normalized_path
-        parent_evidence = ""
-        if "wrapInstance(" in source:
-            parent_evidence = "wrapInstance(..., QtWidgets.QMainWindow)"
-        elif re.search(r"get_(?:maya_)?main_window", source, re.I):
-            parent_evidence = "Maya main-window parent helper"
-        item["parent_evidence"] = parent_evidence
-        item["api_evidence"] = [
-            api_name
-            for api_name in (
-                "getExistingDirectory",
-                "getOpenFileName",
-                "getOpenFileNames",
-                "getSaveFileName",
-            )
-            if api_name in source
-        ]
-        item["planning_score"] = (
-            (100 if item["maya_hosted"] else 50)
-            + (40 if parent_evidence else 0)
-        )
-        classes.append(item)
-
-    launch_rows = search_index_symbols(
-        ["launch", "show"],
-        limit=300,
-        active_path=active_path,
-        class_bias=False,
-        scope=detect_search_scope("Maya project UI classes"),
-        project_roots=resolved_project_roots,
-    )
-    launch_rows.extend(
-        FileIndexService(db_path=Path()).find_python_declaration_candidates(
-            ["launch", "show"],
-            resolved_project_roots,
-            kinds=("function",),
-            path_hints=("maya", "custom_qt", "qt", "ui"),
-            limit=160,
-        )
-    )
-    for item in classes:
-        class_name = str(item.get("name") or "")
-        class_path = str(item.get("path") or "").lower()
-        launchers = []
-        for row in launch_rows:
-            if str(row.get("kind") or "") != "function":
-                continue
-            if str(row.get("path") or "").lower() != class_path:
-                continue
-            source = str(row.get("source") or "")
-            if class_name in source and ".show(" in source:
-                launchers.append(
-                    {
-                        "name": row.get("qualname") or row.get("name"),
-                        "line": row.get("start_line"),
-                    }
-                )
-        item["launchers"] = launchers
-
-    return sorted(
-        classes,
-        key=lambda item: (
-            -int(item.get("planning_score") or 0),
-            str(item.get("path") or "").lower(),
-            int(item.get("start_line") or 0),
-        ),
-    )
+from tech_connector.services.maya_window_search import (
+    _maya_qt_ui_evidence_rows as _maya_qt_ui_evidence_rows,
+    _format_maya_qt_ui_evidence as _format_maya_qt_ui_evidence,
+    _answer_maya_qt_ui_class_question as _answer_maya_qt_ui_class_question,
+)
 
 
-def _format_maya_qt_ui_evidence(rows: list[dict]) -> str:
-    if not rows:
-        return "No indexed first-party Maya Qt UI classes were found."
-    lines = [
-        "Existing Maya Qt UI evidence:",
-        "",
-        "Maya-hosted windows:",
-    ]
-    hosted = [row for row in rows if row.get("maya_hosted")]
-    reusable = [row for row in rows if not row.get("maya_hosted")]
-    for row in hosted[:10]:
-        detail = f"base `{row.get('base_class')}`"
-        if row.get("parent_evidence"):
-            detail += f"; parent pattern `{row.get('parent_evidence')}`"
-        launchers = row.get("launchers") or []
-        if launchers:
-            detail += "; launcher " + ", ".join(
-                f"`{launcher.get('name')}` line `{launcher.get('line')}`"
-                for launcher in launchers
-            )
-        lines.append(
-            f"- `{row.get('qualname') or row.get('name')}` in `{row.get('path')}` "
-            f"line `{row.get('start_line')}` - {detail}"
-        )
-    if reusable:
-        lines.extend(["", "Reusable Qt components:"])
-        for row in reusable[:10]:
-            detail = f"base `{row.get('base_class')}`"
-            if row.get("api_evidence"):
-                detail += "; API `" + "`, `".join(row["api_evidence"]) + "`"
-            lines.append(
-                f"- `{row.get('qualname') or row.get('name')}` in `{row.get('path')}` "
-                f"line `{row.get('start_line')}` - {detail}"
-            )
-    lines.extend(
-        [
-            "",
-            "Planning constraint: decide whether to reuse these classes or use their "
-            "Maya parenting, lifecycle, and launch conventions before proposing a new UI class.",
-            "Source: local project knowledge index.",
-        ]
-    )
-    return "\n".join(lines)
-
-
-def _answer_maya_qt_ui_class_question(
-    question: str,
-    *,
-    active_path: str | None = None,
-    project_roots: list[str] | tuple[str, ...] | None = None,
-) -> str | None:
-    lower = (question or "").lower()
-    if "maya" not in lower and "maya" not in str(active_path or "").lower():
-        return None
-    if not re.search(r"\b(qt|pyside|ui|widget|dialog|window)\b", lower):
-        return None
-    if not re.search(r"\b(class|classes|existing|reuse|pattern|open|launch|tool|tools)\b", lower):
-        return None
-    if "browse" in lower and re.search(r"\b(directory|folder|path)\b", lower):
-        for root_text in project_roots or ():
-            source_path = Path(root_text) / "custom_qt" / "custom_widgets.py"
-            try:
-                source = source_path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            match = re.search(r"(?m)^class\s+BrowseDirectory\b", source)
-            if not match:
-                continue
-            line = source.count("\n", 0, match.start()) + 1
-            next_class = re.search(r"(?m)^class\s+", source[match.end():])
-            end = match.end() + next_class.start() if next_class else len(source)
-            class_source = source[match.start():end]
-            api_evidence = [
-                name
-                for name in ("QFileDialog", "getExistingDirectory")
-                if name in class_source
-            ]
-            lines = [
-                "Yes. Best match: `BrowseDirectory`",
-                f"File: `{source_path.resolve()}`",
-                f"Line: `{line}`",
-            ]
-            if api_evidence:
-                lines.append(
-                    "Supporting API evidence: "
-                    + ", ".join(f"`{name}`" for name in api_evidence)
-                )
-            lines.extend([
-                "",
-                "Source: verified first-party project source.",
-            ])
-            return "\n".join(lines)
-    return _format_maya_qt_ui_evidence(
-        _maya_qt_ui_evidence_rows(active_path, project_roots)
-    )
-
-
-def _dependency_graph_rows(question: str, active_path: str | None = None, limit: int = 80) -> list[dict]:
-    try:
-        from tech_connector.models.constants import project_index_db_path
-        from tech_connector.knowledge.search import extract_code_search_terms
-    except Exception:
-        return []
-    if not project_index_db_path().exists():
-        return []
-
-    project_roots = _active_project_roots(active_path)
-    terms = extract_code_search_terms(question)
-    noise = {
-        "dependency", "dependencies", "depend", "depends", "import", "imports",
-        "project", "file", "files", "module", "modules", "graph", "show", "find",
-        "list", "what", "which",
-    }
-    targets = [term for term in terms if term.lower() not in noise]
-    params: list[object] = []
-    where = ["d.is_resolved = 1"]
-    if targets:
-        term_clauses = []
-        for term in targets[:6]:
-            like = f"%{term}%"
-            term_clauses.append(
-                "(d.source_path LIKE ? OR d.source_module LIKE ? OR d.import_name LIKE ? OR d.target_path LIKE ? OR d.target_module LIKE ?)"
-            )
-            params.extend([like, like, like, like, like])
-        where.append("(" + " OR ".join(term_clauses) + ")")
-    if project_roots:
-        root_clauses = []
-        for root in project_roots:
-            root_clauses.append("(d.source_path LIKE ?)")
-            params.append(str(Path(root)) + "%")
-        where.append("(" + " OR ".join(root_clauses) + ")")
-    params.append(max(1, min(int(limit or 80), 500)))
-
-    try:
-        with _connect_index_readonly(project_index_db_path(), timeout=5) as conn:
-            rows = conn.execute(
-                f"""
-                SELECT d.source_path, d.source_module, d.import_name,
-                       d.target_path, d.target_module, d.imported_name,
-                       d.used_symbol_count, d.resolution_note
-                FROM file_dependencies d
-                WHERE {' AND '.join(where)}
-                ORDER BY d.source_path, d.import_name, d.target_path
-                LIMIT ?
-                """,
-                params,
-            ).fetchall()
-            return [dict(row) for row in rows]
-    except Exception:
-        return []
-
-
-def answer_project_dependency_question(question: str, active_path: str | None = None, limit: int = 80) -> str | None:
-    lower = (question or "").lower()
-    if not re.search(r"\b(dependency|dependencies|depends on|imports?|import graph)\b", lower):
-        return None
-    rows = _dependency_graph_rows(question, active_path=active_path, limit=limit)
-    if not rows:
-        return (
-            "No matching dependency graph rows were found in the project index.\n\n"
-            "This is a deterministic index answer. If that seems wrong, rebuild the knowledge index so `file_dependencies` is refreshed."
-        )
-    lines = [
-        "Dependency graph matches from the local project index:",
-        "",
-    ]
-    seen = set()
-    shown = 0
-    for row in rows:
-        key = (row.get("source_path"), row.get("import_name"), row.get("target_path"))
-        if key in seen:
-            continue
-        seen.add(key)
-        shown += 1
-        lines.append(
-            f"[{shown}] {row.get('source_path')}\n"
-            f"    imports: {row.get('import_name')}\n"
-            f"    target: {row.get('target_path') or row.get('target_module') or '(unresolved)'}\n"
-            f"    used symbol count: {row.get('used_symbol_count')}"
-        )
-        if shown >= 40:
-            break
-    return "\n".join(lines)
+from tech_connector.services.project_dependencies import (
+    _dependency_graph_rows as _dependency_graph_rows,
+    answer_project_dependency_question as answer_project_dependency_question,
+)
 
 
 def _gather_source_review_candidates(question: str, project_roots: list[str]) -> str:
@@ -3500,7 +2525,7 @@ def _gather_source_review_candidates(question: str, project_roots: list[str]) ->
                 try:
                     if path.stat().st_size > 180_000:
                         continue
-                    lines = path.read_text(encoding="utf-8").splitlines()
+                    lines = path.read_text(encoding="utf-8-sig").splitlines()
                 except (OSError, UnicodeError):
                     continue
                 score = sum(5 for term in terms if term in name)

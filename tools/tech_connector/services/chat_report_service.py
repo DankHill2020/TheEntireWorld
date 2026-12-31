@@ -223,9 +223,14 @@ def _summarize_errors(report: dict[str, Any], limit: int = 5) -> list[str]:
         else:
             errors.append(str(item))
     for action_id, status in (report.get("action_statuses") or {}).items():
-        if status.get("status") in {"failed", "skipped"}:
+        if status.get("status") in {"failed", "blocked", "skipped"}:
             result = status.get("result") or {}
             reason = result.get("error") or status.get("reason") or "failed"
+            if (result.get("raw_result") or {}).get("requires_reconciliation"):
+                evidence = result.get("reconciliation") or {}
+                if evidence:
+                    outcome = "matched" if evidence.get("checks_passed") else "did not confirm"
+                    reason += f" A separate host inspection {outcome} the checked properties."
             errors.append(f"{action_id}: {reason}")
     return errors[:limit]
 
@@ -288,6 +293,23 @@ def format_action_plan_chat_report(
     actions = list(plan.get("actions") or [])
     receipts = _github_ingest_receipts(plan, report)
     host_receipts = _dcc_execution_receipts(plan, report)
+    from tech_connector.services.observation_report import discrepancy_lines, observation_lines
+    host_receipts.extend(observation_lines(plan, report))
+    host_receipts.extend(discrepancy_lines(plan, report))
+    outcome = report.get("outcome") or {}
+    if outcome.get("summary"):
+        host_receipts.append(outcome["summary"])
+    trace = report.get("action_trace") or []
+    if trace and any(row["type"] in {"execute_dcc", "mcp_call_tool"} and row["status"] == "completed" for row in trace):
+        reads = [row for row in trace if row["type"] in {"query_dcc", "mcp_read_tool"}]
+        checks = sum(row["checks_total"] for row in reads)
+        if checks:
+            passed = sum(row["checks_passed"] for row in reads)
+            host_receipts.append(f"Independent host queries passed {passed} of {checks} recorded outcome checks.")
+            if outcome.get("state") != "checks_passed" and not outcome.get("summary"):
+                host_receipts.append("The requested outcome still needs verification.")
+        else:
+            host_receipts.append("The host acknowledged the edit. This plan recorded no separate query-step checks.")
     status = str(report.get("status") or "unknown")
     goal = str(plan.get("goal") or "").strip()
     counts = report.get("status_counts") or {}
@@ -315,7 +337,7 @@ def format_action_plan_chat_report(
     if status == "approval_required":
         lead = "I've mapped out the necessary steps to achieve this, pausing right before any modifications are applied."
     elif status == "completed":
-        lead = "Success! I've executed the plan and completed all the steps."
+        lead = f"The executor ran {completed} of {len(actions)} steps."
     elif status == "dry_run":
         lead = "Dry run finished. No files or connected hosts were changed; live execution remains unverified."
     elif status == "rejected":

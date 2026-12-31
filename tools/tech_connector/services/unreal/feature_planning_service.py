@@ -616,18 +616,7 @@ def _local_operation_status(operation_key: str) -> dict[str, Any]:
     }
 
 
-def _generic_requirement_specs(
-    prompt: str, behavior_decomposition: dict[str, Any] | None = None
-) -> list[dict[str, Any]]:
-    lower = prompt.lower()
-    specs: list[dict[str, Any]] = [
-        {
-            "domain": "project_discovery",
-            "title": "Inspect exact target assets and dependencies",
-            "operations": ["blueprint.scan", "assets.inspect"],
-            "success": "Target class, components, references, conventions, and reusable assets are supported by live evidence.",
-        }
-    ]
+def _add_input_and_stamina_requirements(specs, lower) -> None:
     enhanced_input_actions = [
         action
         for action in ("sprint", "crouch", "prone", "crawl", "mantle", "dodge")
@@ -736,6 +725,9 @@ def _generic_requirement_specs(
                 },
             ]
         )
+
+
+def _add_motion_and_retargeting_requirements(specs, lower) -> None:
     if re.search(r"\b(?:motion\s+matching|pose\s+search)\b", lower):
         specs.extend(
             [
@@ -748,13 +740,14 @@ def _generic_requirement_specs(
                     ],
                     "operation_arguments": {
                         "motion_matching.create_schema": {
-                            "schema_name": "PSchema_Traversal",
-                            "save_path": "$project_convention_animation_folder",
+                            "skeleton_path": "$target_skeleton",
+                            "asset_path": "$project_convention_motion_schema_path",
                         },
                         "motion_matching.add_schema_channel": {
                             "schema_path": "$created_pose_search_schema",
                             "channel_type": "Position",
-                            "bone_name": "$validated_motion_matching_bone",
+                            "channel_name": "Position",
+                            "settings": "$validated_position_channel_settings",
                         },
                     },
                     "success": (
@@ -866,11 +859,9 @@ def _generic_requirement_specs(
                 },
             ]
         )
-    requested_anim_states = [
-        state
-        for state in ("crouch", "prone", "crawl", "mantle", "dodge")
-        if re.search(rf"\b{state}\b", lower)
-    ]
+
+
+def _add_animation_and_physics_requirements(specs, lower, requested_anim_states) -> None:
     if (
         requested_anim_states
         and re.search(r"\b(?:anim(?:ation)?\s*blueprint|animblueprint|abp_[a-z0-9_]+)\b", lower)
@@ -1015,6 +1006,9 @@ def _generic_requirement_specs(
                 ),
             }
         )
+
+
+def _add_inventory_requirements(specs, lower) -> None:
     if any(term in lower for term in ("inventory", "pickup", "item stack", "item pickup")):
         specs.extend(
             [
@@ -1126,6 +1120,9 @@ def _generic_requirement_specs(
                 },
             ]
         )
+
+
+def _add_effect_requirements(specs, lower) -> None:
     if any(term in lower for term in ("niagara", "particle", "vfx", "effect")):
         specs.extend(
             [
@@ -1201,6 +1198,71 @@ def _generic_requirement_specs(
                 },
             ]
         )
+
+
+def _generic_requirement_specs(
+    prompt: str, behavior_decomposition: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    lower = prompt.lower()
+    if re.search(r"\b(?:rollback|undo|revert|roll back|snapshot)\b", lower):
+        from tech_connector.services.unreal.unreal_operation_service import (
+            _journal_context_only, _snapshot_token_from_request, extract_unreal_asset_paths, unreal_prompt_to_operation,
+        )
+
+        # Journal-only requests must not enter the generic compile/save/PIE workflow.
+        operation = unreal_prompt_to_operation(prompt)
+        if operation == "rollback.latest":
+            return [{
+                "domain": "rollback",
+                "title": "Read the latest Unreal rollback journal entry",
+                "operations": [operation],
+                "success": "Report the recorded entry or the reason it is unavailable. Leave assets unchanged.",
+            }]
+        if (_journal_context_only(lower) or re.search(r"\b(?:undo|revert|roll back)\b", lower)) and not re.match(
+            r"^\s*(?:(?:in unreal|can you|could you|please)[,\s]+)*(?:add|build|create|implement|repair|modify|update)\b",
+            lower,
+        ):
+            return []
+        if operation == "rollback.restore_asset_snapshot":
+            token = _snapshot_token_from_request(prompt)
+            if not token:
+                return []
+            return [{
+                "domain": "rollback",
+                "title": "Restore a verified snapshot to its vacant original path",
+                "operations": [operation],
+                "operation_arguments": {operation: {"token": token}},
+                "success": "The saved snapshot still matches its token and the restored asset is verified.",
+            }]
+        if operation == "rollback.record_asset_snapshot":
+            paths = extract_unreal_asset_paths(prompt)
+            return [{
+                "domain": "rollback",
+                "title": "Record and verify one asset snapshot",
+                "operations": [operation],
+                "operation_arguments": {operation: {"asset_path": paths[0]} if len(paths) == 1 else {}},
+                "success": "The saved snapshot matches the source and its verified identity is in the journal.",
+            }]
+        if not re.search(r"\b(?:add|build|create|implement|repair|modify|update)\b", lower):
+            return []
+    specs: list[dict[str, Any]] = [
+        {
+            "domain": "project_discovery",
+            "title": "Inspect exact target assets and dependencies",
+            "operations": ["blueprint.scan", "assets.inspect"],
+            "success": "Target class, components, references, conventions, and reusable assets are supported by live evidence.",
+        }
+    ]
+    _add_input_and_stamina_requirements(specs, lower)
+    _add_motion_and_retargeting_requirements(specs, lower)
+    requested_anim_states = [
+        state
+        for state in ("crouch", "prone", "crawl", "mantle", "dodge")
+        if re.search(rf"\b{state}\b", lower)
+    ]
+    _add_animation_and_physics_requirements(specs, lower, requested_anim_states)
+    _add_inventory_requirements(specs, lower)
+    _add_effect_requirements(specs, lower)
     attachment_requested = bool(
         re.search(r"\b(?:attach|attachment|socket)\b", lower)
         or re.search(r"\b(?:bone|hand)\b.{0,40}\b(?:attach|spawn|parent|socket)\b", lower)
@@ -1536,36 +1598,6 @@ def _generic_requirement_specs(
                 "success": "Visual/audio parameters are driven from one gameplay state and return to stable defaults.",
             }
         )
-    if re.search(r"\b(?:rollback|restore|revert|snapshot)\b", lower):
-        specs.append(
-            {
-                "domain": "rollback",
-                "title": "Journal every mutation and prove rollback",
-                "operations": [
-                    "rollback.record_asset_snapshot",
-                    "rollback.latest",
-                    "rollback.restore_asset_snapshot",
-                ],
-                "operation_arguments": {
-                    "rollback.record_asset_snapshot": {
-                        "asset_path": "$each_existing_asset_before_mutation",
-                        "reason": "$planned_mutation_reason",
-                        "operation": "$planned_operation",
-                        "metadata": {
-                            "request_id": "$request_id",
-                            "dependency_stage": "$current_dependency_stage",
-                        },
-                    },
-                    "rollback.restore_asset_snapshot": {
-                        "token": "$recorded_snapshot_token",
-                    },
-                },
-                "success": (
-                    "Every existing asset mutation has a pre-change snapshot token, created assets "
-                    "are journaled separately, and a disposable restore/readback fixture passes."
-                ),
-            }
-        )
     behavior = dict(behavior_decomposition or {})
     for row in behavior.get("selected_primitives") or []:
         row = dict(row)
@@ -1758,11 +1790,10 @@ def _generic_requirement_specs(
                 "operations": [
                     "animation.report_pipeline_assets",
                     "diagnostics.read_log_errors",
-                    "rollback.latest",
                 ],
                 "success": (
                     "The result names every planned operation, resolved callable, argument, dependency, "
-                    "affected asset path, rollback token, elapsed stage time, and postcondition readback."
+                    "affected asset path, any verified snapshot token, elapsed stage time, and postcondition readback."
                 ),
             }
         )
@@ -2246,7 +2277,7 @@ def _generic_unreal_feature_plan(
         "rollback": [
             "Duplicate or back up every existing asset before mutation.",
             "Create new feature assets in an isolated project-convention folder so they can be removed independently.",
-            "On failed compile or postcondition, restore modified assets and remove only assets created by this plan.",
+            "If validation fails, preserve occupied paths. Restore a verified snapshot only by its explicit token to a vacant original path.",
             "Never bypass unrelated project compile/runtime errors; report them separately from feature failures.",
         ],
         "approval_gate": {

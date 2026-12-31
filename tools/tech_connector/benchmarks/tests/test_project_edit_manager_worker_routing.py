@@ -14,7 +14,7 @@ from tech_connector.services.project_edit_agent_service import (
     ProjectEditPromptStage,
     model_for_project_edit_stage,
 )
-from tech_connector.services import project_edit_workflow_part_08 as workflow
+from tech_connector.services.project_edit.workflow import model_requests as workflow
 from tech_connector.services import llm_router_service as router
 
 

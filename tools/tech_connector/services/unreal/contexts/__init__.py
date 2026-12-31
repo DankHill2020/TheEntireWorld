@@ -6,3 +6,11 @@ asset-family context module into memory.
 """
 
 __all__ = ["UnrealSelectedContextService"]
+
+
+def __getattr__(name: str):
+    if name == "UnrealSelectedContextService":
+        from .selected_context import UnrealSelectedContextService
+
+        return UnrealSelectedContextService
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

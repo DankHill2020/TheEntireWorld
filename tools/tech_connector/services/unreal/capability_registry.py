@@ -776,11 +776,7 @@ for _pack_name, _pack in UNREAL_CAPABILITY_PACKS.items():
                     else:
                         _validate = ("editor.state",)
                 
-                # Determine rollback
-                _rollback = ()
-                if _phase == "mutate" and _risk in ("medium", "high"):
-                    _rollback = ("rollback.latest",)
-
+                # A journal lookup cannot reverse a mutation. Only explicit inverses count.
                 register_capability(
                     UnrealCapabilitySpec(
                         name=_cap,
@@ -795,7 +791,7 @@ for _pack_name, _pack in UNREAL_CAPABILITY_PACKS.items():
                         produces=(),
                         preflight=_preflight,
                         validate=_validate,
-                        rollback=_rollback,
+                        rollback=(),
                     )
                 )
 

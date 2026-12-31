@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,7 @@ from tech_connector.game_engine.assets.sequence_asset_service import (
     validate_sequence,
 )
 from tech_connector.game_engine.runtime.tc_player_build_service import build_windows_player
+from tech_connector.game_engine.runtime.media_production_runtime_service import execute_media_production
 
 
 RunProcess = Callable[..., subprocess.CompletedProcess[str]]
@@ -194,7 +196,16 @@ class LevelSequenceRenderService:
             raise ValueError("Active camera cut has no runtime camera object_id binding.")
         lines = manifest.read_text(encoding="utf-8").splitlines()
         found = False
-        channels = dict(cut.get("evaluated_channels") or {})
+        channels = {}
+        sensor = cut.get("sensor_size") or dict(binding or {}).get("sensor_size")
+        for section in evaluation.get("active_sections") or ():
+            if section.get("track_type") != "camera":
+                continue
+            if str(dict(section.get("binding") or {}).get("object_id") or "") != camera:
+                continue
+            channels.update(section.get("evaluated_channels") or {})
+            sensor = sensor or section.get("sensor_size")
+        channels.update(cut.get("evaluated_channels") or {})
         for index, line in enumerate(lines):
             row = line.split("\t")
             if len(row) < 2:
@@ -205,7 +216,14 @@ class LevelSequenceRenderService:
                 if entity == camera:
                     found = True
                     if channels.get("focal_length") is not None:
-                        row[2] = str(float(channels["focal_length"]))
+                        focal = float(channels["focal_length"])
+                        size = tuple(map(float, sensor or (36.0, 24.0)))
+                        if len(size) != 2 or not all(math.isfinite(v) and v > 0.0 for v in (*size, focal)):
+                            raise ValueError("A camera cut requires positive finite focal length and sensor dimensions.")
+                        profile = execute_media_production(
+                            "tc.camera_profile", {"focal_length": focal, "sensor_size": size},
+                        )
+                        row[2] = str(profile["vertical_fov_degrees"])
                     for key, offset in (("look_at.x", 6), ("look_at.y", 7), ("look_at.z", 8)):
                         if channels.get(key) is not None and len(row) > offset:
                             row[offset] = str(float(channels[key]))

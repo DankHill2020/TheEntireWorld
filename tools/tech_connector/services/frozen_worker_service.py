@@ -10,6 +10,7 @@ from collections.abc import Sequence
 WORKER_MARKER = "--tech-connector-worker"
 WORKER_SEPARATOR = "--"
 ALLOWED_WORKER_MODULES = frozenset({
+    "tech_connector.game_engine.rendering.material_mask_gpu",
     "tech_connector.knowledge.build_knowledge_index_v2",
 })
 

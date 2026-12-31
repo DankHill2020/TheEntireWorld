@@ -52,6 +52,13 @@ def create_quadruped_leg_rig(
         raise ValueError("Cannot build quadruped leg from an invalid rig graph: " + "; ".join(evaluated.errors[:4]))
     worlds = [np.asarray(evaluated.world_matrices[joint_id], dtype=np.float64).reshape((4, 4)) for joint_id in chain]
 
+    hip, knee, hock, paw = (world[3, :3] for world in worlds)
+    if (not np.isfinite(worlds).all() or not np.isfinite(pole_distance)
+            or min(np.linalg.norm(b - a) for a, b in ((hip, knee), (knee, hock), (hock, paw))) <= 1.0e-8):
+        raise ValueError("A quadruped leg needs finite positions and nonzero segment lengths.")
+    hock_target = f"{module_id}_hock_target"
+    if hock_target in graph.nodes:
+        raise ValueError(f"Quadruped hock target already exists: {hock_target}")
     foot = str(foot_control or f"{module_id}_foot_ctrl")
     if foot not in graph.nodes:
         graph.add_node(
@@ -72,12 +79,15 @@ def create_quadruped_leg_rig(
     pole = str(pole_control or f"{module_id}_pole_ctrl")
     if pole not in graph.nodes:
         pole_matrix = np.eye(4, dtype=np.float64)
-        hip, knee, hock = (world[3, :3] for world in worlds[:3])
-        bend_normal = np.cross(knee - hip, hock - knee)
-        if float(np.linalg.norm(bend_normal)) <= 1.0e-8:
-            bend_normal = np.asarray((0.0, 0.0, 1.0), dtype=np.float64)
-        bend_normal /= max(1.0e-12, float(np.linalg.norm(bend_normal)))
-        pole_matrix[3, :3] = knee + bend_normal * max(0.001, float(pole_distance))
+        # A pole lies in the bend plane. The cross product of the two
+        # segments points *out* of it and twists a newly created leg.
+        axis = hock - hip
+        axis /= max(1.0e-12, float(np.linalg.norm(axis)))
+        bend = knee - hip - np.dot(knee - hip, axis) * axis
+        if np.linalg.norm(bend) <= 1.0e-8:
+            basis = np.eye(3)[int(np.argmin(np.abs(axis)))]
+            bend = basis - np.dot(basis, axis) * axis
+        pole_matrix[3, :3] = knee + bend / np.linalg.norm(bend) * max(0.001, float(pole_distance))
         graph.add_node(
             pole,
             "dag.control",
@@ -85,9 +95,6 @@ def create_quadruped_leg_rig(
             attributes={"matrix": pole_matrix.reshape(-1).tolist(), "control_shape": "diamond", "rig_module": module_id},
         )
 
-    hock_target = f"{module_id}_hock_target"
-    if hock_target in graph.nodes:
-        raise ValueError(f"Quadruped hock target already exists: {hock_target}")
     if foot in evaluated.world_matrices:
         foot_world = np.asarray(evaluated.world_matrices[foot], dtype=np.float64).reshape((4, 4))
     else:
@@ -108,7 +115,9 @@ def create_quadruped_leg_rig(
     )
     lower_solver = graph.add_ik_solver(
         chain[1], chain[2], chain[3], foot,
-        pole_node_id=pole,
+        # The hock bends independently of the knee, often to the other
+        # side. Its matched foot-space target defines the lower bend plane.
+        pole_node_id=hock_target,
         solver_id=f"{module_id}_lower_ik",
         settings={"rig_module": module_id, "quadruped_stage": "hock", "foot_roll_source": foot},
     )

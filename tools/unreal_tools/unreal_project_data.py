@@ -1,6 +1,5 @@
 import os
 import json
-import os
 import winreg
 import glob
 import re
@@ -196,11 +195,28 @@ def _set_uproject_plugin_enabled(uproject_path, plugin_name, enabled=True):
 def _compiled_plugin_status(plugin_root):
     root = Path(plugin_root)
     binary_dir = root / "Binaries" / "Win64"
-    binaries = [
-        path
-        for path in binary_dir.glob("*AIStudioBridge*")
-        if path.is_file() and path.suffix.lower() in {".dll", ".modules"}
-    ]
+    # A fresh manifest or another DLL cannot make an older bridge current.
+    # Only the module explicitly selected by the editor's build is relevant.
+    manifest = binary_dir / "UnrealEditor.modules"
+    build_id = ""
+    binaries = []
+    try:
+        module = json.loads(manifest.read_text(encoding="utf-8-sig"))
+        name = module["Modules"]["AIStudioBridge"]
+        if isinstance(name, str) and re.fullmatch(r"UnrealEditor-AIStudioBridge(?:-\d+)?\.dll", name, re.I):
+            dll = binary_dir / name
+            if (dll.is_file() and dll.stat().st_size and dll.resolve().parent == binary_dir.resolve()
+                    and not dll.is_symlink() and not manifest.is_symlink()):
+                binaries.append(dll)
+                project_manifest = root.parent.parent / "Binaries" / "Win64" / "UnrealEditor.modules"
+                candidate = module["BuildId"]
+                if isinstance(candidate, str) and candidate.strip():
+                    if (root.parent.name.casefold() != "plugins" or not project_manifest.exists()
+                            or json.loads(project_manifest.read_text(encoding="utf-8-sig"))["BuildId"] == candidate):
+                        build_id = candidate
+    except (OSError, ValueError, TypeError, KeyError):
+        # Missing or malformed metadata cannot substantiate a matching build.
+        pass
     build_inputs = []
     for relative in ("Source",):
         source_root = root / relative
@@ -218,7 +234,8 @@ def _compiled_plugin_status(plugin_root):
     return {
         "compiled_binaries": [str(path) for path in binaries],
         "binary_present": bool(binaries),
-        "binary_current": bool(binaries and newest_binary >= newest_input),
+        "module_build_id": build_id,
+        "binary_current": bool(binaries and build_id and newest_input and newest_binary >= newest_input),
         "newest_binary_mtime_ns": newest_binary,
         "newest_build_input_mtime_ns": newest_input,
     }

@@ -18,6 +18,7 @@ import sys
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+from tech_connector.models.constants import APP_VERSION
 from tech_connector.game_engine.integration.code_edit_prompt_qualification_service import (
     qualify_code_edit_prompts,
 )
@@ -106,7 +107,7 @@ _PIPELINE_CASES: tuple[tuple[str, tuple[str, ...]], ...] = (
 def _environment() -> dict[str, str]:
     return {
         "application": "Tech Connector",
-        "application_version": "6.7-beta.21",
+        "application_version": APP_VERSION.lstrip("v"),
         "platform": platform.system().casefold(),
         "python": sys.version.split()[0],
     }

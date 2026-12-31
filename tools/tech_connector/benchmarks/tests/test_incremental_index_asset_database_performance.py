@@ -35,6 +35,43 @@ def test_python_index_uses_one_source_snapshot_for_hash_and_parse(tmp_path, monk
         connection.close()
 
 
+def test_index_reads_imports_once_even_without_symbols_or_imports(tmp_path, monkeypatch) -> None:
+    import ast
+    from contextlib import closing
+
+    # A file can import tools without defining anything. Conversely, functions
+    # without imports must not trigger a second parse to find an empty list.
+    sources = (
+        ("from .artist import paint as brush, shade\n", ["artist.paint", "artist.shade"]),
+        ("class Asset:\n    def name(self): return 'asset'\n", []),
+        ("import os\n" + "".join(f"def build_{i}(): pass\n" for i in range(8)), ["os"]),
+        ("def unfinished(\n", []),
+    )
+    original_parse = ast.parse
+    parsed = []
+
+    def count_parse(text, *args, **kwargs):
+        parsed.append(text)
+        return original_parse(text, *args, **kwargs)
+
+    monkeypatch.setattr(indexer, "_CAP_REGISTRY_AVAILABLE", False)
+    monkeypatch.setattr(indexer.ast, "parse", count_parse)
+    with closing(sqlite3.connect(":memory:")) as connection:
+        indexer.init_db(connection)
+        for number, (source, expected) in enumerate(sources):
+            path = tmp_path / f"module_{number}.py"
+            path.write_bytes(source.encode("utf-8"))
+            parsed.clear()
+            assert indexer.index_file(connection, tmp_path, path)
+            assert parsed.count(source) == 1
+            rows = connection.execute(
+                "SELECT import_name FROM imports WHERE file_id = "
+                "(SELECT id FROM files WHERE path = ?) ORDER BY import_name",
+                (str(path),),
+            )
+            assert [row[0] for row in rows] == expected
+
+
 def test_index_file_can_participate_in_a_batched_transaction(tmp_path) -> None:
     source = tmp_path / "rollback.py"
     source.write_text("def temporary():\n    return True\n", encoding="utf-8")

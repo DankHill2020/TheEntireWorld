@@ -52,6 +52,64 @@ from tech_connector.services.implementation_plan_quality_service import (
 )
 
 
+def _find_approved_owner(
+    tree: ast.Module,
+    owner: str,
+) -> ast.AST:
+    if not owner or owner == "<module>":
+        return tree
+    owner_name = owner.rsplit(".", 1)[-1]
+    return next(
+        (
+            node
+            for node in ast.walk(tree)
+            if isinstance(
+                node,
+                (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+            )
+            and node.name == owner_name
+        ),
+        tree,
+    )
+
+
+def _expression_path(node: ast.AST) -> str:
+    try:
+        return ast.unparse(node)
+    except (AttributeError, ValueError):
+        return ""
+
+
+def _call_path(call: ast.Call) -> str:
+    return _expression_path(getattr(call, "func", None))
+
+
+def _check_project_delegates(
+    owner_node, owner, tree, trees, chunk, requirement_text_by_id, path, errors
+):
+    from tech_connector.services.verified_project_delegate_service import verified_project_delegate_apis
+    from tech_connector.services.discarded_delegate_result_service import missing_verified_delegate_errors
+
+    clauses = [
+        str(row.get("text") or row.get("requirement") or "")
+        if isinstance(row, Mapping)
+        else str(requirement_text_by_id.get(str(row), "") or "")
+        for row in chunk.get("requirements") or []
+    ]
+    dependencies = verified_project_delegate_apis(trees, owner, clauses)
+    prefix = f"{path}:{owner}: "
+    errors.extend(
+        prefix + error
+        for error in missing_verified_delegate_errors(owner_node, clauses, dependencies, module_tree=tree)
+    )
+    from tech_connector.services.verified_delegate_call_service import verified_delegate_call_errors
+
+    errors.extend(
+        prefix + error
+        for error in verified_delegate_call_errors(owner_node, dependencies, module_tree=tree)
+    )
+
+
 def validate_approved_declaration_contracts(
     implementation_plan: Mapping[str, Any],
     trees: Mapping[str, ast.Module],
@@ -68,38 +126,6 @@ def validate_approved_declaration_contracts(
     :return: None.
     """
 
-    def approved_owner_node(
-        tree: ast.Module,
-        owner: str,
-    ) -> ast.AST:
-        if not owner or owner == "<module>":
-            return tree
-        owner_name = owner.rsplit(".", 1)[-1]
-        return next(
-            (
-                node
-                for node in ast.walk(tree)
-                if isinstance(
-                    node,
-                    (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
-                )
-                and node.name == owner_name
-            ),
-            tree,
-        )
-
-    def call_path(call: ast.Call) -> str:
-        try:
-            return ast.unparse(call.func)
-        except (AttributeError, ValueError):
-            return ""
-
-    def expression_path(node: ast.AST) -> str:
-        try:
-            return ast.unparse(node)
-        except (AttributeError, ValueError):
-            return ""
-
     for chunk in implementation_plan.get("chunks") or []:
         if not isinstance(chunk, Mapping):
             continue
@@ -109,15 +135,11 @@ def validate_approved_declaration_contracts(
         if tree is None or not isinstance(declaration_contract, Mapping):
             continue
         owner = str(chunk.get("owner") or "<module>")
-        owner_node = approved_owner_node(tree, owner)
-        if isinstance(owner_node,(ast.FunctionDef,ast.AsyncFunctionDef)) and '.' not in owner:
-            from tech_connector.services.verified_project_delegate_service import verified_project_delegate_apis
-            from tech_connector.services.discarded_delegate_result_service import missing_verified_delegate_errors
-            clauses=[str(row.get('text') or row.get('requirement') or '') if isinstance(row,Mapping) else str(requirement_text_by_id.get(str(row),'') or '') for row in chunk.get('requirements') or []]
-            dependencies=verified_project_delegate_apis(trees,owner,clauses)
-            errors.extend(path+':'+owner+': '+error for error in missing_verified_delegate_errors(owner_node,clauses,dependencies,module_tree=tree))
-            from tech_connector.services.verified_delegate_call_service import verified_delegate_call_errors
-            errors.extend(path+':'+owner+': '+error for error in verified_delegate_call_errors(owner_node,dependencies,module_tree=tree))
+        owner_node = _find_approved_owner(tree, owner)
+        if isinstance(owner_node, (ast.FunctionDef, ast.AsyncFunctionDef)) and "." not in owner:
+            _check_project_delegates(
+                owner_node, owner, tree, trees, chunk, requirement_text_by_id, path, errors
+            )
         methods = {
             node.name: node
             for node in (
@@ -251,7 +273,7 @@ def validate_approved_declaration_contracts(
                         (ast.Assign, ast.AnnAssign),
                     ) or not isinstance(assignment.value, ast.Call):
                         continue
-                    terminal = call_path(assignment.value).rsplit(".", 1)[-1]
+                    terminal = _call_path(assignment.value).rsplit(".", 1)[-1]
                     keys = internal_mapping_keys.get(terminal)
                     if not keys:
                         continue
@@ -293,7 +315,7 @@ def validate_approved_declaration_contracts(
                     ]
                     if not operation_values:
                         continue
-                    operation_name = expression_path(
+                    operation_name = _expression_path(
                         operation_values[0]
                     ).rsplit(".", 1)[-1]
                     proven_keys = internal_mapping_keys.get(operation_name)
@@ -1123,7 +1145,7 @@ def validate_approved_declaration_contracts(
             for call in ast.walk(owner_node)
             if isinstance(call, ast.Call)
         ]
-        owner_call_paths = [call_path(call) for call in owner_calls]
+        owner_call_paths = [_call_path(call) for call in owner_calls]
         owner_call_terminals = {
             value.rsplit(".", 1)[-1] for value in owner_call_paths if value
         }
@@ -1396,7 +1418,7 @@ def validate_approved_declaration_contracts(
                         for assignment in ast.walk(method)
                         if isinstance(assignment, (ast.Assign, ast.AnnAssign))
                         and isinstance(assignment.value, ast.Call)
-                        and call_path(assignment.value).rsplit(".", 1)[-1]
+                        and _call_path(assignment.value).rsplit(".", 1)[-1]
                         == required_terminal
                         for target in (
                             assignment.targets
@@ -1512,7 +1534,7 @@ def validate_approved_declaration_contracts(
             matching_calls = [
                 call
                 for call in owner_calls
-                if call_path(call).rsplit(".", 1)[-1]
+                if _call_path(call).rsplit(".", 1)[-1]
                 == required_terminal
             ]
             if not matching_calls:
@@ -1568,7 +1590,7 @@ def validate_approved_declaration_contracts(
                             )
                             fallback_output = any(
                                 isinstance(node, ast.Call)
-                                and call_path(node).rsplit(".", 1)[-1]
+                                and _call_path(node).rsplit(".", 1)[-1]
                                 in {"print", "showMessage", "warning"}
                                 for statement in handler.body
                                 for node in ast.walk(statement)
@@ -1667,7 +1689,7 @@ def validate_approved_declaration_contracts(
                             visited,
                         )
                     if isinstance(value, ast.Call):
-                        terminal = call_path(value).rsplit(".", 1)[-1]
+                        terminal = _call_path(value).rsplit(".", 1)[-1]
                         if terminal in {"text", "currentText"}:
                             return "str"
                         if terminal in {"split", "splitlines", "list"}:
@@ -1706,7 +1728,7 @@ def validate_approved_declaration_contracts(
                     element = resolved_assigned_value(resolved.elts[0])
                     return (
                         isinstance(element, ast.Call)
-                        and call_path(element).rsplit(".", 1)[-1]
+                        and _call_path(element).rsplit(".", 1)[-1]
                         in {"text", "currentText"}
                     )
 
@@ -1829,7 +1851,7 @@ def validate_approved_declaration_contracts(
             ordered_chain_found = False
             for callable_node in callable_nodes:
                 terminal_sequence = [
-                    call_path(call).rsplit(".", 1)[-1]
+                    _call_path(call).rsplit(".", 1)[-1]
                     for call in sorted(
                         (
                             node
@@ -1841,7 +1863,7 @@ def validate_approved_declaration_contracts(
                             int(getattr(node, "col_offset", 0)),
                         ),
                     )
-                    if call_path(call)
+                    if _call_path(call)
                 ]
                 cursor = 0
                 for terminal in terminal_sequence:
@@ -1911,13 +1933,13 @@ def validate_approved_declaration_contracts(
         )
         if explicit_finally_cleanup:
             finally_call_terminals = {
-                call_path(call).rsplit(".", 1)[-1].casefold()
+                _call_path(call).rsplit(".", 1)[-1].casefold()
                 for callable_node in direct_owner_callables
                 for try_node in ast.walk(callable_node)
                 if isinstance(try_node, ast.Try) and try_node.finalbody
                 for statement in try_node.finalbody
                 for call in ast.walk(statement)
-                if isinstance(call, ast.Call) and call_path(call)
+                if isinstance(call, ast.Call) and _call_path(call)
             }
             cleanup_proven = any(
                 any(
@@ -1984,7 +2006,7 @@ def validate_approved_declaration_contracts(
             progress_calls = [
                 call
                 for call in owner_calls
-                if call_path(call).rsplit(".", 1)[-1] == "progress_callback"
+                if _call_path(call).rsplit(".", 1)[-1] == "progress_callback"
             ]
             if len(progress_calls) < 2:
                 errors.append(
@@ -2031,7 +2053,7 @@ def validate_approved_declaration_contracts(
             operation_lines = [
                 int(getattr(call, "lineno", 0))
                 for call in owner_calls
-                if call_path(call).rsplit(".", 1)[-1]
+                if _call_path(call).rsplit(".", 1)[-1]
                 in operation_terminals
             ]
             progress_lines = [
@@ -2052,7 +2074,7 @@ def validate_approved_declaration_contracts(
                     )
                     and any(
                         isinstance(call, ast.Call)
-                        and call_path(call).rsplit(".", 1)[-1]
+                        and _call_path(call).rsplit(".", 1)[-1]
                         in operation_terminals
                         for call in ast.walk(callable_node)
                     )
@@ -2074,7 +2096,7 @@ def validate_approved_declaration_contracts(
             persistent_temp_calls = []
             temporary_provider_calls = []
             for call in owner_calls:
-                terminal = call_path(call).rsplit(".", 1)[-1]
+                terminal = _call_path(call).rsplit(".", 1)[-1]
                 if terminal in {
                     "NamedTemporaryFile",
                     "TemporaryDirectory",
@@ -2110,11 +2132,11 @@ def validate_approved_declaration_contracts(
             cleanup_calls = [
                 call
                 for call in owner_calls
-                if call_path(call).rsplit(".", 1)[-1]
+                if _call_path(call).rsplit(".", 1)[-1]
                 in cleanup_terminals
             ]
             finally_cleanup = any(
-                call_path(call).rsplit(".", 1)[-1] in cleanup_terminals
+                _call_path(call).rsplit(".", 1)[-1] in cleanup_terminals
                 for try_node in ast.walk(owner_node)
                 if isinstance(try_node, ast.Try) and try_node.finalbody
                 for statement in try_node.finalbody
@@ -2312,7 +2334,7 @@ def validate_approved_declaration_contracts(
                             "bound operation after progress callback injection."
                         )
             connection_sources = [
-                expression_path(call.func.value)
+                _expression_path(call.func.value)
                 for call in owner_calls
                 if isinstance(call.func, ast.Attribute)
                 and call.func.attr == "connect"
@@ -2638,7 +2660,7 @@ def validate_approved_declaration_contracts(
                             isinstance(loop, (ast.For, ast.AsyncFor))
                             and any(
                                 isinstance(call, ast.Call)
-                                and call_path(call).rsplit(".", 1)[-1]
+                                and _call_path(call).rsplit(".", 1)[-1]
                                 in blocking_loop_calls
                                 for call in ast.walk(loop)
                             )
@@ -2695,11 +2717,11 @@ def validate_approved_declaration_contracts(
                 if background_method is None:
                     continue
                 ui_mutations = sorted({
-                    expression_path(call.func)
+                    _expression_path(call.func)
                     for call in ast.walk(background_method)
                     if isinstance(call, ast.Call)
                     and isinstance(call.func, ast.Attribute)
-                    and expression_path(call.func).split(".")[:2]
+                    and _expression_path(call.func).split(".")[:2]
                     in [["self", widget_name] for widget_name in widget_names]
                 })
                 if ui_mutations:

@@ -188,7 +188,11 @@ def qualify_character_production(
     renderer_source = (
         source / "tech_connector" / "game_engine" / "native" / "src" / "tc_gpu_renderer.cpp"
     )
-    renderer_text = renderer_source.read_text(encoding="utf-8") if renderer_source.is_file() else ""
+    renderer_text = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (renderer_source, renderer_source.with_name("tc_runtime_shaders.h"))
+        if path.is_file()
+    )
     runtime_core_source = (
         source / "tech_connector" / "game_engine" / "native" / "src" / "tc_runtime_core.cpp"
     )

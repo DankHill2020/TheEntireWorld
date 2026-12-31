@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any
 
-from unreal_tools.assets import load_asset
+from unreal_tools.assets import load_asset, _static_mesh_summary
 
 
 def _safe(value: Any) -> str:
@@ -14,6 +14,15 @@ def _safe(value: Any) -> str:
         return str(value)
     except Exception:
         return ""
+
+
+def _stable_object_path(value: Any) -> str:
+    if value is None:
+        return ""
+    try:
+        return str(value.get_path_name())
+    except Exception:
+        return _safe(value)
 
 
 def _hash(value: Any) -> str:
@@ -70,7 +79,28 @@ def _node_title(unreal, node: Any) -> str:
         return _safe(node.get_name())
 
 
-def _blueprint_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
+def _skeletal_animation_defaults(unreal, component, source):
+    """Read authored animation assignments, including nulls, without instantiating a pawn."""
+    skeletal_type = getattr(unreal, "SkeletalMeshComponent", None)
+    if skeletal_type is None or not isinstance(component, skeletal_type):
+        return {}
+    values = {"source": source}
+    for key in ("animation_mode", "anim_class", "skeletal_mesh_asset"):
+        try:
+            value = component.get_editor_property(key)
+            values[key] = _safe(value) if key == "animation_mode" else (_stable_object_path(value) if value else "")
+            if key == "skeletal_mesh_asset" and value:
+                try:
+                    post_process = value.get_editor_property("post_process_anim_blueprint")
+                    values["post_process_anim_blueprint"] = _stable_object_path(post_process) if post_process else ""
+                except (AttributeError, TypeError, RuntimeError):
+                    pass
+        except (AttributeError, TypeError, RuntimeError):
+            continue
+    return values
+
+
+def _blueprint_details(unreal, asset_path: str, asset: Any, graph_names=None) -> dict[str, Any]:
     details: dict[str, Any] = {
         "asset_path": asset_path,
         "kind": "blueprint",
@@ -83,13 +113,19 @@ def _blueprint_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
         "errors": [],
     }
     try:
-        details["parent_class"] = _safe(unreal.BlueprintEditorLibrary.get_blueprint_parent_class(asset))
+        details["parent_class"] = _stable_object_path(unreal.BlueprintEditorLibrary.get_blueprint_parent_class(asset))
     except Exception:
         pass
+    generated_class = None
     try:
         generated_class = asset.generated_class
         generated_class = generated_class() if callable(generated_class) else generated_class
         details["generated_class"] = _safe(generated_class.get_path_name() if generated_class else "")
+    except Exception:
+        pass
+    default_object = None
+    try:
+        default_object = unreal.get_default_object(generated_class) if generated_class else None
     except Exception:
         pass
     try:
@@ -97,6 +133,24 @@ def _blueprint_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
             {"name": _safe(name)}
             for name in unreal.BlueprintEditorLibrary.list_member_variable_names(asset) or []
         ]
+        for variable in details["variables"]:
+            name = variable["name"]
+            if name.startswith("/"):
+                continue
+            try:
+                pin_type = unreal.BlueprintEditorLibrary.get_member_variable_type(asset, name)
+                variable["type"] = pin_type.export_text()
+            except Exception:
+                pass
+            if default_object is not None:
+                try:
+                    value = default_object.get_editor_property(name)
+                    if value is None or isinstance(value, (bool, int, float, str)):
+                        variable["default"] = value
+                    else:
+                        variable["default"] = _stable_object_path(value)
+                except Exception as exc:
+                    variable["default_unavailable"] = _safe(exc)[:200]
     except Exception as exc:
         details["errors"].append("variables: " + _safe(exc))
     try:
@@ -106,6 +160,7 @@ def _blueprint_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
         ]
     except Exception as exc:
         details["errors"].append("functions: " + _safe(exc))
+    animation_bindings = {}
     try:
         subsystem = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
         library = unreal.SubobjectDataBlueprintFunctionLibrary
@@ -123,17 +178,37 @@ def _blueprint_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
                     "class": _safe(obj.get_class().get_path_name()) if obj else "",
                 }
             )
+            animation = _skeletal_animation_defaults(unreal, obj, "blueprint_component_template")
+            if animation:
+                name = _safe(obj.get_name()).removesuffix("_GEN_VARIABLE")
+                animation_bindings[(name, animation["source"])] = {"component": name, **animation}
     except Exception as exc:
         details["errors"].append("components: " + _safe(exc))
+    if default_object is not None and hasattr(default_object, "get_components_by_class") and hasattr(unreal, "SkeletalMeshComponent"):
+        try:
+            for component in default_object.get_components_by_class(unreal.SkeletalMeshComponent) or []:
+                name = _safe(component.get_name()).removesuffix("_GEN_VARIABLE")
+                animation = _skeletal_animation_defaults(unreal, component, "generated_class_default_component")
+                if animation:
+                    animation_bindings[(name, animation["source"])] = {"component": name, **animation}
+        except (AttributeError, TypeError, RuntimeError) as exc:
+            details["errors"].append("animation component defaults: " + _safe(exc)[:180])
+    if animation_bindings:
+        details["animation_bindings"] = [animation_bindings[key] for key in sorted(animation_bindings)]
     try:
         graphs = unreal.BlueprintEditorLibrary.list_graphs(asset) or []
-    except Exception:
+    except Exception as exc:
         graphs = []
+        details["errors"].append("graphs: " + _safe(exc))
     for graph in graphs:
         graph_name = _safe(graph.get_name())
+        if graph_names is not None and graph_name not in graph_names:
+            continue
         graph_row = {"name": graph_name, "nodes": [], "errors": []}
         try:
             editor = unreal.BlueprintGraphEditor.get_graph_editor_by_name(asset, graph_name)
+            if editor is None:
+                raise RuntimeError("Graph editor data is unavailable for " + graph_name)
             nodes = editor.list_all_nodes() if editor else []
             for node in nodes or []:
                 node_name = _safe(node.get_name())
@@ -168,9 +243,14 @@ def _blueprint_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
                         pin_value = _safe(unreal.BlueprintGraphPinLibrary.get_pin_value(pin))
                     except Exception:
                         pin_value = ""
+                    try:
+                        pin_type = unreal.BlueprintGraphPinLibrary.get_pin_type(pin).export_text()
+                    except Exception:
+                        pin_type = ""
                     node_row["pins"].append(
                         {
                             "name": pin_name,
+                            "type": pin_type,
                             "direction": _pin_direction(unreal, pin),
                             "value": pin_value,
                             "links": links,
@@ -200,6 +280,15 @@ def _animation_details(unreal, asset_path: str, asset: Any) -> dict[str, Any]:
             details["probe"] = {"ok": False, "error": _safe(exc)}
     details["fingerprint"] = _hash(details)
     return details
+
+
+def _static_mesh_details(unreal, asset_path, asset):
+    """Watch bounded native settings without rebuilding or hashing geometry."""
+    detail = {'asset_path':asset_path,'kind':'static_mesh','class_name':'StaticMesh',
+        'native_identity':{'object_path':asset.get_path_name(),'identity_hash':hash(asset)},
+        'static_mesh':_static_mesh_summary(unreal,asset,8)}
+    detail['fingerprint'] = _hash(detail)
+    return detail
 
 
 def collect_semantic_project_batch(
@@ -249,13 +338,16 @@ def collect_semantic_project_batch(
         try:
             asset = load_asset(unreal, asset_path)
             if asset is None:
-                details.append({"asset_path": asset_path, "kind": "missing", "error": "Asset could not be loaded."})
+                details.append({"asset_path": asset_path, "kind": "missing", "error": "Asset could not be loaded.",
+                    "fingerprint": "absent" if not unreal.EditorAssetLibrary.does_asset_exist(asset_path) else None})
                 continue
             class_name = _safe(asset.get_class().get_name())
             if "Blueprint" in class_name:
                 details.append(_blueprint_details(unreal, asset_path, asset))
             elif class_name in {"AnimSequence", "AnimMontage", "BlendSpace", "PoseAsset"}:
                 details.append(_animation_details(unreal, asset_path, asset))
+            elif class_name == 'StaticMesh':
+                details.append(_static_mesh_details(unreal,asset_path,asset))
             else:
                 details.append(
                     {
@@ -273,6 +365,7 @@ def collect_semantic_project_batch(
         "cursor": start,
         "next_cursor": next_cursor,
         "total_assets": len(assets),
+        "catalog_revision": _hash([_safe(row.package_name) for row in assets]),
         "complete": next_cursor >= len(assets),
         "assets": rows,
         "details": details,
@@ -282,7 +375,34 @@ def collect_semantic_project_batch(
     }
 
 
-def collect_semantic_asset_details(asset_paths: list[str]) -> dict[str, Any]:
+def collect_project_context_batch(cursor=0, batch_size=128, detail_paths=None):
+    """Reuse the semantic collector for a bounded continuously refreshed view."""
+    import os
+    value = collect_semantic_project_batch(cursor=cursor, batch_size=min(256, int(batch_size)),
+        detail_paths=list(detail_paths or [])[:2], include_dependencies=True)
+    records = [{"key": row["package_name"], "native_name": row["package_name"], "name": row["asset_name"], "kind": row["class_name"],
+        "properties": row.get("tags") or {}, "dependencies": [
+            {"target": path, "relation": "asset_dependency"} for path in row.get("dependencies", [])[:64]],
+        "fingerprint": _hash(row)} for row in value["assets"]]
+    from .unreal_development_context import _outline, _references
+    focused = [{"key": row["asset_path"], "native_name": row["asset_path"], "name": row["asset_path"].rsplit("/", 1)[-1],
+        "kind": row["kind"], "properties": (_outline(row) if row["kind"] == "blueprint" else
+            {'native_identity':row['native_identity'],'static_mesh':row['static_mesh']} if row['kind']=='static_mesh' else
+            {"skeleton": row.get("skeleton")}),
+        "dependencies": [{"target": path, "relation": reason} for path, reason in _references(row)][:64],
+        "fingerprint": row["fingerprint"]} for row in value["details"]
+        if row.get("fingerprint") and row.get("kind") not in {"missing", "error"}]
+    return {"ok": value["ok"], "schema": "tech_connector.project_context_batch.v1", "host": "unreal",
+        "identity": {"pid": os.getpid(), "project": value["project_dir"]}, "records": records,
+        "cursor": value["cursor"], "next_cursor": value["next_cursor"], "complete": value["complete"],
+        "total": value["total_assets"], "details": value["details"], "selected": [],
+        "catalog_revision": value["catalog_revision"],
+        "focused_records": focused,
+        "coverage": "Asset registry and dependency relationships; focused Blueprint/animation details and bounded native StaticMesh LOD/material/bounds settings for watched assets. Source geometry/UV changes and other unsaved implementations require focused live inspection.",
+        "read_only": True, "authorizes_edits": False}
+
+
+def collect_semantic_asset_details(asset_paths: list[str], graph_names_by_asset=None) -> dict[str, Any]:
     """Deeply inspect selected assets without rescanning the full catalog."""
 
     import unreal
@@ -290,15 +410,21 @@ def collect_semantic_asset_details(asset_paths: list[str]) -> dict[str, Any]:
     details = []
     for asset_path in dict.fromkeys(str(value) for value in asset_paths or [] if value):
         try:
+            if hasattr(unreal.EditorAssetLibrary, "does_asset_exist") and not unreal.EditorAssetLibrary.does_asset_exist(asset_path):
+                details.append({"asset_path": asset_path, "kind": "missing", "fingerprint": "absent"})
+                continue
             asset = load_asset(unreal, asset_path)
             if asset is None:
                 details.append({"asset_path": asset_path, "kind": "missing", "error": "Asset could not be loaded."})
                 continue
             class_name = _safe(asset.get_class().get_name())
             if "Blueprint" in class_name:
-                details.append(_blueprint_details(unreal, asset_path, asset))
+                graph_names = (graph_names_by_asset or {}).get(asset_path) if graph_names_by_asset is not None else None
+                details.append(_blueprint_details(unreal, asset_path, asset, graph_names))
             elif class_name in {"AnimSequence", "AnimMontage", "BlendSpace", "PoseAsset"}:
                 details.append(_animation_details(unreal, asset_path, asset))
+            elif class_name == 'StaticMesh':
+                details.append(_static_mesh_details(unreal,asset_path,asset))
             else:
                 details.append(
                     {
@@ -310,4 +436,6 @@ def collect_semantic_asset_details(asset_paths: list[str]) -> dict[str, Any]:
                 )
         except Exception as exc:
             details.append({"asset_path": asset_path, "kind": "error", "error": _safe(exc)})
-    return {"ok": True, "details": details}
+    import os
+    return {"ok": True, "details": details,
+        "scene_identity": {"pid": os.getpid(), "project": getattr(getattr(unreal, "Paths", None), "project_dir", lambda: "")()}}

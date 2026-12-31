@@ -11,6 +11,13 @@ Point3 = tuple[float, float, float]
 Polygon = tuple[int, ...]
 
 
+def _vertex_index(value: int) -> int:
+    index = int(value)
+    if isinstance(value, bool) or (not isinstance(value, str) and index != value):
+        raise ValueError("Face indices must be integers.")
+    return index
+
+
 @dataclass(frozen=True)
 class MeshTopology:
     vertices: tuple[Point3, ...]
@@ -20,7 +27,7 @@ class MeshTopology:
     def from_data(cls, vertices: Iterable[Sequence[float]], faces: Iterable[Sequence[int]]) -> "MeshTopology":
         topology = cls(
             vertices=tuple(tuple(float(value) for value in point[:3]) for point in vertices),
-            faces=tuple(tuple(int(index) for index in face) for face in faces),
+            faces=tuple(tuple(_vertex_index(index) for index in face) for face in faces),
         )
         topology.validate()
         return topology
@@ -28,13 +35,108 @@ class MeshTopology:
     def validate(self) -> None:
         if not self.vertices:
             raise ValueError("A polygon mesh requires at least one vertex.")
+        for i, position in enumerate(self.vertices):
+            if len(position) != 3 or not all(math.isfinite(v) for v in position):
+                raise ValueError(f"Vertex {i} must have three finite coordinates.")
         for face_index, face in enumerate(self.faces):
             if len(face) < 3:
                 raise ValueError(f"Face {face_index} has fewer than three vertices.")
-            if len(set(face)) < 3:
+            if len(set(face)) != len(face):
                 raise ValueError(f"Face {face_index} is degenerate.")
             if min(face) < 0 or max(face) >= len(self.vertices):
                 raise IndexError(f"Face {face_index} references a missing vertex.")
+
+
+def inspect_mesh_topology(topology: MeshTopology) -> dict[str, object]:
+    """Trace edge-connected shells and their source IDs without welding coincident parts.
+
+    Box bounds are in mesh space. A zero extent denotes a planar or degenerate
+    shell and requires an explicit collision thickness before simulation.
+    """
+    topology.validate()
+    # A single connection to the first owner handles even high-valence edges.
+    owners: dict[tuple[int, int], tuple[int, int]] = {}
+    neighbours: dict[int, list[int]] = {}
+    boundary = set()
+    non_manifold = set()
+    conflicts = set()
+    rings = set()
+    duplicates = []
+    zero_area = []
+    for i, face in enumerate(topology.faces):
+        pivot = face.index(min(face))
+        cycle = face[pivot:] + face[:pivot]
+        ring = min(cycle, (cycle[0],) + cycle[:0:-1])
+        if ring in rings:
+            duplicates.append(i)
+        rings.add(ring)
+        origin = topology.vertices[face[0]]
+        area = (0.0, 0.0, 0.0)
+        previous = _subtract(topology.vertices[face[-1]], origin)
+        for j, vertex in enumerate(face):
+            edge = _edge_key(face[j - 1], vertex)
+            if edge not in owners:
+                owners[edge] = (i, vertex)
+                boundary.add(edge)
+            else:
+                other, end = owners[edge]
+                neighbours.setdefault(other, []).append(i)
+                neighbours.setdefault(i, []).append(other)
+                if edge in boundary:
+                    boundary.remove(edge)
+                    if vertex == end:
+                        conflicts.add(edge)
+                else:
+                    non_manifold.add(edge)
+                    conflicts.discard(edge)
+            current = _subtract(topology.vertices[vertex], origin)
+            area = _add(area, _cross(previous, current))
+            previous = current
+        if not any(area):
+            zero_area.append(i)
+
+    visited = set()
+    used = set()
+    shared = set()
+    components = []
+    for face_id in range(len(topology.faces)):
+        if face_id in visited:
+            continue
+        faces = []
+        vertices = set()
+        stack = [face_id]
+        visited.add(face_id)
+        while stack:
+            current_id = stack.pop()
+            faces.append(current_id)
+            vertices.update(topology.faces[current_id])
+            for other in neighbours.get(current_id, ()):
+                if other not in visited:
+                    visited.add(other)
+                    stack.append(other)
+        shared.update(vertices.intersection(used))
+        used.update(vertices)
+        low = [min(topology.vertices[v][ax] for v in vertices) for ax in range(3)]
+        high = [max(topology.vertices[v][ax] for v in vertices) for ax in range(3)]
+        components.append({
+            "face_indices": sorted(faces),
+            "vertex_indices": sorted(vertices),
+            "collision": {
+                "shape": "box",
+                "center": [(a + b) * 0.5 for a, b in zip(low, high)],
+                "half_extents": [(b - a) * 0.5 for a, b in zip(low, high)],
+            },
+        })
+    return {
+        "components": components,
+        "boundary_edges": [list(edge) for edge in sorted(boundary)],
+        "non_manifold_edges": [list(edge) for edge in sorted(non_manifold)],
+        "winding_conflicts": [list(edge) for edge in sorted(conflicts)],
+        "zero_area_faces": zero_area,
+        "duplicate_faces": duplicates,
+        "unused_vertices": [i for i in range(len(topology.vertices)) if i not in used],
+        "shared_vertices": sorted(shared),
+    }
 
 
 @dataclass(frozen=True)
@@ -46,6 +148,22 @@ class MeshEditResult:
     affected_faces: tuple[int, ...] = ()
     face_sources: tuple[int, ...] = ()
     metadata: dict[str, object] = field(default_factory=dict)
+
+
+def split_mesh_components(topology: MeshTopology) -> tuple[MeshEditResult, ...]:
+    """Separate shells in mesh space with indices to remap per-face and vertex data."""
+    parts = []
+    for component in inspect_mesh_topology(topology)["components"]:
+        sources = tuple(component["face_indices"])
+        faces = [topology.faces[index] for index in sources]
+        vertices, polygons, used = _compact_vertices(topology.vertices, faces)
+        parts.append(MeshEditResult(
+            topology=MeshTopology(tuple(vertices), tuple(polygons)),
+            operation="split_mesh_components",
+            face_sources=sources,
+            metadata={"vertex_sources": used, "collision": component["collision"]},
+        ))
+    return tuple(parts)
 
 
 def split_edge_loop(
@@ -515,7 +633,7 @@ def _remove_adjacent_duplicates(face: Polygon) -> Polygon:
     return tuple(result)
 
 
-def _compact_vertices(vertices: list[Point3], faces: list[Polygon]) -> tuple[list[Point3], list[Polygon], list[int]]:
+def _compact_vertices(vertices: Sequence[Point3], faces: list[Polygon]) -> tuple[list[Point3], list[Polygon], list[int]]:
     used = sorted({index for face in faces for index in face})
     remap = {old: new for new, old in enumerate(used)}
     return [vertices[index] for index in used], [tuple(remap[index] for index in face) for face in faces], used

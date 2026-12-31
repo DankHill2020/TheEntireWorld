@@ -280,8 +280,10 @@ class AssetBrowserWidget(QWidget):
         database: AssetDatabase | None = None,
         registry: AssetTypeRegistry | None = None,
         defer_initial_refresh: bool = False,
+        create_game: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
+        self._create_game = create_game
         self.project_root = Path(project_root).expanduser().resolve()
         self.registry = registry or builtin_asset_type_registry()
         self.thumbnails = AssetThumbnailService()
@@ -334,6 +336,28 @@ class AssetBrowserWidget(QWidget):
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(7)
 
+        self._add_asset_actions(root)
+        self._add_asset_filters(root)
+        self._add_folder_navigation(root)
+        self._add_import_controls(root)
+
+        splitter = QSplitter(Qt.Horizontal, self)
+        splitter.setChildrenCollapsible(False)
+
+        self._add_folders_and_collections(splitter)
+        self._add_asset_views(splitter)
+        self._add_asset_inspector(splitter)
+
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 0)
+        splitter.setSizes([210, 800, 300])
+        root.addWidget(splitter, 1)
+
+        self._add_import_queue_and_results(root)
+        self._add_asset_footer(root)
+
+    def _add_asset_actions(self, root) -> None:
         title_row = QHBoxLayout()
         title = QLabel("Assets")
         title.setStyleSheet("font-size:15px; font-weight:700; color:#eaf6ff;")
@@ -373,6 +397,7 @@ class AssetBrowserWidget(QWidget):
         title_row.addWidget(self.vcs_button)
         root.addLayout(title_row)
 
+    def _add_asset_filters(self, root) -> None:
         filter_row = QHBoxLayout()
         self.search_edit = QLineEdit(self)
         self.search_edit.setPlaceholderText("Search…  type:tc.texture  state:authored  cook:uncooked  rev>=2  -status:missing")
@@ -431,6 +456,7 @@ class AssetBrowserWidget(QWidget):
         filter_row.addWidget(self.view_combo)
         root.addLayout(filter_row)
 
+    def _add_folder_navigation(self, root) -> None:
         navigation_row = QHBoxLayout()
         self.back_folder_button = QPushButton("←")
         self.back_folder_button.setFixedWidth(30)
@@ -459,6 +485,7 @@ class AssetBrowserWidget(QWidget):
         navigation_row.addWidget(self.new_folder_button)
         root.addLayout(navigation_row)
 
+    def _add_import_controls(self, root) -> None:
         self.import_drop_zone = _AssetDropZone(self)
         self.import_drop_zone.setAccessibleName("Asset import drop area")
         self.import_drop_zone.setAccessibleDescription(
@@ -513,9 +540,7 @@ class AssetBrowserWidget(QWidget):
         )
         root.addWidget(self.empty_state)
 
-        splitter = QSplitter(Qt.Horizontal, self)
-        splitter.setChildrenCollapsible(False)
-
+    def _add_folders_and_collections(self, splitter) -> None:
         folder_panel = QFrame(splitter)
         folder_layout = QVBoxLayout(folder_panel)
         folder_layout.setContentsMargins(0, 0, 5, 0)
@@ -549,6 +574,7 @@ class AssetBrowserWidget(QWidget):
         folder_layout.addWidget(self.collection_tree)
         splitter.addWidget(folder_panel)
 
+    def _add_asset_views(self, splitter) -> None:
         self.asset_stack = QStackedWidget(splitter)
         self.asset_tree = _AssetTreeWidget(self.asset_stack)
         self.asset_tree.setAccessibleName("Assets detail list")
@@ -595,6 +621,7 @@ class AssetBrowserWidget(QWidget):
         self.asset_stack.setCurrentWidget(self.asset_grid)
         splitter.addWidget(self.asset_stack)
 
+    def _add_asset_inspector(self, splitter) -> None:
         inspector_scroll = QScrollArea(splitter)
         inspector_scroll.setAccessibleName("Asset inspector")
         inspector_scroll.setWidgetResizable(True)
@@ -734,12 +761,8 @@ class AssetBrowserWidget(QWidget):
         inspector_layout.addWidget(tip)
         inspector_scroll.setWidget(inspector)
         splitter.addWidget(inspector_scroll)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setStretchFactor(2, 0)
-        splitter.setSizes([210, 800, 300])
-        root.addWidget(splitter, 1)
 
+    def _add_import_queue_and_results(self, root) -> None:
         self.import_queue_panel = QFrame(self)
         queue_layout = QVBoxLayout(self.import_queue_panel)
         queue_layout.setContentsMargins(6, 6, 6, 6)
@@ -787,6 +810,7 @@ class AssetBrowserWidget(QWidget):
         self.import_result_panel.setVisible(False)
         root.addWidget(self.import_result_panel)
 
+    def _add_asset_footer(self, root) -> None:
         footer = QHBoxLayout()
         self.summary_label = QLabel("")
         self.summary_label.setStyleSheet("color:#8299aa; font-size:10px;")
@@ -857,17 +881,28 @@ class AssetBrowserWidget(QWidget):
         menu._tc_child_menus = list(family_menus.values())
 
     def create_starter_game(self) -> None:
+        if self._create_game is not None:
+            self._create_game()
+            return
         from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
         from tech_connector.ui.game_engine.game_template_dialog import GameTemplateDialog
 
         api = TCEditorAPI(self.project_root, database=self.database, registry=self.registry)
         dialog = GameTemplateDialog(self.project_root, self, api=api)
-        if dialog.exec() != QDialog.Accepted or not dialog.receipt:
-            return
+        # The standalone asset browser has no level viewport or Play controller.
+        home = dialog.next_action.findData("home")
+        dialog.next_action.setItemText(home, "Stay in Content Browser")
+        dialog.next_action.setCurrentIndex(home)
+        dialog.next_action.setEnabled(False)
+        try:
+            if dialog.exec() != QDialog.Accepted or not dialog.receipt:
+                return
+            receipt = dict(dialog.receipt)
+        finally:
+            dialog.deleteLater()
         self.refresh()
-        receipt = dialog.receipt
         self.statusMessage.emit(
-            f"Created {receipt['template_id']}/{receipt['variant_id']}; the default Level passed Play-readiness checks."
+            f"Created {receipt['template_id']}/{receipt['variant_id']}. Open the new level in Garden to play."
         )
 
     def _collect_refresh_inventory(self) -> dict[str, object]:

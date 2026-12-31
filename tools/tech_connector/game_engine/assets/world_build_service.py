@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 import math
+import zipfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from tech_connector.game_engine.authoring.procedural_spatial_service import HeightField
 
 from .asset_database_service import AssetDatabase, DerivedArtifact
-from .world_asset_service import WorldAssetService, build_terrain_preview
+from .world_asset_service import WorldAssetService, _navigation_point, _resolution_cap, build_terrain_preview, compile_world_payload
 
 
 WORLD_BUILD_SCHEMA = "tech_connector.world_build.v1"
@@ -76,7 +78,7 @@ class WorldBuildService:
         for level in range(lod_count):
             stride = 2 ** level
             x_indices = _sample_indices(field.width, stride); z_indices = _sample_indices(field.depth, stride)
-            vertices = [[x * field.cell_size, field.heights[z * field.width + x], z * field.cell_size]
+            vertices = [[x * field.cell_size, field.heights[z * field.width + x], z * field.spacing_z]
                         for z in z_indices for x in x_indices]
             columns = len(x_indices); indices: list[int] = []
             for z in range(len(z_indices) - 1):
@@ -87,13 +89,16 @@ class WorldBuildService:
                          "triangle_count": len(indices) // 3})
             if len(x_indices) <= 2 and len(z_indices) <= 2:
                 break
-        collision_lod = max(0, min(len(lods) - 1, int(dict(values.get("collision") or {}).get("lod", 1))))
+        collision = dict(values.get("collision") or {})
+        collision_lod = max(0, min(len(lods) - 1, int(collision.get("lod", 1))))
+        enabled = bool(collision.get("enabled", True))
+        mesh = lods[collision_lod] if enabled else {"vertices": [], "indices": [], "triangle_count": 0}
         payload = {"schema": WORLD_BUILD_SCHEMA, "kind": "terrain_geometry", "asset_id": asset_id,
                    "platform": platform, "quality": quality, "bounds": _terrain_bounds(field),
-                   "lods": lods, "collision": {"lod": collision_lod, "vertices": lods[collision_lod]["vertices"],
-                                                 "indices": lods[collision_lod]["indices"]}}
+                   "lods": lods, "collision": {"enabled": enabled, "lod": collision_lod,
+                                                "vertices": mesh["vertices"], "indices": mesh["indices"]}}
         stats = {"lod_count": len(lods), "lod0_vertices": len(lods[0]["vertices"]),
-                 "lod0_triangles": lods[0]["triangle_count"], "collision_triangles": lods[collision_lod]["triangle_count"]}
+                 "lod0_triangles": lods[0]["triangle_count"], "collision_triangles": mesh["triangle_count"]}
         return payload, stats
 
     def _navigation_mesh(self, asset_id: str, *, platform: str, quality: str):
@@ -105,35 +110,55 @@ class WorldBuildService:
         modifiers = [dict(row) for row in values.get("modifiers") or () if bool(dict(row).get("enabled", True))]
         tiles: list[dict[str, Any]] = []; polygon_count = 0
         tile_size = max(1.0, float(values.get("tile_size", 1024.0)))
+        blocked = {tuple(cell) for cell in values.get("blocked_cells") or ()}
+        if any(len(cell) != 2 or any(type(v) is not int or v < 0 for v in cell) for cell in blocked):
+            raise ValueError("Blocked cells require non-negative integer tile coordinates.")
         for terrain_id in terrain_ids:
-            terrain = _heightfield(build_terrain_preview(self.world.properties(terrain_id), maximum_resolution=_resolution_cap(platform, quality)))
+            properties = self.world.properties(terrain_id)
+            if not dict(properties.get("navigation") or {}).get("affects_navigation", True):
+                continue
+            terrain = _heightfield(build_terrain_preview(properties, maximum_resolution=_resolution_cap(platform, quality)))
+            columns, rows = terrain.width - 1, terrain.depth - 1
+            dx, dz = terrain.cell_size, terrain.spacing_z
+            extent = (columns * dx, rows * dz)
+            regions = [(_navigation_point(region.get("minimum"), extent),
+                        _navigation_point(region.get("maximum"), extent), str(region.get("area") or "Walkable"))
+                       for region in modifiers]
+            # Compute each face slope once. A central derivative at a vertex can
+            # cancel opposite cliffs and incorrectly label both faces as flat.
+            slopes = [math.inf] * (columns * rows)
+            names = ["Walkable"] * (columns * rows)
+            for z in range(rows):
+                for x in range(columns):
+                    if (int(x * dx // tile_size), int(z * dz // tile_size)) in blocked:
+                        continue
+                    u, v = (x + 0.5) / columns, (z + 0.5) / rows
+                    index = z * columns + x
+                    for low, high, name in regions:
+                        if low[0] <= u <= high[0] and low[1] <= v <= high[1]:
+                            names[index] = name
+                    if float(areas.get(names[index], areas["Walkable"]).get("cost", 1.0)) < 0.0:
+                        continue
+                    a = z * terrain.width + x
+                    h0, h1 = terrain.heights[a], terrain.heights[a + 1]
+                    h3, h2 = terrain.heights[a + terrain.width], terrain.heights[a + terrain.width + 1]
+                    steepest = max(math.hypot((h1 - h0) / dx, (h3 - h0) / dz),
+                                   math.hypot((h2 - h3) / dx, (h2 - h1) / dz))
+                    slopes[index] = math.degrees(math.atan(steepest))
             for agent in agents:
                 maximum_slope = float(agent.get("maximum_slope", 45.0))
                 agent_name = str(agent.get("name") or "Agent")
                 by_tile: dict[tuple[int, int], list[dict[str, Any]]] = {}
-                for z in range(terrain.depth - 1):
-                    for x in range(terrain.width - 1):
-                        world_x, world_z = x * terrain.cell_size, z * terrain.cell_size
-                        slope = terrain.sample_slope_degrees(world_x, world_z)
-                        if slope > maximum_slope:
-                            continue
-                        heights = [terrain.heights[z * terrain.width + x], terrain.heights[z * terrain.width + x + 1],
-                                   terrain.heights[(z + 1) * terrain.width + x + 1], terrain.heights[(z + 1) * terrain.width + x]]
-                        u = (x + 0.5) / max(1, terrain.width - 1); v = (z + 0.5) / max(1, terrain.depth - 1)
-                        area_name = "Walkable"
-                        for modifier in modifiers:
-                            minimum, maximum = list(modifier.get("minimum") or [0, 0]), list(modifier.get("maximum") or [1, 1])
-                            if float(minimum[0]) <= u <= float(maximum[0]) and float(minimum[-1]) <= v <= float(maximum[-1]):
-                                area_name = str(modifier.get("area") or "Walkable")
-                        area_cost = float(areas.get(area_name, areas["Walkable"]).get("cost", 1.0))
-                        if area_cost < 0.0:
-                            continue
-                        polygon = {"vertices": [[world_x, heights[0], world_z], [world_x + terrain.cell_size, heights[1], world_z],
-                                                 [world_x + terrain.cell_size, heights[2], world_z + terrain.cell_size],
-                                                 [world_x, heights[3], world_z + terrain.cell_size]],
-                                   "area": area_name, "cost": area_cost, "slope": slope}
-                        by_tile.setdefault((int(world_x // tile_size), int(world_z // tile_size)), []).append(polygon)
-                        polygon_count += 1
+                for x, z in _walkable_cells(slopes, columns, rows, dx, dz, maximum_slope, agent):
+                    world_x, world_z = x * dx, z * dz
+                    index = z * columns + x
+                    area_name = names[index]
+                    area_cost = float(areas.get(area_name, areas["Walkable"]).get("cost", 1.0))
+                    polygon = {"vertices": [[vx * dx, terrain.heights[vz * terrain.width + vx], vz * dz]
+                                             for vx, vz in ((x, z), (x+1, z), (x+1, z+1), (x, z+1))],
+                               "area": area_name, "cost": area_cost, "slope": slopes[index]}
+                    by_tile.setdefault((int(world_x // tile_size), int(world_z // tile_size)), []).append(polygon)
+                    polygon_count += 1
                 for (tile_x, tile_z), polygons in sorted(by_tile.items()):
                     tiles.append({"id": f"{terrain_id}:{agent_name}:{tile_x}:{tile_z}", "terrain_asset_id": terrain_id,
                                   "agent": agent_name, "x": tile_x, "z": tile_z, "polygons": polygons})
@@ -157,7 +182,7 @@ class WorldBuildService:
                 for x in range(field.width):
                     left = field.heights[z * field.width + max(0, x - 1)]; right = field.heights[z * field.width + min(field.width - 1, x + 1)]
                     down = field.heights[max(0, z - 1) * field.width + x]; up = field.heights[min(field.depth - 1, z + 1) * field.width + x]
-                    normal = _normalize((left - right, 2.0 * field.cell_size, down - up))
+                    normal = _normalize(((left - right) / field.cell_size, 2.0, (down - up) / field.spacing_z))
                     direct = max(0.0, sum(a * b for a, b in zip(normal, direction)))
                     ambient = 0.18 + 0.32 * max(0.0, normal[1])
                     irradiance.append(round((ambient + direct * 0.82) * intensity, 6)); sample_count += 1
@@ -195,35 +220,100 @@ class WorldBuildService:
                          "source_triangles": source_triangles, "proxy_triangles": proxy_triangles}
 
     def _partition(self, asset_id: str, *, platform: str, quality: str):
-        values = self.world.properties(asset_id); cell_size = max(1.0, float(values.get("cell_size", 12800.0)))
-        members: list[dict[str, Any]] = []
-        for layer_id in values.get("data_layer_ids") or ():
+        values = self.world.properties(asset_id)
+        cell_size = float(values.get("cell_size", 12800.0))
+        if not math.isfinite(cell_size) or cell_size <= 0.0:
+            raise ValueError("Partition cell size must be finite and positive.")
+        loading_range = float(values.get("loading_range", 76800.0))
+        layers = []
+        by_asset: dict[str, set[str]] = {}
+        by_actor: dict[str, set[str]] = {}
+        for layer_id in dict.fromkeys(values.get("data_layer_ids") or ()):
             record = self.database.asset(str(layer_id))
-            if record is None or record.asset_type != "tc.data_layer": continue
+            if record is None or record.asset_type != "tc.data_layer":
+                raise ValueError(f"Missing partition data layer: {layer_id}")
             layer = self.world.properties(record.asset_id)
-            for index, member_id in enumerate(layer.get("asset_ids") or ()):
-                # Stable fallback placement keeps unpositioned assets deterministic until actor bounds are available.
-                digest = int.from_bytes(str(member_id).encode("utf-8")[:8].ljust(8, b"0"), "little")
-                x, z = float((digest % 17) * cell_size), float(((digest // 17) % 17) * cell_size)
-                members.append({"asset_id": str(member_id), "data_layer_id": record.asset_id,
-                                "cell": [int(x // cell_size), int(z // cell_size)]})
-        cells: dict[tuple[int, int], list[dict[str, Any]]] = {}
-        for member in members: cells.setdefault(tuple(member["cell"]), []).append(member)
-        rows = [{"id": f"cell:{x}:{z}", "x": x, "z": z, "members": items,
+            if layer.get("kind") == "editor":
+                continue
+            layers.append({"id": record.asset_id, "state": str(layer.get("initial_state") or "loaded")})
+            for member_id in layer.get("asset_ids") or ():
+                by_asset.setdefault(str(member_id), set()).add(record.asset_id)
+            for path in layer.get("actor_paths") or ():
+                by_actor.setdefault(str(path).lstrip("/"), set()).add(record.asset_id)
+        cells: dict[tuple[int, int, tuple[str, ...]], list[dict[str, Any]]] = {}
+        level_id = str(values.get("source_level_id") or "")
+        actors = _level_actors(self.database, level_id) if level_id else []
+        placed: set[str] = set()
+        actor_names: set[str] = set()
+        matched_paths: set[str] = set()
+        for actor in actors:
+            name = str(actor.get("name") or actor.get("id") or "Entity")
+            actor_names.add(name)
+            paths = {str(actor[key]).lstrip("/") for key in ("name", "path", "entity_id", "id") if actor.get(key)}
+            matches = paths.intersection(by_actor)
+            matched_paths.update(matches)
+            render = dict(actor.get("render") or {})
+            assets = {str(key) for key in (actor.get("asset_id"), render.get("mesh_asset_id"), render.get("mesh"))
+                      if key and str(key) in by_asset}
+            placed.update(assets)
+            membership = set().union(*(by_actor[path] for path in matches), *(by_asset[key] for key in assets))
+            if not membership:
+                continue
+            position = dict(actor.get("transform") or {}).get("position") or (0.0, 0.0, 0.0)
+            x, z = math.floor(float(position[0]) / cell_size), math.floor(float(position[2]) / cell_size)
+            key = tuple(sorted(membership))
+            cells.setdefault((x, z, key), []).append({"entity": name, "cell": [x, z],
+                "asset_id": min(assets) if assets else str(actor.get("entity_id") or name),
+                "data_layers": list(key), "placement": "actor"})
+        # Legacy layers may contain asset references without any placed actor.
+        # Keep these explicitly marked estimates separate from player entities.
+        for member_id in sorted(set(by_asset) - placed):
+            digest = int.from_bytes(hashlib.sha256(member_id.encode("utf-8")).digest()[:8], "little")
+            x, z = digest % 17, (digest // 17) % 17
+            for layer_id in sorted(by_asset[member_id]):
+                cells.setdefault((x, z, (layer_id,)), []).append({"asset_id": member_id, "cell": [x, z],
+                    "data_layer_id": layer_id, "placement": "unpositioned"})
+        rows = [{"id": f"cell:{x}:{z}:" + "+".join(key), "x": x, "z": z, "members": items,
+                 "entities": [item["entity"] for item in items if "entity" in item],
+                 "data_layers": list(key), "memory_mb": 4.0 * len(items),
                  "bounds": [x * cell_size, z * cell_size, (x + 1) * cell_size, (z + 1) * cell_size]}
-                for (x, z), items in sorted(cells.items())]
+                for (x, z, key), items in sorted(cells.items())]
+        budgets = compile_world_payload("tc.world_partition", values, platform=platform, quality=quality)["runtime"]["budgets"]
+        budgets["loading_range"] = loading_range
+        sources = []
+        for source in values.get("streaming_sources") or ():
+            name = str(source.get("entity") or source.get("name") or "")
+            if name in actor_names:
+                sources.append({"entity": name, "priority": int(source.get("priority", 0)),
+                                "loading_range": loading_range * float(source.get("range_multiplier", 1.0))})
         payload = {"schema": WORLD_BUILD_SCHEMA, "kind": "streaming_cells", "asset_id": asset_id,
                    "platform": platform, "quality": quality, "cell_size": cell_size,
-                   "loading_range": float(values.get("loading_range", 76800.0)), "cells": rows,
-                   "streaming_sources": list(values.get("streaming_sources") or ()),
-                   "budgets": dict(values.get("budgets") or {})}
-        return payload, {"cell_count": len(rows), "member_count": len(members)}
+                   "loading_range": loading_range, "cells": rows, "data_layers": layers,
+                   "streaming_sources": list(values.get("streaming_sources") or ()), "sources": sources,
+                   "unresolved_actor_paths": sorted(set(by_actor) - matched_paths), "budgets": budgets}
+        return payload, {"cell_count": len(rows), "member_count": sum(map(len, cells.values())),
+                         "unpositioned_assets": len(set(by_asset) - placed)}
+
+
+def _level_actors(database: AssetDatabase, level_id: str) -> list[dict]:
+    """Read only the bounded manifest. Embedded geometry is unnecessary for spatial indexing."""
+    from ..runtime.runtime_participation_service import runtime_entity_copy
+    from ..scene.federated_scene_service import FederatedSceneDocument
+
+    record = database.asset(level_id)
+    if record is None or record.asset_type != "tc.level":
+        raise ValueError(f"Missing partition level: {level_id}")
+    with zipfile.ZipFile(record.source_path) as archive:
+        manifests = [item for item in archive.infolist() if item.filename == "manifest.json"]
+        if len(manifests) != 1 or manifests[0].file_size > 32 * 1024 * 1024:
+            raise ValueError("A partition requires a single bounded level manifest.")
+        document = FederatedSceneDocument.from_dict(json.loads(archive.read(manifests[0])))
+    world = document.metadata.get("runtime_world") or {}
+    return [actor for item in world.get("entities") or () if (actor := runtime_entity_copy(item)) is not None]
 
 
 def _heightfield(payload: Mapping[str, Any]) -> HeightField:
-    return HeightField(int(payload["width"]), int(payload["depth"]), float(payload["cell_size"]),
-                       tuple(float(value) for value in payload["heights"]), tuple(payload.get("origin") or (0, 0, 0)),
-                       {key: tuple(float(value) for value in rows) for key, rows in dict(payload.get("attributes") or {}).items()})
+    return HeightField.from_dict(payload)
 
 
 def _terrain_ids(values: Mapping[str, Any], database: AssetDatabase) -> tuple[str, ...]:
@@ -231,10 +321,29 @@ def _terrain_ids(values: Mapping[str, Any], database: AssetDatabase) -> tuple[st
     return tuple(value for value in explicit if (database.asset(value) and database.asset(value).asset_type == "tc.terrain"))
 
 
-def _resolution_cap(platform: str, quality: str) -> int:
-    platform_cap = {"mobile": 129, "web": 129, "switch": 129}.get(str(platform).casefold(), 513)
-    quality_cap = {"low": 65, "medium": 129, "high": 257, "epic": 513}.get(str(quality).casefold(), 257)
-    return min(platform_cap, quality_cap)
+def _walkable_cells(slopes, columns, rows, dx, dz, maximum_slope, agent):
+    """Conservative planar clearance at quad centers, using summed blocker counts."""
+    radius = max(0.0, float(agent.get("radius", 0.0)))
+    rx, rz = math.ceil(radius / dx - 0.5), math.ceil(radius / dz - 0.5)
+    if not rx and not rz:
+        for i, slope in enumerate(slopes):
+            if slope <= maximum_slope:
+                yield i % columns, i // columns
+        return
+    if 2 * rx >= columns or 2 * rz >= rows:
+        return
+    blocked = [[0] * (columns + 1) for _ in range(rows + 1)]
+    for z in range(rows):
+        total = 0
+        for x in range(columns):
+            total += slopes[z * columns + x] > maximum_slope
+            blocked[z + 1][x + 1] = blocked[z][x + 1] + total
+    for z in range(rz, rows - rz):
+        top, bottom = blocked[z - rz], blocked[z + rz + 1]
+        for x in range(rx, columns - rx):
+            left, right = x - rx, x + rx + 1
+            if bottom[right] - top[right] == bottom[left] - top[left]:
+                yield x, z
 
 
 def _sample_indices(length: int, stride: int) -> list[int]:
@@ -245,7 +354,7 @@ def _sample_indices(length: int, stride: int) -> list[int]:
 
 def _terrain_bounds(field: HeightField) -> list[float]:
     return [0.0, min(field.heights), 0.0, (field.width - 1) * field.cell_size,
-            max(field.heights), (field.depth - 1) * field.cell_size]
+            max(field.heights), (field.depth - 1) * field.spacing_z]
 
 
 def _normalize(vector: tuple[float, float, float]) -> tuple[float, float, float]:

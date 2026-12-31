@@ -7,7 +7,7 @@ HOST_FILES = {
     "3ds_max": Path("max_tools/Rigging/rigging_host_adapter.py"),
     "houdini": Path("houdini_tools/Rigging/rigging_host_adapter.py"),
     "tc_graph": Path(
-        "tech_connector/game_engine/integration/tc_rigging_host_adapter.py"
+        "tech_connector/game_engine/authoring/tc_rigging_host_adapter.py"
     ),
 }
 

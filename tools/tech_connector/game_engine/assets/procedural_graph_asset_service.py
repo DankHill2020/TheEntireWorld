@@ -5,7 +5,6 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -17,6 +16,7 @@ from tech_connector.game_engine.authoring.procedural_graph_tooling_service impor
 )
 from tech_connector.game_engine.authoring.procedural_task_graph_service import ProceduralTaskGraph
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
@@ -51,6 +51,29 @@ def procedural_graph_defaults(name: str = "ProceduralGraph") -> dict[str, Any]:
     }
 
 
+def _import_properties(name, graph):
+    """Return the actual graph document and the complete set of explicit project links."""
+    if not graph.nodes or not graph.output_node:
+        raise ValueError("A graph import requires nodes and a selected output.")
+    values = procedural_graph_defaults(name)
+    values["graph"] = graph.to_dict()
+    return values, [(key, "procedural_reference") for key in sorted(_references(values))]
+
+
+def import_graph(service, graph, folder):
+    """Publish the final graph and all its edges without writing a placeholder first."""
+    from .asset_operations_service import _safe_asset_name
+
+    values, edges = _import_properties(graph.name, graph)
+    if any(service.database.asset(key) is None for key, _ in edges):
+        raise ValueError("Resolve all missing procedural asset references before importing.")
+    document = {"type_id": "tc.procedural_graph", "name": _safe_asset_name(graph.name),
+                "schema": "tech_connector.asset.procedural_graph.v1", "properties": values}
+    receipt, = service.operations._create_documents(folder, [(document, {}, edges)])
+    service.cooker.clear(graph.graph_id)
+    return receipt
+
+
 class ProceduralGraphAssetService:
     def __init__(self, project_root: str | Path, database: AssetDatabase, cooker: ProceduralGraphCooker | None = None) -> None:
         self.project_root = Path(project_root).expanduser().resolve(); self.database = database
@@ -73,8 +96,8 @@ class ProceduralGraphAssetService:
         record, payload = self._load(asset_id); properties = procedural_graph_defaults() if replace else self.properties(asset_id)
         properties.update(deepcopy(dict(values or {})))
         graph = ProceduralGraph.from_dict(dict(properties.get("graph") or {})); properties["graph"] = graph.to_dict()
-        payload["properties"] = properties; temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, record.source_path)
+        payload["properties"] = properties
+        _write_asset_json(record.source_path, payload)
         dependencies = [(reference, "procedural_reference") for reference in sorted(_references(properties)) if self.database.asset(reference)]
         self.database.register_asset(record.source_path, record.asset_type, asset_id=asset_id, metadata=record.metadata, dependencies=dependencies)
         self.cooker.clear(graph.graph_id); return properties
@@ -152,10 +175,16 @@ def _references(value: Any) -> set[str]:
     refs: set[str] = set()
     if isinstance(value, Mapping):
         for key, nested in value.items():
-            if str(key).endswith("_asset_id") and str(nested): refs.add(str(nested))
+            if (key == "asset_id" or str(key).endswith("_asset_id")) and nested:
+                refs.add(str(nested))
+            elif (key == "asset_ids" or str(key).endswith("_asset_ids")) and isinstance(nested, (list, tuple)):
+                refs.update(str(item) for item in nested if item)
             refs.update(_references(nested))
     elif isinstance(value, (list, tuple)):
-        for nested in value: refs.update(_references(nested))
+        for nested in value:
+            refs.update(_references(nested))
+    elif isinstance(value, str) and value.startswith("tc.asset."):
+        refs.add(value)
     return refs
 
 

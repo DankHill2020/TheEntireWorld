@@ -15,6 +15,9 @@ class AISTUDIOBRIDGE_API UAIStudioBridgeLibrary : public UBlueprintFunctionLibra
     GENERATED_BODY()
 
 public:
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Blueprint")
+    static bool SaveWritableBlueprintPackage(UBlueprint* Blueprint);
+
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Animation")
     static FString InspectAnimBlueprintGraph(UAnimBlueprint* AnimBlueprint);
 
@@ -70,6 +73,9 @@ public:
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Blueprint")
     static FString DescribeBlueprintNodeAction(UBlueprint* Blueprint, FName GraphName, const FString& NodeWithCategory);
+
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Blueprint")
+    static FString EvaluateBlueprintBooleanGate(UBlueprint* Blueprint, FName FunctionName, const FString& CasesJson);
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Blueprint")
     static FString SearchBlueprintNodeActions(UBlueprint* Blueprint, FName GraphName, const FString& Query, int32 MaxResults = 50);
@@ -143,6 +149,12 @@ public:
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Physics")
     static FString CreatePhysicsAsset(const FString& SkeletalMeshPath, const FString& AssetPath, bool bAssignToMesh = true);
 
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Skeletal Mesh")
+    static FString InspectSkeletalMeshLODs(const FString& SkeletalMeshPath);
+
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Skeletal Mesh")
+    static FString ConfigureSkeletalMeshDistanceLODs(const FString& SkeletalMeshPath, const TArray<float>& TriangleRatios, const TArray<float>& ScreenSizes, bool bSave = true);
+
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Physics")
     static FString AddPhysicsBody(const FString& PhysicsAssetPath, FName BoneName, const FString& ShapeType = TEXT("capsule"));
 
@@ -183,7 +195,7 @@ public:
     static FString InspectReflectedAsset(const FString& AssetPath, const TArray<FName>& PropertyNames);
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Domain")
-    static FString SetReflectedAssetProperty(const FString& AssetPath, FName PropertyName, const FString& ValueJson);
+    static FString SetReflectedAssetProperty(const FString& AssetPath, FName PropertyName, const FString& ValueJson, bool bSave = true);
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Domain")
     static FString AddObjectReferenceToReflectedArray(const FString& AssetPath, FName PropertyName, const FString& ObjectPath);

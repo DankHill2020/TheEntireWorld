@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -175,13 +176,129 @@ def lighting_profile(profile_id: str | None) -> LightingProfile:
     return _PROFILES[key]
 
 
+# A display look is independent of the environment preset. It never replaces a
+# level's sun, exposure, sky, gameplay, or material assignments.
+RENDER_LOOK_LABELS = {
+    "classic": "Garden Classic",
+    "filmic": "Filmic",
+    "graphic": "Graphic Toon",
+    "pixel_8bit": "8-bit Pixel",
+    "pixel_16bit": "16-bit Pixel",
+}
+
+# Older levels keep their original reflection probe response and clear air.
+# Authoring, the manifest writer and the editor share these field defaults.
+ENVIRONMENT_DEFAULTS = {
+    "sky_lighting": False, "reflection_strength": 1.0, "distance_fog": 0.0,
+    "screen_space_reflections": False, "screen_space_bounce": False,
+    "weather_shelter": False, "initial_snow_cover": 0.0, "snow_accumulation_seconds": 0.0,
+    "skybox_visible": True, "skybox_rotation": 0.0, "weather": "clear",
+    "weather_intensity": 0.7, "wind_speed": 1.5, "surface_wetness": 0.0,
+}
+WEATHER_LABELS = {"clear": "Clear", "mist": "Mist", "rain": "Rain", "snow": "Snow"}
+ENVIRONMENT_RANGES = {
+    "reflection_strength": (0.0, 4.0), "distance_fog": (0.0, 0.25),
+    "skybox_rotation": (-360.0, 360.0), "weather_intensity": (0.0, 1.0),
+    "wind_speed": (-12.0, 12.0), "surface_wetness": (0.0, 1.0),
+    "environment_intensity": (0.0, 16.0),
+    "initial_snow_cover": (0.0, 1.0), "snow_accumulation_seconds": (0.0, 86400.0),
+}
+
+
+def _validate_environment(settings: dict[str, Any]) -> None:
+    if settings.get("weather", "clear") not in tuple(WEATHER_LABELS):
+        raise ValueError(f"Unknown weather. Choose from {', '.join(WEATHER_LABELS)}.")
+    for key in ("skybox_visible", "sky_lighting", "screen_space_reflections", "screen_space_bounce", "weather_shelter"):
+        if key in settings and not isinstance(settings[key], bool):
+            raise ValueError(f"{key} must be a boolean.")
+    for key, (low, high) in ENVIRONMENT_RANGES.items():
+        if key not in settings:
+            continue
+        value = settings[key]
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or not low <= value <= high):
+            raise ValueError(f"{key} must be a finite number between {low} and {high}.")
+
+
+_LOOK_GRADES = {
+    "classic": {},
+    "filmic": {
+        "sky_lighting": True, "distance_fog": 0.0075,
+        "tone_mapper": "filmic", "contact_occlusion": 0.55, "color_saturation": 1.03, "color_contrast": 1.02,
+        "bloom_intensity": 0.09, "bloom_threshold": 1.35, "vignette_intensity": 0.09,
+    },
+    "graphic": {
+        "lighting_model": "toon", "toon_bands": 4, "rim_intensity": 0.26,
+        "tone_mapper": "classic", "color_saturation": 1.18, "color_contrast": 1.06,
+        "bloom_intensity": 0.0, "vignette_intensity": 0.0,
+    },
+}
+
+
+def _look_settings(look: str) -> dict[str, Any]:
+    if look not in RENDER_LOOK_LABELS:
+        raise ValueError(f"Unknown render look {look!r}. Choose from {', '.join(RENDER_LOOK_LABELS)}.")
+    if look in _LOOK_GRADES:
+        return dict(_LOOK_GRADES[look])
+
+    from tech_connector.game_engine.authoring.presentation_profile_service import create_presentation_profile
+
+    resolution = create_presentation_profile(look, look).resolution
+    return {
+        "output_width": resolution.base_width, "output_height": resolution.base_height,
+        "integer_scale": resolution.integer_scaling, "texture_filter": resolution.texture_filter,
+        "palette_limit": resolution.palette_limit, "dithering": resolution.dithering,
+        "pixel_sky": True,
+        "upscaler": "native", "quality": "native", "render_scale": 1.0,
+        "dynamic_resolution": False, "motion_blur": False, "sharpness": 0.0,
+        "bloom_intensity": 0.0, "vignette_intensity": 0.0, "color_saturation": 1.0,
+        "color_contrast": 1.0, "tone_mapper": "filmic", "lighting_model": "toon",
+        "contact_occlusion": 0.0, "toon_bands": 3 if look == "pixel_8bit" else 5, "rim_intensity": 0.12,
+    }
+
+
+RENDER_LOOK_KEYS = frozenset({"render_look", "look_base_settings"}).union(
+    *(_look_settings(look) for look in RENDER_LOOK_LABELS)
+)
+
+
+def apply_render_look(settings: Mapping[str, Any] | None, look: str) -> dict[str, Any]:
+    """Switch looks without carrying over a previous preset's resolution or post effects."""
+    current = dict(settings or {})
+    previous = current.get("render_look", "classic")
+    base = current.pop("look_base_settings", {})
+    for key in _look_settings(previous):
+        if key in base:
+            current[key] = base[key]
+        else:
+            current.pop(key, None)
+    changes = _look_settings(look)
+    if changes:
+        current["look_base_settings"] = {k: current[k] for k in changes if k in current}
+    current.update(changes, render_look=look)
+    return current
+
+
 def resolve_lighting_settings(settings: Mapping[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Apply profile defaults while preserving every explicit scene override."""
     overrides = dict(settings or {})
     profile = lighting_profile(overrides.get("lighting_profile"))
     rendering = deepcopy(dict(profile.rendering))
+    if "render_look" in overrides:
+        rendering.update(_look_settings(overrides["render_look"]))
     rendering.update(overrides)
+    _validate_environment(rendering)
+    if not isinstance(rendering.get("pixel_sky", False), bool):
+        raise ValueError("pixel_sky must be a boolean.")
+    if rendering.get("tone_mapper", "classic") not in ("classic", "filmic", "linear"):
+        raise ValueError("tone_mapper must be classic, filmic or linear.")
+    if rendering.get("palette_limit", 0) not in (0, 32, 256):
+        raise ValueError("palette_limit must be 0, 32 or 256 colors.")
+    if rendering.get("dithering", "none") not in ("none", "ordered"):
+        raise ValueError("dithering must be none or ordered.")
     rendering["lighting_profile"] = profile.profile_id
+    if not 0.0 <= float(rendering.get("contact_occlusion", 0.0)) <= 1.0:
+        raise ValueError("contact_occlusion must be between 0 and 1.")
     return rendering, deepcopy(dict(profile.sun))
 
 
@@ -207,3 +324,39 @@ def resolve_sky_customization(settings: Mapping[str, Any] | None) -> tuple[dict[
         for index in range(3)
     ])
     return rendering, sun
+
+
+def lighting_at_hour(hour: float) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Sample Garden's art-directed day cycle. Return only sky colors and the key light."""
+    if not math.isfinite(hour) or not 0.0 <= hour <= 24.0:
+        raise ValueError("Choose an hour from 0 to 24.")
+    keys = (
+        (0, "moonlight"), (4, "moonlight"), (5, "blue_hour"), (6, "sunrise"),
+        (10, "daylight"), (12, "midday_hard"), (17, "golden_hour"),
+        (18, "sunset"), (19, "blue_hour"), (21, "moonlight"), (24, "moonlight"),
+    )
+    # Animate via a smooth interpolation, including when wrapping midnight.
+    index = next(i for i in range(1, len(keys)) if keys[i][0] >= hour)
+    start, left = keys[index - 1]
+    end, right = keys[index]
+    fraction = (hour - start) / (end - start)
+    weight = fraction * fraction * (3 - 2 * fraction)
+    a, first = resolve_sky_customization({"lighting_profile": left})
+    b, second = resolve_sky_customization({"lighting_profile": right})
+
+    def blend(x: float, y: float) -> float:
+        return (1 - weight) * x + weight * y
+
+    colors = {
+        key: [blend(x, y) for x, y in zip(a[key], b[key])]
+        for key in ("sky_color", "ground_color", "horizon_color")
+    }
+    direction = [blend(x, y) for x, y in zip(first["direction"], second["direction"])]
+    length = math.hypot(*direction)
+    sun = {
+        "direction": [value / length for value in direction],
+        "color": [blend(x, y) for x, y in zip(first["color"], second["color"])],
+        "intensity": blend(first["intensity"], second["intensity"]),
+        "angular_radius_degrees": blend(first["angular_radius_degrees"], second["angular_radius_degrees"]),
+    }
+    return colors, sun

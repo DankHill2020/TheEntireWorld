@@ -80,23 +80,11 @@ def build_requirement_verification_chunks(
 ) -> list[dict[str, Any]]:
     """Normalize existing request contracts into stable verification units."""
 
-    semantic = (
-        semantic_contract.to_dict()
-        if hasattr(semantic_contract, "to_dict")
-        else dict(semantic_contract or {})
-    )
+    semantic = _contract_fields(semantic_contract)
     behavior = dict(behavior_contract or {})
     graph = dict(task_graph or {})
-    evidence_rows = _ordered_unique(
-        [
-            *[str(item) for item in candidate_steps or []],
-            *[
-                str(dict(item or {}).get("objective") or dict(item or {}).get("title") or "")
-                for item in list(graph.get("goals") or graph.get("tasks") or [])
-                if isinstance(item, dict)
-            ],
-        ]
-    )
+    # Extracted goals describe demand. Repeating them is not plan evidence.
+    evidence_rows = _ordered_unique([str(item) for item in candidate_steps or []])
     requirements: list[tuple[str, str, str]] = []
 
     def add(key: str, value: Any, source: str) -> None:
@@ -201,20 +189,28 @@ def build_requirement_fulfillment_links(
         has_plan_evidence = plan_evidence.strip() not in {"", "(no matching plan commitment)"}
         if "evidence_score" in chunk:
             has_plan_evidence = has_plan_evidence and float(chunk.get("evidence_score") or 0.0) >= 0.35
+        key = str(chunk.get("id") or "")
+        scoped = [row for row in proof_rows if isinstance(row, dict) and key and (
+            row.get("requirement_id") == key or (
+                isinstance(row.get("requirement_ids"), (list, tuple)) and key in row["requirement_ids"]))]
+        def passed(row):
+            flags = [row[k] for k in ("passed","ok","valid","success") if k in row]
+            return bool(flags) and all(flag is True for flag in flags) and not row.get("error")
         links.append({
-            "requirement_id": str(chunk.get("id") or ""),
+            "requirement_id": key,
             "requirement": str(chunk.get("requirement") or ""),
             "source": str(chunk.get("source") or ""),
             "plan_evidence": plan_evidence,
             "plan_evidence_score": float(chunk.get("evidence_score") or 0.0),
             "operation": str(operation or ""),
-            "implementation_artifacts": list(artifact_rows),
-            "validation_evidence": list(proof_rows),
+            "implementation_artifacts": list(artifact_rows) if has_plan_evidence else [],
+            "validation_evidence": scoped,
             "status": (
                 "validated"
-                if proof_rows
+                if scoped and all(passed(row) for row in scoped)
+                else "unverified" if scoped
                 else "implemented"
-                if artifact_rows
+                if artifact_rows and has_plan_evidence
                 else "planned"
                 if has_plan_evidence
                 else "unfulfilled"
@@ -297,16 +293,8 @@ def build_semantic_execution_contract(
     raw = str(prompt or "")
     normalized = _normalize_prompt(raw)
 
-    baseline = (
-        baseline_understanding.to_dict()
-        if hasattr(baseline_understanding, "to_dict")
-        else dict(baseline_understanding or {})
-    )
-    formulation = (
-        problem_formulation.to_dict()
-        if hasattr(problem_formulation, "to_dict")
-        else dict(problem_formulation or {})
-    )
+    baseline = _contract_fields(baseline_understanding)
+    formulation = _contract_fields(problem_formulation)
 
     clause_plan = _safe_clause_plan(normalized)
     intent_frame = _safe_intent_frame(normalized)
@@ -316,23 +304,23 @@ def build_semantic_execution_contract(
     lower = normalized.lower()
     host_domain = host or str(baseline.get("host") or "") or _detect_host(lower)
 
-    deliverable_type = _deliverable_type(
-        lower,
-        baseline=baseline,
-        scoped_query=scoped_query,
-        intent_frame=intent_frame,
-    )
-    goal_type = _goal_type(
-        lower,
-        deliverable_type=deliverable_type,
-        baseline=baseline,
-        intent_frame=intent_frame,
-    )
-    action = _canonical_action(
-        lower,
-        baseline=baseline,
-        intent_frame=intent_frame,
-        goal_type=goal_type,
+    # A negated verb can still appear as an action in the upstream keyword
+    # scan. Resolve that conflict before deriving goals, permissions and steps.
+    if _only_prohibits_execution(lower):
+        baseline = {
+            **baseline,
+            "live_host_execution_requested": False,
+            "read_only_requested": True,
+        }
+        if baseline.get("goal_type") == "execute":
+            baseline["goal_type"] = "respond"
+        if baseline.get("primary_action") == "execute":
+            baseline["primary_action"] = "respond"
+        if intent_frame.get("action") == "execute":
+            intent_frame = {**intent_frame, "action": "respond"}
+
+    deliverable_type, goal_type, action = _classify_request(
+        lower, baseline, scoped_query, intent_frame,
     )
 
     subject_type, subject_text = _subject(
@@ -362,38 +350,14 @@ def build_semantic_execution_contract(
         scoped_query=scoped_query,
     )
 
-    explicit_read_only = bool(
-        re.search(
-            r"\b(do not|don't|dont|never|without)\s+"
-            r"(edit|change|modify|write|save|apply|create|add|insert|execute|run)\b",
-            lower,
-        )
+    mutation_requested, execution_requested = _requested_actions(
+        lower, baseline, intent_frame, goal_type, host_domain,
     )
-    if "mutation_requested" in baseline:
-        mutation_requested = bool(baseline.get("mutation_requested"))
-    else:
-        mutation_requested = bool(
-            intent_frame.get("action") in {"add", "create", "modify", "repair", "refactor"}
-            or _contains_action(lower, "modify")
-        )
-    if baseline.get("read_only_requested"):
-        mutation_requested = False
-    if goal_type == "locate" or explicit_read_only:
-        mutation_requested = False
-
-    execution_requested = bool(
-        baseline.get("live_host_execution_requested")
-        or _contains_action(lower, "execute")
-    )
-    if not host_domain and execution_requested:
-        execution_requested = False
-
     read_only = not mutation_requested and not execution_requested
 
     constraints = _ordered_unique(
         [
             *[str(item) for item in baseline.get("constraints") or []],
-            *[str(item) for item in clause_plan.get("clauses") or [] if False],
             *[str(item) for item in intent_frame.get("negative_constraints") or []],
             *_extract_constraints(normalized),
         ]
@@ -476,18 +440,9 @@ def build_semantic_execution_contract(
             container_type = container_type or "scope"
         if (not goal or goal == "Respond to the request.") and formulated_goal:
             goal = formulated_goal
-        constraints = _ordered_unique([
-            *constraints,
-            *[str(value) for value in formulation.get("constraints") or []],
-        ])
-        assumptions = _ordered_unique([
-            *assumptions,
-            *[str(value) for value in formulation.get("assumptions") or []],
-        ])
-        evidence_required = _ordered_unique([
-            *evidence_required,
-            *[str(value) for value in formulation.get("evidence_required") or []],
-        ])
+        constraints = _merge_formulation_items(constraints, formulation, "constraints")
+        assumptions = _merge_formulation_items(assumptions, formulation, "assumptions")
+        evidence_required = _merge_formulation_items(evidence_required, formulation, "evidence_required")
         unresolved = [
             value for value in unresolved
             if not (value == "subject_behavior" and subject_text)
@@ -550,8 +505,80 @@ def build_semantic_execution_contract(
     )
 
 
+def _contract_fields(value: Any) -> dict[str, Any]:
+    return value.to_dict() if hasattr(value, "to_dict") else dict(value or {})
+
+
+def _classify_request(
+    lower: str,
+    baseline: dict[str, Any],
+    scoped_query: dict[str, Any],
+    intent_frame: dict[str, Any],
+) -> tuple[str, str, str]:
+    deliverable_type = _deliverable_type(
+        lower,
+        baseline=baseline,
+        scoped_query=scoped_query,
+        intent_frame=intent_frame,
+    )
+    goal_type = _goal_type(
+        lower,
+        deliverable_type=deliverable_type,
+        baseline=baseline,
+        intent_frame=intent_frame,
+    )
+    action = _canonical_action(
+        lower,
+        baseline=baseline,
+        intent_frame=intent_frame,
+        goal_type=goal_type,
+    )
+    return deliverable_type, goal_type, action
+
+
+def _requested_actions(
+    lower: str,
+    baseline: dict[str, Any],
+    intent_frame: dict[str, Any],
+    goal_type: str,
+    host_domain: str,
+) -> tuple[bool, bool]:
+    explicit_read_only = bool(
+        re.search(
+            r"\b(do not|don't|dont|never|without)\s+"
+            r"(edit|change|modify|write|save|apply|create|add|insert|execute|run)\b",
+            lower,
+        )
+    )
+    if "mutation_requested" in baseline:
+        mutation_requested = bool(baseline.get("mutation_requested"))
+    else:
+        mutation_requested = bool(
+            intent_frame.get("action") in {"add", "create", "modify", "repair", "refactor"}
+            or _contains_action(lower, "modify")
+        )
+    if baseline.get("read_only_requested"):
+        mutation_requested = False
+    if goal_type == "locate" or explicit_read_only:
+        mutation_requested = False
+
+    execution_requested = bool(
+        baseline.get("live_host_execution_requested")
+        or _contains_action(lower, "execute")
+    )
+    if not host_domain and execution_requested:
+        execution_requested = False
+    return mutation_requested, execution_requested
+
+
+def _merge_formulation_items(
+    values: list[str], formulation: dict[str, Any], field: str,
+) -> list[str]:
+    return _ordered_unique([*values, *(str(value) for value in formulation.get(field) or [])])
+
+
 def contract_from_decision(decision: dict[str, Any] | Any | None) -> dict[str, Any]:
-    data = decision.to_dict() if hasattr(decision, "to_dict") else dict(decision or {})
+    data = _contract_fields(decision)
     return dict(
         data.get("semantic_execution_contract")
         or data.get("semantic_contract")
@@ -852,7 +879,25 @@ def _extract_behavior_phrase(text: str) -> str:
     return ""
 
 
+_EXECUTION_VERB = re.compile(
+    r"\b(?:(?P<negative>do not|don['’]?t|never|without)\s+)?"
+    r"(?:" + "|".join(map(re.escape, _BEHAVIOR_VERBS["execute"])) + r")\b"
+)
+
+
+def _only_prohibits_execution(lower: str) -> bool:
+    """Distinguish a prohibition from a request with a separate positive step."""
+    found = False
+    for match in _EXECUTION_VERB.finditer(lower):
+        if not match.group("negative"):
+            return False
+        found = True
+    return found
+
+
 def _contains_action(lower: str, canonical: str) -> bool:
+    if canonical == "execute":
+        return any(not match.group("negative") for match in _EXECUTION_VERB.finditer(lower))
     terms = _BEHAVIOR_VERBS.get(canonical, (canonical,))
     return any(re.search(rf"\b{re.escape(term)}\b", lower) for term in terms)
 

@@ -154,6 +154,43 @@ def inspect_bone_hierarchy(skeletal_mesh_path: str, root_bone: str) -> dict:
     }
 
 
+def normalized_retarget_root(value):
+    """Unreal's unset FName stringifies to a nonempty sentinel."""
+    name = str(value).strip()
+    return "" if name.casefold() in ("none", "name_none") else name
+
+
+def assign_missing_retarget_root(asset_path: str, retarget_root: str) -> dict:
+    """Fill an unset root in memory without replacing the rig or saving unrelated edits."""
+    import unreal
+
+    requested = normalized_retarget_root(retarget_root)
+    if not requested:
+        raise ValueError("Specify the intended bone from the preview skeleton.")
+    before = inspect_ik_rig(asset_path)
+    if not before["skeletal_mesh"]:
+        raise ValueError("Assign a preview skeletal mesh before setting the retarget root.")
+    previous = before["retarget_root"]
+    if previous:
+        if previous.casefold() != requested.casefold():
+            raise ValueError(f"Retarget root already assigned to {previous}. No changes made.")
+        return dict(ok=True, changed=False, saved=False, inspection=before)
+    rig = _load_asset(unreal, asset_path)
+    controller = unreal.IKRigController.get_controller(rig)
+    if normalized_retarget_root(controller.get_retarget_root()):
+        raise RuntimeError("Retarget root changed during inspection. Inspect the rig again.")
+    with unreal.ScopedEditorTransaction("Assign missing IK retarget root"):
+        rig.modify()
+        if not controller.set_retarget_root(requested):
+            raise RuntimeError(f"IK Rig rejected bone {requested}. Inspect the preview skeleton.")
+        after = inspect_ik_rig(asset_path)
+        if (after["retarget_root"].casefold() != requested.casefold()
+                or after["chains"] != before["chains"]
+                or after["skeletal_mesh"] != before["skeletal_mesh"]):
+            raise RuntimeError("Rig readback mismatch. Unsaved changes may remain. Undo the root assignment.")
+    return dict(ok=True, changed=True, saved=False, inspection=after)
+
+
 def create_ik_rig(
     skeletal_mesh_path: str,
     destination_path: str,
@@ -168,6 +205,9 @@ def create_ik_rig(
     import unreal
 
     mesh = _load_asset(unreal, skeletal_mesh_path)
+    retarget_root = normalized_retarget_root(retarget_root)
+    if not retarget_root:
+        raise ValueError("Choose an explicit retarget root before creating or replacing the IK Rig.")
     asset_path = destination_path.rstrip("/") + "/" + asset_name
     existing = unreal.EditorAssetLibrary.load_asset(asset_path)
     if existing and not replace_existing:
@@ -209,6 +249,9 @@ def create_ik_rig(
             )
         added.append(actual_name)
 
+    observed = normalized_retarget_root(controller.get_retarget_root())
+    if observed.casefold() != retarget_root.casefold():
+        raise RuntimeError(f"IK Rig root mismatch before saving: expected {retarget_root}, got {observed!r}")
     if save and not unreal.EditorAssetLibrary.save_loaded_asset(rig, False):
         raise RuntimeError(f"Failed to save IK Rig: {asset_path}")
     report = inspect_ik_rig(asset_path)
@@ -238,11 +281,12 @@ def inspect_ik_rig(asset_path: str) -> dict:
                 "goal_name": str(controller.get_retarget_chain_goal(name)),
             }
         )
+    root = normalized_retarget_root(controller.get_retarget_root())
     return {
-        "ok": bool(mesh) and bool(chains) and bool(str(controller.get_retarget_root())),
+        "ok": bool(mesh) and bool(chains) and bool(root),
         "asset_path": asset_path,
         "skeletal_mesh": mesh.get_path_name().split(".")[0] if mesh else "",
-        "retarget_root": str(controller.get_retarget_root()),
+        "retarget_root": root,
         "chains": chains,
     }
 

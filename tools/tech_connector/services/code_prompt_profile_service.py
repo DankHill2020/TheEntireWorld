@@ -185,6 +185,18 @@ def apply_code_prompt_profile_to_decision(
     if normalized.mode == "auto":
         return decision
 
+    contract = getattr(decision, "semantic_execution_contract", None) or {}
+    intent = contract.get("request_intent") or {}
+    if normalized.mode == "edit" and (
+        intent.get("kind") in {"guidance", "code_reply", "run", "host_document"}
+        or intent and (getattr(decision, "request_understanding", None) or {}).get("read_only_requested")
+        or getattr(decision, "route", "") in {"action_graph", "dcc_query"}
+        or getattr(decision, "intent_category", "") in {"code_generation_guidance", "dcc_guidance"}
+        or getattr(decision, "operation_mode", "") in {"explain", "clarify"}
+        or (getattr(decision, "operation_mode", "") == "plan" and decision.mutation_scope == "read_only")
+    ):
+        decision.reasons.append("Edit mode cannot replace the requested action or broaden its permissions.")
+        return decision
     if normalized.mode in {"ask", "plan", "review"}:
         inferred_mutation = (
             str(getattr(decision, "mutation_scope", "") or "") != "read_only"
@@ -237,7 +249,7 @@ def apply_code_prompt_profile_to_decision(
         decision.requires_generation = True
         decision.requires_validation = True
         decision.mutation_scope = "project_code_mutation"
-        decision.requires_confirmation = normalized.permission != "automatic_safe"
+        decision.requires_confirmation = decision.requires_confirmation or normalized.permission != "automatic_safe"
         if str(getattr(decision, "provider", "")) in {"project_search", "chat"}:
             decision.route = "target_discovery"
             decision.provider = "target_discovery"

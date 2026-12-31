@@ -14,114 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-
-def _top_level_import_targets(tree: ast.Module, current_module: str) -> set[str]:
-    """Return imports that execute while a module is being initialized."""
-
-    targets: set[str] = set()
-
-    def is_main_guard(test: ast.expr) -> bool:
-        return (
-            isinstance(test, ast.Compare)
-            and isinstance(test.left, ast.Name)
-            and test.left.id == "__name__"
-            and len(test.ops) == 1
-            and isinstance(test.ops[0], ast.Eq)
-            and len(test.comparators) == 1
-            and isinstance(test.comparators[0], ast.Constant)
-            and test.comparators[0].value == "__main__"
-        )
-
-    def visit(statements: list[ast.stmt]) -> None:
-        for statement in statements:
-            if isinstance(statement, ast.Import):
-                targets.update(alias.name for alias in statement.names)
-            elif isinstance(statement, ast.ImportFrom):
-                if statement.level:
-                    parts = current_module.split(".")
-                    base = parts[: max(0, len(parts) - statement.level)]
-                    module = ".".join([*base, statement.module or ""]).strip(".")
-                else:
-                    module = statement.module or ""
-                if module:
-                    targets.add(module)
-                    targets.update(
-                        f"{module}.{alias.name}"
-                        for alias in statement.names
-                        if alias.name != "*"
-                    )
-            elif isinstance(statement, ast.If):
-                is_type_checking = (
-                    isinstance(statement.test, ast.Name)
-                    and statement.test.id == "TYPE_CHECKING"
-                ) or (
-                    isinstance(statement.test, ast.Attribute)
-                    and statement.test.attr == "TYPE_CHECKING"
-                )
-                if not is_type_checking and not is_main_guard(statement.test):
-                    visit(statement.body)
-                    visit(statement.orelse)
-            elif isinstance(statement, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-                visit(statement.body)
-                for handler in statement.handlers:
-                    visit(handler.body)
-                visit(statement.orelse)
-                visit(statement.finalbody)
-
-    visit(tree.body)
-    return targets
-
-
-def _build_import_graph(module_trees: dict[str, ast.Module]) -> dict[str, set[str]]:
-    """Build first-party import edges, resolving symbols to owning modules."""
-
-    known_modules = set(module_trees)
-    graph: dict[str, set[str]] = {module: set() for module in known_modules}
-    for module, tree in module_trees.items():
-        for imported in _top_level_import_targets(tree, module):
-            candidate = imported
-            while candidate and candidate not in known_modules:
-                candidate = candidate.rsplit(".", 1)[0] if "." in candidate else ""
-            if candidate and candidate != module:
-                graph[module].add(candidate)
-    return graph
-
-
-def _find_import_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
-    """Find deterministic directed cycles in a module import graph."""
-
-    state: dict[str, int] = {}
-    stack: list[str] = []
-    positions: dict[str, int] = {}
-    cycles: dict[tuple[str, ...], list[str]] = {}
-
-    def canonical(nodes: list[str]) -> tuple[str, ...]:
-        rotations = [tuple(nodes[index:] + nodes[:index]) for index in range(len(nodes))]
-        return min(rotations)
-
-    def visit(module: str) -> None:
-        state[module] = 1
-        positions[module] = len(stack)
-        stack.append(module)
-        for imported in sorted(graph.get(module, ())):
-            if state.get(imported, 0) == 0:
-                visit(imported)
-            elif state.get(imported) == 1:
-                nodes = stack[positions[imported]:]
-                if nodes:
-                    cycles.setdefault(canonical(nodes), nodes)
-        stack.pop()
-        positions.pop(module, None)
-        state[module] = 2
-
-    for module in sorted(graph):
-        if state.get(module, 0) == 0:
-            visit(module)
-    return [cycles[key] for key in sorted(cycles)]
-
-
-
-
+from reasoning_runtime.project_analysis.package_layout import (
+    _build_import_graph,
+    _find_import_cycles,
+    _top_level_import_targets,
+)
 from reasoning_runtime.project_analysis import audit_python_package_layout as audit_python_package_layout
 
 
@@ -144,12 +41,18 @@ def _iter_analysis_python_files(
                 yield Path(directory) / file_name
 
 
+# File length is a signal to review boundaries, never an instruction to split.
+_MODULE_REVIEW_LINES = 3_000
+_HIGH_PRIORITY_LINES = 5_000
+_MERGE_SIZE_BONUS_LIMIT = 1_200
+
+
 def analyze_service_cleanup_candidates(
     project_root: str | Path,
     *,
     package_name: str = "tech_connector",
     service_package: str = "services",
-    oversized_line_count: int = 1200,
+    oversized_line_count: int = _MODULE_REVIEW_LINES,
 ) -> dict[str, Any]:
     """Find evidence-backed service cleanup and consolidation candidates.
 
@@ -158,6 +61,8 @@ def analyze_service_cleanup_candidates(
     module path. Callers must still check entry points, generated configs, and
     external consumers before deletion. Consolidation candidates are ranked by
     direct dependency, shared callers, naming, documentation, and combined size.
+    The module size review includes nested Python files throughout the package.
+    Import and consolidation analysis stays scoped to top-level service modules.
     """
 
     root = Path(project_root).expanduser().resolve()
@@ -177,6 +82,7 @@ def analyze_service_cleanup_candidates(
             "folder_candidates": [],
             "existing_folder_moves": [],
             "oversized_modules": [],
+            "module_size_review": [],
             "circular_imports": [],
             "parse_errors": [],
         }
@@ -187,6 +93,17 @@ def analyze_service_cleanup_candidates(
             all_sources[path] = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+
+    size_review = []
+    for path, source in all_sources.items():
+        count = len(source.splitlines())
+        if count >= oversized_line_count:
+            size_review.append({
+                "path": str(path),
+                "line_count": count,
+                "priority": "high" if count >= _HIGH_PRIORITY_LINES else "normal",
+            })
+    size_review.sort(key=lambda row: (-row["line_count"], row["path"]))
 
     module_trees: dict[str, ast.Module] = {}
     module_paths: dict[str, Path] = {}
@@ -290,7 +207,7 @@ def analyze_service_cleanup_candidates(
                 score += min(2.0, len(shared_docs) * 0.4)
                 reasons.append("Shared responsibility language: " + ", ".join(shared_docs[:5]) + ".")
             combined_lines = left_record["line_count"] + right_record["line_count"]
-            if combined_lines <= oversized_line_count:
+            if combined_lines <= min(oversized_line_count, _MERGE_SIZE_BONUS_LIMIT):
                 score += 1.0
                 reasons.append(f"Combined size remains reviewable ({combined_lines} lines).")
             if min(left_record["line_count"], right_record["line_count"]) <= 200:
@@ -357,6 +274,7 @@ def analyze_service_cleanup_candidates(
         "folder_candidates": [group for group in related_groups if group["module_count"] >= 8],
         "existing_folder_moves": existing_folder_moves,
         "oversized_modules": oversized_modules,
+        "module_size_review": size_review,
         "circular_imports": circular_imports,
         "parse_errors": parse_errors,
     }
@@ -577,6 +495,10 @@ def _build_code_intelligence_packet_impl(
         if project_root
         else _project_roots_from_context(project_context)
     )
+    # The context lists search scopes, which can include a parent repository.
+    # Queries, validation and the repo map must agree on the actual index owner.
+    from tech_connector.models.constants import active_project_root
+    owner = str(active_project_root(project_root))
     symbol_query_limit = min(limit, 20)
     filtered_symbols = _filter_transient_evidence(
         search_index_symbols(
@@ -585,7 +507,7 @@ def _build_code_intelligence_packet_impl(
             active_path=active_path,
             scope=SOURCE_ALL,
             project_roots=project_roots,
-            project_root=project_roots[0] if project_roots else None,
+            project_root=owner,
         )
         if terms
         else []
@@ -599,7 +521,7 @@ def _build_code_intelligence_packet_impl(
             active_path=active_path,
             scope=SOURCE_ALL,
             project_roots=project_roots,
-            project_root=project_roots[0] if project_roots else None,
+            project_root=owner,
         )
     ) or {}
     repo_map = {}
@@ -608,7 +530,7 @@ def _build_code_intelligence_packet_impl(
 
         repo_map = _filter_transient_evidence(
             build_repo_map(
-                project_root=project_roots[0] if project_roots else None,
+                project_root=owner,
                 scope=scope,
                 max_dirs=12,
                 max_files=16,
@@ -618,7 +540,7 @@ def _build_code_intelligence_packet_impl(
     validation_plan = tuple(
         plan_validation_for_paths(
             validation_paths,
-            project_root=project_roots[0] if project_roots else None,
+            project_root=owner,
         )
     )
     return CodeIntelligencePacket(

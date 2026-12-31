@@ -1,4 +1,4 @@
-"""Extracted MainWindow methods. Generated from the uploaded monolithic file."""
+"""Edit project files, inspect diagnostics and run the current project."""
 
 from __future__ import annotations
 
@@ -88,6 +88,7 @@ from tech_connector.services.native_project_build_service import (
     reformat_native_source,
     run_native_build,
 )
+from tech_connector.game_engine.runtime.player_renderer import DEFAULT_RENDERER
 from tech_connector.game_engine.runtime.tc_player_build_service import (
     build_windows_player,
     launch_play_in_editor,
@@ -110,6 +111,13 @@ from tech_connector.ui.project_tree import (
 
 from tech_connector.ui.unreal_editor_dialogs import VCSWorker
 
+
+
+from .editor_version_control import EditorVersionControlMixin
+from .account_dialogs import AccountDialogsMixin
+from .integration_settings import IntegrationSettingsMixin
+from .project_sharing import ProjectSharingMixin
+from .editor_outline import EditorOutlineMixin
 
 
 class ProjectFolderLoadWorker(QThread):
@@ -153,35 +161,20 @@ class ProjectFolderLoadWorker(QThread):
                     total += 1
 
                     if len(entries) >= self.batch_size:
-                        entries.sort(
-                            key=lambda row: (
-                                row[2] != "folder",
-                                str(row[0]).casefold(),
-                            )
-                        )
-                        self.batch_ready.emit(
-                            self.folder_path,
-                            list(entries),
-                            total,
-                        )
-                        entries.clear()
+                        self._emit_batch(entries, total)
+                        entries = []
 
             if entries:
-                entries.sort(
-                    key=lambda row: (
-                        row[2] != "folder",
-                        str(row[0]).casefold(),
-                    )
-                )
-                self.batch_ready.emit(
-                    self.folder_path,
-                    list(entries),
-                    total,
-                )
+                self._emit_batch(entries, total)
 
             self.completed.emit(self.folder_path, total)
         except Exception as exc:
             self.failed.emit(self.folder_path, str(exc))
+
+    def _emit_batch(self, entries, total):
+        # Each queued signal owns a separate list. Never clear it after dispatch.
+        entries.sort(key=lambda row: (row[2] != "folder", str(row[0]).casefold()))
+        self.batch_ready.emit(self.folder_path, entries, total)
 
 
 class NativeProjectBuildWorker(QThread):
@@ -213,7 +206,8 @@ class TCPlayerActionWorker(QThread):
     completed = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, action: str, scene: str, output: str = "", parent=None, *, document=None, blobs=None, snapshot_key: str = ""):
+    def __init__(self, action: str, scene: str, output: str = "", parent=None, *, document=None, blobs=None,
+                 snapshot_key: str = "", renderer: str | None = None):
         super().__init__(parent)
         self.action = str(action)
         self.scene = str(scene)
@@ -221,13 +215,14 @@ class TCPlayerActionWorker(QThread):
         self.document = document
         self.blobs = dict(blobs or {})
         self.snapshot_key = str(snapshot_key or "")
+        self.renderer = renderer
 
     def run(self):
         try:
             if self.action == "play":
                 result = launch_play_in_editor(
                     self.scene, document=self.document, blobs=self.blobs,
-                    snapshot_key=self.snapshot_key,
+                    snapshot_key=self.snapshot_key, renderer=self.renderer,
                 )
             elif self.action == "build":
                 result = build_windows_player(self.scene, self.output)
@@ -238,7 +233,60 @@ class TCPlayerActionWorker(QThread):
             self.failed.emit(str(exc))
 
 
-class MainWindowEditorMixin:
+def _reviewed_symbol_patch(worker, patch):
+    """Bind a direct editor patch to the buffer the worker actually analyzed."""
+    if not isinstance(patch, dict) or not patch.get("old") or "new" not in patch:
+        return None
+    if patch.get("type") not in (None, "single_symbol"):
+        return None
+    if "production_readiness" in patch and (patch["production_readiness"] or {}).get("ready") is not True:
+        return None
+    path = getattr(worker, "path", "")
+    source = getattr(worker, "content", None)
+    if not path or not isinstance(source, str) or not patch.get("path") or Path(path) != Path(patch["path"]):
+        return None
+    return {**patch, "path": str(path), "reviewed_source": source, "force_apply": False}
+
+
+def _editor_matches_review(window, editor, path, before):
+    return (
+        isinstance(before, str)
+        and window.current_file_path == path
+        and window.open_editors.get(path, window.code_editor) is editor
+        and not editor.document().isModified()
+        and editor.toPlainText() == before
+    )
+
+
+def _finish_reviewed_editor_write(window, editor, path, before, after):
+    window.last_applied_backup = {path: {"action": "modify", "content": before, "after": after}}
+    if _editor_matches_review(window, editor, path, before):
+        previous = editor.blockSignals(True)
+        try:
+            editor.setPlainText(after)
+            editor.document().setModified(False)
+            editor._loaded_disk_digest = hashlib.sha256(after.encode("utf-8")).hexdigest()
+        finally:
+            editor.blockSignals(previous)
+    try:
+        window.finalize_vcs_after_write(path, existed_before=True)
+    except Exception as exc:
+        window.append(f"\n[VCS] Saved the file but could not refresh version control: {exc}\n")
+    try:
+        from tech_connector.services.project_service import queue_project_index_updates
+
+        queue_project_index_updates([path])
+    except Exception as exc:
+        window.append(f"\n[Index] Could not queue the saved file: {exc}\n")
+
+
+class MainWindowEditorMixin(
+    EditorVersionControlMixin,
+    AccountDialogsMixin,
+    IntegrationSettingsMixin,
+    ProjectSharingMixin,
+    EditorOutlineMixin,
+):
     def _choose_tc_scene(self) -> str:
         previous = str(self.settings.get("last_tc_player_scene") or "")
         start = str(Path(previous).parent) if previous else str(Path.cwd())
@@ -259,31 +307,44 @@ class MainWindowEditorMixin:
         scene = str(snapshot.get("scene_path") or scene or "")
         scene = str(Path(scene).resolve()) if scene else ""
         if not scene or not Path(scene).is_file():
+            self._set_kingdom_session_state("error", "Save or choose a .tcscene level before playing.")
             QMessageBox.warning(self, "Level unavailable", "Save or choose a .tcscene level before playing.")
             return False
-        self.settings["last_tc_player_scene"] = scene
         active = getattr(self, "_tc_player_worker", None)
-        if active is not None and active.isRunning():
-            QMessageBox.information(self, "Player active", "A TC player action is already running.")
+        if active is not None:
+            if active.action == "play":
+                self._set_kingdom_session_state("launching", "A player is already starting.")
+            else:
+                self._set_kingdom_session_state("error", "Wait for the player build to finish, then press Play.")
             return False
+        running = getattr(self, "_tc_pie_session", None)
+        if running is not None and running.process.poll() is None:
+            self._set_kingdom_session_state("playing", "Stop the current player before starting another level.")
+            return False
+        self.settings["last_tc_player_scene"] = scene
         self.engine_console_output.appendPlainText(
-            ("Preparing unsaved Play In Editor snapshot: " if snapshot else "Preparing Play In Editor scene: ") + scene
+            ("Preparing unsaved Play In Editor snapshot: " if snapshot.get("document") is not None
+             else "Preparing Play In Editor scene: ") + scene
         )
         self._tc_pre_pie_window_state = self.windowState()
         self.engine_play_btn.setEnabled(False)
         worker = TCPlayerActionWorker(
             "play", scene, parent=self,
             document=snapshot.get("document"), blobs=snapshot.get("blobs"),
-            snapshot_key=str(snapshot.get("snapshot_key") or ""),
+            snapshot_key=str(snapshot.get("snapshot_key") or ""), renderer=snapshot.get("renderer", DEFAULT_RENDERER),
         )
         worker.completed.connect(self._tc_play_started)
         worker.failed.connect(self._tc_player_action_failed)
         worker.finished.connect(worker.deleteLater)
         self._tc_player_worker = worker
+        self._set_kingdom_session_state("launching", f"Opening {Path(scene).name} for play...")
         worker.start()
         return True
 
     def build_tc_windows_player(self) -> bool:
+        if getattr(self, "_tc_player_worker", None) is not None:
+            self.engine_console_output.appendPlainText("Wait for the active player action to finish before building.")
+            return False
         scene = self._choose_tc_scene()
         if not scene:
             return False
@@ -303,6 +364,11 @@ class MainWindowEditorMixin:
         return True
 
     def stop_tc_play_in_editor(self) -> bool:
+        worker = getattr(self, "_tc_player_worker", None)
+        if getattr(worker, "action", None) == "play":
+            worker.stop_when_ready = True
+            self._set_kingdom_session_state("ready", "Play cancelled. The pending player will close on startup.")
+            return True
         session = getattr(self, "_tc_pie_session", None)
         if session is None or session.process.poll() is not None:
             self.engine_stop_btn.setEnabled(False)
@@ -327,6 +393,13 @@ class MainWindowEditorMixin:
         return self.play_tc_scene_path(scene)
 
     def _tc_play_started(self, session) -> None:
+        if getattr(getattr(self, "_tc_player_worker", None), "stop_when_ready", False):
+            self._tc_player_worker = None
+            session.stop()
+            self.engine_play_btn.setEnabled(True)
+            self.engine_stop_btn.setEnabled(False)
+            self._set_kingdom_session_state("ready", "Play cancelled. Your level is still open.")
+            return
         previous_state = getattr(self, "_tc_pre_pie_window_state", None)
         if self.isMinimized():
             if previous_state is not None and bool(previous_state & Qt.WindowFullScreen):
@@ -462,12 +535,14 @@ class MainWindowEditorMixin:
         self._maybe_auto_expand_engine_console(has_output=True)
 
     def _tc_player_action_failed(self, message: str) -> None:
+        action = getattr(getattr(self, "_tc_player_worker", None), "action", "")
         self.engine_play_btn.setEnabled(True)
         self.engine_build_player_btn.setEnabled(True)
         self._tc_player_worker = None
         self.engine_console_output.appendPlainText(f"TC player action failed: {message}")
         self._maybe_auto_expand_engine_console(is_error=True)
-        self._set_kingdom_session_state("error", str(message))
+        if action != "build":
+            self._set_kingdom_session_state("error", str(message))
 
     def update_cursor_status(self):
         if not hasattr(self, "editor_status_label"):
@@ -492,17 +567,6 @@ class MainWindowEditorMixin:
             )
         except Exception:
             pass
-        return
-        path = getattr(self, "current_file_path", "")
-        if path and path.endswith(".py"):
-            try:
-                compile(self.code_editor.toPlainText(), "<string>", "exec")
-                status_text += " | ✓ Python Syntax Valid"
-            except SyntaxError as e:
-                status_text += f" | ⚠️ Python Syntax Error: {e.msg} (line {e.lineno})"
-            except Exception as e:
-                status_text += f" | ⚠️ Check Error: {e}"
-        self.editor_status_label.setText(status_text)
 
     def schedule_cursor_status_update(self):
         """Coalesce cursor bursts so status-bar layout never gates navigation."""
@@ -950,112 +1014,6 @@ class MainWindowEditorMixin:
         trim_trailing_whitespace(self.code_editor)
         self.append("\n[Editor] Trimmed trailing whitespace.\n")
 
-    def ensure_file_writable_for_save(self, path: str, action: str = "save") -> bool:
-        if not path:
-            return True
-
-        vcs = self.service.version_control_for_path(path)
-        if vcs and vcs.kind == "perforce" and self.service.is_read_only_file(path):
-            if self.settings.get("auto_checkout_on_change", True):
-                ok, msg = vcs.checkout_file(Path(path))
-                if ok:
-                    self.append(f"\n[Perforce] Auto checked out for edit: {msg}\n")
-                    return True
-                else:
-                    self.append(f"\n[Perforce Error] p4 edit failed: {msg}\n")
-            else:
-                reply = QMessageBox.question(
-                    self,
-                    "Check out from Perforce?",
-                    f"This file is read-only:\n\n{path}\n\nWould you like to run 'p4 edit' to check it out?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.Yes,
-                )
-                if reply == QMessageBox.Yes:
-                    ok, msg = vcs.checkout_file(Path(path))
-                    if ok:
-                        self.append(f"\n[Perforce] Checked out for edit: {msg}\n")
-                        return True
-                    else:
-                        self.append(f"\n[Perforce Error] p4 edit failed: {msg}\n")
-
-        if not self.service.is_read_only_file(path):
-            return True
-
-        if self.settings.get("auto_checkout_on_change", True):
-            ok, msg = self.service.make_file_writable(path)
-            if ok:
-                self.append(f"\n[File permissions] Auto made writable: {msg}\n")
-                return True
-            else:
-                QMessageBox.critical(self, "Could not make file writable", msg)
-                return False
-
-        reply = QMessageBox.question(
-            self,
-            "File is read-only",
-            f"This file is read-only:\n\n{path}\n\nMake it writable and {action}?",
-            QMessageBox.Ok | QMessageBox.Cancel,
-            QMessageBox.Cancel,
-        )
-        if reply != QMessageBox.Ok:
-            self.append(f"\n[Save cancelled] File remains read-only: {path}\n")
-            return False
-
-        ok, msg = self.service.make_file_writable(path)
-        if not ok:
-            QMessageBox.critical(self, "Could not make file writable", msg)
-            return False
-
-        self.append(f"\n[File permissions] Made writable: {msg}\n")
-        return True
-
-    def prepare_vcs_for_write(self, path: str, action: str = "save") -> bool:
-        """Prepare existing files for writes; new files are marked after saving."""
-        if not path:
-            return True
-        p = Path(path)
-        if not p.exists():
-            return True
-        return self.ensure_file_writable_for_save(path, action)
-
-    def finalize_vcs_after_write(self, path: str, *, existed_before: bool) -> None:
-        if not path:
-            return
-        vcs = self.service.version_control_for_path(path)
-        if not vcs:
-            return
-        p = Path(path)
-        if not existed_before and vcs.kind == "perforce":
-            ok, msg = vcs.mark_for_add(p)
-            self.append(
-                f"\n[Perforce] {'Marked for add' if ok else 'Mark for add failed'}: {msg}\n"
-            )
-        elif not existed_before and vcs.kind == "git":
-            _ok, msg = vcs.mark_for_add(p)
-            self.append(f"\n[Git] {msg}\n")
-        try:
-            self.update_vcs_status_card()
-        except Exception:
-            pass
-
-    def write_text_with_vcs(self, path: str, content: str, action: str = "save") -> bool:
-        if not path:
-            return False
-        existed_before = Path(path).exists()
-        if not self.prepare_vcs_for_write(path, action):
-            return False
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(content, encoding="utf-8")
-        self.finalize_vcs_after_write(path, existed_before=existed_before)
-        try:
-            from tech_connector.services.project_service import queue_project_index_updates
-
-            queue_project_index_updates([path])
-        except Exception:
-            pass
-        return True
-
     def apply_pending_editor_patch(self):
         patch = getattr(self, "pending_editor_patch", None)
         if not patch:
@@ -1064,21 +1022,27 @@ class MainWindowEditorMixin:
             )
             return
 
-        if not self.ensure_file_writable_for_save(str(patch["path"]), "apply this fix"):
+        reviewed = patch.copy()
+        path = patch.get("path")
+        before = patch.get("reviewed_source")
+        editor = self.open_editors.get(path, self.code_editor)
+        if not _editor_matches_review(self, editor, path, before):
+            QMessageBox.warning(self, "Patch paused", "The open file or buffer changed. Review a new patch.")
             return
-
-        ok, msg, updated = apply_patch(patch)
+        if not self.prepare_vcs_for_write(path, "apply this fix"):
+            return
+        if (patch is not self.pending_editor_patch or patch != reviewed
+                or not _editor_matches_review(self, editor, path, before)):
+            QMessageBox.warning(self, "Patch paused", "The reviewed request changed during checkout.")
+            return
+        ok, msg, updated = apply_patch(reviewed)
         if not ok:
             QMessageBox.critical(self, "Patch failed", msg)
             return
 
-        if (
-                getattr(self, "current_file_path", "") == str(patch["path"])
-                and updated is not None
-        ):
-            self.code_editor.setPlainText(updated)
-            self.code_editor.document().setModified(False)
-            self.update_cursor_status()
+        self.pending_editor_patch = None
+        _finish_reviewed_editor_write(self, editor, path, before, updated)
+        self.update_cursor_status()
 
         path = Path(patch["path"])
         backup = path.with_suffix(path.suffix + ".tew_backup")
@@ -1107,7 +1071,6 @@ class MainWindowEditorMixin:
                 f"Change: {patch.get('summary', 'Applied safe local patch.')}\\n"
                 f"Backup: {backup}\\n"
             )
-        self.pending_editor_patch = None
 
     def _start_editor_assist_progress(self, initial_stage: str) -> None:
         """Show the active editor-assist stage with a live elapsed time."""
@@ -1208,6 +1171,10 @@ class MainWindowEditorMixin:
         self.editor_assist_worker.start()
 
     def on_editor_assist_finished(self, result, patch):
+        worker = getattr(self, "editor_assist_worker", None)
+        sender = self.sender() if callable(getattr(self, "sender", None)) else None
+        if sender is not None and sender is not worker:
+            return
         self._stop_editor_assist_progress()
         resumed_from_plan = bool(getattr(self, "_editor_assist_resume_from_plan", False))
         self._editor_assist_resume_from_plan = False
@@ -1231,7 +1198,7 @@ class MainWindowEditorMixin:
             )
             if hasattr(self, "set_live_process"):
                 self.set_live_process(readiness_summary)
-        self.pending_editor_patch = None if is_plan else (patch or None)
+        self.pending_editor_patch = _reviewed_symbol_patch(worker, patch)
         self.last_user_prompt = self.editor_prompt_question
         self.service.last_user_prompt = self.editor_prompt_question
         self.last_assistant_output = result
@@ -1330,7 +1297,8 @@ class MainWindowEditorMixin:
             if changes_list:
                 self.workspace_tabs.setCurrentIndex(1)
                 self.normal_editor_widget.setVisible(False)
-                self.editor_diff_widget.set_changes(changes_list)
+                from .review_chat_changes import show_reviewed_diff
+                show_reviewed_diff(self, changes_list, prompt=self.editor_prompt_question)
                 self.editor_diff_widget.set_validation_evidence(
                     {
                         "summary": production_readiness.get("summary", ""),
@@ -1553,1650 +1521,6 @@ class MainWindowEditorMixin:
         if idx >= 0:
             self.recent_project_box.setCurrentIndex(idx)
         self.recent_project_box.blockSignals(False)
-
-    def update_vcs_status_card(self):
-        active = self.settings.get("active_project", "")
-        if not active:
-            account_hint = self._vcs_account_hint()
-            self.set_card("vcs", "off", account_hint or "None")
-            return
-
-        import threading
-
-        if getattr(self, "_vcs_status_thread", None) is not None and self._vcs_status_thread.is_alive():
-            return
-        self.set_card("vcs", "unknown", "Checking")
-        settings_snapshot = dict(getattr(self, "settings", {}) or {})
-
-        def run():
-            state = "off"
-            detail = "None"
-            try:
-                from tech_connector.services.version_control_service import detect_version_controls_for_path
-
-                providers = detect_version_controls_for_path(Path(active))
-            except Exception:
-                try:
-                    providers = [self.service.version_control_for_path(active)]
-                    providers = [provider for provider in providers if provider]
-                except Exception:
-                    providers = []
-            if providers:
-                details = []
-                for vcs in providers:
-                    if vcs.kind == "git":
-                        account_hint = self._vcs_account_hint("git")
-                        checkout_state = {}
-                        try:
-                            checkout_state = vcs.checkout_state(Path(active))
-                        except Exception:
-                            pass
-                        item = checkout_state.get("label") or "Git"
-                        if account_hint:
-                            item += f" / {account_hint}"
-                        details.append(item)
-                    elif vcs.kind == "perforce":
-                        client = ""
-                        checkout_state = {}
-                        try:
-                            import subprocess
-
-                            creationflags = 0
-                            if sys.platform == "win32":
-                                creationflags = 0x08000000
-                            res = subprocess.run(
-                                ["p4", "info"],
-                                cwd=active,
-                                capture_output=True,
-                                text=True,
-                                creationflags=creationflags,
-                                check=False,
-                                timeout=2.5,
-                            )
-                            if res.returncode == 0:
-                                for line in res.stdout.splitlines():
-                                    if line.startswith("Client name:"):
-                                        client = f" ({line.split(':', 1)[1].strip()})"
-                                        break
-                            checkout_state = vcs.checkout_state(Path(active))
-                        except Exception:
-                            pass
-                        account_hint = self._vcs_account_hint("perforce")
-                        item = f"Perforce{client}"
-                        if checkout_state.get("label"):
-                            item += f" / {checkout_state.get('label')}"
-                        if account_hint:
-                            item += f" / {account_hint}"
-                        details.append(item)
-                state = "ok"
-                detail = " | ".join(details) if details else "Detected"
-            try:
-                self.vcs_status_ready.emit((state, detail, active, settings_snapshot))
-            except Exception:
-                pass
-
-        self._vcs_status_thread = threading.Thread(target=run, daemon=True, name="vcs-status-card")
-        self._vcs_status_thread.start()
-
-    def _apply_vcs_status_card(self, payload):
-        try:
-            state, detail, active, _settings_snapshot = payload
-        except Exception:
-            state, detail, active = "warn", "Status unavailable", ""
-        if active and active != self.settings.get("active_project", ""):
-            return
-        self.set_card("vcs", state, detail)
-
-    def _active_vcs_root(self) -> Path | None:
-        active = self.settings.get("active_project", "") or getattr(self, "current_file_path", "")
-        if not active:
-            return None
-        return Path(active)
-
-    def _detected_vcs_providers(self, root: Path):
-        from tech_connector.services.version_control_service import detect_version_controls_for_path
-
-        return detect_version_controls_for_path(root)
-
-    def show_vcs_changelists_dialog(self):
-        root = self._active_vcs_root()
-        if not root:
-            QMessageBox.information(self, "Current Changelists", "Load a project first.")
-            return
-        providers = self._detected_vcs_providers(root)
-        if not providers:
-            QMessageBox.information(self, "Current Changelists", "No Git or Perforce provider detected for this project.")
-            return
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Current Changelists")
-        dialog.resize(780, 520)
-        layout = QVBoxLayout(dialog)
-        title = QLabel("Current Changelists")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        body = QPlainTextEdit()
-        body.setReadOnly(True)
-        lines = []
-        for provider in providers:
-            ok, msg, items = provider.current_changelists(root)
-            lines.append(f"{provider.kind.upper()}: {msg}")
-            if not ok:
-                lines.append("  Failed to query changelists.")
-            elif not items:
-                lines.append("  None")
-            else:
-                for item in items:
-                    desc = item.get("description") or ""
-                    count = item.get("file_count")
-                    count_label = f" ({count} files)" if count is not None else ""
-                    extra = item.get("path") or item.get("owner") or ""
-                    lines.append(f"  {item.get('id', '<unknown>')}{count_label}: {desc}")
-                    if extra:
-                        lines.append(f"    {extra}")
-            lines.append("")
-        body.setPlainText("\n".join(lines).strip())
-        layout.addWidget(body, 1)
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(dialog.accept)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        row.addWidget(close_btn)
-        layout.addLayout(row)
-        dialog.exec()
-
-    def create_vcs_changelist_dialog(self):
-        root = self._active_vcs_root()
-        if not root:
-            QMessageBox.information(self, "Create Changelist", "Load a project first.")
-            return
-        providers = self._detected_vcs_providers(root)
-        if not providers:
-            QMessageBox.information(self, "Create Changelist", "No Git or Perforce provider detected for this project.")
-            return
-
-        provider_files = {}
-        for provider in providers:
-            try:
-                provider_files[provider.kind] = provider.changed_files(root)
-            except Exception as exc:
-                provider_files[provider.kind] = [{"path": f"Unable to query changes: {exc}", "status": "error", "source": "error"}]
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Create Changelist from Updated Files")
-        dialog.resize(820, 620)
-        layout = QVBoxLayout(dialog)
-        title = QLabel("Create Changelist from Updated Files")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        description_edit = QLineEdit()
-        description_edit.setPlaceholderText("Description")
-        layout.addWidget(description_edit)
-
-        provider_checks = {}
-        if len(providers) > 1:
-            provider_row = QHBoxLayout()
-            provider_row.addWidget(QLabel("Create in:"))
-            for provider in providers:
-                checkbox = QCheckBox(provider.kind.title())
-                checkbox.setChecked(True)
-                provider_checks[provider.kind] = checkbox
-                provider_row.addWidget(checkbox)
-            provider_row.addStretch(1)
-            layout.addLayout(provider_row)
-        else:
-            provider_checks[providers[0].kind] = None
-
-        tree = QTreeWidget()
-        tree.setHeaderLabels(["Provider / File", "Status", "Source"])
-        tree.setColumnWidth(0, 480)
-        provider_nodes = {}
-        for provider in providers:
-            files = provider_files.get(provider.kind, [])
-            parent = QTreeWidgetItem([f"{provider.kind.title()} ({len(files)} updated)", "", ""])
-            parent.setFlags(parent.flags() | Qt.ItemIsUserCheckable)
-            parent.setCheckState(0, Qt.Checked)
-            parent.setData(0, Qt.UserRole, {"provider": provider.kind, "path": ""})
-            tree.addTopLevelItem(parent)
-            provider_nodes[provider.kind] = parent
-            for item in files:
-                child = QTreeWidgetItem([
-                    item.get("path", ""),
-                    item.get("status", ""),
-                    item.get("source", ""),
-                ])
-                child.setFlags(child.flags() | Qt.ItemIsUserCheckable)
-                child.setCheckState(0, Qt.Checked if item.get("status") != "error" else Qt.Unchecked)
-                child.setData(0, Qt.UserRole, {"provider": provider.kind, "path": item.get("path", "")})
-                parent.addChild(child)
-            parent.setExpanded(True)
-        layout.addWidget(tree, 1)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(120)
-        output.setPlainText("Select providers and files, then create the changelist.")
-        layout.addWidget(output)
-
-        def sync_children(item, column):
-            if column != 0 or item.parent() is not None:
-                return
-            state = item.checkState(0)
-            for idx in range(item.childCount()):
-                item.child(idx).setCheckState(0, state)
-
-        tree.itemChanged.connect(sync_children)
-
-        def selected_files_for(kind):
-            parent = provider_nodes.get(kind)
-            if not parent or parent.checkState(0) != Qt.Checked:
-                return []
-            selected = []
-            for idx in range(parent.childCount()):
-                child = parent.child(idx)
-                data = child.data(0, Qt.UserRole) or {}
-                path_text = data.get("path", "")
-                if child.checkState(0) == Qt.Checked and path_text and not path_text.startswith("Unable to query changes:"):
-                    selected.append(path_text)
-            return selected
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        create_btn = QPushButton("Create")
-        cancel_btn = QPushButton("Cancel")
-        buttons.addWidget(create_btn)
-        buttons.addWidget(cancel_btn)
-        layout.addLayout(buttons)
-
-        def create_selected():
-            description = description_edit.text().strip() or "Tech Connector changelist"
-            results = []
-            any_created = False
-            for provider in providers:
-                checkbox = provider_checks.get(provider.kind)
-                if checkbox is not None and not checkbox.isChecked():
-                    continue
-                files = selected_files_for(provider.kind)
-                if not files:
-                    results.append(f"{provider.kind.upper()}: no files selected.")
-                    continue
-                ok, msg, payload = provider.create_changelist(root, description, files)
-                any_created = any_created or ok
-                results.append(f"{provider.kind.upper()}: {'OK' if ok else 'Failed'} - {msg}")
-                if payload.get("path"):
-                    results.append(f"  {payload['path']}")
-            output.setPlainText("\n".join(results) or "No provider selected.")
-            if any_created:
-                self.append("\n[VCS] Created changelist(s):\n" + "\n".join(results) + "\n")
-                self.update_vcs_status_card()
-
-        create_btn.clicked.connect(create_selected)
-        cancel_btn.clicked.connect(dialog.reject)
-        dialog.exec()
-
-    def _vcs_account_hint(self, kind=None):
-        from tech_connector.services.connected_account_service import connected_account_status
-
-        if kind in (None, "git"):
-            github = connected_account_status(self.settings, "github")
-            if github.get("connected"):
-                return f"GitHub: {github.get('mode')}"
-        if kind in (None, "perforce"):
-            perforce = connected_account_status(self.settings, "perforce")
-            if perforce.get("connected"):
-                return f"P4: {perforce.get('mode')}"
-        return ""
-
-    def open_google_key_page(self):
-        QDesktopServices.openUrl(QUrl("https://aistudio.google.com/app/apikey"))
-
-    def show_vcs_accounts_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("VCS Accounts")
-        dialog.resize(750, 560)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        title = QLabel("GitHub and Perforce Accounts")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        note = QLabel(
-            "These credentials are stored in Tech Connector settings and applied to this app process for GitHub API/repo ingest and Perforce commands."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        github_title = QLabel("GitHub")
-        github_title.setStyleSheet(
-            "font-weight: bold; color: #64b5f6; margin-top: 8px;"
-        )
-        layout.addWidget(github_title)
-
-        def make_row(label_text, widget, extra_widgets=None):
-            row = QHBoxLayout()
-            lbl = QLabel(label_text)
-            lbl.setMinimumWidth(110)
-            row.addWidget(lbl)
-            row.addWidget(widget, 1)
-            if extra_widgets:
-                for w in extra_widgets:
-                    row.addWidget(w)
-            return row
-
-        # GitHub Username
-        github_user_edit = QLineEdit()
-        github_user_edit.setText(self.settings.get("github_username", ""))
-        github_user_edit.setPlaceholderText("GitHub username")
-        layout.addLayout(make_row("Username:", github_user_edit))
-
-        # GitHub Token
-        github_token_edit = QLineEdit()
-        github_token_edit.setEchoMode(QLineEdit.Password)
-        github_token_edit.setText(self.settings.get("github_token", ""))
-        github_token_edit.setPlaceholderText("Fine-grained or classic GitHub token")
-        
-        github_login_btn = QPushButton("GitHub Login")
-        import_gh_token_btn = QPushButton("Import gh Token")
-        open_github_token_btn = QPushButton("Create Token")
-        open_github_token_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://github.com/settings/tokens"))
-        )
-        layout.addLayout(make_row("Token:", github_token_edit, [github_login_btn, import_gh_token_btn, open_github_token_btn]))
-
-        p4_title = QLabel("Perforce")
-        p4_title.setStyleSheet("font-weight: bold; color: #64b5f6; margin-top: 8px;")
-        layout.addWidget(p4_title)
-
-        # Perforce P4PORT
-        p4_port_edit = QLineEdit()
-        p4_port_edit.setText(self.settings.get("p4_port", ""))
-        p4_port_edit.setPlaceholderText("ssl:perforce.example.com:1666")
-        layout.addLayout(make_row("P4PORT:", p4_port_edit))
-
-        # Perforce P4USER
-        p4_user_edit = QComboBox()
-        p4_user_edit.setEditable(True)
-        p4_user_edit.setEditText(self.settings.get("p4_user", ""))
-        load_p4_users_btn = QPushButton("Load Users")
-        layout.addLayout(make_row("P4USER:", p4_user_edit, [load_p4_users_btn]))
-
-        # Perforce P4CLIENT
-        p4_client_edit = QComboBox()
-        p4_client_edit.setEditable(True)
-        p4_client_edit.setEditText(self.settings.get("p4_client", ""))
-        load_p4_clients_btn = QPushButton("Load Workspaces")
-        layout.addLayout(make_row("P4CLIENT:", p4_client_edit, [load_p4_clients_btn]))
-
-        # Perforce Password/Ticket
-        p4_pass_edit = QLineEdit()
-        p4_pass_edit.setEchoMode(QLineEdit.Password)
-        p4_pass_edit.setText(self.settings.get("p4_passwd", ""))
-        p4_pass_edit.setPlaceholderText("Optional; p4 login tickets also work")
-        layout.addLayout(make_row("Password/Ticket:", p4_pass_edit))
-
-        status_box = QPlainTextEdit()
-        status_box.setReadOnly(True)
-        status_box.setMaximumHeight(120)
-        status_box.setPlainText(
-            "Use Test GitHub or Test Perforce to verify credentials."
-        )
-        layout.addWidget(status_box)
-
-        def account_status_text(data):
-            from tech_connector.services.connected_account_service import connected_account_status
-
-            rows = [
-                connected_account_status(data, "github"),
-                connected_account_status(data, "perforce"),
-            ]
-            return "\n".join(row["summary"] for row in rows)
-
-        status_box.setPlainText(account_status_text(self.settings))
-
-        def pending_settings():
-            data = dict(self.settings)
-            data["github_username"] = github_user_edit.text().strip()
-            data["github_token"] = github_token_edit.text().strip()
-            data["p4_port"] = p4_port_edit.text().strip()
-            data["p4_user"] = p4_user_edit.currentText().strip()
-            data["p4_client"] = p4_client_edit.currentText().strip()
-            data["p4_passwd"] = p4_pass_edit.text().strip()
-            return data
-
-        def replace_combo_items(combo, values, selected=""):
-            selected = (selected or combo.currentText() or "").strip()
-            combo.blockSignals(True)
-            combo.clear()
-            for value in values:
-                combo.addItem(value)
-            if selected:
-                idx = combo.findText(selected)
-                if idx >= 0:
-                    combo.setCurrentIndex(idx)
-                else:
-                    combo.setEditText(selected)
-            combo.blockSignals(False)
-
-        def github_login():
-            from tech_connector.services.version_control_service import launch_github_cli_login
-
-            ok, msg = launch_github_cli_login()
-            status_box.setPlainText(("OK: " if ok else "Failed: ") + msg)
-
-        def import_gh_token():
-            from tech_connector.services.version_control_service import (
-                github_token_from_cli,
-                github_user_from_cli,
-            )
-
-            ok, token, msg = github_token_from_cli()
-            status_lines = [("OK: " if ok else "Failed: ") + msg]
-            if ok:
-                github_token_edit.setText(token)
-                user_ok, user, user_msg = github_user_from_cli()
-                status_lines.append(("OK: " if user_ok else "Note: ") + user_msg)
-                if user_ok:
-                    github_user_edit.setText(user)
-            status_box.setPlainText("\n".join(status_lines))
-
-        def load_p4_users():
-            from tech_connector.services.version_control_service import list_perforce_users
-
-            active = self.settings.get("active_project", "") or "."
-            ok, users, msg = list_perforce_users(pending_settings(), Path(active))
-            if ok:
-                replace_combo_items(p4_user_edit, users, p4_user_edit.currentText())
-            status_box.setPlainText(("OK: " if ok else "Failed: ") + msg)
-
-        def load_p4_clients():
-            from tech_connector.services.version_control_service import list_perforce_clients
-
-            active = self.settings.get("active_project", "") or "."
-            ok, clients, msg = list_perforce_clients(
-                pending_settings(),
-                user=p4_user_edit.currentText().strip(),
-                cwd=Path(active),
-            )
-            if ok:
-                replace_combo_items(
-                    p4_client_edit, clients, p4_client_edit.currentText()
-                )
-            status_box.setPlainText(("OK: " if ok else "Failed: ") + msg)
-
-        def test_github():
-            from tech_connector.services.version_control_service import test_github_credentials
-
-            ok, msg = test_github_credentials(github_token_edit.text().strip())
-            status_box.setPlainText(("OK: " if ok else "Failed: ") + msg)
-
-        def test_perforce():
-            from tech_connector.services.version_control_service import test_perforce_credentials
-
-            active = self.settings.get("active_project", "") or "."
-            ok, msg = test_perforce_credentials(pending_settings(), Path(active))
-            status_box.setPlainText(("OK:\n" if ok else "Failed:\n") + msg)
-
-        github_login_btn.clicked.connect(github_login)
-        import_gh_token_btn.clicked.connect(import_gh_token)
-        load_p4_users_btn.clicked.connect(load_p4_users)
-        load_p4_clients_btn.clicked.connect(load_p4_clients)
-        p4_port_edit.editingFinished.connect(load_p4_users)
-        p4_user_edit.activated.connect(lambda _index: load_p4_clients())
-        p4_user_edit.currentTextChanged.connect(lambda _text: p4_client_edit.clear())
-
-        tests_row = QHBoxLayout()
-        test_github_btn = QPushButton("Test GitHub")
-        test_github_btn.clicked.connect(test_github)
-        test_p4_btn = QPushButton("Test Perforce")
-        test_p4_btn.clicked.connect(test_perforce)
-        tests_row.addWidget(test_github_btn)
-        tests_row.addWidget(test_p4_btn)
-        tests_row.addStretch(1)
-        layout.addLayout(tests_row)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        save_btn = QPushButton("Save")
-        cancel_btn = QPushButton("Cancel")
-        buttons.addWidget(save_btn)
-        buttons.addWidget(cancel_btn)
-        layout.addLayout(buttons)
-
-        def save_vcs_settings():
-            self.settings.update(pending_settings())
-            self.service.save_settings(self.settings)
-            try:
-                from tech_connector.services.version_control_service import apply_vcs_settings
-
-                apply_vcs_settings(self.settings)
-            except Exception:
-                pass
-            self.update_vcs_status_card()
-            self.append("\n[VCS] Saved GitHub/Perforce account settings.\n" + account_status_text(self.settings) + "\n")
-            dialog.accept()
-
-        save_btn.clicked.connect(save_vcs_settings)
-        cancel_btn.clicked.connect(dialog.reject)
-        dialog.exec()
-
-    def show_github_login_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("GitHub Login")
-        dialog.resize(680, 360)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        title = QLabel("GitHub Login")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-        note = QLabel(
-            "Used for GitHub API access, repository search/ingest, and Git-backed workflow features. Use GitHub CLI if installed, or paste a fine-grained token."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        user_row = QHBoxLayout()
-        user_row.addWidget(QLabel("Username:"))
-        username_edit = QLineEdit()
-        username_edit.setText(self.settings.get("github_username", ""))
-        username_edit.setPlaceholderText("GitHub username")
-        user_row.addWidget(username_edit, 1)
-        layout.addLayout(user_row)
-
-        token_row = QHBoxLayout()
-        token_row.addWidget(QLabel("Token:"))
-        token_edit = QLineEdit()
-        token_edit.setEchoMode(QLineEdit.Password)
-        token_edit.setText(self.settings.get("github_token", ""))
-        token_edit.setPlaceholderText("Fine-grained or classic GitHub token")
-        token_row.addWidget(token_edit, 1)
-        layout.addLayout(token_row)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(110)
-        output.setPlainText("Use GitHub CLI login, import an existing gh token, paste a token, or test the saved token.")
-        layout.addWidget(output)
-
-        def save_settings():
-            self.settings["github_username"] = username_edit.text().strip()
-            self.settings["github_token"] = token_edit.text().strip()
-            self.service.save_settings(self.settings)
-            try:
-                from tech_connector.services.version_control_service import apply_vcs_settings
-                apply_vcs_settings(self.settings)
-            except Exception:
-                pass
-            self.update_vcs_status_card()
-            self.set_card("github", "ok" if self.settings.get("github_token") else "unknown", self.settings.get("github_username") or "Token saved")
-            output.setPlainText("GitHub settings saved.")
-
-        def github_cli_login():
-            from tech_connector.services.version_control_service import launch_github_cli_login
-            ok, msg = launch_github_cli_login()
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg)
-
-        def import_gh_token():
-            from tech_connector.services.version_control_service import github_token_from_cli, github_user_from_cli
-            ok, token, msg = github_token_from_cli()
-            lines = [("OK: " if ok else "Failed: ") + msg]
-            if ok:
-                token_edit.setText(token)
-                user_ok, user, user_msg = github_user_from_cli()
-                lines.append(("OK: " if user_ok else "Note: ") + user_msg)
-                if user_ok:
-                    username_edit.setText(user)
-                save_settings()
-            output.setPlainText("\n".join(lines))
-
-        def test_token():
-            from tech_connector.services.version_control_service import test_github_credentials
-            ok, msg = test_github_credentials(token_edit.text().strip())
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg)
-            self.set_card("github", "ok" if ok else "bad", msg.replace("GitHub ", ""))
-
-        actions = QHBoxLayout()
-        cli_btn = QPushButton("GitHub CLI Login")
-        import_btn = QPushButton("Import gh Token")
-        token_btn = QPushButton("Create Token")
-        test_btn = QPushButton("Test GitHub")
-        cli_btn.clicked.connect(github_cli_login)
-        import_btn.clicked.connect(import_gh_token)
-        token_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/settings/tokens")))
-        test_btn.clicked.connect(test_token)
-        actions.addWidget(cli_btn)
-        actions.addWidget(import_btn)
-        actions.addWidget(token_btn)
-        actions.addWidget(test_btn)
-        actions.addStretch(1)
-        layout.addLayout(actions)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        save_btn = QPushButton("Save")
-        close_btn = QPushButton("Close")
-        save_btn.clicked.connect(save_settings)
-        close_btn.clicked.connect(dialog.accept)
-        buttons.addWidget(save_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-        dialog.exec()
-
-    def show_slack_login_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Slack Login")
-        dialog.resize(720, 420)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        title = QLabel("Slack Login")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-        note = QLabel("Configure Slack output and live channel/user lookup. Webhooks send messages; bot tokens enable @channel and @user discovery.")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        enabled = QCheckBox("Enable Slack output")
-        enabled.setChecked(bool(self.settings.get("notify_slack_enabled", False)))
-        layout.addWidget(enabled)
-
-        webhook_row = QHBoxLayout()
-        webhook_row.addWidget(QLabel("Webhook:"))
-        webhook_edit = QLineEdit()
-        webhook_edit.setEchoMode(QLineEdit.Password)
-        webhook_edit.setText(self.settings.get("slack_webhook_url", ""))
-        webhook_edit.setPlaceholderText("https://hooks.slack.com/services/...")
-        webhook_row.addWidget(webhook_edit, 1)
-        layout.addLayout(webhook_row)
-
-        token_row = QHBoxLayout()
-        token_row.addWidget(QLabel("Bot token:"))
-        token_edit = QLineEdit()
-        token_edit.setEchoMode(QLineEdit.Password)
-        token_edit.setText(self.settings.get("slack_bot_token", ""))
-        token_edit.setPlaceholderText("xoxb-... with conversations:read/users:read")
-        token_row.addWidget(token_edit, 1)
-        token_row.addWidget(QLabel("Default channel:"))
-        default_edit = QLineEdit()
-        default_edit.setMaximumWidth(180)
-        default_edit.setText(self.settings.get("slack_default_channel", ""))
-        token_row.addWidget(default_edit)
-        layout.addLayout(token_row)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(120)
-        output.setPlainText("Save, load live names, or send a test Slack output.")
-        layout.addWidget(output)
-
-        def save_settings():
-            self.settings["notify_slack_enabled"] = enabled.isChecked()
-            self.settings["slack_webhook_url"] = webhook_edit.text().strip()
-            self.settings["slack_bot_token"] = token_edit.text().strip()
-            self.settings["slack_default_channel"] = default_edit.text().strip()
-            self.service.save_settings(self.settings)
-            self.set_card("slack", "ok" if (self.settings.get("slack_bot_token") or self.settings.get("slack_webhook_url")) else "unknown", self.settings.get("slack_default_channel") or "Configured")
-            output.setPlainText("Slack settings saved.")
-
-        def load_live_names():
-            save_settings()
-            from tech_connector.services.notification_service import fetch_slack_channels_and_users
-            ok, data, msg = fetch_slack_channels_and_users(self.settings)
-            if ok:
-                self.settings["slack_channels"] = data.get("channels", [])
-                self.settings["slack_users"] = data.get("users", [])
-                self.service.save_settings(self.settings)
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg)
-            self.set_card("slack", "ok" if ok else "bad", msg)
-
-        def send_test():
-            save_settings()
-            from tech_connector.services.notification_service import send_slack_webhook
-            ok, msg = send_slack_webhook(webhook_edit.text().strip(), "Tech Connector Slack test output")
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg)
-            self.set_card("slack", "ok" if ok else "bad", "Webhook test")
-
-        actions = QHBoxLayout()
-        test_btn = QPushButton("Send Test")
-        live_btn = QPushButton("Load Live Names")
-        app_btn = QPushButton("Create Slack App")
-        test_btn.clicked.connect(send_test)
-        live_btn.clicked.connect(load_live_names)
-        app_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://api.slack.com/apps")))
-        actions.addWidget(test_btn)
-        actions.addWidget(live_btn)
-        actions.addWidget(app_btn)
-        actions.addStretch(1)
-        layout.addLayout(actions)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        save_btn = QPushButton("Save")
-        close_btn = QPushButton("Close")
-        save_btn.clicked.connect(save_settings)
-        close_btn.clicked.connect(dialog.accept)
-        buttons.addWidget(save_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-        dialog.exec()
-
-    def show_discord_login_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Discord Login")
-        dialog.resize(720, 460)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        title = QLabel("Discord Login")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-        note = QLabel("Configure Discord output and live guild channel/user lookup. Webhooks send messages; bot tokens enable live @channel and @user discovery.")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        enabled = QCheckBox("Enable Discord output")
-        enabled.setChecked(bool(self.settings.get("notify_discord_enabled", False)))
-        layout.addWidget(enabled)
-
-        webhook_row = QHBoxLayout()
-        webhook_row.addWidget(QLabel("Webhook:"))
-        webhook_edit = QLineEdit()
-        webhook_edit.setEchoMode(QLineEdit.Password)
-        webhook_edit.setText(self.settings.get("discord_webhook_url", ""))
-        webhook_edit.setPlaceholderText("https://discord.com/api/webhooks/...")
-        webhook_row.addWidget(webhook_edit, 1)
-        webhook_row.addWidget(QLabel("Name:"))
-        name_edit = QLineEdit()
-        name_edit.setMaximumWidth(150)
-        name_edit.setText(self.settings.get("discord_username", "Tech Connector"))
-        webhook_row.addWidget(name_edit)
-        layout.addLayout(webhook_row)
-
-        token_row = QHBoxLayout()
-        token_row.addWidget(QLabel("Bot token:"))
-        token_edit = QLineEdit()
-        token_edit.setEchoMode(QLineEdit.Password)
-        token_edit.setText(self.settings.get("discord_bot_token", ""))
-        token_edit.setPlaceholderText("Discord bot token")
-        token_row.addWidget(token_edit, 1)
-        token_row.addWidget(QLabel("Guild ID:"))
-        guild_edit = QLineEdit()
-        guild_edit.setMaximumWidth(180)
-        guild_edit.setText(self.settings.get("discord_guild_id", ""))
-        token_row.addWidget(guild_edit)
-        layout.addLayout(token_row)
-
-        default_row = QHBoxLayout()
-        default_row.addWidget(QLabel("Default channel:"))
-        default_edit = QLineEdit()
-        default_edit.setText(self.settings.get("discord_default_channel", ""))
-        default_row.addWidget(default_edit, 1)
-        layout.addLayout(default_row)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(120)
-        output.setPlainText("Save, load live names, or send a test Discord output.")
-        layout.addWidget(output)
-
-        def save_settings():
-            self.settings["notify_discord_enabled"] = enabled.isChecked()
-            self.settings["discord_webhook_url"] = webhook_edit.text().strip()
-            self.settings["discord_username"] = name_edit.text().strip() or "Tech Connector"
-            self.settings["discord_bot_token"] = token_edit.text().strip()
-            self.settings["discord_guild_id"] = guild_edit.text().strip()
-            self.settings["discord_default_channel"] = default_edit.text().strip()
-            self.service.save_settings(self.settings)
-            self.set_card("discord", "ok" if (self.settings.get("discord_bot_token") or self.settings.get("discord_webhook_url")) else "unknown", self.settings.get("discord_default_channel") or "Configured")
-            output.setPlainText("Discord settings saved.")
-
-        def load_live_names():
-            save_settings()
-            from tech_connector.services.notification_service import fetch_discord_channels_and_users
-            ok, data, msg = fetch_discord_channels_and_users(self.settings)
-            if ok:
-                self.settings["discord_channels"] = data.get("channels", [])
-                self.settings["discord_users"] = data.get("users", [])
-                self.service.save_settings(self.settings)
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg)
-            self.set_card("discord", "ok" if ok else "bad", msg)
-
-        def send_test():
-            save_settings()
-            from tech_connector.services.notification_service import send_discord_webhook
-            ok, msg = send_discord_webhook(webhook_edit.text().strip(), "Tech Connector Discord test output", username=name_edit.text().strip() or "Tech Connector")
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg)
-            self.set_card("discord", "ok" if ok else "bad", "Webhook test")
-
-        actions = QHBoxLayout()
-        test_btn = QPushButton("Send Test")
-        live_btn = QPushButton("Load Live Names")
-        app_btn = QPushButton("Developer Portal")
-        test_btn.clicked.connect(send_test)
-        live_btn.clicked.connect(load_live_names)
-        app_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://discord.com/developers/applications")))
-        actions.addWidget(test_btn)
-        actions.addWidget(live_btn)
-        actions.addWidget(app_btn)
-        actions.addStretch(1)
-        layout.addLayout(actions)
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        save_btn = QPushButton("Save")
-        close_btn = QPushButton("Close")
-        save_btn.clicked.connect(save_settings)
-        close_btn.clicked.connect(dialog.accept)
-        buttons.addWidget(save_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-        dialog.exec()
-
-    def show_add_integration_package_dialog(self):
-        from tech_connector.services.integration_package_service import (
-            PACKAGE_TYPES,
-            build_package_manifest,
-            create_integration_package,
-            format_integration_plan_card,
-            load_integration_packages,
-        )
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Add Integration Package")
-        dialog.resize(820, 620)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        title = QLabel("Add Integration Package")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        note = QLabel(
-            "Create a controlled package for a DCC, communication portal, design board, storage system, devops service, or custom/internal app. The package starts as discovered only; live actions stay disabled until configured and validated."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        form_row = QHBoxLayout()
-        form_row.addWidget(QLabel("Name:"))
-        name_edit = QLineEdit()
-        name_edit.setPlaceholderText("Miro, Microsoft Teams, Houdini, internal review API")
-        form_row.addWidget(name_edit, 1)
-        form_row.addWidget(QLabel("Type:"))
-        type_box = QComboBox()
-        type_keys = list(PACKAGE_TYPES.keys())
-        for key in type_keys:
-            spec = PACKAGE_TYPES[key]
-            examples = ", ".join(spec.get("examples", [])[:3])
-            type_box.addItem(f"{spec['label']} ({examples})", key)
-        form_row.addWidget(type_box, 1)
-        layout.addLayout(form_row)
-
-        description_edit = QLineEdit()
-        description_edit.setPlaceholderText("What should Tech Connector eventually do with this integration?")
-        layout.addWidget(description_edit)
-
-        source_edit = QLineEdit()
-        source_edit.setPlaceholderText("Optional official docs/API URL")
-        layout.addWidget(source_edit)
-
-        preview = QPlainTextEdit()
-        preview.setReadOnly(True)
-        preview.setMinimumHeight(220)
-        layout.addWidget(preview, 1)
-
-        existing = load_integration_packages()
-        existing_label = QLabel(
-            f"Existing packages: {len(existing)}"
-            + (f" ({', '.join(pkg.get('name', pkg.get('id', '')) for pkg in existing[:5])})" if existing else "")
-        )
-        existing_label.setWordWrap(True)
-        existing_label.setStyleSheet("color: #8fb9c9; font-size: 11px;")
-        layout.addWidget(existing_label)
-
-        def current_manifest():
-            return build_package_manifest(
-                name_edit.text().strip() or "New Integration",
-                type_box.currentData() or "custom",
-                description_edit.text().strip(),
-                source_edit.text().strip(),
-            )
-
-        def refresh_preview():
-            manifest = current_manifest()
-            preview.setPlainText(
-                format_integration_plan_card(manifest).replace("**", "").replace("`", "")
-            )
-
-        name_edit.textChanged.connect(refresh_preview)
-        type_box.currentIndexChanged.connect(refresh_preview)
-        description_edit.textChanged.connect(refresh_preview)
-        source_edit.textChanged.connect(refresh_preview)
-        refresh_preview()
-
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        create_btn = QPushButton("Create Package")
-        cancel_btn = QPushButton("Cancel")
-        buttons.addWidget(create_btn)
-        buttons.addWidget(cancel_btn)
-        layout.addLayout(buttons)
-
-        def create_package():
-            name = name_edit.text().strip()
-            if not name:
-                QMessageBox.information(dialog, "Name Required", "Enter an integration name first.")
-                return
-
-            manifest = current_manifest()
-            review_card = (
-                "**Operation Review: Add Integration Package**\n\n"
-                f"Intent: create a scaffold for **{manifest.get('name')}**.\n\n"
-                f"Type: {manifest.get('type_label')}.\n\n"
-                "Plan: create package folders, write `package.json`, add knowledge/bridge/prompt/test placeholders, keep all live actions disabled until configuration and validation.\n\n"
-                "Risk: low. This only writes new scaffold files under `integration_packages/`."
-            )
-            if hasattr(self, "append"):
-                self.append("\n" + review_card + "\n")
-
-            ok, msg, payload = create_integration_package(
-                name,
-                type_box.currentData() or "custom",
-                description_edit.text().strip(),
-                source_edit.text().strip(),
-            )
-            if ok:
-                if hasattr(self, "append"):
-                    self.append("\n" + format_integration_plan_card(payload, payload.get("path", "")) + "\n")
-                if hasattr(self, "update_integrations_status_card"):
-                    self.update_integrations_status_card()
-                QMessageBox.information(dialog, "Integration Package Created", msg)
-                dialog.accept()
-            else:
-                QMessageBox.warning(dialog, "Integration Package", msg)
-
-        create_btn.clicked.connect(create_package)
-        cancel_btn.clicked.connect(dialog.reject)
-        dialog.exec()
-
-    def show_backend_log_dialog(self):
-        from tech_connector.services.diagnostic_service import clear_backend_log, read_backend_log
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Backend Operation Log")
-        dialog.resize(900, 640)
-        layout = QVBoxLayout(dialog)
-        title = QLabel("Backend Operation Log")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        note = QLabel(
-            "Shows backend commands, bridge setup attempts, return codes, stdout/stderr, and captured errors. This is intentionally more verbose than chat."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        log_view = QPlainTextEdit()
-        log_view.setReadOnly(True)
-        layout.addWidget(log_view, 1)
-
-        def refresh():
-            log_view.setPlainText(read_backend_log(limit=400))
-            cursor = log_view.textCursor()
-            cursor.movePosition(QTextCursor.End)
-            log_view.setTextCursor(cursor)
-
-        def clear():
-            clear_backend_log()
-            refresh()
-
-        buttons = QHBoxLayout()
-        refresh_btn = QPushButton("Refresh")
-        clear_btn = QPushButton("Clear")
-        close_btn = QPushButton("Close")
-        refresh_btn.clicked.connect(refresh)
-        clear_btn.clicked.connect(clear)
-        close_btn.clicked.connect(dialog.accept)
-        buttons.addWidget(refresh_btn)
-        buttons.addWidget(clear_btn)
-        buttons.addStretch(1)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-
-        refresh()
-        dialog.exec()
-
-    def show_notification_outputs_dialog(self):
-        from tech_connector.services.notification_service import send_pipeline_output
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Notification Outputs")
-        dialog.resize(780, 680)
-        layout = QVBoxLayout(dialog)
-
-        title = QLabel("Notification Outputs")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        note = QLabel(
-            "Route pipeline output to Slack, Discord, or email. Webhooks send output; bot/API tokens let Tech Connector load live channel and user names for @mentions."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        slack_enabled = QCheckBox("Enable Slack output")
-        slack_enabled.setChecked(bool(self.settings.get("notify_slack_enabled", False)))
-        layout.addWidget(slack_enabled)
-
-        slack_row = QHBoxLayout()
-        slack_row.addWidget(QLabel("Slack webhook:"))
-        slack_webhook_edit = QLineEdit()
-        slack_webhook_edit.setEchoMode(QLineEdit.Password)
-        slack_webhook_edit.setText(self.settings.get("slack_webhook_url", ""))
-        slack_webhook_edit.setPlaceholderText("https://hooks.slack.com/services/...")
-        slack_row.addWidget(slack_webhook_edit, 1)
-        layout.addLayout(slack_row)
-
-        slack_api_row = QHBoxLayout()
-        slack_api_row.addWidget(QLabel("Slack bot token:"))
-        slack_token_edit = QLineEdit()
-        slack_token_edit.setEchoMode(QLineEdit.Password)
-        slack_token_edit.setText(self.settings.get("slack_bot_token", ""))
-        slack_token_edit.setPlaceholderText("xoxb-... for live channels/users")
-        slack_api_row.addWidget(slack_token_edit, 1)
-        slack_api_row.addWidget(QLabel("Default channel:"))
-        slack_default_edit = QLineEdit()
-        slack_default_edit.setMaximumWidth(160)
-        slack_default_edit.setText(self.settings.get("slack_default_channel", ""))
-        slack_api_row.addWidget(slack_default_edit)
-        layout.addLayout(slack_api_row)
-
-        discord_enabled = QCheckBox("Enable Discord output")
-        discord_enabled.setChecked(bool(self.settings.get("notify_discord_enabled", False)))
-        layout.addWidget(discord_enabled)
-
-        discord_row = QHBoxLayout()
-        discord_row.addWidget(QLabel("Discord webhook:"))
-        discord_webhook_edit = QLineEdit()
-        discord_webhook_edit.setEchoMode(QLineEdit.Password)
-        discord_webhook_edit.setText(self.settings.get("discord_webhook_url", ""))
-        discord_webhook_edit.setPlaceholderText("https://discord.com/api/webhooks/...")
-        discord_row.addWidget(discord_webhook_edit, 1)
-        discord_row.addWidget(QLabel("Name:"))
-        discord_name_edit = QLineEdit()
-        discord_name_edit.setMaximumWidth(140)
-        discord_name_edit.setText(self.settings.get("discord_username", "Tech Connector"))
-        discord_row.addWidget(discord_name_edit)
-        layout.addLayout(discord_row)
-
-        discord_api_row = QHBoxLayout()
-        discord_api_row.addWidget(QLabel("Discord bot token:"))
-        discord_token_edit = QLineEdit()
-        discord_token_edit.setEchoMode(QLineEdit.Password)
-        discord_token_edit.setText(self.settings.get("discord_bot_token", ""))
-        discord_token_edit.setPlaceholderText("Bot token for live guild data")
-        discord_api_row.addWidget(discord_token_edit, 1)
-        discord_api_row.addWidget(QLabel("Guild ID:"))
-        discord_guild_edit = QLineEdit()
-        discord_guild_edit.setMaximumWidth(180)
-        discord_guild_edit.setText(self.settings.get("discord_guild_id", ""))
-        discord_api_row.addWidget(discord_guild_edit)
-        discord_api_row.addWidget(QLabel("Default:"))
-        discord_default_edit = QLineEdit()
-        discord_default_edit.setMaximumWidth(150)
-        discord_default_edit.setText(self.settings.get("discord_default_channel", ""))
-        discord_api_row.addWidget(discord_default_edit)
-        layout.addLayout(discord_api_row)
-
-        email_enabled = QCheckBox("Enable email output")
-        email_enabled.setChecked(bool(self.settings.get("notify_email_enabled", False)))
-        layout.addWidget(email_enabled)
-
-        smtp_row = QHBoxLayout()
-        smtp_row.addWidget(QLabel("SMTP host:"))
-        smtp_host_edit = QLineEdit()
-        smtp_host_edit.setText(self.settings.get("email_smtp_host", "smtp.gmail.com"))
-        smtp_row.addWidget(smtp_host_edit, 1)
-        smtp_row.addWidget(QLabel("Port:"))
-        smtp_port_edit = QLineEdit()
-        smtp_port_edit.setMaximumWidth(70)
-        smtp_port_edit.setText(str(self.settings.get("email_smtp_port", 587)))
-        smtp_row.addWidget(smtp_port_edit)
-        layout.addLayout(smtp_row)
-
-        auth_row = QHBoxLayout()
-        auth_row.addWidget(QLabel("Username:"))
-        email_user_edit = QLineEdit()
-        email_user_edit.setText(self.settings.get("email_username", ""))
-        auth_row.addWidget(email_user_edit, 1)
-        auth_row.addWidget(QLabel("Password/token:"))
-        email_password_edit = QLineEdit()
-        email_password_edit.setEchoMode(QLineEdit.Password)
-        email_password_edit.setText(self.settings.get("email_password", ""))
-        auth_row.addWidget(email_password_edit, 1)
-        layout.addLayout(auth_row)
-
-        address_row = QHBoxLayout()
-        address_row.addWidget(QLabel("From:"))
-        email_from_edit = QLineEdit()
-        email_from_edit.setText(self.settings.get("email_from", ""))
-        email_from_edit.setPlaceholderText("Defaults to username")
-        address_row.addWidget(email_from_edit, 1)
-        address_row.addWidget(QLabel("To:"))
-        email_to_edit = QLineEdit()
-        email_to_edit.setText(self.settings.get("email_to", ""))
-        email_to_edit.setPlaceholderText("one@example.com, two@example.com")
-        address_row.addWidget(email_to_edit, 1)
-        layout.addLayout(address_row)
-
-        tls_row = QHBoxLayout()
-        email_tls_checkbox = QCheckBox("STARTTLS")
-        email_tls_checkbox.setChecked(bool(self.settings.get("email_use_tls", True)))
-        email_ssl_checkbox = QCheckBox("SSL")
-        email_ssl_checkbox.setChecked(bool(self.settings.get("email_use_ssl", False)))
-        tls_row.addWidget(email_tls_checkbox)
-        tls_row.addWidget(email_ssl_checkbox)
-        tls_row.addStretch(1)
-        layout.addLayout(tls_row)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(140)
-        output.setPlainText("Save settings or send a test notification.")
-        layout.addWidget(output)
-
-        def pending_settings():
-            data = dict(self.settings)
-            data["notify_slack_enabled"] = slack_enabled.isChecked()
-            data["slack_webhook_url"] = slack_webhook_edit.text().strip()
-            data["slack_bot_token"] = slack_token_edit.text().strip()
-            data["slack_default_channel"] = slack_default_edit.text().strip()
-            data["notify_discord_enabled"] = discord_enabled.isChecked()
-            data["discord_webhook_url"] = discord_webhook_edit.text().strip()
-            data["discord_username"] = discord_name_edit.text().strip() or "Tech Connector"
-            data["discord_bot_token"] = discord_token_edit.text().strip()
-            data["discord_guild_id"] = discord_guild_edit.text().strip()
-            data["discord_default_channel"] = discord_default_edit.text().strip()
-            data["notify_email_enabled"] = email_enabled.isChecked()
-            data["email_smtp_host"] = smtp_host_edit.text().strip()
-            try:
-                data["email_smtp_port"] = int(smtp_port_edit.text().strip() or 587)
-            except ValueError:
-                data["email_smtp_port"] = 587
-            data["email_username"] = email_user_edit.text().strip()
-            data["email_password"] = email_password_edit.text()
-            data["email_from"] = email_from_edit.text().strip()
-            data["email_to"] = email_to_edit.text().strip()
-            data["email_use_tls"] = email_tls_checkbox.isChecked()
-            data["email_use_ssl"] = email_ssl_checkbox.isChecked()
-            return data
-
-        def save_settings():
-            self.settings.update(pending_settings())
-            self.service.save_settings(self.settings)
-            from tech_connector.services.connected_account_service import connected_account_status
-
-            rows = [
-                connected_account_status(self.settings, "slack"),
-                connected_account_status(self.settings, "discord"),
-                connected_account_status(self.settings, "email"),
-            ]
-            output.setPlainText("Notification output settings saved.\n" + "\n".join(row["summary"] for row in rows))
-
-        def load_live_names():
-            save_settings()
-            from tech_connector.services.notification_service import (
-                fetch_discord_channels_and_users,
-                fetch_slack_channels_and_users,
-            )
-
-            lines = []
-            slack_ok, slack_data, slack_msg = fetch_slack_channels_and_users(self.settings)
-            if slack_ok:
-                self.settings["slack_channels"] = slack_data.get("channels", [])
-                self.settings["slack_users"] = slack_data.get("users", [])
-            lines.append(("OK: " if slack_ok else "Failed: ") + slack_msg)
-            discord_ok, discord_data, discord_msg = fetch_discord_channels_and_users(self.settings)
-            if discord_ok:
-                self.settings["discord_channels"] = discord_data.get("channels", [])
-                self.settings["discord_users"] = discord_data.get("users", [])
-            lines.append(("OK: " if discord_ok else "Failed: ") + discord_msg)
-            self.service.save_settings(self.settings)
-            output.setPlainText("\n".join(lines))
-
-        def send_test():
-            save_settings()
-            results = send_pipeline_output(
-                self.settings,
-                "Tech Connector Test Pipeline Output",
-                "This is a test notification from Tech Connector.",
-                status="test",
-                source="Notification Outputs",
-            )
-            output.setPlainText(str(results))
-
-        buttons = QHBoxLayout()
-        test_btn = QPushButton("Send Test Output")
-        load_live_btn = QPushButton("Load Live Names")
-        save_btn = QPushButton("Save")
-        close_btn = QPushButton("Close")
-        test_btn.clicked.connect(send_test)
-        load_live_btn.clicked.connect(load_live_names)
-        save_btn.clicked.connect(save_settings)
-        close_btn.clicked.connect(dialog.accept)
-        buttons.addWidget(test_btn)
-        buttons.addWidget(load_live_btn)
-        buttons.addStretch(1)
-        buttons.addWidget(save_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-
-        dialog.exec()
-
-    def show_connected_application_status_dialog(self):
-        from tech_connector.services.connected_account_service import format_connected_application_status
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Connected Application Capability Status")
-        dialog.resize(760, 520)
-        layout = QVBoxLayout(dialog)
-        title = QLabel("Connected Application Capability Status")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        layout.addWidget(output, 1)
-
-        def refresh():
-            output.setPlainText(format_connected_application_status(self.settings, self.command_router))
-
-        buttons = QHBoxLayout()
-        refresh_btn = QPushButton("Refresh")
-        close_btn = QPushButton("Close")
-        refresh_btn.clicked.connect(refresh)
-        close_btn.clicked.connect(dialog.accept)
-        buttons.addStretch(1)
-        buttons.addWidget(refresh_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-        refresh()
-        dialog.exec()
-
-    def show_atlassian_settings_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Jira / Confluence Login")
-        dialog.resize(720, 380)
-        layout = QVBoxLayout(dialog)
-
-        title = QLabel("Jira / Confluence Login")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        note = QLabel(
-            "Sign in to Jira and Confluence Cloud with your Atlassian site, account email, and API token. "
-            "These credentials stay in local settings and are never placed in chat."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #888888;")
-        layout.addWidget(note)
-
-        site_row = QHBoxLayout()
-        site_row.addWidget(QLabel("Site URL:"))
-        site_edit = QLineEdit()
-        site_edit.setText(self.settings.get("atlassian_site_url", ""))
-        site_edit.setPlaceholderText("https://your-domain.atlassian.net")
-        site_row.addWidget(site_edit, 1)
-        layout.addLayout(site_row)
-
-        auth_row = QHBoxLayout()
-        auth_row.addWidget(QLabel("Email:"))
-        email_edit = QLineEdit()
-        email_edit.setText(self.settings.get("atlassian_email", ""))
-        auth_row.addWidget(email_edit, 1)
-        auth_row.addWidget(QLabel("API token:"))
-        token_edit = QLineEdit()
-        token_edit.setEchoMode(QLineEdit.Password)
-        token_edit.setText(self.settings.get("atlassian_api_token", ""))
-        auth_row.addWidget(token_edit, 1)
-        layout.addLayout(auth_row)
-
-        defaults_row = QHBoxLayout()
-        defaults_row.addWidget(QLabel("Jira project:"))
-        jira_project_edit = QLineEdit()
-        jira_project_edit.setMaximumWidth(110)
-        jira_project_edit.setText(self.settings.get("jira_project_key", ""))
-        defaults_row.addWidget(jira_project_edit)
-        defaults_row.addWidget(QLabel("Issue type:"))
-        issue_type_edit = QLineEdit()
-        issue_type_edit.setMaximumWidth(120)
-        issue_type_edit.setText(self.settings.get("jira_issue_type", "Task"))
-        defaults_row.addWidget(issue_type_edit)
-        defaults_row.addWidget(QLabel("Confluence space ID:"))
-        space_edit = QLineEdit()
-        space_edit.setText(self.settings.get("confluence_space_id", ""))
-        defaults_row.addWidget(space_edit, 1)
-        layout.addLayout(defaults_row)
-
-        confluence_parent_row = QHBoxLayout()
-        confluence_parent_row.addWidget(QLabel("Confluence parent page ID:"))
-        parent_edit = QLineEdit()
-        parent_edit.setText(self.settings.get("confluence_parent_id", ""))
-        parent_edit.setPlaceholderText("Optional")
-        confluence_parent_row.addWidget(parent_edit, 1)
-        layout.addLayout(confluence_parent_row)
-
-        status = QPlainTextEdit()
-        status.setReadOnly(True)
-        status.setMaximumHeight(90)
-        status.setPlainText("Settings are saved locally in Tech Connector settings.")
-        layout.addWidget(status)
-
-        buttons = QHBoxLayout()
-        save_btn = QPushButton("Save")
-        load_live_btn = QPushButton("Load Live Data")
-        close_btn = QPushButton("Close")
-        buttons.addStretch(1)
-        buttons.addWidget(load_live_btn)
-        buttons.addWidget(save_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-
-        def save():
-            self.settings["atlassian_site_url"] = site_edit.text().strip()
-            self.settings["atlassian_email"] = email_edit.text().strip()
-            self.settings["atlassian_api_token"] = token_edit.text()
-            self.settings["jira_project_key"] = jira_project_edit.text().strip()
-            self.settings["jira_issue_type"] = issue_type_edit.text().strip() or "Task"
-            self.settings["confluence_space_id"] = space_edit.text().strip()
-            self.settings["confluence_parent_id"] = parent_edit.text().strip()
-            self.service.save_settings(self.settings)
-            from tech_connector.services.connected_account_service import connected_account_status
-
-            status.setPlainText("Atlassian settings saved.\n" + connected_account_status(self.settings, "atlassian")["summary"])
-
-        def load_live_data():
-            save()
-            from tech_connector.services.atlassian_service import fetch_atlassian_projects_spaces_users
-
-            ok, data, msg = fetch_atlassian_projects_spaces_users(self.settings)
-            if ok:
-                self.settings["jira_projects"] = data.get("projects", [])
-                self.settings["confluence_spaces"] = data.get("spaces", [])
-                self.settings["atlassian_users"] = data.get("users", [])
-                self.service.save_settings(self.settings)
-            status.setPlainText(("OK: " if ok else "Failed: ") + msg)
-
-        save_btn.clicked.connect(save)
-        load_live_btn.clicked.connect(load_live_data)
-        close_btn.clicked.connect(dialog.accept)
-        dialog.exec()
-
-    def show_clickup_settings_dialog(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("ClickUp Settings")
-        dialog.resize(620, 300)
-        layout = QVBoxLayout(dialog)
-
-        note = QLabel(
-            "Add a ClickUp API token and the List ID where Tech Connector should create tasks. "
-            "Saving these fields does not test the ClickUp connection."
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
-
-        token_row = QHBoxLayout()
-        token_row.addWidget(QLabel("API token:"))
-        token_edit = QLineEdit()
-        token_edit.setEchoMode(QLineEdit.Password)
-        token_edit.setText(self.settings.get("clickup_api_token", ""))
-        token_row.addWidget(token_edit, 1)
-        layout.addLayout(token_row)
-
-        list_row = QHBoxLayout()
-        list_row.addWidget(QLabel("Default List ID:"))
-        list_edit = QLineEdit()
-        list_edit.setText(
-            self.settings.get("clickup_default_list_id")
-            or self.settings.get("clickup_list_id", "")
-        )
-        list_row.addWidget(list_edit, 1)
-        layout.addLayout(list_row)
-
-        status = QPlainTextEdit()
-        status.setReadOnly(True)
-        status.setMaximumHeight(75)
-        status.setPlainText("Enter both fields, then save. The next approved task creation will report any API error.")
-        layout.addWidget(status)
-
-        buttons = QHBoxLayout()
-        save_btn = QPushButton("Save")
-        close_btn = QPushButton("Close")
-        buttons.addStretch(1)
-        buttons.addWidget(save_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-
-        def save():
-            self.settings["clickup_api_token"] = token_edit.text().strip()
-            self.settings["clickup_default_list_id"] = list_edit.text().strip()
-            self.service.save_settings(self.settings)
-            from tech_connector.services.connected_account_service import connected_account_status
-
-            row = connected_account_status(self.settings, "clickup")
-            message = "Settings saved; live connection not tested." if row["configured"] else "Settings saved; complete both fields to create tasks."
-            status.setPlainText(message)
-
-        save_btn.clicked.connect(save)
-        close_btn.clicked.connect(dialog.accept)
-        dialog.exec()
-
-    def _default_documentation_text(self) -> str:
-        text = (
-            getattr(self, "last_assistant_output", "")
-            or getattr(self.service, "last_assistant_output", "")
-            or getattr(self, "last_tool_output", "")
-            or ""
-        )
-        path = getattr(self, "current_file_path", "")
-        if not text and path and path in getattr(self, "open_editors", {}):
-            try:
-                text = self.open_editors[path].toPlainText()
-            except Exception:
-                text = ""
-        return text or "Documentation generated by Tech Connector."
-
-    def show_upload_to_confluence_dialog(self, initial_text: str = "", title_hint: str = ""):
-        from tech_connector.services.atlassian_service import build_confluence_page_payload, create_confluence_page
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Upload to Confluence")
-        dialog.resize(860, 720)
-        layout = QVBoxLayout(dialog)
-
-        title = QLabel("Upload to Confluence")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        spec_row = QHBoxLayout()
-        spec_row.addWidget(QLabel("Page title:"))
-        page_title_edit = QLineEdit()
-        page_title_edit.setText(title_hint or "Tech Connector Documentation")
-        spec_row.addWidget(page_title_edit, 1)
-        spec_row.addWidget(QLabel("Space ID:"))
-        space_edit = QLineEdit()
-        space_edit.setMaximumWidth(150)
-        space_edit.setText(self.settings.get("confluence_space_id", ""))
-        spec_row.addWidget(space_edit)
-        layout.addLayout(spec_row)
-
-        parent_row = QHBoxLayout()
-        parent_row.addWidget(QLabel("Parent page ID:"))
-        parent_edit = QLineEdit()
-        parent_edit.setText(self.settings.get("confluence_parent_id", ""))
-        parent_edit.setPlaceholderText("Optional")
-        parent_row.addWidget(parent_edit, 1)
-        layout.addLayout(parent_row)
-
-        body_edit = QPlainTextEdit()
-        body_edit.setPlainText(initial_text or self._default_documentation_text())
-        layout.addWidget(body_edit, 1)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(110)
-        output.setPlainText("Review the page specs and content before uploading.")
-        layout.addWidget(output)
-
-        buttons = QHBoxLayout()
-        settings_btn = QPushButton("Atlassian Settings")
-        upload_btn = QPushButton("Upload")
-        close_btn = QPushButton("Close")
-        settings_btn.clicked.connect(self.show_atlassian_settings_dialog)
-        buttons.addWidget(settings_btn)
-        buttons.addStretch(1)
-        buttons.addWidget(upload_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-
-        def upload():
-            self.settings["confluence_space_id"] = space_edit.text().strip()
-            self.settings["confluence_parent_id"] = parent_edit.text().strip()
-            self.service.save_settings(self.settings)
-            payload = build_confluence_page_payload(
-                space_edit.text().strip(),
-                page_title_edit.text().strip(),
-                body_edit.toPlainText(),
-                parent_id=parent_edit.text().strip(),
-            )
-            ok, msg, data = create_confluence_page(self.settings, payload)
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg + ("\n" + str(data) if data else ""))
-            if hasattr(self, "append"):
-                self.append(f"\n[Confluence Upload] {'OK' if ok else 'Failed'}: {msg}\n")
-
-        upload_btn.clicked.connect(upload)
-        close_btn.clicked.connect(dialog.accept)
-        dialog.exec()
-
-    def show_create_jira_task_from_prompt_dialog(self):
-        from tech_connector.services.atlassian_service import build_jira_issue_payload, create_jira_issue
-
-        prompt_text = getattr(self, "last_user_prompt", "") or getattr(self.service, "last_user_prompt", "") or ""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Create Jira Task from Prompt")
-        dialog.resize(820, 640)
-        layout = QVBoxLayout(dialog)
-
-        title = QLabel("Create Jira Task from Prompt")
-        title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
-        layout.addWidget(title)
-
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Project:"))
-        project_edit = QLineEdit()
-        project_edit.setMaximumWidth(100)
-        project_edit.setText(self.settings.get("jira_project_key", ""))
-        top.addWidget(project_edit)
-        top.addWidget(QLabel("Issue type:"))
-        issue_type_edit = QLineEdit()
-        issue_type_edit.setMaximumWidth(120)
-        issue_type_edit.setText(self.settings.get("jira_issue_type", "Task"))
-        top.addWidget(issue_type_edit)
-        top.addWidget(QLabel("Summary:"))
-        summary_edit = QLineEdit()
-        summary_edit.setText((prompt_text or "Tech Connector task").strip()[:120])
-        top.addWidget(summary_edit, 1)
-        layout.addLayout(top)
-
-        desc_edit = QPlainTextEdit()
-        desc_edit.setPlainText(prompt_text or self._default_documentation_text())
-        layout.addWidget(desc_edit, 1)
-
-        output = QPlainTextEdit()
-        output.setReadOnly(True)
-        output.setMaximumHeight(100)
-        output.setPlainText("Review the task details before creating the Jira issue.")
-        layout.addWidget(output)
-
-        buttons = QHBoxLayout()
-        settings_btn = QPushButton("Atlassian Settings")
-        create_btn = QPushButton("Create Jira Task")
-        close_btn = QPushButton("Close")
-        settings_btn.clicked.connect(self.show_atlassian_settings_dialog)
-        buttons.addWidget(settings_btn)
-        buttons.addStretch(1)
-        buttons.addWidget(create_btn)
-        buttons.addWidget(close_btn)
-        layout.addLayout(buttons)
-
-        def create():
-            self.settings["jira_project_key"] = project_edit.text().strip()
-            self.settings["jira_issue_type"] = issue_type_edit.text().strip() or "Task"
-            self.service.save_settings(self.settings)
-            payload = build_jira_issue_payload(
-                project_edit.text().strip(),
-                summary_edit.text().strip(),
-                desc_edit.toPlainText(),
-                issue_type=issue_type_edit.text().strip() or "Task",
-                labels=["ai-studio"],
-            )
-            ok, msg, data = create_jira_issue(self.settings, payload)
-            output.setPlainText(("OK: " if ok else "Failed: ") + msg + ("\n" + str(data) if data else ""))
-            if hasattr(self, "append"):
-                self.append(f"\n[Jira Task] {'OK' if ok else 'Failed'}: {msg}\n")
-
-        create_btn.clicked.connect(create)
-        close_btn.clicked.connect(dialog.accept)
-        dialog.exec()
-
-    def run_vcs_command_async(self, fn, path_obj, label):
-        self.append(f"\n[{label}] Starting...\n")
-        self.vcs_worker = VCSWorker(fn, path_obj)
-
-        def on_finished(ok, msg):
-            status = "Success" if ok else "Failed"
-            self.append(f"\n[{label} - {status}]\n{msg}\n")
-            if (
-                    "revert" in label.lower()
-                    or "edit" in label.lower()
-                    or "pull" in label.lower()
-                    or "sync" in label.lower()
-            ):
-                self.refresh_project_tree_fast()
-                self.reload_active_tab_if_needed()
-            self.update_vcs_status_card()
-
-        self.vcs_worker.finished.connect(on_finished)
-        self.vcs_worker.start()
-
-    def run_vcs_command_dialog(self, fn, path_obj, label):
-        self.setCursor(Qt.WaitCursor)
-        try:
-            res = fn(path_obj)
-            self.unsetCursor()
-            dialog = QMessageBox(self)
-            dialog.setWindowTitle(label)
-            dialog.setText(f"VCS Command Output for {label}:")
-            dialog.setDetailedText(res)
-            dialog.setStandardButtons(QMessageBox.Ok)
-            dialog.exec()
-        except Exception as e:
-            self.unsetCursor()
-            QMessageBox.critical(self, f"{label} Error", str(e))
 
     def reload_active_tab_if_needed(self):
         path = self.current_file_path
@@ -4187,20 +2511,21 @@ class MainWindowEditorMixin:
                 self.append(f"\n[Docstrings] No missing function docstrings or params found in the {scope}.\n")
                 return True
 
-            self.last_applied_backup = {
-                str(path): {
-                    "action": "modify",
-                    "content": before,
-                }
-            }
-            if not self.write_text_with_vcs(path, result.source, "add missing docstrings"):
-                self.last_applied_backup = {}
-                return True
+            from tech_connector.services.project_edit.publication import write_reviewed_file
 
-            editor.blockSignals(True)
-            editor.setPlainText(result.source)
-            editor.blockSignals(False)
-            editor.document().setModified(False)
+            if not _editor_matches_review(self, editor, path, before):
+                self.append("\n[Docstrings] Save your changes and request docstrings again.\n")
+                return True
+            if not self.prepare_vcs_for_write(path, "add missing docstrings"):
+                return True
+            if not _editor_matches_review(self, editor, path, before):
+                self.append("\n[Docstrings] The file or buffer changed during checkout.\n")
+                return True
+            write_reviewed_file(Path(path), before, result.source)
+            if Path(path).read_text(encoding="utf-8") != result.source:
+                self.append("\n[Docstrings] File changed during publication. Check the saved version.\n")
+                return True
+            _finish_reviewed_editor_write(self, editor, path, before, result.source)
             self.schedule_editor_syntax_status()
             self.start_async_symbol_indexing()
 
@@ -4348,311 +2673,6 @@ class MainWindowEditorMixin:
         else:
             self.schedule_editor_structure_refresh()
         self.schedule_editor_state_save()
-
-    def schedule_editor_structure_refresh(self):
-        timer = getattr(self, "editor_structure_timer", None)
-        if timer is not None:
-            timer.start(40)
-
-    def schedule_editor_structure_refresh_for_container(self, container, tree):
-        """Refresh a detached outline after its tab has visibly switched."""
-        timers = getattr(self, "_detached_editor_structure_timers", None)
-        if timers is None:
-            timers = {}
-            self._detached_editor_structure_timers = timers
-        key = id(container)
-        timer = timers.get(key)
-        if timer is None:
-            timer = QTimer(self)
-            timer.setSingleShot(True)
-            timer.timeout.connect(
-                lambda host=container, outline=tree: self.refresh_editor_structure_for_container(
-                    host, outline
-                )
-            )
-            timers[key] = timer
-        timer.start(40)
-
-    def schedule_editor_state_save(self):
-        """Coalesce active-file persistence so it never blocks a tab repaint."""
-        timer = getattr(self, "_editor_state_save_timer", None)
-        if timer is None:
-            timer = QTimer(self)
-            timer.setSingleShot(True)
-            timer.timeout.connect(self.save_editor_state)
-            self._editor_state_save_timer = timer
-        timer.start(500)
-
-    def on_editor_structure_order_changed(self, text: str):
-        self.settings["editor_structure_sort"] = "natural" if text == "Natural" else "az"
-        try:
-            self.service.save_settings()
-        except Exception:
-            pass
-        self.refresh_editor_structure()
-
-    def refresh_editor_structure(self):
-        tree = getattr(self, "editor_structure_tree", None)
-        if tree is None:
-            return
-        tree.clear()
-        path = getattr(self, "current_file_path", "")
-        editor = self.open_editors.get(path) if hasattr(self, "open_editors") else None
-        if editor is None:
-            tree.addTopLevelItem(QTreeWidgetItem(["No file open"]))
-            return
-        try:
-            sort_alpha = self.settings.get("editor_structure_sort", "az") != "natural"
-            revision = int(editor.document().revision())
-            cache_key = (str(path or ""), revision, bool(sort_alpha))
-            cached = getattr(editor, "_tech_connector_structure_cache", None)
-            if not (
-                isinstance(cached, tuple)
-                and len(cached) == 2
-                and cached[0] == cache_key
-            ) and hasattr(self, "editor_structure_ready"):
-                tree.addTopLevelItem(QTreeWidgetItem(["Loading structure…"]))
-                self._request_editor_structure_refresh(
-                    editor,
-                    path,
-                    revision=revision,
-                    sort_alpha=sort_alpha,
-                )
-                return
-            items = cached[1] if cached else self._cached_editor_structure_items(
-                editor, path, sort_alpha=sort_alpha
-            )
-        except Exception:
-            items = []
-        if not items:
-            tree.addTopLevelItem(QTreeWidgetItem(["No Python structure"]))
-            return
-
-        stack: list[QTreeWidgetItem] = []
-        for entry in items:
-            label = entry.label()
-            node = QTreeWidgetItem([label])
-            node.setToolTip(0, entry.signature or entry.kind)
-            node.setData(0, Qt.UserRole, {"line": entry.line, "kind": entry.kind, "name": entry.name})
-            if entry.kind == "class":
-                node.setForeground(0, QBrush(QColor("#d7b46a")))
-                font = node.font(0)
-                font.setBold(True)
-                node.setFont(0, font)
-            elif entry.kind == "async function":
-                node.setForeground(0, QBrush(QColor("#5bd000")))
-                font = node.font(0)
-                font.setItalic(True)
-                node.setFont(0, font)
-            else:
-                node.setForeground(0, QBrush(QColor("#5bd000")))
-            while len(stack) > entry.depth:
-                stack.pop()
-            if stack:
-                stack[-1].addChild(node)
-            else:
-                tree.addTopLevelItem(node)
-            stack.append(node)
-        tree.expandAll()
-
-    def _request_editor_structure_refresh(
-        self,
-        editor,
-        path: str,
-        *,
-        revision: int,
-        sort_alpha: bool,
-    ) -> None:
-        """Parse a first-use outline away from the Qt event thread."""
-
-        key = (str(path or ""), int(revision), bool(sort_alpha))
-        if getattr(editor, "_tech_connector_structure_pending_key", None) == key:
-            return
-        editor._tech_connector_structure_pending_key = key
-        try:
-            source = editor.toPlainText()
-        except Exception:
-            editor._tech_connector_structure_pending_key = None
-            return
-        token = int(getattr(self, "_editor_structure_token", 0) or 0) + 1
-        self._editor_structure_token = token
-
-        def parse_structure():
-            try:
-                from tech_connector.services.editor_structure_service import (
-                    python_structure_from_text,
-                )
-
-                items = python_structure_from_text(
-                    source,
-                    path,
-                    sort_alpha=sort_alpha,
-                )
-            except Exception:
-                items = []
-            try:
-                self.editor_structure_ready.emit(
-                    token,
-                    str(path or ""),
-                    int(revision),
-                    bool(sort_alpha),
-                    items,
-                )
-            except Exception:
-                pass
-
-        threading.Thread(
-            target=parse_structure,
-            name="tc-editor-structure",
-            daemon=True,
-        ).start()
-
-    def _apply_editor_structure_result(
-        self,
-        token: int,
-        path: str,
-        revision: int,
-        sort_alpha: bool,
-        items,
-    ) -> None:
-        """Cache a background outline and repaint only its still-current editor."""
-
-        editor = getattr(self, "open_editors", {}).get(str(path or ""))
-        if editor is None:
-            return
-        key = (str(path or ""), int(revision), bool(sort_alpha))
-        editor._tech_connector_structure_pending_key = None
-        try:
-            if int(editor.document().revision()) != int(revision):
-                if str(getattr(self, "current_file_path", "") or "") == str(path or ""):
-                    self.schedule_editor_structure_refresh()
-                return
-        except Exception:
-            return
-        editor._tech_connector_structure_cache = (key, list(items or []))
-        if str(getattr(self, "current_file_path", "") or "") == str(path or ""):
-            self.refresh_editor_structure()
-
-    def build_detached_editor_structure_panel(self, container):
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(3)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Structure"), 1)
-        order_box = QComboBox()
-        order_box.addItems(["Natural", "A-Z"])
-        order_box.setCurrentText("A-Z" if self.settings.get("editor_structure_sort", "az") == "az" else "Natural")
-        row.addWidget(order_box)
-        layout.addLayout(row)
-        tree = QTreeWidget()
-        tree.setHeaderHidden(True)
-        tree.setMinimumWidth(170)
-        tree.setMaximumWidth(300)
-        tree.setIndentation(14)
-        tree.setSortingEnabled(False)
-        tree.setUniformRowHeights(True)
-        tree.setToolTip("Structure for the active file in this detached editor window.")
-        layout.addWidget(tree, 1)
-        container._detached_structure_tree = tree
-        order_box.currentTextChanged.connect(lambda _text: self.refresh_editor_structure_for_container(container, tree))
-        tree.itemActivated.connect(lambda item, column=0: self.jump_to_editor_structure_item_for_container(container, item))
-        tree.itemClicked.connect(lambda item, column=0: self.jump_to_editor_structure_item_for_container(container, item))
-        self.refresh_editor_structure_for_container(container, tree)
-        return panel
-
-    def _cached_editor_structure_items(self, editor, path, *, sort_alpha):
-        """Reuse an outline until the editor document actually changes."""
-        try:
-            revision = int(editor.document().revision())
-        except Exception:
-            revision = -1
-        cache_key = (str(path or ""), revision, bool(sort_alpha))
-        cached = getattr(editor, "_tech_connector_structure_cache", None)
-        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
-            return cached[1]
-        from tech_connector.services.editor_structure_service import (
-            python_structure_from_text,
-        )
-
-        items = python_structure_from_text(
-            editor.toPlainText(), path, sort_alpha=sort_alpha
-        )
-        editor._tech_connector_structure_cache = (cache_key, items)
-        return items
-
-    def refresh_editor_structure_for_container(self, container, tree):
-        if tree is None:
-            return
-        tree.clear()
-        editor = container.currentWidget() if container is not None else None
-        path = getattr(editor, "file_path", "") if isinstance(editor, CodeEditor) else ""
-        if not path:
-            tree.addTopLevelItem(QTreeWidgetItem(["No file open"]))
-            return
-        try:
-            sort_alpha = self.settings.get("editor_structure_sort", "az") != "natural"
-            items = self._cached_editor_structure_items(
-                editor, path, sort_alpha=sort_alpha
-            )
-        except Exception:
-            items = []
-        if not items:
-            tree.addTopLevelItem(QTreeWidgetItem(["No Python structure"]))
-            return
-        stack: list[QTreeWidgetItem] = []
-        for entry in items:
-            node = QTreeWidgetItem([entry.label()])
-            node.setToolTip(0, entry.signature or entry.kind)
-            node.setData(0, Qt.UserRole, {"line": entry.line, "kind": entry.kind, "name": entry.name})
-            if entry.kind == "class":
-                node.setForeground(0, QBrush(QColor("#d7b46a")))
-                font = node.font(0)
-                font.setBold(True)
-                node.setFont(0, font)
-            elif entry.kind == "async function":
-                node.setForeground(0, QBrush(QColor("#5bd000")))
-                font = node.font(0)
-                font.setItalic(True)
-                node.setFont(0, font)
-            else:
-                node.setForeground(0, QBrush(QColor("#5bd000")))
-            while len(stack) > entry.depth:
-                stack.pop()
-            if stack:
-                stack[-1].addChild(node)
-            else:
-                tree.addTopLevelItem(node)
-            stack.append(node)
-        tree.expandAll()
-
-    def jump_to_editor_structure_item_for_container(self, container, item):
-        data = item.data(0, Qt.UserRole) if item is not None else None
-        if not data:
-            return
-        editor = container.currentWidget() if container is not None else None
-        if not isinstance(editor, CodeEditor):
-            return
-        line_no = int(data.get("line") or 1)
-        block = editor.document().findBlockByNumber(max(0, line_no - 1))
-        cursor = QTextCursor(block)
-        editor.setTextCursor(cursor)
-        editor.ensureCursorVisible()
-        editor.setFocus()
-
-    def jump_to_editor_structure_item(self, item, column=0):
-        data = item.data(0, Qt.UserRole) if item is not None else None
-        if not data:
-            return
-        line_no = int(data.get("line") or 1)
-        editor = self.open_editors.get(getattr(self, "current_file_path", "")) if hasattr(self, "open_editors") else None
-        if editor is None:
-            return
-        block = editor.document().findBlockByNumber(max(0, line_no - 1))
-        cursor = QTextCursor(block)
-        editor.setTextCursor(cursor)
-        editor.ensureCursorVisible()
-        editor.setFocus()
 
     def save_editor_state(self):
         paths = list(self.open_editors.keys())

@@ -12,7 +12,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
-from tech_connector.services.project_edit_agent_part_01 import ProjectEditPromptStage
+from tech_connector.services.project_edit.models import ProjectEditPromptStage
 
 REFERENCE_NAMESPACE = '_tc_model_reference'
 REFERENCE_EVALUATOR = '''def _tc_reference_value(function, args, kwargs, test_name):
@@ -499,7 +499,7 @@ def parse_reference(response: str, files: list[tuple[str, str, str]],
         if isinstance(reference_function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             errors.extend('Independent reference ' + reference_function.name + ': ' + error
                           for error in local_callable_shadowing_errors(reference_function))
-    from tech_connector.services.project_edit_agent_part_03 import _unresolved_generated_names
+    from tech_connector.services.project_edit.source.symbols import _unresolved_generated_names
     class RuntimeOnlyReference(ast.NodeTransformer):
         def visit_arg(self, node):
             node.annotation = None
@@ -526,7 +526,7 @@ def combine_references(sources: list[str], files: list[tuple[str,str,str]]) -> t
     :param files: Public candidate interfaces only, for completeness validation.
     :return: Complete reference source and isolation/undefined-binding errors.
     """
-    from tech_connector.services.project_edit_agent_part_03 import _unresolved_generated_names
+    from tech_connector.services.project_edit.source.symbols import _unresolved_generated_names
     statements = []; seen = set()
     for source in sources:
         for node in ast.parse(source).body:

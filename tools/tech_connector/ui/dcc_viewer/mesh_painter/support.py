@@ -109,15 +109,6 @@ from tech_connector.ui.dcc_viewer.component_picker import (
     update_selection,
     vertices_in_rectangle,
 )
-from tech_connector.ui.dcc_viewer.component_picker import (
-    edges_in_rectangle,
-    faces_in_rectangle,
-    nearest_edge,
-    nearest_vertex_index,
-    unique_polygon_edges,
-    update_selection,
-    vertices_in_rectangle,
-)
 
 
 LOGGER = logging.getLogger(__name__)

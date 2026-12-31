@@ -40,7 +40,7 @@ def _image_metrics(path: str | Path) -> dict[str, Any]:
     histogram = luminance.histogram(); total = max(1, sum(histogram))
     entropy = -sum((count / total) * math.log2(count / total) for count in histogram if count)
     edges = luminance.filter(ImageFilter.FIND_EDGES)
-    edge_fraction = sum(value >= 24 for value in edges.getdata()) / float(320 * 180)
+    edge_fraction = sum(edges.histogram()[24:]) / float(320 * 180)
     return {
         "width": int(original_size[0]), "height": int(original_size[1]),
         "luminance_mean": float(statistics.mean[0]),

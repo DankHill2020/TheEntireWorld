@@ -51,9 +51,8 @@ CAPABILITY_EVIDENCE: dict[str, CapabilityEvidence] = {
         user_entry_points=("python_api", "chat"),
         transfer_readback_tests=("test_command_catalog_and_audit_expose_verified_maturity",),
         native_backend="TC-native fail-closed capability evidence auditor",
-        performance_baselines=("302-test source-bound capability qualification completed within the 300-second budget",),
         recovery_tests=("test_missing_evidence_stays_at_contract_maturity",),
-        notes=("Reports evidence only, fails closed on missing evidence, and never promotes capabilities automatically.",),
+        notes=("The historical suite duration does not measure this command's performance.",),
     ),
     "engine.audit_dcc_hosts": CapabilityEvidence(
         "engine.audit_dcc_hosts",
@@ -334,6 +333,12 @@ CAPABILITY_EVIDENCE: dict[str, CapabilityEvidence] = {
     ),
 }
 
+# Group evidence describes a shared implementation. It must never promote or
+# replace a narrower operation review, even when the group is registered later.
+def _register_group_default(evidence: CapabilityEvidence) -> None:
+    CAPABILITY_EVIDENCE.setdefault(evidence.capability, evidence)
+
+
 for _capability in (
     "skinning.bind_skin",
     "skinning.auto_skin",
@@ -347,7 +352,7 @@ for _capability in (
     "skinning.add_influence",
     "skinning.remove_influence",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_viewer_skinning_commands.py", "test_skin_weight_file_interchange.py"),
@@ -358,10 +363,10 @@ for _capability in (
         performance_baselines=("test_tcskin_20k_vertex_eight_influence_baseline",),
         recovery_tests=("test_tcskin_rejects_corruption_wrong_topology_and_missing_influences", "test_viewer_remove_influence_requires_fallback_for_sole_weight"),
         notes=("The shared eight-influence skin cluster contract passes 20k-vertex atomic interchange, strict recovery, remap, normalization, and rig-graph mutation coverage.",),
-    )
+    ))
 
 for _capability in ("rigging.constrain_to_mesh", "rigging.constrain_to_normal"):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_surface_attachment_service.py", "test_viewer_surface_constraint_commands.py", "test_rig_graph_production.py"),
@@ -372,7 +377,15 @@ for _capability in ("rigging.constrain_to_mesh", "rigging.constrain_to_normal"):
         performance_baselines=("test_large_rig_graph_evaluates_and_round_trips_inside_budget",),
         recovery_tests=("test_invalid_rig_edits_are_transactional",),
         notes=("Stable barycentric attachment shares the production-qualified native rig graph; deforming-source refresh remains source-driven.",),
+    ))
+
+for _cache_operation in ("simulation.start_cache_capture", "simulation.stop_cache_capture"):
+    CAPABILITY_EVIDENCE[_cache_operation] = CapabilityEvidence(
+        _cache_operation, local_executor=True, user_entry_points=("viewer", "python_api", "chat"),
+        deterministic_tests=("test_viewer_simulation.py::test_chat_creates_steps_displays_and_transfers_viewer_simulation",),
+        notes=("Session-local frames. A transfer manifest does not demonstrate execution in a receiving host.",),
     )
+
 
 CAPABILITY_EVIDENCE["rigging.create_mechanical_ik"] = CapabilityEvidence(
     "rigging.create_mechanical_ik",
@@ -409,7 +422,7 @@ for _capability in (
     "rigging.create_pose_reader",
     "rigging.create_space_switch",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_viewer_adaptive_rigging_commands.py", "test_quadruped_leg_rig_service.py", "test_rig_graph_production.py"),
@@ -420,7 +433,7 @@ for _capability in (
         performance_baselines=("test_large_rig_graph_evaluates_and_round_trips_inside_budget",),
         recovery_tests=("test_invalid_rig_edits_are_transactional",),
         notes=("Shared native rigging controller passes a 1,000-node evaluation/readback budget and transactional invalid-edit recovery.",),
-    )
+    ))
 
 CAPABILITY_EVIDENCE["engine.generate_mesh_lods"] = CapabilityEvidence(
     "engine.generate_mesh_lods",
@@ -435,7 +448,7 @@ CAPABILITY_EVIDENCE["engine.generate_mesh_lods"] = CapabilityEvidence(
 )
 
 for _capability in ("engine.compile_point_runtime_proxy", "engine.compile_virtualized_hard_surface"):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_runtime_geometry_compiler_service.py", "test_viewer_runtime_geometry_commands.py"),
@@ -446,7 +459,7 @@ for _capability in ("engine.compile_point_runtime_proxy", "engine.compile_virtua
         performance_baselines=("test_runtime_geometry_65k_triangle_performance_baseline",),
         recovery_tests=("test_runtime_geometry_compilers_reject_bad_geometry_and_cancel",),
         notes=("Interactive reference compiler; production promotion still requires representative scale baselines.",),
-    )
+    ))
 
 for _capability in (
     "procedural.create_scatter_graph",
@@ -460,7 +473,7 @@ for _capability in (
     "procedural.attach_to_scene",
     "procedural.build_transfer_manifest",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_procedural_generation_service.py", "test_viewer_procedural_commands.py"),
@@ -471,7 +484,7 @@ for _capability in (
         performance_baselines=("fresh world-production qualification under the 30-second bounded build budget",),
         recovery_tests=("procedural validation, deterministic recook, and adapter round-trip checks",),
         notes=("World-production qualification exercises deterministic cooking, simulation, and Unreal/Unity/Blender/Houdini/Godot adapter readback.",),
-    )
+    ))
 
 for _capability in (
     "scene.inspect_usd_composition",
@@ -479,7 +492,7 @@ for _capability in (
     "scene.set_usd_payload",
     "scene.set_usd_override",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_usd_composition_service.py", "test_usd_composition_command_service.py"),
@@ -490,7 +503,7 @@ for _capability in (
         performance_baselines=("live OpenUSD composition completed inside the 60-second isolated-worker budget",),
         recovery_tests=("test_pre_canceled_composition_never_launches_backend", "test_live_backend_rejects_a_malformed_source_layer"),
         notes=("Edits share the source-bound, cancellable OpenUSD composition worker and live stage readback.",),
-    )
+    ))
 
 CAPABILITY_EVIDENCE["scene.convert_selection_to_tc"] = CapabilityEvidence(
     "scene.convert_selection_to_tc",
@@ -516,7 +529,7 @@ for _capability in (
     "modeling.merge_vertices",
     "modeling.bridge_edge_loops",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_viewer_adaptive_authoring_commands.py", "test_mesh_modeling_production.py"),
@@ -527,7 +540,7 @@ for _capability in (
         performance_baselines=("test_topology_kernel_has_bounded_representative_mesh_performance",),
         recovery_tests=("test_topology_failure_is_transactional_and_result_round_trips",),
         notes=("Stable topology edits preserve source mappings, participate in Viewer undo, and pass the 10k-quad production baseline.",),
-    )
+    ))
 
 for _capability in (
     "animation.set_keyframe", "animation.create_take", "animation.add_layer",
@@ -538,7 +551,7 @@ for _capability in (
     "animation.temporal_inbetween_preview", "animation.temporal_inbetween_apply",
     "animation.solve_interactions",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_animation_assistant_service.py", "test_animation_temporal_learning_service.py"),
@@ -549,7 +562,7 @@ for _capability in (
         performance_baselines=("test_animation_curve_has_bounded_large_take_performance",),
         recovery_tests=("test_animation_failures_are_transactional",),
         notes=("Native takes, weighted layers, and sorted keyframe curves pass a 10k-key bounded baseline and lossless graph readback.",),
-    )
+    ))
 
 for _capability in (
     "simulation.create_cloth",
@@ -582,7 +595,7 @@ for _capability in (
     "simulation.publish_data_channel",
     "simulation.inspect_fx_profiler",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_character_dynamics_cloth.py", "test_engine_runtime_foundation.py", "test_native_simulation_backend.py"),
@@ -593,13 +606,13 @@ for _capability in (
         performance_baselines=("fresh realtime-FX 120-frame p95 budget qualification",),
         recovery_tests=("test_engine_runtime_foundation.py", "test_native_simulation_backend.py"),
         notes=("Production evidence is source-bound through the realtime-FX receipt; device-specific GPU qualification remains separate.",),
-    )
+    ))
 
 for _capability in (
     "simulation.create_physics_joint", "simulation.edit_physics_joints",
     "simulation.generate_ragdoll", "simulation.build_physics_stress_scene",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_physics_joint_authoring_service.py", "test_ragdoll_replay_stress_services.py", "test_collision_cook_and_physics_network.py"),
@@ -610,14 +623,14 @@ for _capability in (
         performance_baselines=("test_ragdoll_replay_stress_services.py",),
         recovery_tests=("test_collision_cook_and_physics_network.py",),
         notes=("Native manifest readback and bounded stress/replay coverage are part of the capability evidence suite.",),
-    )
+    ))
 
 for _capability in (
     "deformation.add_jiggle", "deformation.add_muscle", "deformation.set_muscle_activation",
     "deformation.add_blend_shape", "deformation.set_blend_shape_weights",
     "deformation.add_secondary_motion_preset", "deformation.paint_influence"
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_muscle_deformer.py", "test_blend_shape_deformer.py", "test_viewer_adaptive_authoring_commands.py", "test_deformation_production.py"),
@@ -628,7 +641,7 @@ for _capability in (
         performance_baselines=("test_dense_deformation_stack_evaluates_and_round_trips_inside_budget",),
         recovery_tests=("test_invalid_deformation_authoring_is_transactional", "test_deformation_point_cache_qualification_rejects_topology_and_nan"),
         notes=("Editable weight maps and ordered graph deformers pass a 10k-vertex evaluation/readback budget, strict authoring recovery, and multi-target transfer contracts.",),
-    )
+    ))
 
 for _capability in (
     "engine.build_runtime_geometry_plan",
@@ -636,7 +649,7 @@ for _capability in (
     "engine.live_update_scene",
     "engine.plan_playtest",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_tc_player_vertical_slice.py", "test_scene_document_lifecycle.py", "test_viewer_adaptive_authoring_commands.py"),
@@ -647,7 +660,7 @@ for _capability in (
         performance_baselines=("fresh 120-frame playable-project p95 qualification",),
         recovery_tests=("dependency-closed deterministic recook and package hash verification",),
         notes=("Runtime plans and incremental playtest receipts are source-bound to the native playable-project qualification.",),
-    )
+    ))
 
 for _capability in (
     "characters.create",
@@ -661,7 +674,7 @@ for _capability in (
     "narrative.add_beat",
     "narrative.select_beat",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_character_intelligence_service.py", "test_character_world_production.py"),
@@ -672,7 +685,7 @@ for _capability in (
         performance_baselines=("test_large_character_world_runtime_and_readback_are_bounded",),
         recovery_tests=("test_character_world_failures_are_safe_and_authority_is_explicit",),
         notes=("Authored rules remain authoritative while character and narrative state share the 1,000-agent bounded runtime and exact world readback.",),
-    )
+    ))
 
 for _capability in (
     "world_ai.add_sensor",
@@ -689,7 +702,7 @@ for _capability in (
     "world_ai.tick_group",
     "world_ai.authorize_mutation",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=(
@@ -704,7 +717,7 @@ for _capability in (
         performance_baselines=("test_large_character_world_runtime_and_readback_are_bounded",),
         recovery_tests=("test_character_world_failures_are_safe_and_authority_is_explicit",),
         notes=("The deterministic world runtime passes 1,000-agent behavior, 5,000-node navigation, 250-agent steering, exact readback, and explicit authority recovery.",),
-    )
+    ))
 
 for _capability in (
     "gameplay.configure_experience",
@@ -715,7 +728,7 @@ for _capability in (
     "gameplay.explain_visual_settings",
     "gameplay.preview_visual_plan",
 ):
-    CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
+    _register_group_default(CapabilityEvidence(
         _capability,
         local_executor=True,
         deterministic_tests=("test_game_experience_service.py", "test_world_intelligence_command_service.py", "test_game_experience_production.py"),
@@ -726,7 +739,7 @@ for _capability in (
         performance_baselines=("test_game_experience_planning_has_bounded_catalog_scale",),
         recovery_tests=("test_invalid_gameplay_authoring_fails_without_partial_profile",),
         notes=("Composable gameplay, accessibility, budget, and visual-plan APIs pass a 5,000-profile planning baseline and lossless profile readback.",),
-    )
+    ))
 
 
 def register_capability_evidence(evidence: CapabilityEvidence) -> None:
@@ -741,6 +754,8 @@ def assess_capability(command: Any, evidence: CapabilityEvidence | None = None) 
         or "planned"
     )
     record = evidence or CAPABILITY_EVIDENCE.get(key) or CapabilityEvidence(key)
+    if record.capability != key:
+        raise ValueError(f"Evidence for {record.capability} cannot qualify {key}.")
     satisfied = ["registered_contract"]
     maturity_index = 0
 
@@ -767,11 +782,15 @@ def assess_capability(command: Any, evidence: CapabilityEvidence | None = None) 
         maturity_index = 3
         satisfied.extend(("native_backend", "performance_baselines", "recovery_tests", "transfer_readback_tests"))
 
+    distinct_platforms = {
+        platform.strip().casefold() for platform in record.qualified_platforms
+        if isinstance(platform, str) and platform.strip()
+    }
     qualified_ready = bool(
         production_ready
         and record.golden_scenes
         and record.stress_tests
-        and len(record.qualified_platforms) >= 2
+        and len(distinct_platforms) >= 2
     )
     if declared == "implemented" and qualified_ready:
         maturity_index = 4
@@ -789,7 +808,7 @@ def assess_capability(command: Any, evidence: CapabilityEvidence | None = None) 
     if next_maturity:
         for gate in requirements[next_maturity]:
             present = (
-                len(record.qualified_platforms) >= 2
+                len(distinct_platforms) >= 2
                 if gate == "multi_platform_qualification"
                 else bool(getattr(record, gate, ()))
             )

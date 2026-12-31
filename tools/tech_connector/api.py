@@ -7,6 +7,9 @@ use Tech Connector capabilities without starting the Qt desktop application.
 
 from __future__ import annotations
 
+from tech_connector.services.prompt.planning_budget import bounded_planning
+from tech_connector.services.prompt.planning_progress import report_planning
+
 import importlib
 import inspect
 import json
@@ -101,7 +104,6 @@ def register_default_ui_window(window: Any | None) -> None:
 def get_default_ui_window() -> Any | None:
     return _DEFAULT_UI_WINDOW
 
-PROMPT_CHAIN_SUCCESS_STATUSES = {"completed", "dry_run"}
 API_VERSION = "2.0"
 API_SCHEMA = "tech_connector.api.v2"
 
@@ -165,6 +167,7 @@ def debug_effect_properties(
     breakpoints: Iterable[Mapping[str, Any]] = (),
     particle_limit: int = 256,
     capture_every: int = 1,
+    backend_order: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Trace authored effect properties through the same runtime used by Garden."""
     from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
@@ -178,6 +181,7 @@ def debug_effect_properties(
         breakpoints=breakpoints,
         particle_limit=particle_limit,
         capture_every=capture_every,
+        backend_order=backend_order,
     )
 
 
@@ -214,251 +218,31 @@ def qualify_fx_authoring(
     return _qualify(source_root, output_directory)
 
 
-def qualify_character_production(
-    source_root: str | Path, output_directory: str | Path,
-) -> dict[str, Any]:
-    """Qualify FACS, facial performance, groom, and scalable character LODs."""
-    from tech_connector.game_engine.integration.character_production_qualification_service import (
-        qualify_character_production as _qualify,
-    )
-
-    return _qualify(source_root, output_directory)
-
-
-def qualify_default_character() -> dict[str, Any]:
-    """Verify the bundled character, source binding, and DCC-free native cache."""
-    from tech_connector.game_engine.assets.default_character_service import (
-        qualify_default_character as _qualify,
-    )
-
-    return _qualify()
-
-
-def build_default_character_native_cache(
-    output_path: str | Path | None = None,
-) -> dict[str, Any]:
-    """Rebuild the deterministic native character cache used by release packages."""
-    from tech_connector.game_engine.assets.default_character_service import (
-        build_default_character_native_cache as _build,
-    )
-
-    return _build(output_path)
-
-
-def character_surface_material_profile(*, quality: str = "cinematic") -> dict[str, Any]:
-    """Return the editable production skin, eye, mouth, and hair material set."""
-    from tech_connector.game_engine.assets.character_surface_material_service import (
-        default_character_surface_material_set,
-    )
-
-    return default_character_surface_material_set(quality=quality)
-
-
-def evaluate_character_surface_material_profile(
-    profile: Mapping[str, Any], controls: Mapping[str, float], **options: Any,
-) -> dict[str, Any]:
-    """Resolve facial controls into wrinkle, skin, eye, and mouth shading values."""
-    from tech_connector.game_engine.assets.character_surface_material_service import (
-        evaluate_character_surface_materials,
-    )
-
-    return evaluate_character_surface_materials(profile, controls, **options)
-
-
-def resolve_character_surface_material_lod(
-    profile: Mapping[str, Any], *, distance_m: float = 0.0,
-    requested_quality: str | None = None, platform: str = "desktop",
-) -> dict[str, Any]:
-    """Resolve character material quality, fallbacks, and texture budget at runtime."""
-    from tech_connector.game_engine.assets.character_surface_material_service import (
-        resolve_character_surface_runtime_profile,
-    )
-
-    return resolve_character_surface_runtime_profile(
-        profile, distance_m=distance_m, requested_quality=requested_quality,
-        platform=platform,
-    )
-
-
-def plan_character_surface_bindings(
-    mesh_slots: Sequence[str | Mapping[str, Any]], *,
-    material_set: Mapping[str, Any] | None = None,
-    overrides: Mapping[str, str] | None = None,
-) -> dict[str, Any]:
-    """Infer imported skin, eye, mouth, and hair slots without guessing ambiguous rows."""
-    from tech_connector.game_engine.assets.character_surface_material_service import (
-        infer_character_surface_bindings,
-    )
-
-    return infer_character_surface_bindings(
-        mesh_slots, material_set=material_set, overrides=overrides,
-    )
-
-
-def validate_character_surface_bindings(plan: Mapping[str, Any]) -> list[dict[str, str]]:
-    """Return blocking ambiguity/errors and non-blocking missing-surface warnings."""
-    from tech_connector.game_engine.assets.character_surface_material_service import (
-        validate_character_surface_bindings as _validate,
-    )
-
-    return _validate(plan)
-
-
-def facial_corrective_joint_rig() -> dict[str, Any]:
-    """Return the default layered facial corrective skeleton and driver network."""
-    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
-        build_facial_corrective_joint_rig,
-    )
-
-    return build_facial_corrective_joint_rig()
-
-
-def evaluate_facial_corrective_joint_rig(
-    rig: Mapping[str, Any], controls: Mapping[str, float], *,
-    corrective_weights: Mapping[str, float] | None = None,
-    lod_level: int = 0,
-) -> dict[str, Any]:
-    """Evaluate additive corrective-joint transforms from semantic controls."""
-    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
-        evaluate_facial_corrective_joints,
-    )
-
-    return evaluate_facial_corrective_joints(
-        rig, controls, corrective_weights=corrective_weights, lod_level=lod_level,
-    )
-
-
-def calibrate_facial_corrective_joint_rig(
-    rig: Mapping[str, Any], landmarks: Mapping[str, Sequence[float]], **options: Any,
-) -> dict[str, Any]:
-    """Fit the corrective skeleton and driver scale to head-local anatomical landmarks."""
-    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
-        calibrate_facial_corrective_joint_rig as _calibrate,
-    )
-
-    return _calibrate(rig, landmarks, **options)
-
-
-def evaluate_facial_performance(
-    rig: Mapping[str, Any], controls: Mapping[str, float] | None = None, **options: Any,
-) -> dict[str, Any]:
-    """Evaluate FACS, expressions, corrective joints, wrinkles, skin, eyes, and mouth together."""
-    from tech_connector.game_engine.authoring.facial_performance_service import (
-        evaluate_facial_performance as _evaluate,
-    )
-
-    return _evaluate(rig, controls, **options)
-
-
-def compile_facial_evaluation_plan(rig: Mapping[str, Any]) -> dict[str, Any]:
-    """Compile immutable facial data for fast repeated in-process evaluation."""
-    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
-        compile_facs_evaluation_plan,
-    )
-
-    return compile_facs_evaluation_plan(rig)
-
-
-def resolve_facial_control_interactions(controls: Mapping[str, float]) -> dict[str, Any]:
-    """Reconcile contradictory directional, eyelid, jaw, and lip controls."""
-    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
-        resolve_facial_control_interactions as _resolve,
-    )
-
-    return _resolve(controls)
-
-
-def solve_eye_gaze(
-    left_eye: Sequence[float], right_eye: Sequence[float], target: Sequence[float], **options: Any,
-) -> dict[str, Any]:
-    """Solve bounded binocular rotation, vergence, and eyelid-follow values."""
-    from tech_connector.game_engine.authoring.facial_performance_service import solve_eye_gaze as _solve
-
-    return _solve(left_eye, right_eye, target, **options)
-
-
-def evaluate_eye_gaze_controls(
-    gaze_solution: Mapping[str, Any], **options: Any,
-) -> dict[str, Any]:
-    """Convert a gaze solution into collision-safe semantic FACS controls."""
-    from tech_connector.game_engine.authoring.facial_performance_service import eye_gaze_facs_controls
-
-    return eye_gaze_facs_controls(gaze_solution, **options)
-
-
-def solve_tongue_oral_contact(
-    tongue_solution: Mapping[str, Any], **options: Any,
-) -> dict[str, Any]:
-    """Constrain a tongue solution against the oral cavity without changing volume."""
-    from tech_connector.game_engine.authoring.facial_performance_service import (
-        solve_tongue_oral_contact as _solve,
-    )
-
-    return _solve(tongue_solution, **options)
-
-
-def evaluate_eye_pupil_adaptation(
-    iris_profile: Mapping[str, Any], *, scene_luminance_lux: float, **options: Any,
-) -> dict[str, Any]:
-    """Evaluate temporal light and near-focus pupil adaptation."""
-    from tech_connector.game_engine.assets.character_surface_material_service import (
-        evaluate_eye_pupil_adaptation as _evaluate,
-    )
-
-    return _evaluate(iris_profile, scene_luminance_lux=scene_luminance_lux, **options)
-
-
-def facial_expression_controls(
-    rig: Mapping[str, Any], expression: str | Mapping[str, Any], *, weight: float = 1.0,
-) -> dict[str, float]:
-    """Resolve a named or inline facial expression into bounded semantic controls."""
-    from tech_connector.game_engine.authoring.facial_performance_service import (
-        facial_expression_controls as _resolve,
-    )
-
-    return _resolve(rig, expression, weight=weight)
-
-
-def build_facial_dcc_transfer_package(
-    rig: Mapping[str, Any], destination: str,
-) -> dict[str, Any]:
-    """Package FACS, correctives, calibration, wrinkles, and surfaces without silent loss."""
-    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
-        build_facial_dcc_transfer_package as _build,
-    )
-
-    return _build(rig, destination)
-
-
-def validate_facial_dcc_transfer_package(
-    package: Mapping[str, Any],
-) -> list[dict[str, str]]:
-    """Verify facial transfer completeness, feature routes, and content integrity."""
-    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
-        validate_facial_dcc_transfer_package as _validate,
-    )
-
-    return _validate(package)
-
-
-def build_facial_dcc_application_plan(package: Mapping[str, Any]) -> dict[str, Any]:
-    """Return transactional host/export steps and their required readback proof."""
-    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
-        build_facial_dcc_application_plan as _build,
-    )
-
-    return _build(package)
-
-
-def verify_facial_dcc_readback(
-    package: Mapping[str, Any], readback: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Fail closed unless the destination readback proves every facial layer."""
-    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
-        verify_facial_dcc_readback as _verify,
-    )
-
-    return _verify(package, readback)
+from tech_connector.services._api_characters import (
+    qualify_character_production as qualify_character_production,
+    qualify_default_character as qualify_default_character,
+    build_default_character_native_cache as build_default_character_native_cache,
+    character_surface_material_profile as character_surface_material_profile,
+    evaluate_character_surface_material_profile as evaluate_character_surface_material_profile,
+    resolve_character_surface_material_lod as resolve_character_surface_material_lod,
+    plan_character_surface_bindings as plan_character_surface_bindings,
+    validate_character_surface_bindings as validate_character_surface_bindings,
+    facial_corrective_joint_rig as facial_corrective_joint_rig,
+    evaluate_facial_corrective_joint_rig as evaluate_facial_corrective_joint_rig,
+    calibrate_facial_corrective_joint_rig as calibrate_facial_corrective_joint_rig,
+    evaluate_facial_performance as evaluate_facial_performance,
+    compile_facial_evaluation_plan as compile_facial_evaluation_plan,
+    resolve_facial_control_interactions as resolve_facial_control_interactions,
+    solve_eye_gaze as solve_eye_gaze,
+    evaluate_eye_gaze_controls as evaluate_eye_gaze_controls,
+    solve_tongue_oral_contact as solve_tongue_oral_contact,
+    evaluate_eye_pupil_adaptation as evaluate_eye_pupil_adaptation,
+    facial_expression_controls as facial_expression_controls,
+    build_facial_dcc_transfer_package as build_facial_dcc_transfer_package,
+    validate_facial_dcc_transfer_package as validate_facial_dcc_transfer_package,
+    build_facial_dcc_application_plan as build_facial_dcc_application_plan,
+    verify_facial_dcc_readback as verify_facial_dcc_readback,
+)
 
 
 def unreal_parity_scorecard(
@@ -511,1207 +295,93 @@ def unreal_parity_readiness(
     )
 
 
-def qualify_prompt_context_parity(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify active editor and creative-application context references."""
-    from tech_connector.game_engine.integration.prompt_context_qualification_service import (
-        qualify_prompt_context_resolution,
-    )
-
-    return qualify_prompt_context_resolution(
-        output_directory,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_code_edit_prompt_reliability(
-    output_directory: str | Path,
-    *,
-    active_path: str | Path = "C:/qualification/sample.py",
-) -> dict[str, Any]:
-    """Qualify editor actions and context-aware code-edit prompt routing."""
-    from tech_connector.game_engine.integration.code_edit_prompt_qualification_service import (
-        qualify_code_edit_prompts,
-    )
-
-    return qualify_code_edit_prompts(
-        output_directory,
-        active_path=active_path,
-    )
-
-
-def qualify_local_model_parity(
-    summary_path: str | Path,
-    results_path: str | Path,
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Validate local-model prompt results against strict parity thresholds."""
-    from tech_connector.game_engine.integration.local_model_parity_qualification_service import (
-        qualify_local_model_prompt_parity,
-    )
-
-    return qualify_local_model_prompt_parity(
-        summary_path,
-        results_path,
-        output_directory,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_native_editor_undo_recovery(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify persistent native undo/redo, recovery, and target locking."""
-    from tech_connector.game_engine.integration.native_editor_undo_qualification_service import (
-        qualify_native_editor_undo_recovery as _qualify,
-    )
-
-    return _qualify(output_directory, unreal_reference=unreal_reference)
-
-
-def qualify_native_editor_viewport(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify prompt and user-tool viewport placement, selection, and transforms."""
-    from tech_connector.game_engine.integration.native_editor_viewport_qualification_service import (
-        qualify_native_editor_viewport as _qualify,
-    )
-
-    return _qualify(output_directory, unreal_reference=unreal_reference)
-
-
-def qualify_native_editor_assets(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-    scale_sample_count: int = 10_000,
-) -> dict[str, Any]:
-    """Qualify shared prompt and Content Browser asset lifecycle workflows."""
-    from tech_connector.game_engine.integration.native_editor_asset_qualification_service import (
-        qualify_native_editor_assets as _qualify,
-    )
-
-    return _qualify(
-        output_directory, unreal_reference=unreal_reference,
-        scale_sample_count=scale_sample_count,
-    )
-
-
-def qualify_native_editor_specialized_editors(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify shared graph, animation, VFX, and sequence prompt/user workflows."""
-    from tech_connector.game_engine.integration.native_editor_specialized_editors_qualification_service import (
-        qualify_native_editor_specialized_editors as _qualify,
-    )
-
-    return _qualify(output_directory, unreal_reference=unreal_reference)
-
-
-def qualify_native_editor_accessibility(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-    interaction_budget_ms: float = 50.0,
-    sample_count: int = 30,
-) -> dict[str, Any]:
-    """Qualify editor accessibility metadata, keyboard paths, DPI, and latency."""
-    from tech_connector.game_engine.integration.native_editor_accessibility_qualification_service import (
-        qualify_native_editor_accessibility as _qualify,
-    )
-
-    return _qualify(
-        output_directory, unreal_reference=unreal_reference,
-        interaction_budget_ms=interaction_budget_ms, sample_count=sample_count,
-    )
-
-
-def qualify_native_editor_comparative_tasks(
-    output_directory: str | Path,
-    *,
-    unreal_editor: str | Path = r"C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe",
-    unreal_reference: str = "5.8",
-    timeout_seconds: float = 300.0,
-) -> dict[str, Any]:
-    """Run matched native and real-Unreal editor authoring tasks."""
-    from tech_connector.game_engine.integration.native_editor_comparative_qualification_service import (
-        qualify_native_editor_comparative_tasks as _qualify,
-    )
-
-    return _qualify(
-        output_directory, unreal_editor=unreal_editor,
-        unreal_reference=unreal_reference, timeout_seconds=timeout_seconds,
-    )
-
-
-def qualify_prompt_multistep_recovery(
-    output_directory: str | Path,
-    *,
-    unreal_reference: str = "5.8",
-    timeout_seconds: float = 60.0,
-) -> dict[str, Any]:
-    """Qualify repository exploration, multi-file repair, tests, and recovery."""
-    from tech_connector.game_engine.integration.prompt_multistep_recovery_qualification_service import (
-        qualify_prompt_multistep_recovery as _qualify,
-    )
-
-    return _qualify(
-        output_directory, unreal_reference=unreal_reference, timeout_seconds=timeout_seconds,
-    )
-
-
-def qualify_cloud_model_parity(
-    output_directory: str | Path,
-    *,
-    project_root: str | Path,
-    provider_id: str = "openai",
-    model: str = "gpt-6.1-sol",
-    unreal_reference: str = "5.8",
-    cases_path: str | Path | None = None,
-    approved_external_data_transfer: bool = False,
-) -> dict[str, Any]:
-    """Qualify a connected official cloud provider against the shared prompt corpus."""
-    from tech_connector.game_engine.integration.cloud_model_parity_qualification_service import (
-        qualify_cloud_model_prompt_parity,
-    )
-
-    return qualify_cloud_model_prompt_parity(
-        output_directory, project_root=project_root, provider_id=provider_id,
-        model=model, unreal_reference=unreal_reference, cases_path=cases_path,
-        approved_external_data_transfer=approved_external_data_transfer,
-    )
-
-
-def preview_cloud_model_parity(
-    output_directory: str | Path,
-    *,
-    project_root: str | Path,
-    provider_id: str = "openai",
-    model: str = "gpt-6.1-sol",
-    cases_path: str | Path | None = None,
-) -> dict[str, Any]:
-    """Write the exact bounded cloud payloads locally without contacting a provider."""
-    from tech_connector.game_engine.integration.cloud_model_parity_qualification_service import (
-        preview_cloud_model_prompt_parity,
-    )
-
-    return preview_cloud_model_prompt_parity(
-        output_directory, project_root=project_root, provider_id=provider_id,
-        model=model, cases_path=cases_path,
-    )
-
-
-def qualify_animation_physics_runtime(
-    output_dir: str | Path,
-    *,
-    include_native_player: bool = True,
-    include_unreal: bool = True,
-    include_character_fixture: bool = False,
-    character_animation_fbx: str | Path = "",
-    unreal_timeout_seconds: float = 180.0,
-) -> dict[str, Any]:
-    """Qualify TC animation/physics systems and the installed Unreal feature API."""
-    from tech_connector.game_engine.integration.animation_physics_runtime_qualification_service import (
-        qualify_animation_physics_runtime as _qualify,
-    )
-
-    return _qualify(
-        output_dir,
-        include_native_player=include_native_player,
-        include_unreal=include_unreal,
-        include_character_fixture=include_character_fixture,
-        character_animation_fbx=character_animation_fbx,
-        unreal_timeout_seconds=unreal_timeout_seconds,
-    )
-
-
-def qualify_animation_runtime_parity(
-    source_root: str | Path, output_directory: str | Path,
-    animation_qualification: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Promote a complete native plus Maya/Unreal character qualification."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_animation_runtime_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, animation_qualification,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_audio_ui_runtime_parity(
-    source_root: str | Path, output_directory: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify mixer, spatial audio, responsive UI, and accessibility behavior."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_audio_ui_runtime_parity as _qualify,
-    )
-    return _qualify(source_root, output_directory, unreal_reference=unreal_reference)
-
-
-def qualify_world_ai_runtime_parity(
-    source_root: str | Path, output_directory: str | Path, *,
-    unreal_reference: str = "5.8", maximum_total_seconds: float = 20.0,
-) -> dict[str, Any]:
-    """Qualify large-world streaming, navigation, crowds, perception, and AI."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_world_ai_runtime_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, unreal_reference=unreal_reference,
-        maximum_total_seconds=maximum_total_seconds,
-    )
-
-
-def qualify_content_production(
-    source_root: str | Path, output_directory: str | Path, *, maximum_total_seconds: float = 30.0,
-) -> dict[str, Any]:
-    """Qualify deterministic authoring, cook, and runtime execution for production asset families."""
-    from tech_connector.game_engine.integration.content_production_qualification_service import (
-        qualify_content_production as _qualify,
-    )
-
-    return _qualify(
-        source_root, output_directory, maximum_total_seconds=maximum_total_seconds,
-    )
-
-
-def qualify_rendering_runtime_parity(
-    source_root: str | Path, output_directory: str | Path,
-    content_production_qualification: str | Path,
-    renderer_qualification: str | Path, renderer_repeat_qualification: str | Path,
-    playable_project_qualification: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify materials, shaders, lighting, D3D rendering, and golden frames."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_rendering_runtime_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, content_production_qualification,
-        renderer_qualification, renderer_repeat_qualification,
-        playable_project_qualification, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_save_recovery_parity(
-    source_root: str | Path, output_directory: str | Path,
-    packaged_project: str | Path, *, frames: int = 120,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify save migration, crash recovery, checkpoints, undo, and rollback."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_production_save_recovery_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, packaged_project,
-        frames=frames, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_asset_pipeline_parity(
-    source_root: str | Path, output_directory: str | Path,
-    content_production_qualification: str | Path, *, asset_count: int = 100,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify incremental cook, reimport, derived data, and large-depot behavior."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_production_asset_pipeline_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, content_production_qualification,
-        asset_count=asset_count, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_profiling_parity(
-    source_root: str | Path, output_directory: str | Path,
-    packaged_project: str | Path, asset_pipeline_receipt: str | Path, *,
-    frames: int = 180, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify correlated CPU/GPU/memory/asset/UI/audio/network profiling."""
-    from tech_connector.game_engine.integration.production_profiling_qualification_service import (
-        qualify_production_profiling_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, packaged_project, asset_pipeline_receipt,
-        frames=frames, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_large_world_parity(
-    source_root: str | Path, output_directory: str | Path, *, cell_count: int = 10_000,
-    participant_count: int = 8, collaboration_operations: int = 1_000,
-    source_control_assets: int = 2_000, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify partitioning, HLODs, data layers, collaboration, and depot scale."""
-    from tech_connector.game_engine.integration.production_large_world_qualification_service import (
-        qualify_production_large_world_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, cell_count=cell_count,
-        participant_count=participant_count,
-        collaboration_operations=collaboration_operations,
-        source_control_assets=source_control_assets, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_shipping_parity(
-    source_root: str | Path, output_directory: str | Path,
-    installed_package: str | Path, candidate_package: str | Path, *,
-    product_id: str, installed_version: str, candidate_version: str,
-    require_authenticode: bool = True,
-    trusted_signer_thumbprints: Iterable[str] = (), require_timestamp: bool = True,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify signed Windows shipping, staged update, and rollback on copies."""
-    from tech_connector.game_engine.integration.production_shipping_qualification_service import (
-        qualify_production_shipping_parity as _qualify,
-    )
-
-    return _qualify(
-        source_root, output_directory, installed_package, candidate_package,
-        product_id=product_id, installed_version=installed_version,
-        candidate_version=candidate_version,
-        require_authenticode=require_authenticode,
-        trusted_signer_thumbprints=tuple(trusted_signer_thumbprints),
-        require_timestamp=require_timestamp,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_template_task_parity(
-    source_root: str | Path, output_directory: str | Path,
-    playable_project_qualification: str | Path, *, frames: int = 100,
-    timeout_per_run: float = 90.0, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Drive and verify matched user tasks in every packaged starter template."""
-    from tech_connector.game_engine.integration.template_task_parity_qualification_service import (
-        qualify_template_task_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, playable_project_qualification,
-        frames=frames, timeout_per_run=timeout_per_run, unreal_reference=unreal_reference,
-    )
-
-
-def device_template_target_contract() -> dict[str, Any]:
-    """Return the strict physical OpenXR and handheld-AR adapter contract."""
-    from tech_connector.game_engine.integration.device_template_matrix_qualification_service import (
-        device_template_target_contract as _contract,
-    )
-    return _contract()
-
-
-def qualify_device_template_matrix(
-    openxr_qualification: str | Path, handheld_ar_qualification: str | Path,
-    output_directory: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify physical VR and handheld-AR starter-template runs."""
-    from tech_connector.game_engine.integration.device_template_matrix_qualification_service import (
-        qualify_device_template_matrix as _qualify,
-    )
-    return _qualify(
-        openxr_qualification, handheld_ar_qualification, output_directory,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_template_visual_performance(
-    source_root: str | Path, output_directory: str | Path,
-    playable_project_qualification: str | Path, template_task_parity_receipt: str | Path, *,
-    unreal_editor: str | Path = r"C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe",
-    timeout_seconds: float = 300.0, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Compare template visuals and frame performance with a real Unreal render."""
-    from tech_connector.game_engine.integration.template_visual_performance_qualification_service import (
-        qualify_template_visual_performance as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, playable_project_qualification, template_task_parity_receipt,
-        unreal_editor=unreal_editor, timeout_seconds=timeout_seconds,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_soak_golden(
-    source_root: str | Path, output_directory: str | Path,
-    playable_project_qualification: str | Path, template_task_parity_receipt: str | Path,
-    template_visual_performance_receipt: str | Path, *, seconds_per_template: float = 60.0,
-    minimum_total_seconds: float = 300.0, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Soak representative packaged projects and validate memory plus golden output."""
-    from tech_connector.game_engine.integration.production_soak_golden_qualification_service import (
-        qualify_production_soak_golden as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, playable_project_qualification, template_task_parity_receipt,
-        template_visual_performance_receipt, seconds_per_template=seconds_per_template,
-        minimum_total_seconds=minimum_total_seconds, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_production_renderer_parity(
-    source_root: str | Path, output_directory: str | Path,
-    package_directory: str | Path, content_production_qualification: str | Path, *,
-    visible_count: int = 10_000, culled_count: int = 10_000, frames: int = 90,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify streamed high-density rendering and production shader/material paths."""
-    from tech_connector.game_engine.integration.production_renderer_qualification_service import (
-        qualify_production_renderer_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, package_directory, content_production_qualification,
-        visible_count=visible_count, culled_count=culled_count, frames=frames,
-        unreal_reference=unreal_reference,
-    )
-
-
-def qualify_physics_runtime_parity(
-    source_root: str | Path, output_directory: str | Path,
-    world_physics_qualification: str | Path, animation_physics_qualification: str | Path,
-    playable_project_qualification: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Promote complete physics, collision, vehicle, replay, and Chaos evidence."""
-    from tech_connector.game_engine.integration.runtime_parity_qualification_service import (
-        qualify_physics_runtime_parity as _qualify,
-    )
-    return _qualify(
-        source_root, output_directory, world_physics_qualification,
-        animation_physics_qualification, playable_project_qualification,
-        unreal_reference=unreal_reference,
-    )
-
-
-def build_runtime_player(
-    scene_path: str | Path, output_directory: str | Path, *, target: str,
-) -> dict[str, Any]:
-    """Build a content-bound runtime player for an explicitly supported target."""
-    from tech_connector.game_engine.runtime.tc_player_build_service import build_player_for_target
-    receipt = build_player_for_target(scene_path, output_directory, target=target)
-    return {
-        "scene": str(receipt.scene), "runtime_manifest": str(receipt.runtime_manifest),
-        "player_executable": str(receipt.player_executable),
-        "output_directory": str(receipt.output_directory), "assets": list(receipt.assets),
-        "entities": receipt.entities, "graph_operations": receipt.graph_operations,
-        "warnings": list(receipt.warnings), "validation": dict(receipt.validation),
-    }
-
-
-def build_android_debug_apk(
-    bundle_directory: str | Path, output_directory: str | Path, *,
-    package_name: str = "com.techconnector.runtime.qualification", target_sdk: int = 36,
-) -> dict[str, Any]:
-    """Build a debug-only APK without claiming production signing or store readiness."""
-    from tech_connector.game_engine.integration.android_apk_build_service import build_android_debug_apk_from_bundle
-    return build_android_debug_apk_from_bundle(
-        bundle_directory, output_directory, package_name=package_name, target_sdk=target_sdk,
-    )
-
-
-def build_android_debug_app_bundle(
-    apk_build_report: str | Path, output_directory: str | Path, *, bundletool_jar: str | Path,
-) -> dict[str, Any]:
-    """Build a debug AAB and universal APK set from a qualified debug APK."""
-    from tech_connector.game_engine.integration.android_apk_build_service import build_android_debug_app_bundle as _build
-    return _build(apk_build_report, output_directory, bundletool_jar=bundletool_jar)
-
-
-def qualify_android_runtime(
-    package_directory: str | Path, output_directory: str | Path, *,
-    adb_executable: str | Path = "adb", serial: str = "", frames: int = 120,
-    timeout_seconds: float = 180.0,
-) -> dict[str, Any]:
-    """Execute a native Android bundle on one selected device."""
-    from tech_connector.game_engine.integration.android_runtime_qualification_service import qualify_android_headless_runtime
-    return qualify_android_headless_runtime(
-        package_directory, output_directory, adb_executable=adb_executable,
-        serial=serial, frames=frames, timeout_seconds=timeout_seconds,
-    )
-
-
-def qualify_android_apk(
-    apk_build_report: str | Path, output_directory: str | Path, *,
-    adb_executable: str | Path = "adb", serial: str = "", timeout_seconds: float = 120.0,
-) -> dict[str, Any]:
-    """Qualify a debug APK's runtime, renderer, input, storage, audio, and lifecycle."""
-    from tech_connector.game_engine.integration.android_runtime_qualification_service import qualify_android_apk_lifecycle
-    return qualify_android_apk_lifecycle(
-        apk_build_report, output_directory, adb_executable=adb_executable,
-        serial=serial, timeout_seconds=timeout_seconds,
-    )
-
-
-def qualify_android_app_bundle(
-    aab_build_report: str | Path, output_directory: str | Path, *, bundletool_jar: str | Path,
-    adb_executable: str | Path = "adb", serial: str = "", timeout_seconds: float = 120.0,
-) -> dict[str, Any]:
-    """Qualify deployment and execution of an AAB-derived APK set."""
-    from tech_connector.game_engine.integration.android_runtime_qualification_service import qualify_android_app_bundle as _qualify
-    return _qualify(
-        aab_build_report, output_directory, bundletool_jar=bundletool_jar,
-        adb_executable=adb_executable, serial=serial, timeout_seconds=timeout_seconds,
-    )
-
-
-def qualify_web_runtime(
-    package_directory: str | Path, output_directory: str | Path, *,
-    browser_executable: str | Path | None = None, renderer_mode: str = "hardware",
-    timeout_seconds: float = 30.0,
-) -> dict[str, Any]:
-    """Execute and qualify a WebAssembly/WebGL player in a real browser."""
-    from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_runtime as _qualify
-    return _qualify(
-        package_directory, output_directory, browser_executable=browser_executable,
-        renderer_mode=renderer_mode, timeout_seconds=timeout_seconds,
-    )
-
-
-def qualify_web_browser_matrix(
-    qualification_reports: Sequence[str | Path], output_directory: str | Path,
-) -> dict[str, Any]:
-    """Combine browser receipts without overstating cross-engine coverage."""
-    from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_browser_matrix as _qualify
-    return _qualify(tuple(qualification_reports), output_directory)
-
-
-def assess_runtime_platform_matrix(
-    output_directory: str | Path,
-    *,
-    package_directory: str | Path | None = None,
-    android_runtime_qualification: str | Path | None = None,
-    android_aab_qualification: str | Path | None = None,
-    web_runtime_qualification: str | Path | None = None,
-    web_browser_matrix_qualification: str | Path | None = None,
-    windows_renderer_qualification: str | Path | None = None,
-    frames: int = 60,
-    unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Report truthful build/runtime readiness across the Unreal reference targets."""
-    from tech_connector.game_engine.integration.runtime_platform_matrix_service import (
-        assess_runtime_platform_matrix as _assess,
-    )
-
-    return _assess(
-        output_directory, package_directory=package_directory,
-        android_runtime_qualification=android_runtime_qualification,
-        android_aab_qualification=android_aab_qualification,
-        web_runtime_qualification=web_runtime_qualification,
-        web_browser_matrix_qualification=web_browser_matrix_qualification,
-        windows_renderer_qualification=windows_renderer_qualification,
-        frames=frames, unreal_reference=unreal_reference,
-    )
-
-
-def qualify_networked_runtime(
-    output_dir: str | Path | None = None,
-    *, seed: int = 24051984, frames: int = 240, snapshot_interval: int = 3,
-) -> dict[str, Any]:
-    """Qualify prediction and reconciliation under deterministic adverse networking."""
-    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
-        qualify_networked_runtime as _qualify,
-    )
-
-    return _qualify(
-        seed=seed, frames=frames, snapshot_interval=snapshot_interval,
-        output_dir=output_dir,
-    )
-
-
-def qualify_fighting_rollback_runtime(
-    output_dir: str | Path | None = None,
-    *,
-    frames: int = 240,
-) -> dict[str, Any]:
-    """Qualify deterministic two-player late-input rollback and convergence."""
-    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
-        qualify_fighting_rollback_runtime as _qualify,
-    )
-
-    return _qualify(frames=frames, output_dir=output_dir)
-
-
-def qualify_multiplayer_session_continuity(
-    output_dir: str | Path | None = None,
-) -> dict[str, Any]:
-    """Qualify lobby identity, host migration, travel, and reconnect safety."""
-    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
-        qualify_multiplayer_session_continuity as _qualify,
-    )
-
-    return _qualify(output_dir=output_dir)
-
-
-def qualify_combat_replication_runtime(
-    output_dir: str | Path | None = None,
-    *, seed: int = 24051984,
-) -> dict[str, Any]:
-    """Qualify authoritative combat health and presentation under adverse networking."""
-    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
-        qualify_combat_replication_runtime as _qualify,
-    )
-
-    return _qualify(seed=seed, output_dir=output_dir)
-
-
-def temporal_debug_capture() -> dict[str, Any]:
-    """Return the shared bounded cross-subsystem runtime timeline."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().capture()
-
-
-def temporal_debug_query(
-    *, start_frame: int = 0, end_frame: int | None = None,
-    subsystems: Sequence[str] = (), entity_id: str = "",
-    correlation_id: str = "", limit: int = 1000,
-) -> list[dict[str, Any]]:
-    """Query the shared temporal timeline without pausing runtime producers."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().query(
-        start_frame=start_frame, end_frame=end_frame, subsystems=subsystems,
-        entity_id=entity_id, correlation_id=correlation_id, limit=limit,
-    )
-
-
-def temporal_debug_rewind(frame: int) -> dict[str, Any]:
-    """Reconstruct the nearest checkpoint and events leading to a frame."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().rewind(frame)
-
-
-def temporal_debug_why(field_path: str, *, frame: int | None = None) -> dict[str, Any]:
-    """Explain the most recent recorded change to an exact runtime field."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().why(field_path, frame=frame)
-
-
-def temporal_debug_frame(frame: int) -> dict[str, Any]:
-    """Summarize correlated subsystem and thread work for one frame."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().frame_summary(frame)
-
-
-def inspect_network_replication(
-    *, entity_id: str = "", correlation_id: str = "", limit: int = 1000,
-) -> dict[str, Any]:
-    """Inspect recorded replication, ownership, travel, reconnect, and rollback events."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().network_replication_inspector(
-        entity_id=entity_id, correlation_id=correlation_id, limit=limit,
-    )
-
-
-def temporal_debug_memory(*, correlation_id: str = "") -> dict[str, Any]:
-    """Summarize recorded allocation and free events."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().memory_summary(correlation_id=correlation_id)
-
-
-def export_temporal_debug_capture(path: str | Path) -> dict[str, Any]:
-    """Export the shared temporal timeline as portable JSON."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    return default_temporal_debug_recorder().export(path)
-
-
-def clear_temporal_debug_capture() -> dict[str, Any]:
-    """Clear temporal debug history without modifying project assets."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        default_temporal_debug_recorder,
-    )
-
-    recorder = default_temporal_debug_recorder()
-    before = recorder.capture()
-    recorder.clear()
-    return {"cleared": True, "removed_event_count": before["event_count"], "removed_checkpoint_count": before["checkpoint_count"]}
-
-
-def qualify_temporal_debug_runtime(
-    output_dir: str | Path | None = None, *, maximum_record_p95_ms: float = 1.0,
-) -> dict[str, Any]:
-    """Qualify bounded cross-subsystem capture, rewind, causality, and export."""
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
-        qualify_temporal_debug_runtime as _qualify,
-    )
-
-    return _qualify(output_dir=output_dir, maximum_record_p95_ms=maximum_record_p95_ms)
-
-
-def capture_local_crash_report(
-    output_directory: str | Path, *, exception_type: str, message: str,
-    traceback_text: str = "", app_version: str = "", build_id: str = "",
-    context: Mapping[str, Any] | None = None, breadcrumb_limit: int = 200,
-) -> dict[str, Any]:
-    """Capture a redacted local crash report without uploading it."""
-    from tech_connector.game_engine.integration.crash_reporting_service import write_local_crash_report
-    from tech_connector.game_engine.runtime.tc_temporal_debug_service import default_temporal_debug_recorder
-
-    return write_local_crash_report(
-        output_directory, exception_type=exception_type, message=message,
-        traceback_text=traceback_text, app_version=app_version, build_id=build_id,
-        context=context, temporal_recorder=default_temporal_debug_recorder(),
-        breadcrumb_limit=breadcrumb_limit,
-    )
-
-
-def create_symbol_manifest(
-    build_directory: str | Path, output_path: str | Path, *,
-    product_id: str, version: str, build_id: str,
-) -> dict[str, Any]:
-    """Hash local debug symbols into a deterministic, non-uploading manifest."""
-    from tech_connector.game_engine.integration.crash_reporting_service import create_symbol_manifest as _create
-
-    return _create(
-        build_directory, output_path, product_id=product_id,
-        version=version, build_id=build_id,
-    )
-
-
-def qualify_crash_reporting_runtime(output_directory: str | Path) -> dict[str, Any]:
-    """Qualify crash redaction, temporal breadcrumbs, and symbol hashing."""
-    from tech_connector.game_engine.integration.crash_reporting_service import qualify_crash_reporting_runtime as _qualify
-
-    return _qualify(output_directory)
-
-
-def create_release_channel_manifest(
-    package_manifest: str | Path, output_path: str | Path, *,
-    channel: str, rollout_percent: float = 100.0,
-    minimum_supported_version: str = "0.0.0", rollout_salt: str,
-) -> dict[str, Any]:
-    """Bind a deterministic staged-rollout policy to a shipping manifest."""
-    from tech_connector.game_engine.integration.release_channel_service import create_release_channel_manifest as _create
-
-    return _create(
-        package_manifest, output_path, channel=channel,
-        rollout_percent=rollout_percent,
-        minimum_supported_version=minimum_supported_version,
-        rollout_salt=rollout_salt,
-    )
-
-
-def release_update_decision(
-    channel_manifest: str | Path, *, installation_id: str,
-    current_version: str, requested_channel: str,
-) -> dict[str, Any]:
-    """Evaluate update-channel eligibility without downloading or activating it."""
-    from tech_connector.game_engine.integration.release_channel_service import release_update_decision as _decide
-
-    return _decide(
-        channel_manifest, installation_id=installation_id,
-        current_version=current_version, requested_channel=requested_channel,
-    )
-
-
-def qualify_release_channel_runtime(output_directory: str | Path) -> dict[str, Any]:
-    """Qualify deterministic channel and staged-rollout selection."""
-    from tech_connector.game_engine.integration.release_channel_service import qualify_release_channel_runtime as _qualify
-
-    return _qualify(output_directory)
-
-
-def qualify_template_runtime_contracts(
-    output_directory: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify inputs, roles, native operations, targets, and defaults for every template."""
-    from tech_connector.game_engine.integration.template_runtime_contract_qualification_service import (
-        qualify_template_runtime_contracts as _qualify,
-    )
-
-    return _qualify(output_directory, unreal_reference=unreal_reference)
-
-
-def qualify_combat_templates(
-    output_directory: str | Path, *, unreal_reference: str = "5.8",
-) -> dict[str, Any]:
-    """Qualify combat-template wiring, bounded presentation, and inspection speed."""
-    from tech_connector.game_engine.integration.combat_template_qualification_service import (
-        qualify_combat_templates as _qualify,
-    )
-
-    return _qualify(output_directory, unreal_reference=unreal_reference)
-
-
-def create_template_playtest_campaign(
-    output_directory: str | Path, *, sessions_per_template: int = 5,
-) -> dict[str, Any]:
-    """Create the full 20-template human playtest collection plan."""
-    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
-        create_playtest_campaign,
-    )
-    return create_playtest_campaign(output_directory, sessions_per_template=sessions_per_template)
-
-
-def create_combat_playtest_campaign(
-    output_directory: str | Path, *, sessions_per_template: int = 5,
-) -> dict[str, Any]:
-    """Create a real-participant campaign for combat feel and presentation."""
-    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
-        create_combat_playtest_campaign as _create,
-    )
-    return _create(output_directory, sessions_per_template=sessions_per_template)
-
-
-def create_template_playtest_session(
-    output_directory: str | Path, template_id: str, *, player_id: str,
-) -> dict[str, Any]:
-    """Start one real participant session for a representative template."""
-    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
-        create_playtest_session,
-    )
-    return create_playtest_session(output_directory, template_id, player_id=player_id)
-
-
-def evaluate_template_playtests(output_directory: str | Path) -> dict[str, Any]:
-    """Report remaining human sessions and fail-closed fun-parity status."""
-    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
-        evaluate_template_playtests as _evaluate,
-    )
-    return _evaluate(output_directory)
-
-
-def evaluate_combat_playtests(output_directory: str | Path) -> dict[str, Any]:
-    """Fail closed until real sessions observe every required combat behavior."""
-    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
-        evaluate_combat_playtests as _evaluate,
-    )
-    return _evaluate(output_directory)
-
-
-def qualify_renderer_visibility_runtime(
-    package_directory: str | Path,
-    *,
-    output_directory: str | Path | None = None,
-    executable: str | Path | None = None,
-    frames: int = 60,
-    visible_count: int = 256,
-    culled_count: int = 256,
-    maximum_p95_preparation_ms: float = 5.0,
-    renderer_backend: str = "d3d11",
-) -> dict[str, Any]:
-    """Qualify native parallel visibility preparation on D3D11 or D3D12."""
-    from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
-        qualify_renderer_visibility_runtime as _qualify,
-    )
-
-    return _qualify(
-        package_directory, output_directory=output_directory, executable=executable,
-        frames=frames, visible_count=visible_count, culled_count=culled_count,
-        maximum_p95_preparation_ms=maximum_p95_preparation_ms,
-        renderer_backend=renderer_backend,
-    )
-
-
-def qualify_cpu_skinning_runtime(
-    package_directory: str | Path,
-    *,
-    scene: str | Path | None = None,
-    output_directory: str | Path | None = None,
-    executable: str | Path | None = None,
-    frames: int = 60,
-    warmup_frames: int = 5,
-    maximum_p95_skinning_ms: float = 5.0,
-) -> dict[str, Any]:
-    """Qualify deterministic parallel CPU skinning on an imported character."""
-    from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
-        qualify_cpu_skinning_runtime as _qualify,
-    )
-
-    return _qualify(
-        package_directory, scene=scene, output_directory=output_directory,
-        executable=executable, frames=frames, warmup_frames=warmup_frames,
-        maximum_p95_skinning_ms=maximum_p95_skinning_ms,
-    )
-
-
-def qualify_gpu_morph_runtime(
-    package_directory: str | Path,
-    *,
-    scene: str | Path | None = None,
-    output_directory: str | Path | None = None,
-    executable: str | Path | None = None,
-    frames: int = 120,
-    warmup_frames: int = 15,
-    minimum_active_fraction: float = 0.25,
-    maximum_p95_render_ms: float = 5.0,
-    maximum_p95_gpu_ms: float = 10.0,
-    maximum_private_growth_bytes: int = 8 * 1024 * 1024,
-) -> dict[str, Any]:
-    """Qualify sparse GPU facial morphs, frame cost, resources, and memory stability."""
-    from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
-        qualify_gpu_morph_runtime as _qualify,
-    )
-
-    return _qualify(
-        package_directory, scene=scene, output_directory=output_directory,
-        executable=executable, frames=frames, warmup_frames=warmup_frames,
-        minimum_active_fraction=minimum_active_fraction,
-        maximum_p95_render_ms=maximum_p95_render_ms,
-        maximum_p95_gpu_ms=maximum_p95_gpu_ms,
-        maximum_private_growth_bytes=maximum_private_growth_bytes,
-    )
-
-
-def close_animation_physics_parity_gates(
-    output_directory: str | Path,
-    package_directory: str | Path,
-    *,
-    unreal_timeout_seconds: float = 300.0,
-) -> dict[str, Any]:
-    """Close Control Rig, multiplayer root motion, Chaos, and graphical package gates."""
-
-    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
-        close_animation_physics_parity_gates as _close,
-    )
-
-    return _close(
-        output_directory, package_directory,
-        unreal_timeout_seconds=unreal_timeout_seconds,
-    )
-
-
-def qualify_packaged_multi_client_transport(
-    package_directory: str | Path,
-    *,
-    frames: int = 240,
-    soak_seconds: float = 0.0,
-    pacing_ms: int = 5,
-    client_owned_entities: tuple[str, ...] = ("Player", "PhysicsCube"),
-    replicated_variables: tuple[str, ...] = ("Network.probe_value",),
-    endpoint_addresses: tuple[str, ...] = (),
-    client_bind_addresses: tuple[str, ...] = (),
-    network_session_token_file: str | Path | None = None,
-    output_directory: str | Path | None = None,
-) -> dict[str, Any]:
-    """Qualify simultaneous packaged clients and connection-scoped ownership."""
-
-    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
-        qualify_packaged_multi_client_transport as _qualify,
-    )
-
-    return _qualify(
-        package_directory, frames=frames, soak_seconds=soak_seconds, pacing_ms=pacing_ms,
-        client_owned_entities=client_owned_entities,
-        replicated_variables=replicated_variables,
-        endpoint_addresses=endpoint_addresses,
-        client_bind_addresses=client_bind_addresses,
-        network_session_token_file=network_session_token_file,
-        output_directory=output_directory,
-    )
-
-
-def qualify_packaged_network_scale(
-    package_directory: str | Path, *, network_session_token_file: str | Path,
-    soak_seconds: float = 60.0, pacing_ms: int = 5,
-    client_owned_entities: tuple[str, ...] = (
-        "Player", "PhysicsCube", "Ground", "Ramp", "KillVolume", "RuntimeCamera", "Sun", "Stalker",
-    ),
-    replicated_variables: tuple[str, ...] = ("Network.probe_value",),
-    output_directory: str | Path | None = None,
-) -> dict[str, Any]:
-    """Qualify an authenticated eight-client local packaged-runtime soak."""
-    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
-        qualify_packaged_network_scale as _qualify,
-    )
-    return _qualify(
-        package_directory,
-        network_session_token_file=network_session_token_file,
-        soak_seconds=soak_seconds,
-        pacing_ms=pacing_ms,
-        client_owned_entities=client_owned_entities,
-        replicated_variables=replicated_variables,
-        output_directory=output_directory,
-    )
-
-
-def qualify_packaged_client_reconnect(
-    package_directory: str | Path, *, network_session_token_file: str | Path,
-    client_owned_entity: str = "Player",
-    replicated_variable: str = "Network.reconnect_probe",
-    initial_client_seconds: float = 10.0,
-    disconnect_seconds: float = 2.0,
-    restarted_client_seconds: float = 10.0,
-    pacing_ms: int = 5,
-    output_directory: str | Path | None = None,
-) -> dict[str, Any]:
-    """Qualify authenticated client restart while a packaged server remains live."""
-    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
-        qualify_packaged_client_reconnect as _qualify,
-    )
-    return _qualify(
-        package_directory,
-        network_session_token_file=network_session_token_file,
-        client_owned_entity=client_owned_entity,
-        replicated_variable=replicated_variable,
-        initial_client_seconds=initial_client_seconds,
-        disconnect_seconds=disconnect_seconds,
-        restarted_client_seconds=restarted_client_seconds,
-        pacing_ms=pacing_ms,
-        output_directory=output_directory,
-    )
-
-
-def qualify_packaged_impaired_transport(
-    package_directory: str | Path, *, network_session_token_file: str | Path,
-    soak_seconds: float = 15.0, pacing_ms: int = 5, seed: int = 90210,
-    minimum_delivery_ratio: float = 0.5,
-    client_owned_entity: str = "Player",
-    replicated_variable: str = "Network.impairment_probe",
-    output_directory: str | Path | None = None,
-) -> dict[str, Any]:
-    """Qualify the packaged UDP transport under real path impairment."""
-    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
-        qualify_packaged_impaired_transport as _qualify,
-    )
-    return _qualify(
-        package_directory,
-        network_session_token_file=network_session_token_file,
-        soak_seconds=soak_seconds,
-        pacing_ms=pacing_ms,
-        seed=seed,
-        minimum_delivery_ratio=minimum_delivery_ratio,
-        client_owned_entity=client_owned_entity,
-        replicated_variable=replicated_variable,
-        output_directory=output_directory,
-    )
-
-
-def qualify_packaged_session_travel(
-    package_directory: str | Path, *, travel_scene: str | Path,
-    network_session_token_file: str | Path, frames: int = 420,
-    travel_frame: int = 150, pacing_ms: int = 5,
-    client_owned_entity: str = "Player",
-    replicated_variable: str = "Network.travel_probe",
-    output_directory: str | Path | None = None,
-) -> dict[str, Any]:
-    """Qualify authoritative packaged scene travel with session state preserved."""
-    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
-        qualify_packaged_session_travel as _qualify,
-    )
-    return _qualify(
-        package_directory,
-        travel_scene=travel_scene,
-        network_session_token_file=network_session_token_file,
-        frames=frames,
-        travel_frame=travel_frame,
-        pacing_ms=pacing_ms,
-        client_owned_entity=client_owned_entity,
-        replicated_variable=replicated_variable,
-        output_directory=output_directory,
-    )
-
-
-def create_shipping_package_manifest(
-    package_directory: str | Path, *, product_id: str, version: str,
-) -> dict[str, Any]:
-    """Bind every file in a shipping package to a deterministic integrity manifest."""
-    from tech_connector.game_engine.integration.shipping_package_service import (
-        create_shipping_package_manifest as _create,
-    )
-    return _create(package_directory, product_id=product_id, version=version)
-
-
-def sign_windows_shipping_package(
-    package_directory: str | Path, *, certificate_thumbprint: str,
-    timestamp_url: str = "https://timestamp.digicert.com",
-    description: str = "Tech Connector", signtool_path: str | Path | None = None,
-    dry_run: bool = True,
-) -> dict[str, Any]:
-    """Preview or apply certificate-store Authenticode signing before manifest creation."""
-    from tech_connector.game_engine.integration.shipping_package_service import (
-        sign_windows_shipping_package as _sign,
-    )
-    return _sign(
-        package_directory, certificate_thumbprint=certificate_thumbprint,
-        timestamp_url=timestamp_url, description=description,
-        signtool_path=signtool_path, dry_run=dry_run,
-    )
-
-
-def verify_shipping_package(
-    package_directory: str | Path, *, require_authenticode: bool = False,
-) -> dict[str, Any]:
-    """Verify package contents and optionally require valid Windows code signatures."""
-    from tech_connector.game_engine.integration.shipping_package_service import (
-        verify_shipping_package as _verify,
-    )
-    return _verify(package_directory, require_authenticode=require_authenticode)
-
-
-def stage_shipping_package_update(
-    installed_package: str | Path, candidate_package: str | Path,
-    staging_directory: str | Path, *, require_authenticode: bool = False,
-) -> dict[str, Any]:
-    """Verify and stage a newer package without changing the installed build."""
-    from tech_connector.game_engine.integration.shipping_package_service import (
-        stage_shipping_package_update as _stage,
-    )
-    return _stage(
-        installed_package, candidate_package, staging_directory,
-        require_authenticode=require_authenticode,
-    )
-
-
-def apply_staged_shipping_update(
-    installed_package: str | Path, staging_directory: str | Path,
-    rollback_directory: str | Path, *, require_authenticode: bool = False,
-) -> dict[str, Any]:
-    """Activate a verified staged package while retaining a rollback checkpoint."""
-    from tech_connector.game_engine.integration.shipping_package_service import (
-        apply_staged_shipping_update as _apply,
-    )
-    return _apply(
-        installed_package, staging_directory, rollback_directory,
-        require_authenticode=require_authenticode,
-    )
-
-
-def rollback_shipping_update(
-    installed_package: str | Path, rollback_directory: str | Path,
-    replaced_directory: str | Path, *, require_authenticode: bool = False,
-) -> dict[str, Any]:
-    """Restore a retained shipping checkpoint without deleting either build."""
-    from tech_connector.game_engine.integration.shipping_package_service import (
-        rollback_shipping_update as _rollback,
-    )
-    return _rollback(
-        installed_package, rollback_directory, replaced_directory,
-        require_authenticode=require_authenticode,
-    )
+from tech_connector.services._api_qualification import (
+    qualify_prompt_context_parity as qualify_prompt_context_parity,
+    qualify_code_edit_prompt_reliability as qualify_code_edit_prompt_reliability,
+    qualify_local_model_parity as qualify_local_model_parity,
+    qualify_native_editor_undo_recovery as qualify_native_editor_undo_recovery,
+    qualify_native_editor_viewport as qualify_native_editor_viewport,
+    qualify_native_editor_assets as qualify_native_editor_assets,
+    qualify_native_editor_specialized_editors as qualify_native_editor_specialized_editors,
+    qualify_native_editor_accessibility as qualify_native_editor_accessibility,
+    qualify_native_editor_comparative_tasks as qualify_native_editor_comparative_tasks,
+    qualify_prompt_multistep_recovery as qualify_prompt_multistep_recovery,
+    qualify_cloud_model_parity as qualify_cloud_model_parity,
+    preview_cloud_model_parity as preview_cloud_model_parity,
+    qualify_animation_physics_runtime as qualify_animation_physics_runtime,
+    qualify_animation_runtime_parity as qualify_animation_runtime_parity,
+    qualify_audio_ui_runtime_parity as qualify_audio_ui_runtime_parity,
+    qualify_world_ai_runtime_parity as qualify_world_ai_runtime_parity,
+    qualify_content_production as qualify_content_production,
+    qualify_rendering_runtime_parity as qualify_rendering_runtime_parity,
+    qualify_production_save_recovery_parity as qualify_production_save_recovery_parity,
+    qualify_production_asset_pipeline_parity as qualify_production_asset_pipeline_parity,
+    qualify_production_profiling_parity as qualify_production_profiling_parity,
+    qualify_production_large_world_parity as qualify_production_large_world_parity,
+    qualify_production_shipping_parity as qualify_production_shipping_parity,
+    qualify_template_task_parity as qualify_template_task_parity,
+    device_template_target_contract as device_template_target_contract,
+    qualify_device_template_matrix as qualify_device_template_matrix,
+    qualify_template_visual_performance as qualify_template_visual_performance,
+    qualify_production_soak_golden as qualify_production_soak_golden,
+    qualify_production_renderer_parity as qualify_production_renderer_parity,
+    qualify_physics_runtime_parity as qualify_physics_runtime_parity,
+)
+
+
+from tech_connector.services._api_player import (
+    build_runtime_player as build_runtime_player,
+    build_android_debug_apk as build_android_debug_apk,
+    build_android_debug_app_bundle as build_android_debug_app_bundle,
+    qualify_android_runtime as qualify_android_runtime,
+    qualify_android_apk as qualify_android_apk,
+    qualify_android_app_bundle as qualify_android_app_bundle,
+    qualify_web_runtime as qualify_web_runtime,
+    qualify_web_browser_matrix as qualify_web_browser_matrix,
+    assess_runtime_platform_matrix as assess_runtime_platform_matrix,
+    qualify_networked_runtime as qualify_networked_runtime,
+    qualify_fighting_rollback_runtime as qualify_fighting_rollback_runtime,
+    qualify_multiplayer_session_continuity as qualify_multiplayer_session_continuity,
+    qualify_combat_replication_runtime as qualify_combat_replication_runtime,
+    temporal_debug_capture as temporal_debug_capture,
+    temporal_debug_query as temporal_debug_query,
+    temporal_debug_rewind as temporal_debug_rewind,
+    temporal_debug_why as temporal_debug_why,
+    temporal_debug_frame as temporal_debug_frame,
+    inspect_network_replication as inspect_network_replication,
+    temporal_debug_memory as temporal_debug_memory,
+    export_temporal_debug_capture as export_temporal_debug_capture,
+    clear_temporal_debug_capture as clear_temporal_debug_capture,
+    qualify_temporal_debug_runtime as qualify_temporal_debug_runtime,
+    capture_local_crash_report as capture_local_crash_report,
+    create_symbol_manifest as create_symbol_manifest,
+    qualify_crash_reporting_runtime as qualify_crash_reporting_runtime,
+    create_release_channel_manifest as create_release_channel_manifest,
+    release_update_decision as release_update_decision,
+    qualify_release_channel_runtime as qualify_release_channel_runtime,
+    qualify_template_runtime_contracts as qualify_template_runtime_contracts,
+    qualify_combat_templates as qualify_combat_templates,
+    create_template_playtest_campaign as create_template_playtest_campaign,
+    create_combat_playtest_campaign as create_combat_playtest_campaign,
+    create_template_playtest_session as create_template_playtest_session,
+    evaluate_template_playtests as evaluate_template_playtests,
+    evaluate_combat_playtests as evaluate_combat_playtests,
+    qualify_renderer_visibility_runtime as qualify_renderer_visibility_runtime,
+    qualify_cpu_skinning_runtime as qualify_cpu_skinning_runtime,
+    qualify_gpu_morph_runtime as qualify_gpu_morph_runtime,
+    close_animation_physics_parity_gates as close_animation_physics_parity_gates,
+    qualify_packaged_multi_client_transport as qualify_packaged_multi_client_transport,
+    qualify_packaged_network_scale as qualify_packaged_network_scale,
+    qualify_packaged_client_reconnect as qualify_packaged_client_reconnect,
+    qualify_packaged_impaired_transport as qualify_packaged_impaired_transport,
+    qualify_packaged_session_travel as qualify_packaged_session_travel,
+    create_shipping_package_manifest as create_shipping_package_manifest,
+    sign_windows_shipping_package as sign_windows_shipping_package,
+    verify_shipping_package as verify_shipping_package,
+    stage_shipping_package_update as stage_shipping_package_update,
+    apply_staged_shipping_update as apply_staged_shipping_update,
+    rollback_shipping_update as rollback_shipping_update,
+)
 
 
 def _normalize_host(value: str) -> str:
@@ -2411,7 +1081,7 @@ class ReasoningRuntimeNamespace:
                 permission = evaluate_tool_permission(
                     spec,
                     arguments,
-                    approved=approved,
+                    approved=approved is True,
                     dry_run=dry_run,
                     mode=permission_mode,
                     rules=permission_rules or (),
@@ -2691,9 +1361,22 @@ def _normalize_prompt_chain(prompts: str | list[str] | tuple[str, ...]) -> list[
     return [str(item).strip() for item in prompts if str(item).strip()]
 
 
-def _execution_report_succeeded(report: dict[str, Any]) -> bool:
-    status = str((report or {}).get("status") or "").strip().lower()
-    return status in PROMPT_CHAIN_SUCCESS_STATUSES
+def _acceptance(report, *, preview=False):
+    from tech_connector.services.execution_acceptance import acceptance
+    return acceptance(report, preview=preview)
+
+
+def _pin_development_provider(method):
+    """Keep API planning, review and repair on the explicitly configured provider."""
+    from functools import wraps
+
+    @wraps(method)
+    def pinned(self, *args, **kwargs):
+        from tech_connector.services.prompt.prompt_execution_context_service import _development_route_lock
+        with _development_route_lock(getattr(self, "settings", None) or {}):
+            return method(self, *args, **kwargs)
+
+    return pinned
 
 
 class TechConnectorHeadlessAPI:
@@ -2917,6 +1600,21 @@ class TechConnectorHeadlessAPI:
             "cancel_llm_request",
             "plan_prompt",
             "plan_prompt_chain",
+            "plan_development",
+            "build_development",
+            "plan_development_project",
+            "preview_development_edit",
+            "build_development_project",
+            "plan_development_part",
+            "plan_playable_game",
+            "build_playable_game",
+            "describe_operation_contract",
+            "operation_coverage",
+            "prepare_recoverable_submission",
+            "capability_inventory",
+            "reconcile_submission",
+            "capture_execution",
+            "replay_execution",
             "execute_action_graph",
             "execute_prompt_chain",
             "generate_pipeline_from_prompt",
@@ -3012,227 +1710,11 @@ class TechConnectorHeadlessAPI:
                 operation_handlers,
             )
 
-        def adapter_description(adapter: Any, adapter_name: str) -> str:
-            lines = str(adapter.__class__.__doc__ or "").strip().splitlines()
-            return lines[0] if lines else f"Runtime adapter: {adapter_name}."
+        from tech_connector.services.api_feature_catalog import (
+            register_api_features, register_internal_features, register_runtime_adapters,
+        )
 
-        add(
-            "api.discovery",
-            "api",
-            "Search features and inspect callable operation signatures before invocation.",
-            {
-                "search": self.features.search,
-                "describe": self.features.describe,
-                "manifest": self.features.manifest,
-            },
-            lifecycle_stage="discovery",
-        )
-        add(
-            "api.surface",
-            "api",
-            "List every supported public namespace operation and its signature.",
-            {"list": self.surface},
-            lifecycle_stage="discovery",
-        )
-        add(
-            "reasoning.runtime",
-            "reasoning",
-            "Shared request preparation, reasoning, routing, and response runtime.",
-            {
-                "snapshot": self.reasoning.snapshot,
-                "prepare": self.reasoning.prepare,
-                "run": self.reasoning.run,
-                "run_chain": self.reasoning.run_chain,
-            },
-            dependencies=("runtime.context", "runtime.validation"),
-            lifecycle_stage="orchestration",
-        )
-        add(
-            "ai.generate",
-            "models",
-            "List models, preview routing, and generate through one provider-neutral API.",
-            {
-                "models": self.ai.models,
-                "local_recommendation": self.ai.local_recommendation,
-                "benchmark_local": self.ai.benchmark_local,
-                "route": self.ai.route,
-                "generate": self.ai.generate,
-            },
-            dependencies=("reasoning.runtime",),
-            lifecycle_stage="generation",
-        )
-        add(
-            "reasoning.tools",
-            "reasoning",
-            "Registered runtime tool discovery and approval-aware execution.",
-            {
-                "list": self.reasoning.tools,
-                "execute": self.reasoning.execute_tool,
-            },
-            permissions=("explicit_approval_for_mutation",),
-            lifecycle_stage="execution",
-        )
-        add(
-            "llm.queue",
-            "reasoning",
-            "Provider-aware LLM scheduling telemetry and targeted cancellation.",
-            {
-                "status": self.llm_queue_status,
-                "cancel": self.cancel_llm_request,
-            },
-            dependencies=("reasoning.runtime",),
-            lifecycle_stage="orchestration",
-        )
-        add(
-            "planning.action_graph",
-            "planning",
-            "Natural-language action graph planning and execution.",
-            {
-                "plan": self.plan_prompt,
-                "execute": self.execute_action_graph,
-            },
-            lifecycle_stage="planning",
-        )
-        add(
-            "planning.prompt_chain",
-            "planning",
-            "Sequential prompt-chain planning and execution.",
-            {
-                "plan": self.plan_prompt_chain,
-                "execute": self.execute_prompt_chain,
-            },
-            lifecycle_stage="planning",
-        )
-        add(
-            "code.pipeline_generation",
-            "code",
-            "Generate pipeline Python from a planned prompt.",
-            {"generate": self.generate_pipeline_from_prompt},
-            dependencies=("planning.action_graph",),
-            lifecycle_stage="generation",
-        )
-        add(
-            "execution.python",
-            "execution",
-            "Execute an approved normal-Python callable.",
-            {"call": self._invoke_python_feature},
-            permissions=("official_api_access",),
-            lifecycle_stage="execution",
-        )
-        add(
-            "execution.dcc",
-            "execution",
-            "Execute a DCC callable through its host bridge.",
-            {"call": self._invoke_dcc_feature},
-            permissions=("official_api_access", "connected_dcc_bridge"),
-            lifecycle_stage="execution",
-        )
-        add(
-            "execution.game_engine",
-            "execution",
-            "Drive game-engine authoring, runtime setup, and graph execution in Kingdom.",
-            {
-                "access_contract": self.kingdom.access_contract,
-                "editor_capabilities": self.kingdom.editor_capabilities,
-                "capability_report": self.kingdom.capability_report,
-                "competitive_readiness_report": self.kingdom.competitive_readiness_report,
-                "editor_describe": self.kingdom.editor_describe,
-                "editor_call": self.kingdom.editor_call,
-                "configure_runtime": self.kingdom.configure_runtime,
-                "create_effect": self.kingdom.create_effect,
-                "update_running_game": self.kingdom.update_running_game,
-                "plan_playtest": self.kingdom.plan_playtest,
-                "create_character": self.kingdom.create_character,
-                "decide_character": self.kingdom.decide_character,
-                "execute_world_intelligence": self.kingdom.execute_world_intelligence,
-                "create_game_experience": self.kingdom.create_game_experience,
-                "validate_game_experience": self.kingdom.validate_game_experience,
-                "create_presentation": self.kingdom.create_presentation,
-                "preview_presentation": self.kingdom.preview_presentation,
-                "graph_to_code": self.kingdom.graph_to_code,
-                "code_to_graph": self.kingdom.code_to_graph,
-                "compile_graph": self.kingdom.compile_graph,
-                "execute_graph": self.kingdom.execute_graph,
-                "create_graph_runtime": self.kingdom.create_graph_runtime,
-            },
-            permissions=("official_api_access",),
-            lifecycle_stage="execution",
-            source="tech_connector.game_engine.runtime.tc_engine_api.engine",
-        )
-        add(
-            "execution.scene_viewer",
-            "execution",
-            "Issue commands against the active scene viewer session and route adaptive scene graph operations.",
-            {
-                "commands": self.garden.commands,
-                "route": self.garden.route,
-                "execute": self.garden.execute_active,
-                "target": self.garden.target,
-                "target_from_proxy": self.garden.target_from_proxy,
-                "active_viewer": self.garden.active_viewer,
-                "register_active_viewer": self.garden.register_active_viewer,
-                "unregister_active_viewer": self.garden.unregister_active_viewer,
-            },
-            permissions=("official_api_access", "connected_viewer_bridge"),
-            lifecycle_stage="execution",
-            source="tech_connector.viewer_cmds",
-        )
-        add(
-            "interaction.image_editor",
-            "interaction",
-            "Capture DCC viewport buffers, open/save image documents, and launch Ophanim tabs.",
-            {
-                "capture_viewport": self.ophanim.capture_viewport,
-                "open_image": self.ophanim.open_image,
-                "capture_and_open": self.ophanim.capture_and_open,
-            },
-            permissions=("official_api_access",),
-            lifecycle_stage="interaction",
-            source="tech_connector.ui.image_editor_widget",
-        )
-        add(
-            "interaction.ui",
-            "interaction",
-            "Execute desktop UI actions by name, stream the mirrored action catalog, and call discovered actions directly.",
-            self.ui.feature_handlers(),
-            permissions=("official_api_access",),
-            lifecycle_stage="interaction",
-            source="tech_connector.api",
-        )
-        add(
-            "intelligence.dcc_catalog",
-            "intelligence",
-            "Discover current DCC API aliases and indexed functions.",
-            {
-                "catalog": self.dcc.catalog,
-                "aliases": self.dcc.aliases,
-            },
-            lifecycle_stage="evidence",
-        )
-        add(
-            "integrations.connected_services",
-            "integrations",
-            "Inspect connected applications, resolve smart references, discover live targets, and dispatch approved integration actions.",
-            {
-                "status": self.integrations.status,
-                "applications": self.integrations.applications,
-                "suggest": self.integrations.suggest,
-                "resolve": self.integrations.resolve,
-                "targets": self.integrations.targets,
-                "oauth_url": self.integrations.oauth_url,
-                "dispatch": self.integrations.dispatch,
-            },
-            permissions=("official_api_access", "explicit_approval_for_mutation"),
-            lifecycle_stage="integration",
-            source="tech_connector.api.IntegrationsAPINamespace",
-        )
-        add(
-            "api.license",
-            "api",
-            "Inspect the current API entitlement.",
-            {"status": self.verify_license},
-            lifecycle_stage="access",
-        )
+        register_api_features(self, add)
 
         add(
             "understanding.request_frame",
@@ -3289,247 +1771,9 @@ class TechConnectorHeadlessAPI:
             source="tech_connector.services.tool_discovery_service.list_internal_functions",
         )
 
-        owned_features = (
-            (
-                "prompt.stage_quality",
-                "prompt",
-                "Audit understanding, routing, and plan quality before generation.",
-                "reasoning.runtime",
-                "planning",
-                "tech_connector.services.prompt.prompt_stage_quality_service.audit_prompt_stage_quality",
-            ),
-            (
-                "planning.implementation_contract",
-                "planning",
-                "Enrich and verify per-symbol implementation plans and cross-file interfaces.",
-                "code.project_edit_workflow",
-                "planning",
-                "tech_connector.services.implementation_plan_quality_service.enrich_implementation_plan",
-            ),
-            (
-                "code.project_edit_workflow",
-                "code",
-                "Generate and converge one or many project files through scoped validation.",
-                "reasoning.runtime",
-                "generation",
-                "tech_connector.services.project_edit_workflow_service.run_multi_file_project_edit_workflow",
-            ),
-            (
-                "quality.project_edit_passes",
-                "quality",
-                "Run separate syntax, import, API, signal, dead-code, behavior, and final checks.",
-                "code.project_edit_workflow",
-                "validation",
-                "tech_connector.services.project_edit_workflow_service",
-            ),
-            (
-                "intelligence.project_index",
-                "intelligence",
-                "Maintain exact project-index updates and project-aware search evidence.",
-                "reasoning.runtime",
-                "evidence",
-                "tech_connector.services.project_service.queue_project_index_updates",
-            ),
-            (
-                "models.provider_routing",
-                "models",
-                "Resolve local or login-backed model providers and route inference.",
-                "reasoning.runtime",
-                "routing",
-                "tech_connector.services.llm_router_service.resolve_llm_provider_route",
-            ),
-            (
-                "models.inference_telemetry",
-                "models",
-                "Capture prompt, first-token, generation, token, and throughput metrics.",
-                "reasoning.runtime",
-                "telemetry",
-                "tech_connector.services.llm_router_service.pop_last_inference_metrics",
-            ),
-            (
-                "execution.adaptive_goals",
-                "execution",
-                "Track per-goal evidence, confidence, predictions, and observed outcomes.",
-                "reasoning.runtime",
-                "orchestration",
-                "tech_connector.services.adaptive.execution_state.AdaptiveExecutionState",
-            ),
-            (
-                "execution.supervised_actions",
-                "execution",
-                "Execute action graphs with cancellation, output references, and repair supervision.",
-                "planning.action_graph",
-                "execution",
-                "tech_connector.services.action_execution_engine.ActionExecutionEngine",
-            ),
-            (
-                "provenance.usage",
-                "provenance",
-                "Tag generated Python, projects, and sidecars with usage provenance.",
-                "code.pipeline_generation",
-                "completion",
-                "tech_connector.services.usage_provenance_service",
-            ),
-        )
-        for (
-            feature_id,
-            category,
-            description,
-            owner_feature_id,
-            lifecycle_stage,
-            source,
-        ) in owned_features:
-            add(
-                feature_id,
-                category,
-                description,
-                access="owned",
-                owner_feature_id=owner_feature_id,
-                lifecycle_stage=lifecycle_stage,
-                source=source,
-            )
+        register_internal_features(add)
+        register_runtime_adapters(self.reasoning._kernel_instance(), add)
 
-        internal_features = (
-            (
-                "repair.symbol_chunks",
-                "repair",
-                "Enforce exact class/function repair boundaries and reject unchanged repairs.",
-                "code.project_edit_workflow",
-                "repair",
-                "tech_connector.services.repair_prompt_enforcement_service",
-            ),
-            (
-                "ui.pipeline_node_graph",
-                "ui.pipeline",
-                "Render and edit pipeline nodes, links, attributes, and smart tool menus.",
-                "planning.action_graph",
-                "interaction",
-                "tech_connector.ui.pipeline_node_view",
-            ),
-            (
-                "ui.pipeline_utility_nodes",
-                "ui.pipeline",
-                "Provide built-in dictionary, list, string, filesystem, and value nodes.",
-                "planning.action_graph",
-                "interaction",
-                "tech_connector.ui.pipeline_utility_nodes",
-            ),
-        )
-        for (
-            feature_id,
-            category,
-            description,
-            owner_feature_id,
-            lifecycle_stage,
-            source,
-        ) in internal_features:
-            add(
-                feature_id,
-                category,
-                description,
-                access="internal",
-                owner_feature_id=owner_feature_id,
-                lifecycle_stage=lifecycle_stage,
-                stability="internal",
-                source=source,
-            )
-
-        kernel = self.reasoning._kernel_instance()
-        adapter_groups = [
-            (
-                "runtime.context",
-                kernel.context_adapters,
-                {
-                    "active_context": "get_active_context",
-                    "interaction_surface": "get_interaction_surface",
-                    "permission_context": "get_permission_context",
-                },
-            ),
-            (
-                "runtime.reasoning",
-                kernel.reasoning_adapters,
-                {
-                    "system_instructions": "get_system_instructions",
-                    "prompt_overlays": "get_prompt_overlays",
-                    "domain_vocabulary": "get_domain_vocabulary",
-                },
-            ),
-            (
-                "runtime.capability",
-                kernel.capability_bridges,
-                {"tools": "get_tools"},
-            ),
-            (
-                "runtime.validation",
-                kernel.validation_contracts,
-                {
-                    "preconditions": "validate_preconditions",
-                    "plan": "validate_plan",
-                    "execution_result": "validate_execution_result",
-                    "side_effects": "validate_side_effects",
-                    "completion": "validate_completion",
-                },
-            ),
-            (
-                "runtime.code_policy",
-                kernel.code_intelligence_adapters,
-                {"generation_policy": "get_generation_policy"},
-            ),
-            (
-                "runtime.rules",
-                kernel.rule_providers,
-                {"rule_sets": "get_rule_sets"},
-            ),
-        ]
-        for category, adapters, operation_methods in adapter_groups:
-            for adapter in adapters:
-                adapter_name = re.sub(
-                    r"[^a-z0-9_.-]+",
-                    "_",
-                    str(getattr(adapter, "name", adapter.__class__.__name__)).lower(),
-                ).strip("_")
-                handlers = {
-                    operation: getattr(adapter, method_name)
-                    for operation, method_name in operation_methods.items()
-                    if callable(getattr(adapter, method_name, None))
-                }
-                add(
-                    f"{category}.{adapter_name}",
-                    category,
-                    adapter_description(adapter, adapter_name),
-                    handlers,
-                    lifecycle_stage="orchestration",
-                    source=f"{adapter.__class__.__module__}.{adapter.__class__.__name__}",
-                    metadata={"adapter_name": adapter_name},
-                )
-
-        passive_groups = [
-            ("runtime.code_understanding", kernel.code_understanding_providers),
-            ("runtime.knowledge", kernel.knowledge_sources),
-            ("runtime.index", kernel.index_providers),
-            ("runtime.symbol_lookup", kernel.symbol_lookup_providers),
-            ("runtime.escalation", kernel.escalation_policies),
-        ]
-        for category, adapters in passive_groups:
-            for adapter in adapters:
-                adapter_name = re.sub(
-                    r"[^a-z0-9_.-]+",
-                    "_",
-                    str(getattr(adapter, "name", adapter.__class__.__name__)).lower(),
-                ).strip("_")
-                registry.register(
-                    APIFeatureDescriptor(
-                        feature_id=f"{category}.{adapter_name}",
-                        category=category,
-                        version=API_VERSION,
-                        description=adapter_description(adapter, adapter_name),
-                        access="owned",
-                        owner_feature_id="reasoning.runtime",
-                        lifecycle_stage="evidence",
-                        source=f"{adapter.__class__.__module__}.{adapter.__class__.__name__}",
-                        metadata={"adapter_name": adapter_name},
-                    )
-                )
 
     def _invoke_python_feature(
         self,
@@ -3594,6 +1838,516 @@ class TechConnectorHeadlessAPI:
             "steps": planned_steps,
         }
 
+    def project_context(self, *, host: str, query: str = "", session_port: int | None = None,
+                        refresh: bool = False, stop: bool = False) -> dict[str, Any]:
+        """Read/maintain continuous discovery context through the shared monitor."""
+        self._require_unlocked()
+        if host != "tech_connector":
+            result = self.dcc.host(host).project_context(query, session_port=session_port, refresh=refresh, stop=stop)
+            return result.to_dict()
+        from tech_connector.services.continuous_project_context_service import project_context_monitor
+        monitor = project_context_monitor()
+        if stop:
+            monitor.unwatch(host, 0)
+        else:
+            monitor.watch(host, 0, project_root=self.project_root)
+            if refresh:
+                monitor.refresh(host, 0)
+        return {"ok": True, **monitor.status(host, 0), "context": monitor.context(host, 0, query)}
+
+    def build_development_project(
+        self, *, build: dict[str, Any], build_inputs: list[str],
+        approve_build_run: Callable[[dict[str, Any]], bool], cancel_event=None,
+    ) -> dict[str, Any]:
+        """Build only approved inputs and inspect fresh artifacts in a disposable directory."""
+        self._require_unlocked()
+        from tech_connector.services.development_agent import build_project
+
+        return build_project(self.project_root, build=build, build_inputs=build_inputs,
+                             approve_build_run=approve_build_run, cancel_event=cancel_event)
+
+    @_pin_development_provider
+    def preview_development_edit(
+        self, prompt: str, *, targets: list[str], references: list[str] | None = None,
+        host: str = "", session_port: int | None = None,
+        inspections: dict[str, dict[str, Any]] | None = None, timeout: int = 300,
+        test_files: list[str] | None = None, approve_test_run: Callable[[dict[str, Any]], bool] | None = None,
+        compiler: bool = False,
+        progress_callback: Callable[[str], None] | None = None,
+        build: dict[str, Any] | None = None, build_inputs: list[str] | None = None,
+        approve_build_run: Callable[[dict[str, Any]], bool] | None = None, cancel_event=None,
+    ) -> dict[str, Any]:
+        """Draft edits in an explicit file scope with optional named, read-only host observations.
+
+        Files are relative to the selected project. Each observation contains a registered
+        operation and literal params. A local callback can approve running named Python or JavaScript tests
+        from references on each exact draft. Use build and approve_build_run for an isolated
+        project build. Additional build_inputs stay outside the model's workspace.
+        Nothing is applied to the project.
+        """
+        self._require_unlocked()
+        from tech_connector.services.development_agent import preview_edit
+
+        return preview_edit(
+            prompt, project_root=self.project_root, targets=targets,
+            references=() if references is None else references, host=host,
+            session_port=session_port, inspections=inspections, timeout=timeout,
+            settings=self.settings, progress=progress_callback,
+            test_files=test_files or (), approve_test_run=approve_test_run, compiler=compiler,
+            build=build, build_inputs=() if build_inputs is None else build_inputs,
+            approve_build_run=approve_build_run, cancel_event=cancel_event,
+        )
+
+    @_pin_development_provider
+    @report_planning
+    @bounded_planning
+    def plan_development_project(self, prompt: str, *, host: str, context: dict[str, Any] | None = None,
+                                 progress_callback: Callable[[dict[str, str]], None] | None = None) -> dict[str, Any]:
+        """Suggest and save bounded development parts; no host edits are executed."""
+        self._require_unlocked()
+        from tech_connector.services.development_project_service import DevelopmentProjectService
+        if not self.project_root:
+            return {"ok":False,"status":"context_required","error":"Select a local project workspace to save development progress."}
+        from reasoning_runtime.engine.request_context import RequestContext
+        from tech_connector.engine.request_engine import RequestEngine
+        from tech_connector.engine.request_context import development_context
+        request, pending = RequestEngine(settings=self.settings)._prepare_jira_task(
+            ReasoningRuntimeNamespace(self)._request_context(prompt, context))
+        context = {"development_context": development_context(request, host, workspace_bound=True)}
+        if pending is not None:
+            return {"ok":False,"status":"context_required","error":pending.text}
+        packet = request.extras.get("jira_task_context") or {}
+        if packet:
+            # Comments, related issues and revision data remain available as
+            # background. Only the selected issue's requirements become work.
+            context["jira_task_context"] = packet
+        from tech_connector.services.prompt.development_requirements import active_requirement_sources, is_history_source
+        rows = active_requirement_sources(prompt, context["development_context"], jira=packet)
+        for row in rows:
+            if not is_history_source(row):
+                prompt += "\n" + row["text"]
+        return DevelopmentProjectService(self.project_root).suggest(prompt, host=host, settings=self.settings, context=context)
+
+    @_pin_development_provider
+    @report_planning
+    @bounded_planning
+    def plan_playable_game(self, project_id: str, *, progress_callback=None) -> dict[str, Any]:
+        """Propose one portable spatial game from the original prompt in a saved development project."""
+        self._require_unlocked()
+        from tech_connector.services.development_project_service import DevelopmentProjectService
+        if not self.project_root:
+            raise ValueError("Select the workspace containing the development project.")
+        return DevelopmentProjectService(self.project_root).plan_playable_game(project_id, self.settings)
+
+    def build_playable_game(self, project_id: str, *, host: str, digest: str,
+                            approved: bool = False, session_port: int | None = None) -> dict[str, Any]:
+        """Build the reviewed game, then independently compare its saved state. Playtest separately."""
+        self._require_unlocked()
+        from tech_connector.services.development_project_service import DevelopmentProjectService
+        from tech_connector.services.spatial_game_service import build_reviewed_game
+        if not self.project_root:
+            raise ValueError("Select the workspace containing the development project.")
+        return build_reviewed_game(DevelopmentProjectService(self.project_root), project_id, host, digest,
+                                   approved=approved, session_port=session_port)
+
+    @_pin_development_provider
+    @report_planning
+    @bounded_planning
+    def plan_development_part(self, project_id: str, *, session_port: int | None = None,
+                              progress_callback: Callable[[dict[str, str]], None] | None = None) -> dict[str, Any]:
+        """Plan only the next dependency-ready part, using saved observed results."""
+        self._require_unlocked()
+        from tech_connector.services.plan_development_stage import plan_next_stage
+
+        return plan_next_stage(self, project_id, session_port=session_port)
+
+    @report_planning
+    @bounded_planning
+    def plan_behavior(self, prompt: str, *, inputs: list[str] | None = None, output: str | None = None,
+                      cases: list[dict[str, Any]] | None = None, candidate: str | None = None,
+                      validation_cases: Sequence[dict[str, Any]] = (),
+                      progress_callback: Callable[[dict[str, str]], None] | None = None) -> dict[str, Any]:
+        """Infer an offline draft from prose alone, or check a complete supplied contract."""
+        self._require_unlocked()
+        if inputs is None and output is None and cases is None and not validation_cases:
+            from tech_connector.services.prompt.freeform_behavior_service import draft_behavior
+            return draft_behavior(prompt, self.settings, previous=candidate,
+                                  strategy="review" if candidate else "autonomous")
+        if inputs is None or output is None or cases is None:
+            raise ValueError("Provide a prompt alone or the complete inputs, output and cases")
+        from tech_connector.services.prompt.behavior_probe_service import probe_behavior
+        return probe_behavior(prompt, inputs, output, cases, self.settings, candidate=candidate,
+                              validation_cases=validation_cases)
+
+    @_pin_development_provider
+    def plan_blender_asset(self, prompt: str, *, session_port: int, preview_directory: str,
+                           approve_previews: bool = False,
+                           progress_callback: Callable[[dict[str, str]], None] | None = None,
+                           style: str | dict | None = None, figure_design: dict | None = None) -> dict[str, Any]:
+        """Preview an editable prop or figure. Reuse a figure design to compare new styles on a copy."""
+        self._require_unlocked()
+        if approve_previews is not True:
+            return {"ok": False, "status": "approval_required",
+                    "error": "Visual planning renders temporary Blender scenes and writes new PNG previews."}
+        from tech_connector.services.prompt.asset_visual_review import plan_with_previews
+        return plan_with_previews(self, prompt, preview_directory, session_port, progress_callback,
+                                  style=style, figure_design=figure_design)
+
+    @_pin_development_provider
+    def plan_figure(self, prompt: str, *, host: str, session_port: int | None = None,
+                    style: str | dict | None = None, figure_design: dict | None = None,
+                    preview_directory: str | None = None, preview_session_port: int | None = None,
+                    approve_previews: bool = False, allow_cloud_design: bool = False,
+                    progress_callback: Callable[[dict[str, str]], None] | None = None) -> dict[str, Any]:
+        """Plan a stylized character or creature with native readback and optional Blender previews."""
+        self._require_unlocked()
+        from tech_connector.services.prompt.asset_visual_review import plan_with_previews
+        target = {"garden": "tech_connector", "max": "3dsmax", "3ds max": "3dsmax"}.get(
+            host.strip().lower(), host.strip().lower())
+        if target not in ("blender", "maya", "3dsmax", "tech_connector"):
+            raise ValueError("Choose Blender, Maya, 3ds Max or Garden.")
+        if target == "tech_connector":
+            if session_port is not None:
+                raise ValueError("Garden uses the active project. Omit session_port.")
+        elif type(session_port) is not int or not 0 < session_port <= 65535:
+            raise ValueError("Select the target application's bridge session.")
+        if preview_directory is not None:
+            if approve_previews is not True:
+                return {"ok": False, "status": "approval_required",
+                        "error": "Preview renders require a Blender session and write new PNG files."}
+            if target == "blender" and preview_session_port not in (None, session_port):
+                raise ValueError("Use the target Blender session for previews.")
+            if target != "blender" and (type(preview_session_port) is not int or not 0 < preview_session_port <= 65535):
+                raise ValueError("Select a Blender bridge session for the optional previews.")
+        elif preview_session_port is not None:
+            raise ValueError("Choose a preview directory or omit preview_session_port.")
+        return plan_with_previews(self, prompt, preview_directory, session_port, progress_callback,
+                                  host=target, figure_only=True, preview_session_port=preview_session_port,
+                                  style=style, figure_design=figure_design, allow_cloud_design=allow_cloud_design)
+
+    @staticmethod
+    def figure_styles() -> dict:
+        """List finish, color and proportion controls shared by all figure hosts."""
+        from tech_connector.services.prompt.figure_design import style_options
+        return style_options()
+
+    @staticmethod
+    def blender_figure_styles() -> dict:
+        """List figure finishes, color controls and supported proportions without starting Blender."""
+        from tech_connector.services.prompt.figure_design import style_options
+        return style_options()
+
+    @_pin_development_provider
+    @report_planning
+    @bounded_planning
+    def plan_development(self, prompt: str, *, host: str, session_port: int | None = None,
+                         context: dict[str, Any] | None = None,
+                         stage_contract: dict[str, Any] | None = None,
+                         behavior_contract: dict[str, Any] | None = None,
+                         progress_callback: Callable[[dict[str, str]], None] | None = None) -> dict[str, Any]:
+        """Plan a normal DCC request using canonical context, API discovery and model selection."""
+        self._require_unlocked()
+        from tech_connector.services.development_project_service import requires_development_parts
+        behavior = None
+        if behavior_contract is not None:
+            behavior = self.plan_behavior(prompt, inputs=behavior_contract["inputs"],
+                output=behavior_contract["output"], cases=behavior_contract["cases"],
+                candidate=behavior_contract.get("candidate"),
+                validation_cases=behavior_contract.get("validation_cases", ()))
+            if behavior["status"] != "examples_passed":
+                return {"ok":False, "status":"behavior_unresolved", "behavior_probe":behavior}
+        if not stage_contract and requires_development_parts(prompt):
+            if "reference_sessions" in (context or {}):
+                return {"ok":False, "status":"context_required",
+                        "error":"Attach live reference sessions to one development task at a time. Saved multi-part projects cannot retain live bindings."}
+            project = self.plan_development_project(prompt,host=host,context=context)
+            if behavior is not None:
+                project = {**project, "behavior_probe":behavior}
+            return project
+        from reasoning_runtime.engine.request_context import RequestContext
+        from tech_connector.engine.providers import ActionGraphProvider
+        from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+        from tech_connector.services.universal_dcc_api_service import normalize_host
+        from tech_connector.services.prompt.prompt_execution_context_service import plan_prompt_with_context
+        from tech_connector.services.prompt.request_language_contract_service import explicit_request_constraints
+
+        host = normalize_host(host)
+        from tech_connector.engine.request_context import development_context
+        request_context = ReasoningRuntimeNamespace(self)._request_context(prompt, context)
+        references = []
+        if "reference_sessions" in (context or {}):
+            from tech_connector.services.dcc_development_context_service import read_reference_sessions
+            try:
+                references = read_reference_sessions(host, context["reference_sessions"])
+            except (ValueError, OSError, RuntimeError) as exc:
+                return {"ok":False, "status":"context_required", "error":str(exc)[:400]}
+        selection = dict(request_context.extras.get("application_selection") or {})
+        selected_host = normalize_host(selection.get("application") or selection.get("host") or host)
+        if selected_host != host:
+            selection = {}
+        if selection.get("port") is not None:
+            if session_port is not None and str(session_port) != str(selection["port"]):
+                return {"ok":False,"status":"context_required","error":"The selection belongs to a different host session."}
+            session_port = selection["port"]
+        jira_packet = {}
+        from tech_connector.services.jira_task_context_service import jira_issue_references
+        if (jira_issue_references(prompt) or "atlassian.net" in prompt.lower()
+                or request_context.extras.get("jira_task_context")):
+            from tech_connector.engine.request_engine import RequestEngine
+            request_context, pending = RequestEngine(settings=self.settings)._prepare_jira_task(request_context)
+            if pending is not None:
+                return {"ok":False,"status":"context_required","error":pending.text,"metadata":pending.metadata}
+            jira_packet = dict(request_context.extras.get("jira_task_context") or {})
+        retrieval_focus = str((stage_contract or {}).get("objective") or prompt)
+        retrieval_request = retrieval_focus + ("\nTask requirements for focused API retrieval:\n" + jira_packet["planning_text"][:3000] if jira_packet else "")
+        optional_asset_inventory = None
+        planning_prompt = prompt
+        planner_stage = stage_contract
+        from tech_connector.services.prompt.asset_visual_review import figure_resolution
+        from tech_connector.services.universal_dcc_api_service import development_stage_resolution
+        figure_tools = figure_resolution(host, retrieval_request)
+        if host == "tech_connector":
+            if not self.project_root:
+                return {"ok":False,"status":"context_required","error":"Select the engine project workspace first."}
+            from tech_connector.services.universal_dcc_api_service import resolve_universal_api_request, typed_operation_descriptors
+            port, session = None, {"host":host,"project_dir":self.project_root}
+            areas = set((stage_contract or {}).get("areas") or ())
+            if figure_tools:
+                resolution = figure_tools
+            elif areas & {"levels", "player", "gameplay", "ui", "runtime"}:
+                keys = {"editor.apply_playable_world_part", "editor.inspect_playable_world"}
+                if "levels" in areas and not retrieval_focus.startswith("Populate the verified level"):
+                    keys.add("editor.create_validation_world")
+                if any(row.get("id") == "level_destination" for row in (stage_contract or {}).get("checks", ())):
+                    keys.discard("editor.apply_playable_world_part")
+                if "gameplay" in areas and "editor.apply_playable_world_part" in keys:
+                    keys.update({"editor.gameplay_graph_operation_catalog", "editor.describe_gameplay_graph_operation",
+                                 "editor.probe_gameplay_graph_operation", "editor.inspect_level_runtime_replay"})
+                if "runtime" in areas:
+                    keys = {"editor.inspect_playable_world", "editor.inspect_level_runtime_replay"}
+                if "project" in areas:
+                    keys.add("editor.project_snapshot")
+                tools = [row for row in typed_operation_descriptors(host) if row["key"] in keys]
+                discovery = None
+                if "gameplay" in areas and "editor.apply_playable_world_part" in keys:
+                    discovery = resolve_universal_api_request(host, retrieval_request, progressive=True)
+                resolution = development_stage_resolution(host, retrieval_focus, tools, discovery=discovery)
+            else:
+                resolution = resolve_universal_api_request(host, retrieval_request)
+        else:
+            facade = HostMcpFacade(host)
+            inspect_port = getattr(facade, "session_at", None)
+            if session_port is not None:
+                if not str(session_port).isascii() or not str(session_port).isdecimal() or not 0 < int(session_port) <= 65535:
+                    return {"ok": False, "status": "session_required", "error": "Invalid bridge port."}
+                session_port = int(session_port)
+            sessions = ([inspect_port(session_port)] if session_port is not None and callable(inspect_port)
+                        else facade.sessions().get("sessions") or [])
+            sessions = [row for row in sessions if row.get("ok") is True
+                        and (session_port is None or int(row["port"]) == session_port)]
+            if len(sessions) != 1:
+                return {"ok":False,"status":"session_required","error":"Select one connected session for this development request.", "sessions":sessions,
+                        **({"behavior_probe":behavior} if behavior is not None else {})}
+            session = dict(sessions[0])
+            port = int(session["port"])
+            facade.selected_port = port
+            if any(selection.get(key) and selection[key] != session.get(key)
+                   for key in ("session_id", "scene", "level", "pid", "project_dir", "project_path")):
+                return {"ok":False,"status":"context_required",
+                        "error":"The selected session or scene changed. Refresh the selection before planning edits."}
+            unreal_areas = set((stage_contract or {}).get("areas") or ())
+            if (host == "unreal" and "player" in unreal_areas and
+                    "available" in retrieval_focus.lower() and "stand-in" in retrieval_focus.lower()):
+                # Resolve the optional authored character once. If absent, a
+                # requested stand-in is a plan branch, not missing context.
+                facade.selected_port = port
+                observed = facade.run_operation("project.snapshot", timeout=10)
+                inventory = observed.get("result") if observed.get("ok") else None
+                if isinstance(inventory, dict) and len(inventory.get("assets", ())) == inventory.get("asset_count"):
+                    optional_asset_inventory = {
+                        "scope": inventory.get("directory"), "complete": True,
+                        "blueprints": [row for row in inventory["assets"]
+                                       if "blueprint" in str(row.get("class", "")).lower()]}
+                    import re
+                    optional_clause = re.compile(
+                        r"\bUse\s+([A-Za-z][A-Za-z0-9_]*)['’]s\s+[^.!?]{1,120}?\s+if\s+it\s+is\s+available[^.!?]*[.]?",
+                        re.I)
+                    match = optional_clause.search(retrieval_focus)
+                    if match and not any(match[1].casefold() in str(row.get("name","")).casefold()
+                                         for row in optional_asset_inventory["blueprints"]):
+                        optional_asset_inventory["verified_optional_blueprint_absent"] = True
+                        def bind_fallback(text):
+                            text = optional_clause.sub("The live inventory selected the stand-in branch.", text)
+                            return re.sub(r"\bIf (?:his|her|their|the) Blueprint is unavailable,\s*", "", text, flags=re.I)
+                        planning_prompt = bind_fallback(prompt)
+                        planning_prompt = re.sub(
+                            r',?"planning_feedback"\s*:\s*"(?:\\.|[^"\\])*"',
+                            "", planning_prompt)
+                        planner_stage = {**stage_contract,"objective":bind_fallback(stage_contract["objective"]),
+                                         "checks":[{**row,"description":bind_fallback(row["description"])}
+                                                   for row in stage_contract["checks"]]}
+                        planner_stage.pop("planning_feedback",None)
+            if figure_tools:
+                resolution = figure_tools
+            elif host == "unreal" and unreal_areas in ({"levels"}, {"player"}):
+                from tech_connector.services.universal_dcc_api_service import typed_operation_descriptors
+                keys = {"level.create_validation_map", "level.inspect_actor", "project.snapshot"}
+                if unreal_areas == {"player"}:
+                    keys |= {"blueprint.create_from_template","blueprint.add_component","blueprint.apply_graph_spec",
+                             "blueprint.development_context","input.create_action","input.add_mapping",
+                             "input.create_mapping_context","input.inspect_mapping_context",
+                             "blueprint.search_node_actions","blueprint.describe_node_action",
+                             "runtime.inspect_character","runtime.pie_begin","runtime.pie_end",
+                             "runtime.inject_key","script.run"}
+                tools = [row for row in typed_operation_descriptors(host) if row["key"] in keys]
+                discovery = (facade.resolve_api_request(retrieval_request, progressive=True)
+                             if "player" in unreal_areas else None)
+                resolution = development_stage_resolution(host, retrieval_focus, tools, discovery=discovery)
+            else:
+                resolution = facade.resolve_api_request(retrieval_request)
+        candidates = [
+            {"kind":"dcc_api_resolution","source":"offline_dcc_api_resolver","value":resolution,"confidence":1.0},
+            {"kind":"host_session","source":"live_bridge","value":{**session,"host":host},"confidence":1.0},
+            {"kind":"explicit_request_constraints","source":"user_request","value":explicit_request_constraints(prompt),"confidence":1.0},
+        ]
+        candidates.extend(references)
+        if host == "unreal" and not stage_contract and optional_asset_inventory is None:
+            from tech_connector.services.dcc_development_context_service import (
+                asset_directory_evidence, needs_asset_directory)
+            if needs_asset_directory(resolution):
+                facade.selected_port = port
+                try:
+                    listing = facade.run_operation("project.snapshot", timeout=6)
+                except (ConnectionError, TimeoutError, RuntimeError):
+                    listing = None
+                if isinstance(listing, dict) and listing.get("ok") is True:
+                    directory = asset_directory_evidence(listing.get("result"))
+                    if directory:
+                        candidates.append(directory)
+        if stage_contract:
+            candidates.append({"kind":"development_part","source":"saved_development_plan",
+                               "value":planner_stage,"confidence":1.0})
+        if optional_asset_inventory is not None:
+            candidates.append({"kind":"optional_asset_inventory","source":"live_project_snapshot",
+                               "value":optional_asset_inventory,"confidence":1.0})
+        if jira_packet:
+            candidates.append({"kind":"jira_task_requirements","source":"jira_api_untrusted_requirements",
+                               "value":jira_packet["planning_text"],"confidence":1.0})
+        planning_settings = dict(self.settings)
+        if stage_contract and host in {"unreal","tech_connector"}:
+            # Saved parts already have a bounded deliverable. Reserve output
+            # for the part, not a full multi-system game build.
+            planning_settings.setdefault("dcc_planning_response_tokens", 2304)
+        from tech_connector.services.prompt.prompt_execution_context_service import (
+            attach_recovery_outline, rebind_recovered_plan, review_development_plan)
+        from tech_connector.services.prompt.development_requirements import active_requirement_sources
+
+        intent = {"host":host,"primary_route":"dcc_execute","live_host_execution_requested":True,
+                  "mutation_requested":True,"confidence":.99}
+        facts = {"settings":planning_settings,"host_hint":host,"project_root":self.project_root,
+                 "application_selection":{**selection,"application":host,"port":port},
+                 "prior_result_metadata":request_context.extras.get("prior_result_metadata") or {},
+                 "development_context":development_context(request_context,host,workspace_bound=True,session=session)}
+        if behavior is not None:
+            facts["behavior_hint"] = {"inputs":behavior_contract["inputs"], "output":behavior_contract["output"],
+                "expression":behavior["expression"], "example_count":behavior["cases"],
+                "scope":"Pure state rule only. Bind to inspected host data and verify the actual behavior."}
+        objective = ""
+        if planner_stage:
+            objective = "\n".join("- " + text for text in [planner_stage["objective"], *[
+                row["description"] for row in planner_stage.get("checks", [])]])
+        # Saved parts already contain the assigned issue requirements. Keep
+        # full issue evidence but never turn every stage into the whole task.
+        sources = active_requirement_sources(objective or planning_prompt, facts["development_context"],
+                                             jira=None if planner_stage else jira_packet)
+        if sources:
+            facts["_requirement_sources"] = sources
+        planning, evidence = plan_prompt_with_context(planning_prompt, intent, {}, {}, candidates, {}, facts=facts)
+        planning, evidence = rebind_recovered_plan(planning_prompt, planning, evidence, intent,
+            {}, {}, {}, facts, sources=sources, objective=objective)
+        if planning.get("planning_failure") or not planning.get("function_calls"):
+            if behavior is not None:
+                planning = {**planning, "behavior_probe":behavior}
+            return {"ok":False,"status":"planning_failed","error":planning.get("planning_failure") or "No executable development plan was produced.","planning_result":planning}
+        planning = review_development_plan(planning_prompt, planning, intent, evidence, facts,
+            objective=objective, sources=sources)
+        if behavior is not None:
+            planning = {**planning, "behavior_probe":behavior}
+        review = planning["request_plan_verification"]
+        if not review.get("matches_request"):
+            if review.get("status") == "verifier_unavailable":
+                return {"ok":False, "status":"verification_unavailable", "planning_result":planning,
+                        "error":review.get("error") or review.get("reason") or "The planning review did not finish. No edit ran."}
+            attach_recovery_outline(objective or planning_prompt, planning, facts, sources=sources)
+            return {"ok":False, "status":"planning_failed", "planning_result":planning,
+                    "error":review.get("reason") or "The proposed actions do not cover the complete request."}
+        graph = ActionGraphProvider()._plan_from_route_decision(request_context,{"execution_context":{"planning_result":planning}})
+        if not graph or not graph.get("actions"):
+            return {"ok":False,"status":"planning_failed","error":"The development plan could not be compiled.","planning_result":planning}
+        for action in graph["actions"]:
+            arguments = action.get("args") or {}
+            if (arguments.get("host") != host or arguments.get("session_port", port) != port
+                    or (arguments.get("params") or {}).get("session_port",port) != port):
+                return {"ok":False,"status":"planning_failed","error":"The generated plan changed the selected host or session. No edits were run.","planning_result":planning}
+        if references:
+            from tech_connector.services.dcc_development_context_service import retains_reference_bindings
+            if not retains_reference_bindings(references, graph):
+                return {"ok":False,"status":"context_required",
+                        "error":"The plan lost a live reference. Refresh the reference sessions before editing."}
+        graph["dcc_session_ports"] = {host:port} if port is not None else {}
+        graph["host_session_snapshot"] = session
+        return {"ok":True,"status":"planned","graph":graph,"planning_result":planning,
+                "approval":ActionExecutionEngine().analyze_approval_requirements(graph)}
+
+    @_pin_development_provider
+    def build_development(self, prompt: str, *, host: str, session_port: int | None = None,
+                          context: dict[str, Any] | None = None,
+                          approved: bool = False, dry_run: bool = False,
+                          behavior_contract: dict[str, Any] | None = None,
+                          submission_id: str | None = None) -> dict[str, Any]:
+        """Build from a prompt. Only covered, passing checks count as a successful build."""
+        options = {"behavior_contract":behavior_contract} if behavior_contract is not None else {}
+        if context is not None:
+            options["context"] = context
+        planned = self.plan_development(prompt,host=host,session_port=session_port,**options)
+        if not planned.get("ok") or planned.get("status") == "project_planned":
+            return planned
+        report = self.execute_action_graph(planned["graph"], approved=approved is True, dry_run=dry_run,
+                                           submission_id=submission_id, policy={"original_prompt":prompt})
+        outcome = report.get("outcome") or {}
+        decision = _acceptance(report, preview=dry_run)
+        return {**planned, **decision, "report":report, "outcome":outcome,
+                "submission_id":report.get("submission_id")}
+
+    def prepare_recoverable_submission(self, graph, **kwargs):
+        """Prepare a pinned graph with independent postconditions before approval."""
+        kwargs.setdefault("project_root",self.project_root)
+        return prepare_recoverable_submission(graph,**kwargs)
+
+    def capability_inventory(self, **kwargs):
+        kwargs.setdefault("project_root", self.project_root or None)
+        return capability_inventory(**kwargs)
+
+    @staticmethod
+    def operation_coverage(hosts=None):
+        return operation_coverage(hosts)
+
+    @staticmethod
+    def describe_operation_contract(host: str, operation: str) -> dict[str, Any]:
+        """Return offline registration and readback details for one host operation."""
+        return describe_operation_contract(host, operation)
+
+    @staticmethod
+    def capture_execution(*, include_payloads: bool = False):
+        """Return a context manager for in-memory diagnostics in the calling context."""
+        return capture_execution(include_payloads=include_payloads)
+
+    @staticmethod
+    def replay_execution(trace: dict, *, execution_id: str | None = None, responses: dict | None = None) -> dict:
+        """Evaluate captured graph checks offline without application access."""
+        return replay_execution(trace, execution_id=execution_id, responses=responses)
+
+    @_pin_development_provider
     def execute_action_graph(
         self,
         graph: dict[str, Any],
@@ -3601,25 +2355,56 @@ class TechConnectorHeadlessAPI:
         approved: bool = False,
         dry_run: bool = False,
         policy: dict[str, Any] | None = None,
+        submission_id: str | None = None,
+        state_readers=None, condition_review=None, branch_recovery=None,
     ) -> dict[str, Any]:
+        """Reuse submission_id on a transport retry. Use a new ID for a deliberate new run."""
+        from uuid import uuid4
         entitlement = self._require_unlocked()
         merged_policy = {
             "official_api": True,
+            "settings": dict(self.settings),
             "license_tier": entitlement.tier,
             "original_prompt": graph.get("goal") or graph.get("prompt") or "",
             "pipeline_live_preflight": "required",
             **(policy or {}),
         }
+        merged_policy["submission_id"] = str(submission_id or merged_policy.get("submission_id") or uuid4().hex)
         if self.project_root:
             merged_policy.setdefault("project_root", self.project_root)
         context = ExecutionContext(
             project_root=self.project_root,
             project_roots=_project_roots(self.project_root, self.settings),
-            approved=approved,
+            approved=approved is True,
             dry_run=dry_run,
             policy=merged_policy,
+            services={"state_readers": state_readers or {}, "condition_review": condition_review,
+                      "branch_recovery": branch_recovery},
         )
-        return ActionExecutionEngine(default_action_handler_registry()).execute_plan(graph, context)
+        report = ActionExecutionEngine(default_action_handler_registry()).execute_plan(graph, context)
+        report["submission_id"] = merged_policy["submission_id"]
+        return report
+
+    def reconcile_submission(self, graph, *, submission_id, readback_contracts=None, original_prompt=None,
+                             state_contracts=None, state_readers=None, policy=None, condition_review=None):
+        """Reinspect a prior submission using its review policy, without replaying any edit."""
+        from tech_connector.services.submission_recovery import reconcile
+        from tech_connector.services.state_inspection import controller_review
+        source = policy or {}
+        review = controller_review(source)
+        if readback_contracts is not None:
+            review["readback_contracts"] = readback_contracts
+        if state_contracts is not None:
+            review["state_contracts"] = state_contracts
+        if original_prompt is None:
+            original_prompt = source.get("original_prompt") or source.get("goal")
+        entitlement = self._require_unlocked()
+        context = ExecutionContext(project_root=self.project_root,
+            project_roots=_project_roots(self.project_root, self.settings),
+            policy={"official_api":True, "settings":dict(self.settings), "license_tier":entitlement.tier,
+                    "original_prompt":original_prompt, **review},
+            services={"state_readers":state_readers or {}, "condition_review": condition_review})
+        return reconcile(ActionExecutionEngine(default_action_handler_registry()), graph, context, submission_id)
 
     def execute_prompt_chain(
         self,
@@ -3632,6 +2417,9 @@ class TechConnectorHeadlessAPI:
         project_roots: list[str] | None = None,
     ) -> APIResult:
         """Plan and execute a sequential natural-language prompt chain."""
+        from uuid import uuid4
+        from tech_connector.services.execution_journal import fingerprint
+        chain_id = str((policy or {}).get("submission_id") or uuid4().hex)
         try:
             entitlement = self._require_unlocked()
             steps = _normalize_prompt_chain(prompts)
@@ -3644,18 +2432,21 @@ class TechConnectorHeadlessAPI:
             for index, prompt in enumerate(steps, start=1):
                 graph = plan_prompt_to_action_graph(prompt, roots)
                 step_policy = {
+                    **(policy or {}),
                     "prompt_chain": True,
+                    "original_prompt": prompt,
                     "chain_index": index,
                     "chain_count": len(steps),
-                    **(policy or {}),
+                    "submission_id": fingerprint(["prompt_chain", chain_id, index]),
                 }
                 report = self.execute_action_graph(
                     graph,
-                    approved=approved,
+                    approved=approved is True,
                     dry_run=dry_run,
                     policy=step_policy,
                 )
-                success = _execution_report_succeeded(report)
+                decision = _acceptance(report, preview=dry_run)
+                success = decision["ok"]
                 step_result = {
                     "index": index,
                     "prompt": prompt,
@@ -3664,12 +2455,14 @@ class TechConnectorHeadlessAPI:
                     "confidence": graph.get("confidence"),
                     "graph": graph,
                     "execution": report,
-                    "ok": success,
+                    **decision,
                 }
                 results.append(step_result)
-                if not success and stop_on_error:
+                if not success and (stop_on_error or decision["requires_inspection"]):
                     stopped = True
-                    stop_reason = f"Step {index} ended with status {report.get('status') or 'unknown'}."
+                    stop_reason = f"Step {index} ended with status {decision['status']}."
+                    if decision["requires_inspection"]:
+                        stop_reason += " Inspect existing state before continuing."
                     break
             ok = len(results) == len(steps) and all(step.get("ok") for step in results)
             tag = self._tag(entitlement, operation="execute_prompt_chain")
@@ -3679,8 +2472,13 @@ class TechConnectorHeadlessAPI:
                 ok=ok,
                 result={
                     "schema": "tech_connector.prompt_chain_execution.v1",
+                    "submission_id": chain_id,
+                    "verified": ok and not dry_run,
+                    "preview_ok": ok and dry_run,
+                    "verified_steps": sum(step["verified"] for step in results),
                     "step_count": len(steps),
-                    "completed_steps": len(results),
+                    "attempted_steps": len(results),
+                    "completed_steps": sum(step["ok"] for step in results),
                     "stopped": stopped,
                     "stop_reason": stop_reason,
                     "steps": results,
@@ -3829,6 +2627,28 @@ class IntegrationsAPINamespace:
 
     def __init__(self, api: TechConnectorHeadlessAPI) -> None:
         self._api = api
+
+    def jira_task_context(self, issue: str) -> APIResult:
+        """Read task requirements and report missing context before development."""
+        try:
+            entitlement = self._api._require_unlocked()
+            from tech_connector.services.jira_task_context_service import get_jira_task_context
+            packet = get_jira_task_context(self._api.settings, issue)
+            return APIResult(ok=bool(packet.get("ok")), result=packet,
+                             error=str(packet.get("error") or ""), entitlement=entitlement.to_dict())
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
+
+    def jira_tasks(self, query: str = "", *, jql: str = "", limit: int = 20) -> APIResult:
+        """Find real tasks; search summaries are not executable requirements."""
+        try:
+            entitlement = self._api._require_unlocked()
+            from tech_connector.services.atlassian_service import search_jira_issues
+            ok, issues, message = search_jira_issues(self._api.settings, query, jql=jql, limit=limit)
+            return APIResult(ok=ok, result={"issues": issues, "context_loaded": False},
+                             error="" if ok else message, entitlement=entitlement.to_dict())
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
 
     def _run(self, operation: str, action: Callable[[], Any]) -> APIResult:
         entitlement = None
@@ -4017,7 +2837,7 @@ class IntegrationsAPINamespace:
                     "default_title": default_title,
                 },
             )
-        if not approved:
+        if approved is not True:
             return APIResult(
                 ok=False,
                 error="Integration dispatch requires approved=True; use dry_run=True to preview.",
@@ -4078,9 +2898,22 @@ class DccHostAPINamespace:
         manifest = self.capabilities()
         return list((manifest.get("hosts", {}).get(self._host, {}) or {}).get("workflows") or [])
 
+    def plan_operation(self, prompt, operation_key, *, fields, context=None, constraints=None):
+        """Plan one local typed action using an already inspected target."""
+        from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+        self._api._require_unlocked()
+        return HostMcpFacade(self._host).plan_operation(
+            operation_key, prompt, fields=fields, context=context, constraints=constraints)
+
     def offline_qualification(self, *, refresh: bool = False) -> dict[str, Any]:
         """Qualify this host against official API and workflow contracts without launching it."""
         return self._api.dcc.offline_qualification(self._host, refresh=refresh)
+
+    def develop(self, prompt: str, *, session_port: int | None = None, approved: bool = False,
+                dry_run: bool = False, context: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Build from prose using the shared planner, bridge, checks and bounded repair."""
+        return self._api.build_development(prompt,host=self._host,session_port=session_port,
+                                          approved=approved is True,dry_run=dry_run,**({"context":context} if context is not None else {}))
 
     def native_catalog(self, namespace: str = "", *, limit: int = 0) -> APIResult:
         """List callable official Python members in an already connected host.
@@ -4120,6 +2953,89 @@ class DccHostAPINamespace:
                     raise RuntimeError(str(output))
                 payload = parse_native_catalog_output(output)
             return APIResult(ok=True, result={"host": self._host, **payload}, entitlement=entitlement.to_dict())
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
+
+    def project_context(self, query: str = "", *, session_port: int | None = None,
+                        refresh: bool = False, stop: bool = False) -> APIResult:
+        """Start/read/stop bridge-bound continuous context; does not approve edits."""
+        try:
+            entitlement = self._api._require_unlocked()
+            if stop:
+                from tech_connector.services.continuous_project_context_service import project_context_monitor
+                project_context_monitor().unwatch(self._host, session_port)
+                return APIResult(ok=True, result=project_context_monitor().status(self._host, session_port), entitlement=entitlement.to_dict())
+            from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+            facade = HostMcpFacade(self._host)
+            if session_port is not None:
+                selected = facade.select_session(session_port)
+                if not selected.get("ok"):
+                    return APIResult(ok=False, error=selected["error"], result=selected)
+            value = facade.project_context(query, refresh=refresh, stop=stop, project_root=self._api.project_root)
+            return APIResult(ok=bool(value.get("ok")), result=value,
+                error=str(value.get("error") or ""), entitlement=entitlement.to_dict())
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
+
+    def native_schemas(
+        self, paths: list[str], *, session_port: int | None = None, timeout: float = 20.0,
+    ) -> APIResult:
+        """Read up to sixteen live native signatures through the shared MCP facade."""
+        try:
+            entitlement = self._api._require_unlocked()
+            from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+            router = self._api.command_router
+            bridge = getattr(router, "unreal", None) if self._host == "unreal" else None
+            if bridge is None and hasattr(router, "_host_bridge_for_operation"):
+                bridge = router._host_bridge_for_operation(self._host)
+            if bridge is None:
+                raise RuntimeError(f"No connected {self._host} bridge is available.")
+            facade = HostMcpFacade(self._host, bridge=bridge)
+            if session_port is not None:
+                selected = facade.select_session(session_port)
+                if not selected.get("ok"):
+                    return APIResult(ok=False, error=selected["error"], result=selected)
+            receipt = facade.native_api_schemas(paths, timeout=timeout)
+            return APIResult(ok=bool(receipt.get("ok")), result=receipt,
+                error=str(receipt.get("error") or ""), entitlement=entitlement.to_dict())
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
+
+    def run_native_transaction(
+        self,
+        steps: list[dict[str, Any]],
+        *,
+        approved: bool = False,
+        timeout: float = 120.0,
+        session_port: int | None = None,
+    ) -> APIResult:
+        """Use the same verified multi-step executor as the host MCP gateway.
+
+        Installation mutation/raw-execution policy still applies. Native
+        objects stay inside one host request. Postconditions and recovery
+        receipts are returned even when execution fails part way through.
+        """
+        try:
+            entitlement = self._api._require_unlocked()
+            from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+            router = self._api.command_router
+            bridge = getattr(router, "unreal", None) if self._host == "unreal" else None
+            if bridge is None and hasattr(router, "_host_bridge_for_operation"):
+                bridge = router._host_bridge_for_operation(self._host)
+            if bridge is None:
+                raise RuntimeError(f"No connected {self._host} bridge is available.")
+            facade = HostMcpFacade(self._host, bridge=bridge)
+            if session_port is not None:
+                selected = facade.select_session(session_port)
+                if not selected.get("ok"):
+                    return APIResult(ok=False, error=selected["error"], result=selected)
+            receipt = facade.run_native_transaction(steps, approved=approved is True, timeout=timeout)
+            return APIResult(
+                ok=bool(receipt.get("ok")), result=receipt,
+                error=str(receipt.get("error") or ""), entitlement=entitlement.to_dict(),
+            )
         except Exception as exc:
             return APIResult(ok=False, error=str(exc))
 
@@ -4368,11 +3284,22 @@ class DccAPINamespace:
         """Discover official Python callables from a connected DCC host."""
         return self.host(host).native_catalog(namespace, limit=limit)
 
+    def native_schemas(self, host: str, paths: list[str], *, session_port: int | None = None,
+                       timeout: float = 20.0) -> APIResult:
+        """Read multiple exact native signatures in one host request."""
+        return self.host(host).native_schemas(paths, session_port=session_port, timeout=timeout)
+
     def reference_search(self, query: str, *, host: str = "", limit: int = 50) -> dict[str, Any]:
         """Search bundled vendor API names offline; results are documentation links."""
         from tech_connector.services.official_api_reference_service import search_official_api_references
 
         return search_official_api_references(query, host=host, limit=limit)
+
+    def open_source_mcp_options(self, *, host: str = "") -> dict[str, dict[str, Any]]:
+        """Browse license-evidenced free MCP options offline; does not install or start them."""
+        from tech_connector.services.vendor_mcp_service import free_open_source_mcp_options
+
+        return free_open_source_mcp_options(_normalize_host(host) if host else "")
 
 
 class DccFunctionCaller:
@@ -4398,6 +3325,39 @@ class DccFunctionCaller:
         return self._api.dcc.aliases()
 
 
+def _run_namespace_action(
+    api: TechConnectorHeadlessAPI,
+    operation: str,
+    action: Callable[[], Any],
+    *,
+    schema: str,
+) -> APIResult:
+    """Apply the same entitlement, serialization and provenance rules to editor actions."""
+    entitlement = None
+    try:
+        entitlement = api._require_unlocked()
+        result = action()
+        tag = api._tag(entitlement, operation=operation)
+        if api.project_root:
+            write_project_provenance_marker(api.project_root, tag)
+        return APIResult(
+            ok=True,
+            result={
+                "schema": schema,
+                "operation": operation,
+                "value": _serialize_public_value(result),
+            },
+            entitlement=entitlement.to_dict(),
+            provenance=tag,
+        )
+    except Exception as exc:
+        return APIResult(
+            ok=False,
+            error=str(exc),
+            entitlement=entitlement.to_dict() if entitlement is not None else None,
+        )
+
+
 class GameEngineAPINamespace:
     """High-level namespace for Kingdom game-engine operations."""
 
@@ -4406,29 +3366,7 @@ class GameEngineAPINamespace:
         self._editor_api_instance: Any | None = None
 
     def _run(self, operation: str, action: Callable[[], Any], *, schema: str) -> APIResult:
-        entitlement = None
-        try:
-            entitlement = self._api._require_unlocked()
-            result = action()
-            tag = self._api._tag(entitlement, operation=operation)
-            if self._api.project_root:
-                write_project_provenance_marker(self._api.project_root, tag)
-            return APIResult(
-                ok=True,
-                result={
-                    "schema": schema,
-                    "operation": operation,
-                    "value": _serialize_public_value(result),
-                },
-                entitlement=entitlement.to_dict(),
-                provenance=tag,
-            )
-        except Exception as exc:
-            return APIResult(
-                ok=False,
-                error=str(exc),
-                entitlement=entitlement.to_dict() if entitlement is not None else None,
-            )
+        return _run_namespace_action(self._api, operation, action, schema=schema)
 
     def _engine(self):
         from tech_connector.game_engine.runtime import tc_engine_api
@@ -4788,29 +3726,7 @@ class SceneViewerAPINamespace:
         self._api = api
 
     def _run(self, operation: str, action: Callable[[], Any], *, schema: str) -> APIResult:
-        entitlement = None
-        try:
-            entitlement = self._api._require_unlocked()
-            result = action()
-            tag = self._api._tag(entitlement, operation=operation)
-            if self._api.project_root:
-                write_project_provenance_marker(self._api.project_root, tag)
-            return APIResult(
-                ok=True,
-                result={
-                    "schema": schema,
-                    "operation": operation,
-                    "value": _serialize_public_value(result),
-                },
-                entitlement=entitlement.to_dict(),
-                provenance=tag,
-            )
-        except Exception as exc:
-            return APIResult(
-                ok=False,
-                error=str(exc),
-                entitlement=entitlement.to_dict() if entitlement is not None else None,
-            )
+        return _run_namespace_action(self._api, operation, action, schema=schema)
 
     def _viewer(self):
         from tech_connector import viewer_cmds
@@ -5028,29 +3944,7 @@ class ImageEditorAPINamespace:
         self._api = api
 
     def _run(self, operation: str, action: Callable[[], Any], *, schema: str) -> APIResult:
-        entitlement = None
-        try:
-            entitlement = self._api._require_unlocked()
-            result = action()
-            tag = self._api._tag(entitlement, operation=operation)
-            if self._api.project_root:
-                write_project_provenance_marker(self._api.project_root, tag)
-            return APIResult(
-                ok=True,
-                result={
-                    "schema": schema,
-                    "operation": operation,
-                    "value": _serialize_public_value(result),
-                },
-                entitlement=entitlement.to_dict(),
-                provenance=tag,
-            )
-        except Exception as exc:
-            return APIResult(
-                ok=False,
-                error=str(exc),
-                entitlement=entitlement.to_dict() if entitlement is not None else None,
-            )
+        return _run_namespace_action(self._api, operation, action, schema=schema)
 
     def _editor(self):
         from tech_connector.ui.image_editor_widget import ImageEditorWindow
@@ -5224,29 +4118,7 @@ class UiAPINamespace:
         self._ui_window = ui_window
 
     def _run(self, operation: str, action: Callable[[], Any], *, schema: str) -> APIResult:
-        entitlement = None
-        try:
-            entitlement = self._api._require_unlocked()
-            result = action()
-            tag = self._api._tag(entitlement, operation=operation)
-            if self._api.project_root:
-                write_project_provenance_marker(self._api.project_root, tag)
-            return APIResult(
-                ok=True,
-                result={
-                    "schema": schema,
-                    "operation": operation,
-                    "value": _serialize_public_value(result),
-                },
-                entitlement=entitlement.to_dict(),
-                provenance=tag,
-            )
-        except Exception as exc:
-            return APIResult(
-                ok=False,
-                error=str(exc),
-                entitlement=entitlement.to_dict() if entitlement is not None else None,
-            )
+        return _run_namespace_action(self._api, operation, action, schema=schema)
 
     def _require_window(self) -> Any:
         if self._ui_window is None:
@@ -5374,6 +4246,17 @@ def verify_license(settings: dict[str, Any] | None = None, *, license_secret: st
     return TechConnectorHeadlessAPI(settings=settings, license_secret=license_secret, require_entitlement=False).verify_license()
 
 
+def plan_behavior(prompt: str, *, inputs: list[str] | None = None, output: str | None = None,
+                  cases: list[dict[str, Any]] | None = None,
+                  candidate: str | None = None, validation_cases: Sequence[dict[str, Any]] = (),
+                  **kwargs: Any) -> dict[str, Any]:
+    """Draft from a story, review a previous draft, or check examples with a full contract."""
+    progress = kwargs.pop("progress_callback", None)
+    return TechConnectorHeadlessAPI(**kwargs).plan_behavior(
+        prompt, progress_callback=progress, inputs=inputs, output=output, cases=cases, candidate=candidate,
+        validation_cases=validation_cases)
+
+
 def plan_prompt(prompt: str, **kwargs: Any) -> dict[str, Any]:
     if "ui_window" not in kwargs:
         kwargs = dict(kwargs)
@@ -5386,6 +4269,42 @@ def plan_prompt_chain(prompts: str | list[str] | tuple[str, ...], **kwargs: Any)
         kwargs = dict(kwargs)
         kwargs["ui_window"] = get_default_ui_window()
     return TechConnectorHeadlessAPI(**kwargs).plan_prompt_chain(prompts)
+
+
+def prepare_recoverable_submission(graph, **kwargs):
+    """Return strict policy, graph and stable ID to retain before dispatch. No live calls."""
+    from tech_connector.services.submission_recovery import prepare_submission
+    return prepare_submission(graph,**kwargs)
+
+
+def capability_inventory(**kwargs):
+    """Search across versioned vendor, application, project, registry and MCP evidence."""
+    from tech_connector.services.capability_inventory import capability_inventory as inventory
+    return inventory(**kwargs)
+
+
+def operation_coverage(hosts=None):
+    """Inspect declared operation and verification coverage without contacting hosts."""
+    from tech_connector.services.execution_contracts import operation_coverage as census
+    return census(hosts)
+
+
+def describe_operation_contract(host: str, operation: str) -> dict[str, Any]:
+    """Describe a registered operation, its declared results and available inspection bindings."""
+    from tech_connector.services.execution_contracts import describe_operation_contract as describe
+    return describe(host, operation)
+
+
+def capture_execution(*, include_payloads: bool = False):
+    """Capture a request in memory. Opt-in payloads can contain private project data."""
+    from tech_connector.services.execution_diagnostics import capture_execution as capture
+    return capture(include_payloads=include_payloads)
+
+
+def replay_execution(trace: dict, *, execution_id: str | None = None, responses: dict | None = None) -> dict:
+    """Compare captured assertions offline, optionally substituting raw response envelopes by ID."""
+    from tech_connector.services.execution_diagnostics import replay_execution as replay
+    return replay(trace, execution_id=execution_id, responses=responses)
 
 
 def execute_action_graph(graph: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
@@ -5403,6 +4322,17 @@ def execute_action_graph(graph: dict[str, Any], **kwargs: Any) -> dict[str, Any]
         app_major_version=kwargs.pop("app_major_version", None),
     )
     return api.execute_action_graph(graph, **kwargs)
+
+
+def reconcile_submission(graph, *, submission_id, readback_contracts=None, original_prompt=None, **kwargs):
+    state_contracts = kwargs.pop("state_contracts", None)
+    state_readers = kwargs.pop("state_readers", None)
+    policy = kwargs.pop("policy", None)
+    condition_review = kwargs.pop("condition_review", None)
+    return TechConnectorHeadlessAPI(**kwargs).reconcile_submission(
+        graph, submission_id=submission_id, readback_contracts=readback_contracts, policy=policy,
+        original_prompt=original_prompt, state_contracts=state_contracts, state_readers=state_readers,
+        condition_review=condition_review)
 
 
 def execute_prompt_chain(prompts: str | list[str] | tuple[str, ...], **kwargs: Any) -> APIResult:
@@ -5480,7 +4410,7 @@ def dispatch_integration(text: str, **kwargs: Any) -> APIResult:
     return api.integrations.dispatch(
         text,
         default_title=kwargs.pop("default_title", "Tech Connector Output"),
-        approved=bool(kwargs.pop("approved", False)),
+        approved=kwargs.pop("approved", False) is True,
         dry_run=bool(kwargs.pop("dry_run", False)),
     )
 
@@ -5595,7 +4525,7 @@ def execute_runtime_tool(
     return api.reasoning.execute_tool(
         tool_name,
         arguments,
-        approved=bool(kwargs.pop("approved", False)),
+        approved=kwargs.pop("approved", False) is True,
         dry_run=bool(kwargs.pop("dry_run", False)),
     )
 
@@ -5964,7 +4894,7 @@ def maintenance_research_incident(
     """Use the configured research adapter after local evidence is insufficient."""
 
     return maintenance_system(state_directory=state_directory).research_incident(
-        incident_id, approved=approved,
+        incident_id, approved=approved is True,
     )
 
 
@@ -5975,7 +4905,7 @@ def maintenance_stage_github_candidate(
     """Stage an approved researched GitHub repository for inert local review only."""
 
     return maintenance_system(state_directory=state_directory).stage_github_candidate(
-        incident_id, research_receipt_id, candidate_url, approved=approved,
+        incident_id, research_receipt_id, candidate_url, approved=approved is True,
     )
 
 
@@ -5994,7 +4924,7 @@ def maintenance_execute_repair(
     """Run a registered repair through approval, checkpoint, validation, and rollback."""
 
     return maintenance_system(state_directory=state_directory).execute_repair(
-        incident_id, recipe_id, approved=approved, approval_source=approval_source,
+        incident_id, recipe_id, approved=approved is True, approval_source=approval_source,
     )
 
 

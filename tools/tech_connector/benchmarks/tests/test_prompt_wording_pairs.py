@@ -68,6 +68,16 @@ class PromptWordingPairsTests(unittest.TestCase):
         self.assertNotEqual(route.mutation_scope, "read_only")
         self.assertNotIn("Prompt explicitly blocked execution or mutation.", route.disqualifiers)
 
+    def test_first_person_how_question_is_guidance_not_execution(self):
+        from tech_connector.services.prompt.prompt_route_rules import _has_no_execute_guard
+        from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+        prompt = "How would I retarget animation FBX to a Maya control rig?"
+        self.assertTrue(_has_no_execute_guard(prompt.lower()))
+        route = classify_prompt_route(prompt)
+        self.assertEqual(route.route, "chat")
+        self.assertEqual(route.mutation_scope, "read_only")
+
     def test_dependency_language_does_not_override_explicit_repair(self):
         from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
         prompts=(

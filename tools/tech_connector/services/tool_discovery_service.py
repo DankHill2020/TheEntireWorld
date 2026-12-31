@@ -69,6 +69,9 @@ def _function_params(node) -> list[dict]:
         }
         if has_default:
             item["default"] = _default_value(default)
+            # Preserve symbolic defaults (for example, SDK enums) as source text.
+            if isinstance(item["default"], str) and not isinstance(default, ast.Constant):
+                item["default_expression"] = item["default"]
         params.append(item)
     if node.args.vararg:
         params.append({"name": "*" + node.args.vararg.arg, "annotation": _annotation_text(node.args.vararg.annotation)})
@@ -188,16 +191,22 @@ _SYMBOL_EXTRACTION_ACTIVE: set[str] = set()
 
 
 def resolve_local_star_import_paths(file_path: Path, tree: ast.AST) -> list[Path]:
-    """
-        Resolves local modules re-exported by module-level star imports.
-    :param file_path: Python facade file containing the imports.
-    :param tree: parsed syntax tree for the facade.
-    :return: ordered local implementation paths.
-    """
+    """Return only wildcard imports for callers using the original API."""
+    return list(resolve_local_reexports(file_path, tree, include_named=False))
+
+
+def resolve_local_reexports(
+    file_path: Path, tree: ast.AST, *, include_named: bool = True
+) -> dict[Path, set[str] | None]:
+    """Map local re-exports to explicit same-name aliases or None for a wildcard."""
     path = Path(file_path).resolve()
-    resolved: list[Path] = []
+    resolved: dict[Path, set[str] | None] = {}
     for node in getattr(tree, "body", []):
-        if not isinstance(node, ast.ImportFrom) or not any(alias.name == "*" for alias in node.names):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        wildcard = any(alias.name == "*" for alias in node.names)
+        named = {alias.name for alias in node.names if alias.asname == alias.name}
+        if not wildcard and not (include_named and named):
             continue
         module_parts = [part for part in str(node.module or "").split(".") if part]
         bases: list[Path]
@@ -207,14 +216,20 @@ def resolve_local_star_import_paths(file_path: Path, tree: ast.AST) -> list[Path
                 base = base.parent
             bases = [base]
         else:
-            bases = [path.parent, *path.parents]
+            bases = list(path.parents)
         for base in bases:
             module_base = base.joinpath(*module_parts) if module_parts else base
             candidates = [module_base.with_suffix(".py"), module_base / "__init__.py"]
             target = next((candidate.resolve() for candidate in candidates if candidate.is_file()), None)
-            if target is not None and target != path and target not in resolved:
-                resolved.append(target)
-                break
+            if target is None or target == path:
+                continue
+            if wildcard:
+                resolved[target] = None
+            else:
+                bindings = resolved.setdefault(target, set())
+                if bindings is not None:
+                    bindings.update(named)
+            break
     return resolved
 
 
@@ -225,7 +240,7 @@ def _explicit_all_contract(file_path: Path) -> tuple[bool, set[str] | None]:
     :return: declaration flag and static names, or None names for a dynamic contract.
     """
     try:
-        tree = ast.parse(Path(file_path).read_text(encoding="utf-8", errors="replace"))
+        tree = ast.parse(Path(file_path).read_text(encoding="utf-8-sig", errors="replace"))
     except (OSError, SyntaxError, UnicodeError):
         return False, None
     for node in tree.body:
@@ -274,7 +289,7 @@ def extract_symbols_from_file(file_path: Path) -> list[dict]:
 
     symbols = []
     try:
-        content = file_path.read_text(encoding="utf-8", errors="replace")
+        content = file_path.read_text(encoding="utf-8-sig", errors="replace")
     except Exception:
         _SYMBOL_EXTRACTION_ACTIVE.discard(file_path_str)
         return symbols
@@ -436,22 +451,40 @@ def extract_symbols_from_file(file_path: Path) -> list[dict]:
             for symbol in symbols
             if str(symbol.get("callable_scope") or "") in {"module_function", "class"}
         }
-        for implementation_path in resolve_local_star_import_paths(file_path, tree):
+        for implementation_path, bindings in resolve_local_reexports(file_path, tree).items():
             try:
                 dependency_mtimes[str(implementation_path)] = implementation_path.stat().st_mtime
             except OSError:
                 continue
-            declares_explicit_all, explicit_names = _explicit_all_contract(implementation_path)
-            for implementation_symbol in extract_symbols_from_file(implementation_path):
-                scope = str(implementation_symbol.get("callable_scope") or "")
-                name = str(implementation_symbol.get("name") or "")
-                if (
-                    scope not in {"module_function", "class"}
-                    or not name
-                    or name in existing_names
-                    or (explicit_names is not None and name not in explicit_names)
-                    or (name.startswith("_") and not declares_explicit_all)
-                ):
+            if bindings is None:
+                declares_explicit_all, explicit_names = _explicit_all_contract(implementation_path)
+            else:
+                declares_explicit_all, explicit_names = True, bindings
+            implementation_symbols = extract_symbols_from_file(implementation_path)
+            cached = _SYMBOL_CACHE.get(str(implementation_path))
+            if cached and len(cached) == 3:
+                # A re-export can cross several facades before reaching the source.
+                dependency_mtimes.update(cached[1])
+            exported_classes: set[str] = set()
+            for implementation_symbol in implementation_symbols:
+                scope = implementation_symbol.get("callable_scope")
+                name = implementation_symbol.get("name")
+                qualified = implementation_symbol.get("qualified_name")
+                if not name or not qualified:
+                    continue
+                if scope in {"module_function", "class"} and name == qualified:
+                    if name in existing_names or (explicit_names is not None and name not in explicit_names):
+                        continue
+                    if name.startswith("_") and not declares_explicit_all:
+                        continue
+                    existing_names.add(name)
+                    if scope == "class":
+                        exported_classes.add(name)
+                elif scope in {"instance_method", "class_method", "static_method"}:
+                    # Keep the owner. Two exported classes can define the same method.
+                    if qualified.rpartition(".")[0] not in exported_classes:
+                        continue
+                else:
                     continue
                 exported = dict(implementation_symbol)
                 exported["implementation_file_path"] = str(
@@ -460,7 +493,6 @@ def extract_symbols_from_file(file_path: Path) -> list[dict]:
                 exported["file_path"] = file_path_str
                 exported["reexported"] = True
                 symbols.append(exported)
-                existing_names.add(name)
 
         _SYMBOL_CACHE[file_path_str] = (mtime, dependency_mtimes, symbols)
         _SYMBOL_CACHE.move_to_end(file_path_str)

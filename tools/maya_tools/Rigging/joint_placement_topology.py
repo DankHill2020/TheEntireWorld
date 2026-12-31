@@ -43,9 +43,12 @@ def mesh_topology_fingerprint(mesh):
     selection = om.MSelectionList()
     selection.add(shapes[0])
     mesh_fn = om.MFnMesh(selection.getDagPath(0))
-    face_counts, vertex_ids = mesh_fn.getVertices()
-    vertex_count = int(mesh_fn.numVertices)
-    face_count = int(mesh_fn.numPolygons)
+    return connectivity_fingerprint(int(mesh_fn.numVertices), *mesh_fn.getVertices())
+
+
+def connectivity_fingerprint(vertex_count, face_counts, vertex_ids):
+    """Compute the existing indexed fingerprint from an explicit polygon stream."""
+    face_count = len(face_counts)
 
     cursor = 0
     canonical_faces = []

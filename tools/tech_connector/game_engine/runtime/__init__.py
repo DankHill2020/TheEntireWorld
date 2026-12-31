@@ -9,6 +9,8 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
+from .. import _resolve_legacy_export
+
 
 _MODULES = (
     "engine_runtime_experience_service", "tc_engine_api", "tc_live_game_sync_service",
@@ -32,19 +34,9 @@ _OWNERS: dict[str, str] = {}
 
 
 def __getattr__(name: str) -> Any:
-    owner = _OWNERS.get(name)
-    if owner is not None:
-        value = getattr(import_module(f"{__name__}.{owner}"), name)
-        globals()[name] = value
-        return value
-    for module_name in _MODULES:
-        module = import_module(f"{__name__}.{module_name}")
-        if hasattr(module, name):
-            value = getattr(module, name)
-            _OWNERS[name] = module_name
-            globals()[name] = value
-            return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = _resolve_legacy_export(__name__, name, _MODULES, _OWNERS)
+    globals()[name] = value
+    return value
 
 
 def __dir__() -> list[str]:

@@ -69,6 +69,44 @@ class PortBoundHostBridge:
             raise RuntimeError(f"{type(self.bridge).__name__} does not support explicit endpoint execution.")
         return execute_on_port(code, port=self.port, timeout=timeout)
 
+    def execute_python(self, code: str, timeout: float = 10) -> tuple[bool, str]:
+        """Never delegate this alias to an unbound underlying host method."""
+        return self.execute(code, timeout=timeout)
+
+
+_STATELESS_SOURCE_REFRESH_CODE = '''        import os, tokenize, types, importlib.machinery
+        source_path = getattr(func, "__file__", "")
+        if (source_path and source_path.lower().endswith(".py") and not os.path.isfile(source_path)
+                and (getattr(func, "_tech_connector_source_revision", None) is not None
+                     or isinstance(getattr(func, "__loader__", None), importlib.machinery.SourceFileLoader))):
+            raise RuntimeError("Stateless context source is unavailable; cached code was not invoked")
+        if source_path and source_path.lower().endswith(".py") and os.path.isfile(source_path):
+            source_path = os.path.realpath(source_path)
+            source_stat = os.stat(source_path)
+            revision = (source_path, source_stat.st_mtime_ns, source_stat.st_size)
+            if getattr(func, "_tech_connector_source_revision", None) != revision:
+                with tokenize.open(source_path) as source_file:
+                    source = source_file.read()
+                compiled = compile(source, source_path, "exec")
+                fresh = types.ModuleType(module_name)
+                for field in ("__file__", "__package__", "__spec__", "__loader__", "__cached__"):
+                    if hasattr(func, field):
+                        setattr(fresh, field, getattr(func, field))
+                # Fresh globals discard removed helpers; compile/exec never
+                # mutates the previous module on failure. Reading source
+                # directly also avoids same-second .pyc timestamp reuse.
+                exec(compiled, fresh.__dict__, fresh.__dict__)
+                after = os.stat(source_path)
+                if (source_path, after.st_mtime_ns, after.st_size) != revision:
+                    raise RuntimeError("Stateless context source changed while loading; retry the read")
+                fresh._tech_connector_source_revision = revision
+                sys.modules[module_name] = fresh
+                parent_name, _, child_name = module_name.rpartition(".")
+                if parent_name in sys.modules:
+                    setattr(sys.modules[parent_name], child_name, fresh)
+                func = fresh
+'''
+
 
 def call_python_function_via_execute(
     bridge: HostBridge,
@@ -77,8 +115,9 @@ def call_python_function_via_execute(
     kwargs: Optional[Dict[str, Any]] = None,
     sys_paths: Optional[Sequence[str]] = None,
     timeout: float = 10.0,
+    refresh_stateless_source: bool = False,
 ) -> tuple[bool, str]:
-    """Call an importable Python function through a host bridge execute method."""
+    """Call a host function; source refresh is opt-in for audited stateless modules."""
     payload = {
         "function": function_path,
         "args": list(args or []),
@@ -104,7 +143,7 @@ try:
             if exc.name != module_name and not module_name.startswith(exc.name + "."):
                 raise
             continue
-        for attribute in parts[split:]:
+{_STATELESS_SOURCE_REFRESH_CODE if refresh_stateless_source else ''}        for attribute in parts[split:]:
             func = getattr(func, attribute)
         break
     else:

@@ -3,14 +3,15 @@ import os
 import sys
 import logging
 tools_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-sys.path.append(tools_dir)
+if tools_dir not in sys.path:
+    sys.path.append(tools_dir)
 from motionbuilder_tools.io import save_fbx_checked
 
 
 def export_animation(motionbuilder_file, export_path, namespace, start_frame, end_frame, nodes=None):
     """
     Opens MotionBuilder scene and exports animation to FBX.
-    :param motionbuilder_file: (str): Path to the Maya scene file (if you need it).
+    :param motionbuilder_file: (str): Path to the MotionBuilder scene file.
     :param export_path: (str): Path where the FBX should be saved.
     :param namespace: (str): Namespace of the skeleton.
     :param start_frame: (int): Start frame of the animation.

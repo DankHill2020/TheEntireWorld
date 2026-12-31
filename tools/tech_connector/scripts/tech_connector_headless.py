@@ -460,19 +460,8 @@ def _candidate_json_from_preview_changes(changes: list[dict]) -> str:
 def _preview_changes_to_code_output(preview_changes: list[dict], target_path: str = "") -> str:
     """Render previewed file payloads as human-readable consolidated output."""
 
-    target_norm = str(Path(target_path).resolve()) if target_path else ""
-
     def _normalize_path(raw_path: str) -> str:
-        if not raw_path:
-            return raw_path
-        if target_norm and Path(raw_path).name == Path(target_norm).name:
-            return target_norm
-        parts = Path(raw_path).parts
-        lower_parts = [part.lower() for part in parts]
-        if "unreal_tools" in lower_parts:
-            idx = lower_parts.index("unreal_tools")
-            return str((TOOLS_ROOT / Path(*parts[idx:])).resolve())
-        return str(Path(raw_path).resolve())
+        return str(Path(raw_path).resolve()) if raw_path else ""
 
     blocks: list[str] = []
     for item in preview_changes:
@@ -640,40 +629,19 @@ def _filter_targeted_validation(
     ]
 
 
-def _requested_base_class_name(prompt: str) -> str:
-    """Extract a requested base class like `object` or `ModelessContinueDialog`."""
-
-    lowered = str(prompt or "")
-    m = re.search(
-        r"(?:inherit(?:s|ing)\s+from\s+|inherits\s+from\s+)"
-        r"([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)",
-        lowered,
-        flags=re.IGNORECASE,
-    )
-    if m:
-        return m.group(1)
-    return "object"
-
-
-def _fallback_class_scaffold(prompt: str, class_name: str, *, is_new_file: bool) -> str:
-    """Build a minimal class scaffold for fallback output when plan chunks are missing."""
-
-    base_expr = _requested_base_class_name(prompt) or "object"
-    if is_new_file:
-        return (
-            '"""Auto-generated module scaffold."""\n\n'
-            f"class {class_name}({base_expr}):\n"
-            '    """Generated fallback class."""\n'
-            "    def __init__(self) -> None:\n"
-            f"        super({class_name}, self).__init__()\n"
-        )
-
-    return (
-        f"\n\nclass {class_name}({base_expr}):\n"
-        '    """Generated fallback class."""\n'
-        "    def __init__(self) -> None:\n"
-        f"        super({class_name}, self).__init__()\n"
-    )
+def _has_preview_class(changes: list[dict], name: str, target: str = "") -> bool:
+    """Require an actual declaration in the requested Python file."""
+    for change in changes:
+        path = Path(change.get("path") or "")
+        if path.suffix.lower() != ".py" or (target and path.resolve() != Path(target).resolve()):
+            continue
+        try:
+            tree = ast.parse(change.get("after") or "", filename=str(path))
+        except (SyntaxError, ValueError, TypeError):
+            continue
+        if any(isinstance(node, ast.ClassDef) and node.name == name for node in tree.body):
+            return True
+    return False
 
 
 def _quality_check_bucket(check: str) -> str:
@@ -751,12 +719,15 @@ def _extract_symbol_blocks(source: str) -> dict[str, str]:
     lines = (source or "").splitlines()
     blocks: dict[str, str] = {}
 
+    def source_for_node(node):
+        start = max(int(getattr(node, "lineno", 1)) - 1, 0)
+        end = int(getattr(node, "end_lineno", start + 1) or (start + 1))
+        return "\n".join(lines[start:end]).rstrip()
+
     for node in tree.body:
         if not isinstance(node, (ast.ClassDef, ast.AsyncFunctionDef, ast.FunctionDef)):
             continue
-        start = max(int(getattr(node, "lineno", 1)) - 1, 0)
-        end = int(getattr(node, "end_lineno", start + 1) or (start + 1))
-        block = "\n".join(lines[start:end]).rstrip()
+        block = source_for_node(node)
         if not block:
             continue
         blocks[str(node.name)] = textwrap.dedent(block).rstrip()
@@ -764,9 +735,7 @@ def _extract_symbol_blocks(source: str) -> dict[str, str]:
             for child in node.body:
                 if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
-                cstart = max(int(getattr(child, "lineno", 1)) - 1, 0)
-                cend = int(getattr(child, "end_lineno", cstart + 1) or (cstart + 1))
-                cblock = "\n".join(lines[cstart:cend]).rstrip()
+                cblock = source_for_node(child)
                 if cblock:
                     blocks[f"{node.name}.{child.name}"] = textwrap.dedent(cblock).rstrip()
     return blocks
@@ -1821,16 +1790,6 @@ def run_pipeline(
         return {"action": res.action, "target": target, "code": "", "status": "skipped",
                 "reason": msg, "timings": {"resolve_ms": resolve_ms}}
 
-    target_snapshot = ""
-    target_is_new_file = False
-    if target:
-        try:
-            target_path_obj = Path(target).resolve()
-            target_is_new_file = (not target_path_obj.exists()) or target_path_obj.stat().st_size == 0
-            target_snapshot = target_path_obj.read_text(encoding="utf-8") if target_path_obj.exists() else ""
-        except Exception:
-            target_snapshot = ""
-            target_is_new_file = True
     explicit_single_file_scope = bool(
         re.search(
             r"\b(?:exactly|only)\s+one\s+(?:new\s+)?file\b|\bno other files\b",
@@ -1911,7 +1870,6 @@ def run_pipeline(
         stage_timings: list[dict] = list(workflow.timings)
         workflow_errors = []
         code = ""
-        production_readiness = workflow.readiness_snapshot()
         quality_passes: dict[str, object] = {}
         repair_statuses = {
             "symbol_repair_stalled",
@@ -1925,50 +1883,12 @@ def run_pipeline(
 
         while True:
             preview_changes = workflow.preview.changes if workflow.preview else []
-            workflow_errors = [
-                err
-                for err in (workflow.errors or [])
-                if _quality_owner_scope_match(
-                    {"message": str(err)},
-                    owner_hint=requested_class_name,
-                    target_path=target or "",
-                )
-            ]
-
             production_readiness = workflow.readiness_snapshot()
-            if isinstance(production_readiness, dict) and requested_class_name:
-                filtered_validation = [
-                    item
-                    for item in production_readiness.get("validation", [])
-                    if _quality_owner_scope_match(
-                        {
-                            "message": str(item.get("message") or ""),
-                            "owner": str(item.get("owner") or ""),
-                            "path": str(item.get("path") or ""),
-                            "check": str(item.get("category") or item.get("check") or ""),
-                            "command": str(item.get("command") or ""),
-                        },
-                        owner_hint=requested_class_name,
-                        target_path=target or "",
-                    )
-                ]
-                production_readiness = {
-                    **production_readiness,
-                    "validation": filtered_validation,
-                }
-                if filtered_validation:
-                    production_readiness["ready"] = False
-                elif production_readiness.get("ready", False):
-                    production_readiness["ready"] = True
-
-            code = (
-                _preview_changes_to_code_output(preview_changes, target_path=target)
-                or _working_file_output_from_raw(
-                    workflow.candidate,
-                    target,
-                    target_snapshot,
-                )
-            )
+            metadata = production_readiness.get("metadata") or {}
+            workflow_errors = list(dict.fromkeys([
+                *(workflow.errors or []), *metadata.get("evidence_errors", []),
+            ]))
+            code = _preview_changes_to_code_output(preview_changes, target_path=target)
             quality_passes = (
                 {}
                 if workflow.status == "plan_approval_required"
@@ -1979,19 +1899,14 @@ def run_pipeline(
                     target_path=target or "",
                 )
             )
-            if requested_class_name and code is not None:
-                code_has_target = re.search(
-                    rf"\b{re.escape(requested_class_name)}\b",
-                    code,
-                )
-                if not code_has_target:
-                    fallback_code = _fallback_class_scaffold(
-                        prompt,
-                        requested_class_name,
-                        is_new_file=target_is_new_file,
-                    )
-                    if fallback_code:
-                        code = fallback_code
+            if (requested_class_name and production_readiness.get("ready") is True
+                    and (not target or Path(target).suffix.lower() == ".py")
+                    and not _has_preview_class(preview_changes, requested_class_name, target)):
+                message = f"Unverified class {requested_class_name} in the requested edit."
+                workflow_errors.append(message)
+                production_readiness.update(ready=False, status="verification_incomplete", summary=message)
+                production_readiness.setdefault("validation", []).append(
+                    {"category": "evidence", "message": message, "owner": requested_class_name})
 
             if (
                 workflow.status in repair_statuses
@@ -2024,21 +1939,11 @@ def run_pipeline(
                 continue
             break
 
-        final_status = (
-            "ok"
-            if (
-                workflow.status not in {
-                    "plan_correction_required",
-                    "plan_approval_required",
-                    "symbol_repair_stalled",
-                    "missing_symbol_repair_stalled",
-                    "symbol_repair_unmapped",
-                    "repair_strategy_exhausted",
-                }
-                and (not workflow_errors)
-            )
-            else workflow.status
-        )
+        final_status = workflow.status
+        if workflow.status in {"ok", "preview_ok"}:
+            verified = (workflow.ok is True and production_readiness.get("ready") is True
+                        and not workflow_errors)
+            final_status = "ok" if verified else "verification_incomplete"
         if verbose:
             print(f"[3/3] Shared workflow status: {final_status}")
             for timing in stage_timings:

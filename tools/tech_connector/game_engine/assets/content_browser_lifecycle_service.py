@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -15,12 +14,19 @@ import time
 import uuid
 from typing import Any, Callable, Iterable, Mapping
 
+from .collection_state import (
+    CONTENT_BROWSER_STATE_SCHEMA,
+    guard as guard_collections,
+    load_document as load_collections,
+    publish as publish_collections,
+    read as read_collections,
+)
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, AssetRecord
 from .asset_operations_service import AssetImportCancelled, AssetOperationsService
 from .asset_type_registry import AssetTypeRegistry, builtin_asset_type_registry
 
 
-CONTENT_BROWSER_STATE_SCHEMA = "tech_connector.content_browser_state.v1"
 IMPORT_QUEUE_SCHEMA = "tech_connector.asset_import_queue.v1"
 SEARCH_FIELDS = ("name", "type", "family", "path", "status", "state", "cook", "vcs", "tag", "collection", "rev", "size")
 
@@ -235,46 +241,61 @@ class ContentBrowserLifecycleService:
     def save_collection(
         self, name: str, *, asset_ids: Iterable[str] = (), query: str = "", kind: str = "static",
     ) -> AssetCollection:
+        before, document = load_collections(self.project_root)
         clean_name = str(name or "").strip()
-        if not clean_name:
-            raise ValueError("Collection name cannot be empty.")
-        resolved_kind = "dynamic" if str(kind).casefold() == "dynamic" else "static"
-        collection = AssetCollection(
-            clean_name, resolved_kind,
-            tuple(dict.fromkeys(str(value) for value in asset_ids if self.database.asset(str(value)) is not None)),
-            str(query or "").strip(),
-        )
+        resolved_kind = str(kind).casefold()
+        if not clean_name or resolved_kind not in {"static", "dynamic"}:
+            raise ValueError("A collection needs a name and a static or dynamic kind.")
+        if isinstance(asset_ids, (str, bytes)):
+            raise ValueError("Expected a sequence of collection asset IDs.")
+        ids = tuple(dict.fromkeys(str(value) for value in asset_ids))
+        unknown = [key for key in ids if not key or self.database.asset(key) is None]
+        if unknown:
+            raise ValueError("Unknown collection members: " + ", ".join(unknown))
+        collection = AssetCollection(clean_name, resolved_kind, ids, str(query or "").strip())
         if resolved_kind == "dynamic" and not collection.query:
             raise ValueError("A dynamic collection requires a search query.")
-        rows = [item for item in self.collections() if item.name.casefold() != clean_name.casefold()]
-        rows.append(collection)
-        self._write_collections(rows)
+        rows = document["collections"]
+        for row in rows:
+            if row["name"].casefold() == clean_name.casefold():
+                row.update(collection.to_dict())
+                break
+        else:
+            rows.append(collection.to_dict())
+        publish_collections(self.project_root, before, document)
         return collection
 
     def delete_collection(self, name: str) -> bool:
-        rows = list(self.collections())
-        retained = [item for item in rows if item.name.casefold() != str(name).casefold()]
-        if len(retained) == len(rows):
+        before, document = load_collections(self.project_root)
+        rows = document["collections"]
+        key = str(name).strip().casefold()
+        kept = [row for row in rows if row["name"].casefold() != key]
+        if len(kept) == len(rows):
             return False
-        self._write_collections(retained)
+        document["collections"] = kept
+        publish_collections(self.project_root, before, document)
         return True
 
     def add_to_collection(self, name: str, asset_ids: Iterable[str]) -> AssetCollection:
-        current = self.collection(name)
-        if current is None:
-            return self.save_collection(name, asset_ids=asset_ids)
-        if current.kind != "static":
-            raise ValueError("Assets cannot be manually added to a dynamic collection.")
-        return self.save_collection(current.name, asset_ids=(*current.asset_ids, *asset_ids))
+        before = read_collections(self.project_root, {})
+        with guard_collections(self.project_root, before["sha256"]):
+            current = self.collection(name)
+            if current is None:
+                return self.save_collection(name, asset_ids=asset_ids)
+            if current.kind != "static":
+                raise ValueError("Assets cannot be manually added to a dynamic collection.")
+            return self.save_collection(current.name, asset_ids=(*current.asset_ids, *asset_ids))
 
     def remove_from_collection(self, name: str, asset_ids: Iterable[str]) -> AssetCollection:
-        current = self.collection(name)
-        if current is None:
-            raise KeyError(f"Unknown collection: {name}")
-        if current.kind != "static":
-            raise ValueError("Assets cannot be manually removed from a dynamic collection.")
-        removed = {str(value) for value in asset_ids}
-        return self.save_collection(current.name, asset_ids=(value for value in current.asset_ids if value not in removed))
+        before = read_collections(self.project_root, {})
+        with guard_collections(self.project_root, before["sha256"]):
+            current = self.collection(name)
+            if current is None:
+                raise KeyError(f"Unknown collection: {name}")
+            if current.kind != "static":
+                raise ValueError("Assets cannot be manually removed from a dynamic collection.")
+            removed = {str(value) for value in asset_ids}
+            return self.save_collection(current.name, asset_ids=(value for value in current.asset_ids if value not in removed))
 
     def collection(self, name: str) -> AssetCollection | None:
         return next((item for item in self.collections() if item.name.casefold() == str(name).casefold()), None)
@@ -531,17 +552,18 @@ class ContentBrowserLifecycleService:
         return dict(value) if isinstance(value, dict) else {"schema": CONTENT_BROWSER_STATE_SCHEMA, "collections": []}
 
     def _write_collections(self, collections: Iterable[AssetCollection]) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_json(self.state_path, {
-            "schema": CONTENT_BROWSER_STATE_SCHEMA,
-            "collections": [item.to_dict() for item in sorted(collections, key=lambda row: row.name.casefold())],
-        })
+        """Replace the full list for older callers, preserving other document fields."""
+        before, document = load_collections(self.project_root)
+        previous = {row["name"].casefold(): row for row in document["collections"]}
+        document["collections"] = [
+            {**previous.get(item.name.casefold(), {}), **item.to_dict()}
+            for item in sorted(collections, key=lambda item: item.name.casefold())
+        ]
+        publish_collections(self.project_root, before, document)
 
 
 def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(dict(payload), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _write_asset_json(path, payload)
 
 
 __all__ = [

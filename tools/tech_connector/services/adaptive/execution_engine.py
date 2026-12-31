@@ -67,7 +67,7 @@ class AdaptiveExecutionEngine:
         )
         scheduler_result = self.scheduler.run(state, shadow_mode=False)
         current_goal = _as_goal_dict(goal) if goal is not None else self.next_executable_goal(state)
-        is_complete = current_goal is None and bool(self.goal_graph(state))
+        is_complete = current_goal is None and self._progress(state).goal_execution_complete()
 
         model_budget = choose_adaptive_model_budget(
             state,
@@ -118,38 +118,39 @@ class AdaptiveExecutionEngine:
             is_complete=is_complete,
         )
 
+    @staticmethod
+    def _progress(state):
+        from .execution_state import AdaptiveExecutionState
+        if isinstance(state, AdaptiveExecutionState):
+            if not state.goal_graph and state.artifacts.get("goal_graph"):
+                state.set_goal_graph(state.artifacts["goal_graph"])
+            return state
+        # Older callers persist only artifacts. Use the same scheduler and
+        # commit policy instead of maintaining a second implementation.
+        artifacts = state.artifacts
+        graph = (artifacts.get("goal_graph") or artifacts.get("task_graph")
+                 or (artifacts.get("prompt_execution_context") or {}).get("goal_graph")
+                 or (artifacts.get("route_decision") or {}).get("goal_graph") or [])
+        return AdaptiveExecutionState(
+            artifacts=artifacts, goal_graph=graph,
+            original_prompt=getattr(state, "original_prompt", ""),
+            provider=getattr(state, "provider", ""),
+            completed_goal_ids=list(artifacts.get("completed_goal_ids") or []),
+            failed_goal_ids=list(artifacts.get("failed_goal_ids") or []),
+            goal_outputs=dict(artifacts.get("goal_outputs") or {}),
+            answer_validation_history=artifacts.setdefault("answer_validation_history", []))
+
     def goal_graph(self, state: Any) -> list[dict[str, Any]]:
-        artifacts = getattr(state, "artifacts", {}) or {}
-        candidates = (
-            artifacts.get("goal_graph")
-            or artifacts.get("task_graph")
-            or artifacts.get("prompt_execution_context", {}).get("goal_graph")
-            or artifacts.get("route_decision", {}).get("goal_graph")
-            or []
-        )
-        if isinstance(candidates, Mapping):
-            candidates = candidates.get("goals") or candidates.get("nodes") or candidates.get("tasks") or []
-        return [_as_goal_dict(item) for item in candidates if item is not None]
+        return self._progress(state).goal_graph
 
     def goal_outputs(self, state: Any) -> dict[str, Any]:
-        artifacts = getattr(state, "artifacts", {})
-        return artifacts.setdefault("goal_outputs", {})
+        return self._progress(state).goal_outputs
 
     def completed_goal_ids(self, state: Any) -> set[str]:
-        artifacts = getattr(state, "artifacts", {})
-        return set(str(item) for item in artifacts.setdefault("completed_goal_ids", []) if item)
+        return self._progress(state).completed_goal_set()
 
     def next_executable_goal(self, state: Any) -> dict[str, Any] | None:
-        completed = self.completed_goal_ids(state)
-        for index, goal in enumerate(self.goal_graph(state), start=1):
-            goal_id = _goal_id(goal, index)
-            if goal_id in completed:
-                continue
-            dependencies = [str(item) for item in goal.get("depends_on") or goal.get("dependencies") or [] if item]
-            if all(dependency in completed for dependency in dependencies):
-                goal.setdefault("goal_id", goal_id)
-                return goal
-        return None
+        return self._progress(state).next_executable_goal()
 
     def commit_goal_result(
         self,
@@ -162,30 +163,20 @@ class AdaptiveExecutionEngine:
     ) -> dict[str, Any]:
         """Persist a goal result only when it satisfies the answer contract."""
         goal_data = _as_goal_dict(goal)
-        goal_id = str(goal_data.get("goal_id") or goal_data.get("id") or "")
-        if not goal_id:
-            raise ValueError("Cannot commit a goal result without a goal_id or id")
-
-        from reasoning_runtime.reasoning.answer_sufficiency_service import validate_answer_sufficiency
-
-        adequacy = validate_answer_sufficiency(state, result, goal=goal_data)
-        externally_valid = True if validated is None else bool(validated)
-        final_valid = externally_valid and adequacy.sufficient
-        merged_validation = dict(validation or {})
-        merged_validation["answer_sufficiency"] = adequacy.to_dict()
-
-        record = {
-            "goal_id": goal_id,
-            "result": result,
-            "validated": final_valid,
-            "validation": merged_validation,
-        }
+        progress = self._progress(state)
+        record = progress.commit_goal_result(result, goal=goal_data, validated=validated,
+                                             validation=dict(validation or {}))
+        goal_id = record["goal_id"]
+        merged_validation = record["validation"]
+        adequacy = merged_validation["answer_sufficiency"]
+        final_valid = record["validated"]
+        externally_valid = merged_validation["externally_valid"]
         validation_errors = [
             str(item)
             for item in (
                 merged_validation.get("errors")
                 or merged_validation.get("failures")
-                or adequacy.failures
+                or adequacy.get("failures")
                 or []
             )
         ]
@@ -204,31 +195,12 @@ class AdaptiveExecutionEngine:
             errors=() if final_valid else validation_errors,
             validation={
                 "goal_id": goal_id,
-                "sufficient": adequacy.sufficient,
+                "sufficient": adequacy.get("sufficient"),
                 "externally_valid": externally_valid,
             },
         )
         record["retry_decision"] = attempt_decision
-        self.goal_outputs(state)[goal_id] = record
-        state.artifacts.setdefault("answer_validation_history", []).append(adequacy.to_dict())
-        if final_valid:
-            completed = self.completed_goal_ids(state)
-            completed.add(goal_id)
-            state.artifacts["completed_goal_ids"] = sorted(completed)
-            state.artifacts.pop("current_goal", None)
-            state.artifacts.pop("pending_evidence_escalation", None)
-        else:
-            failed = state.artifacts.setdefault("failed_goal_ids", [])
-            if goal_id not in failed:
-                failed.append(goal_id)
-            state.artifacts["pending_evidence_escalation"] = {
-                "goal_id": goal_id,
-                "next_action": adequacy.next_action,
-                "execution_tier": adequacy.escalation_tier,
-                "failures": list(adequacy.failures),
-                "expected_target": adequacy.expected_target,
-                "expected_scope": adequacy.expected_scope,
-            }
+        progress.goal_outputs[goal_id]["retry_decision"] = attempt_decision
         return record
 
     def execute_functions(

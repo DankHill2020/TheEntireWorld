@@ -14,7 +14,7 @@ import hashlib
 import os
 import re
 import sqlite3
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from tech_connector.models.constants import project_index_db_path
@@ -65,7 +65,7 @@ class FileIndexService:
     def _connect(self):
         if not self.db_path.exists():
             raise FileNotFoundError(f"Project index not found: {self.db_path}")
-        database_uri = self.db_path.resolve().as_uri() + "?mode=ro&immutable=1"
+        database_uri = self.db_path.resolve().as_uri() + "?mode=ro"
         conn = sqlite3.connect(database_uri, timeout=30, uri=True)
         try:
             conn.execute("PRAGMA busy_timeout = 30000")
@@ -533,6 +533,37 @@ class FileIndexService:
             print(f"Error getting file metadata from index: {exc}")
             return None
 
+    @staticmethod
+    def _snapshot_id(conn: sqlite3.Connection, requested: str) -> int | None:
+        """Resolve one file without redirecting an explicit path to a namesake."""
+        # Hit the original binary index directly on older databases too.
+        rows = conn.execute("SELECT id FROM files WHERE path = ? LIMIT 2", (requested,)).fetchall()
+        if rows:
+            return int(rows[0][0]) if len(rows) == 1 else None
+
+        # Many stored paths use Windows separators even on other hosts.
+        # Keep these expressions aligned with ensure_snapshot_indexes().
+        key = PureWindowsPath(requested)
+        normalized = key.as_posix()
+        rows = conn.execute(
+            "SELECT id FROM files WHERE REPLACE(path, char(92), '/') = ? COLLATE NOCASE LIMIT 2",
+            (normalized,),
+        ).fetchall()
+        if not rows and not key.anchor and ".." not in key.parts:
+            rows = conn.execute(
+                "SELECT id FROM files WHERE REPLACE(rel_path, char(92), '/') = ? COLLATE NOCASE LIMIT 2",
+                (normalized,),
+            ).fetchall()
+            # A shortened relative path is usable only when every supplied
+            # component matches literally and the result is unique across roots.
+            if not rows and len(key.parts) >= 2:
+                suffix = "/" + normalized
+                rows = conn.execute(
+                    "SELECT id FROM files WHERE substr(REPLACE(path, char(92), '/'), -length(?)) "
+                    "= ? COLLATE NOCASE LIMIT 2", (suffix, suffix),
+                ).fetchall()
+        return int(rows[0][0]) if len(rows) == 1 else None
+
     def get_file_snapshot(
         self,
         file_path: str,
@@ -551,45 +582,13 @@ class FileIndexService:
             return None
         try:
             with self._connect() as conn:
+                file_id = self._snapshot_id(conn, requested)
+                if file_id is None:
+                    return None
                 row = conn.execute(
-                    """
-                    SELECT id, root, path, rel_path, module, ext, size, mtime,
-                           sha1, indexed_at, source_scope
-                    FROM files
-                    WHERE path = ? COLLATE NOCASE
-                       OR rel_path = ? COLLATE NOCASE
-                    LIMIT 1
-                    """,
-                    (requested, requested),
+                    "SELECT id, root, path, rel_path, module, ext, size, mtime, "
+                    "sha1, indexed_at, source_scope FROM files WHERE id = ?", (file_id,),
                 ).fetchone()
-                if row is None:
-                    normalized = Path(requested).as_posix()
-                    row = conn.execute(
-                        """
-                        SELECT id, root, path, rel_path, module, ext, size, mtime,
-                               sha1, indexed_at, source_scope
-                        FROM files
-                        WHERE REPLACE(path, '\\', '/') = ? COLLATE NOCASE
-                           OR REPLACE(rel_path, '\\', '/') = ? COLLATE NOCASE
-                        LIMIT 1
-                        """,
-                        (normalized, normalized),
-                    ).fetchone()
-                if row is None:
-                    norm_path = Path(requested).as_posix()
-                    parts = norm_path.split("/")
-                    if len(parts) >= 2:
-                        suffix = "/" + "/".join(parts[-2:])
-                        row = conn.execute(
-                            """
-                            SELECT id, root, path, rel_path, module, ext, size, mtime,
-                                   sha1, indexed_at, source_scope
-                            FROM files
-                            WHERE REPLACE(path, '\\', '/') LIKE ? COLLATE NOCASE
-                            LIMIT 1
-                            """,
-                            (f"%{suffix}",),
-                        ).fetchone()
                 if row is None:
                     return None
                 symbols = conn.execute(

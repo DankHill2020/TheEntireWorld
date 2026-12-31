@@ -9,33 +9,6 @@ import json
 import time
 import traceback
 
-def real_20261030_tesboi_cinematic(response):
-    (ok, payload) = response if isinstance(response, tuple) and len(response) == 2 else (True, response)
-    if not ok:
-        raise RuntimeError(str(payload))
-    if isinstance(payload, dict):
-        if payload.get('ok') is False:
-            detail = '\n'.join((str(value) for value in (payload.get('error'), payload.get('traceback'), payload.get('python_stderr')) if value)) or str(payload)
-            raise RuntimeError(str(detail))
-        for key in ('python_result', 'result', 'data'):
-            nested = payload.get(key)
-            if isinstance(nested, dict):
-                return nested
-        text = payload.get('python_stdout') or payload.get('stdout') or payload.get('raw')
-        if text:
-            payload = text
-        else:
-            return payload
-    if isinstance(payload, str):
-        for line in reversed([line.strip() for line in payload.splitlines() if line.strip()]):
-            try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict):
-                    return parsed
-            except (TypeError, ValueError):
-                continue
-    return {'result': payload}
-
 def real_20261030_tesboi_cinematic(session_ports=None, require_live_preflight=True, operation_timeout_seconds=120.0):
     global _TC_PIPELINE_LAST_TRACE
     results = {}

@@ -61,15 +61,30 @@ def find_rig_roots() -> list[str]:
     return _nodes_with_attr_value("tcVehicleRigSchema", RIG_SCHEMA, node_type="transform")
 
 
+def _selected_vehicle_root(node: Optional[str], schema_attr: str, *, joints_only: bool = False) -> Optional[str]:
+    """Prefer a supplied root and then inspect the selection and its parents."""
+    if node:
+        if not cmds.objExists(node + schema_attr):
+            raise ValueError("Missing vehicle root or schema: " + str(node))
+        return str(node)
+    roots = set()
+    for selected in cmds.ls(selection=True, long=True, objectsOnly=True) or []:
+        candidate = selected
+        while candidate:
+            if (cmds.objExists(candidate + schema_attr)
+                    and (not joints_only or cmds.nodeType(candidate) == "joint")):
+                roots.add(candidate)
+                break
+            candidate = candidate.rpartition("|")[0]
+    if len(roots) > 1:
+        raise ValueError("Select a single vehicle before editing.")
+    return next(iter(roots), None)
+
+
 def _resolve_template_root(root_joint: Optional[str] = None) -> str:
-    if root_joint and cmds.objExists(root_joint + ".tcVehicleSchema"):
-        return str(root_joint)
-    selected = cmds.ls(selection=True, type="joint", long=True) or []
-    for node in selected:
-        lineage = [node] + (cmds.listRelatives(node, allParents=True, type="joint", fullPath=True) or [])
-        for candidate in lineage:
-            if cmds.objExists(candidate + ".tcVehicleSchema"):
-                return candidate
+    selected_root = _selected_vehicle_root(root_joint, ".tcVehicleSchema", joints_only=True)
+    if selected_root is not None:
+        return selected_root
     roots = find_template_roots()
     if len(roots) != 1:
         raise RuntimeError("Select one vehicle template root joint before building the rig.")
@@ -161,14 +176,9 @@ def _json_attr(node: str, name: str, default):
 
 
 def _find_rig_root(node: Optional[str] = None) -> str:
-    if node and cmds.objExists(node + ".tcVehicleRigSchema"):
-        return str(node)
-    selected = cmds.ls(selection=True, long=True) or []
-    for item in selected:
-        lineage = [item] + (cmds.listRelatives(item, allParents=True, fullPath=True) or [])
-        for candidate in lineage:
-            if cmds.objExists(candidate + ".tcVehicleRigSchema"):
-                return candidate
+    selected_root = _selected_vehicle_root(node, ".tcVehicleRigSchema")
+    if selected_root is not None:
+        return selected_root
     roots = find_rig_roots()
     if len(roots) != 1:
         raise RuntimeError("Select one vehicle rig root.")
@@ -184,6 +194,84 @@ def _unique_name(base: str) -> str:
     return "{}{}".format(base, index)
 
 
+def _inspect_vehicle_template(root_joint: str):
+    """Read the positioned Maya joints before constructing any controls."""
+    from tech_connector.game_engine.runtime.tc_vehicle_dynamics_service import normalize_vehicle_rig
+
+    roles = _role_nodes(root_joint)
+    chassis_joints = roles.get("chassis", [])
+    mounts = sorted(roles.get("wheel_mount", []), key=_short_name)
+    if len(chassis_joints) != 1 or not mounts:
+        raise RuntimeError("Vehicle template requires one chassis joint and at least one wheel mount.")
+    chassis = chassis_joints[0]
+    if cmds.getAttr(root_joint + ".tcVehicleSchema") != PORTABLE_SCHEMA:
+        raise ValueError("Unsupported Maya vehicle template schema.")
+    saved = _json_attr(root_joint, "tcVehicleDefinition", {})
+    if not isinstance(saved, dict):
+        raise ValueError("Expected a vehicle definition object.")
+    # The template JSON describes the initial placement. Artist edits to the
+    # actual mount joints and chassis properties take precedence on export.
+    definition = dict(saved)
+    chassis_fields = {
+        "mass": "tcMassKg", "maximum_steer_angle": "tcMaximumSteerAngleDeg",
+        "engine_force": "tcEngineForceN", "aerodynamic_drag": "tcAerodynamicDrag",
+        "rolling_resistance": "tcRollingResistance", "anti_roll_stiffness": "tcAntiRollStiffness",
+    }
+    for key, attribute in chassis_fields.items():
+        if cmds.objExists(chassis + "." + attribute):
+            definition[key] = cmds.getAttr(chassis + "." + attribute)
+    if cmds.objExists(chassis + ".tcCenterOfMassOffsetXM"):
+        definition["center_of_mass_offset"] = [
+            cmds.getAttr(chassis + ".tcCenterOfMassOffset" + axis + "M") for axis in "XYZ"
+        ]
+    wheel_fields = {
+        "radius": "tcRadiusM", "suspension_rest_length": "tcSuspensionRestLengthM",
+        "suspension_travel": "tcSuspensionTravelM", "axle": "tcAxle", "steerable": "tcSteerable",
+        "spring_stiffness": "tcSpringStiffness", "spring_damping": "tcSpringDamping",
+        "collision_mask": "tcCollisionMask", "driven": "tcDriven", "brake_torque": "tcBrakeTorqueNm",
+    }
+    originals = {w.get("wheel_id", w.get("id")): w for w in saved.get("wheels", [])}
+    inverse = om.MMatrix(cmds.xform(chassis, query=True, worldSpace=True, matrix=True)).inverse()
+    units = _scene_units_per_meter()
+    rows, wheel_joints = [], {}
+    if not cmds.objExists(chassis + ".tcMaximumSteerAngleDeg"):
+        raise ValueError("Missing maximum steering angle on " + chassis)
+    for mount in mounts:
+        for attribute in ("tcWheelId", "tcSteerable", "tcAxle", "tcRadiusM",
+                          "tcSuspensionRestLengthM", "tcSuspensionTravelM"):
+            if not cmds.objExists(mount + "." + attribute):
+                raise ValueError("Missing {} on {}".format(attribute, mount))
+        wheel_id = str(cmds.getAttr(mount + ".tcWheelId") or "")
+        candidates = [node for node in roles.get("wheel", []) if node.startswith(mount + "|")]
+        if len(candidates) != 1 or not mount.startswith(chassis + "|"):
+            raise RuntimeError("{} requires one wheel joint beneath the chassis.".format(mount))
+        wheel_joint = candidates[0]
+        if (cmds.objExists(wheel_joint + ".tcWheelId")
+                and cmds.getAttr(wheel_joint + ".tcWheelId") != wheel_id):
+            raise ValueError("Wheel and mount IDs disagree at " + mount)
+        point = om.MPoint(*_world_position(mount)) * inverse
+        row = dict(originals.get(wheel_id, {}))
+        for legacy in ("id", "mount_m", "radius_m", "suspension_rest_length_m", "suspension_travel_m"):
+            row.pop(legacy, None)
+        row.update(wheel_id=wheel_id, mount_position=[v / units for v in (point.x, point.y, point.z)])
+        for key, attribute in wheel_fields.items():
+            if cmds.objExists(mount + "." + attribute):
+                row[key] = cmds.getAttr(mount + "." + attribute)
+        if cmds.objExists(mount + ".tcBraked"):
+            row["braked"] = cmds.getAttr(mount + ".tcBraked")
+            if not row["braked"]:
+                row["brake_torque"] = 0.0
+        rows.append(row)
+        wheel_joints[mount] = wheel_joint
+    definition["wheels"] = rows
+    return normalize_vehicle_rig(definition), chassis, wheel_joints
+
+
+def read_vehicle_template(root_joint: Optional[str] = None) -> dict[str, Any]:
+    """Return a Garden vehicle definition from the current Maya placement in metres."""
+    return _inspect_vehicle_template(_resolve_template_root(root_joint))[0]
+
+
 @undoable("Build Vehicle Rig")
 def build_vehicle_rig(
     root_joint: Optional[str] = None,
@@ -192,12 +280,14 @@ def build_vehicle_rig(
     create_preview_geometry: bool = True,
 ) -> dict[str, Any]:
     root_joint = _resolve_template_root(root_joint)
-    roles = _role_nodes(root_joint)
-    chassis_joints = roles.get("chassis", [])
-    mounts = roles.get("wheel_mount", [])
-    if len(chassis_joints) != 1 or not mounts:
-        raise RuntimeError("Vehicle template requires one chassis joint and at least one wheel mount.")
-    chassis_joint = chassis_joints[0]
+    definition, chassis_joint, wheel_joints = _inspect_vehicle_template(root_joint)
+    mounts = list(wheel_joints)
+    for joint in [root_joint, chassis_joint, *wheel_joints.values()]:
+        for channel in ("tx", "ty", "tz", "rx", "ry", "rz"):
+            plug = joint + "." + channel
+            if (cmds.getAttr(plug, lock=True)
+                    or cmds.listConnections(plug, source=True, destination=False)):
+                raise ValueError("Protecting a locked or driven vehicle joint: " + plug)
 
     rig_root = cmds.createNode("transform", name=_unique_name("vehicle_RIG"))
     controls_group = cmds.createNode("transform", name="vehicle_controls_GRP", parent=rig_root)
@@ -280,15 +370,9 @@ def build_vehicle_rig(
     cmds.parentConstraint(chassis_ctrl, chassis_joint, maintainOffset=True, name="vehicle_chassis_parentConstraint")
 
     wheel_rows = []
-    for mount in sorted(mounts, key=_short_name):
-        wheel_id = str(cmds.getAttr(mount + ".tcWheelId"))
-        wheel_candidates = [
-            node for node in (cmds.listRelatives(mount, allDescendents=True, type="joint", fullPath=True) or [])
-            if cmds.objExists(node + ".tcVehicleRole") and cmds.getAttr(node + ".tcVehicleRole") == "wheel"
-        ]
-        if len(wheel_candidates) != 1:
-            raise RuntimeError("{} requires exactly one wheel joint.".format(mount))
-        wheel_joint = wheel_candidates[0]
+    for mount, settings in zip(mounts, definition["wheels"]):
+        wheel_id = settings["wheel_id"]
+        wheel_joint = wheel_joints[mount]
         center = _world_position(wheel_joint)
 
         suspension = cmds.createNode("transform", name="{}_suspension_DRV".format(wheel_id), parent=solver_group)
@@ -344,7 +428,8 @@ def build_vehicle_rig(
         wheel_rows.append({
             "id": wheel_id,
             "axle": str(cmds.getAttr(mount + ".tcAxle")),
-            "side": "left" if "left" in wheel_id.lower() else "right" if "right" in wheel_id.lower() else "center",
+            "side": ("left" if settings["mount_position"][0] < -1e-6 else
+                     "right" if settings["mount_position"][0] > 1e-6 else "center"),
             "mount": mount,
             "wheel_joint": wheel_joint,
             "suspension_driver": suspension,
@@ -720,6 +805,11 @@ def _suspension_contact(
             hit_normal *= -1.0
         normal_alignment = hit_normal * up
         if normal_alignment < minimum_ground_normal:
+            continue
+        # The broad ray includes a slope allowance. A flatter surface in that
+        # allowance may still be below the tire even at maximum droop.
+        required_length = minimum_length + hit_distance - radius / normal_alignment
+        if required_length > maximum_length + units * 1.0e-6:
             continue
         candidate = (hit_point, hit_normal, hit_distance, normal_alignment)
         if nearest is None or hit_distance < nearest[2]:

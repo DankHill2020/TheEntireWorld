@@ -38,6 +38,7 @@ _HOST_ALIASES = {
     "tech connector": "tech_connector",
     "tc engine": "tech_connector",
     "our engine": "tech_connector",
+    "the garden": "tech_connector",
 }
 
 
@@ -1092,6 +1093,129 @@ def _required_setting(
     )
 
 
+def _match_multiple_assets(prompt):
+    return re.search(
+        r"\b(?:two|three|four|five|[2-9]|multiple|several)\s+"
+        r"(?:(?:distinct|different|separate)\s+)?"
+        r"(?:(?:animation|mocap|static|skeletal|rigged|character)\s+)?"
+        r"(?:takes?|clips?|animations?|meshes?|assets?|props?|textures?|materials?)\b",
+        prompt,
+        flags=re.IGNORECASE,
+    ) or re.search(
+        # A character and a separately named motion clip are two artifacts
+        # even when the user never says "two". A single animated character
+        # remains eligible for the established one-lane pipeline.
+        r"\b(?:rigged|skeletal|skinned)\s+(?:\w+\s+){0,2}"
+        r"(?:hero|character|avatar|mesh)\s+and\s+(?:a|an|the)\s+"
+        r"(?:(?:walk|run|idle|jump|mocap|animation)\s+)?"
+        r"(?:cycle|clip|take|animation)\b",
+        prompt,
+        flags=re.IGNORECASE,
+    ) or re.search(
+        # "Walk and Run takes" names two independent clips without a count.
+        r"\b[A-Z][A-Za-z0-9_]*\s+and\s+[A-Z][A-Za-z0-9_]*\s+"
+        r"(?:takes?|clips?|animations?|actions?)\b",
+        prompt,
+    )
+
+
+def _select_maya_naming_check(prompt, hosts, subject, selected, gaps) -> None:
+    if (
+        hosts == ["maya"]
+        and subject in {"skeletal_mesh", "animation"}
+        and re.search(r"\bvalidat\w*\b.{0,32}\bnam(?:e|es|ing)\b", prompt, re.IGNORECASE)
+    ):
+        source_validator = registered_operation_contract(
+            "maya", "rigging.validate_publish_source"
+        )
+        if source_validator and source_validator.executable:
+            selected.append(source_validator)
+        else:
+            gaps.append({
+                "kind": "missing_requested_operation",
+                "host": "maya",
+                "role": "prepare",
+                "subject": subject,
+                "message": "Maya rig naming validation was requested but is unavailable.",
+            })
+
+
+def _flag_unsupported_blender_edits(prompt, hosts, subject, gaps) -> None:
+    if "blender" in hosts:
+        # The registered transfer processor covers names, transforms, bevel,
+        # LODs, material slots, and collisionâ€”not arbitrary mesh editing. Never
+        # compile an export chain that silently drops one of these edits.
+        unverified_blender_edits = (
+            ("UV generation", r"\b(?:generate|create|unwrap|edit|adjust)\b"
+             r".{0,24}\b(?:UVs?|UV\s+maps?|UV\s+unwrap)\b"),
+            ("decimation", r"\bdecimat(?:e|es|ed|ion)\b"),
+            ("blendshape editing", r"\b(?:add|create|edit|adjust|modify)\b"
+             r".{0,24}\b(?:blend\s*shapes?|shape\s*keys?)\b"),
+        )
+        for edit_name, pattern in unverified_blender_edits:
+            if re.search(pattern, str(prompt or ""), flags=re.IGNORECASE):
+                gaps.append({
+                    "kind": "missing_requested_operation",
+                    "host": "blender",
+                    "role": "process",
+                    "subject": subject,
+                    "execution_blocked": True,
+                    "message": f"No verified Blender {edit_name} operation is selected; this step cannot be omitted.",
+                })
+        if re.search(
+            r"\bbevel(?:s|ed|ing)?\b.{0,30}\b(?:selected|specific|marked)\s+edges?\b",
+            str(prompt or ""), flags=re.IGNORECASE,
+        ):
+            gaps.append({
+                "kind": "missing_requested_operation",
+                "host": "blender", "role": "process", "subject": subject,
+                "execution_blocked": True,
+                "message": "The transfer bevel acts on angle-limited edges, not an arbitrary selected edge set.",
+            })
+        if subject == "skeletal_mesh" and re.search(
+            r"\bbevel(?:s|ed|ing)?\b", str(prompt or ""), flags=re.IGNORECASE,
+        ):
+            gaps.append({
+                "kind": "missing_requested_operation",
+                "host": "blender", "role": "process", "subject": subject,
+                "execution_blocked": True,
+                "message": "The transfer bevel is qualified for static meshes only; skinned-mesh export is unverified.",
+            })
+
+
+def _select_blender_rig_steps(prompt, hosts, subject, format_name, post_import, gaps) -> None:
+    if (
+        hosts[-1] == "blender"
+        and format_name == "fbx"
+        and subject in {"animation", "skeletal_mesh"}
+        and _requests_blender_control_rig(prompt)
+    ):
+        clean_contract = registered_operation_contract(
+            "blender", "io.clean_imported_skeletal_fbx"
+        )
+        if clean_contract is None or not clean_contract.executable:
+            gaps.append({
+                "kind": "missing_requested_operation", "host": "blender",
+                "operation": "io.clean_imported_skeletal_fbx",
+                "execution_blocked": True,
+                "message": "The requested clean skeleton and mesh FBX handoff is unavailable.",
+            })
+        elif all(item.key != clean_contract.key for item in post_import):
+            post_import.append(clean_contract)
+        rig_contract = registered_operation_contract(
+            "blender", "rigging.build_control_rig_from_import"
+        )
+        if rig_contract is None or not rig_contract.executable:
+            gaps.append({
+                "kind": "missing_requested_operation", "host": "blender",
+                "operation": "rigging.build_control_rig_from_import",
+                "execution_blocked": True,
+                "message": "The requested Blender control-rig rebuild is unavailable.",
+            })
+        elif all(item.key != rig_contract.key for item in post_import):
+            post_import.append(rig_contract)
+
+
 def compile_dynamic_pipeline(
     prompt: str,
     *,
@@ -1159,29 +1283,7 @@ def compile_dynamic_pipeline(
                 "intermediate transfer operation; it cannot be omitted."
             ),
         })
-    multi_asset_request = re.search(
-        r"\b(?:two|three|four|five|[2-9]|multiple|several)\s+"
-        r"(?:(?:distinct|different|separate)\s+)?"
-        r"(?:(?:animation|mocap|static|skeletal|rigged|character)\s+)?"
-        r"(?:takes?|clips?|animations?|meshes?|assets?|props?|textures?|materials?)\b",
-        prompt,
-        flags=re.IGNORECASE,
-    ) or re.search(
-        # A character and a separately named motion clip are two artifacts
-        # even when the user never says "two". A single animated character
-        # remains eligible for the established one-lane pipeline.
-        r"\b(?:rigged|skeletal|skinned)\s+(?:\w+\s+){0,2}"
-        r"(?:hero|character|avatar|mesh)\s+and\s+(?:a|an|the)\s+"
-        r"(?:(?:walk|run|idle|jump|mocap|animation)\s+)?"
-        r"(?:cycle|clip|take|animation)\b",
-        prompt,
-        flags=re.IGNORECASE,
-    ) or re.search(
-        # "Walk and Run takes" names two independent clips without a count.
-        r"\b[A-Z][A-Za-z0-9_]*\s+and\s+[A-Z][A-Za-z0-9_]*\s+"
-        r"(?:takes?|clips?|animations?|actions?)\b",
-        prompt,
-    )
+    multi_asset_request = _match_multiple_assets(prompt)
     unavailable_explicit = [
         row for row in explicit_mentions if not row["contract"].executable
     ]
@@ -1236,24 +1338,7 @@ def compile_dynamic_pipeline(
                     ),
                 }
             )
-    if (
-        hosts == ["maya"]
-        and subject in {"skeletal_mesh", "animation"}
-        and re.search(r"\bvalidat\w*\b.{0,32}\bnam(?:e|es|ing)\b", prompt, re.IGNORECASE)
-    ):
-        source_validator = registered_operation_contract(
-            "maya", "rigging.validate_publish_source"
-        )
-        if source_validator and source_validator.executable:
-            selected.append(source_validator)
-        else:
-            gaps.append({
-                "kind": "missing_requested_operation",
-                "host": "maya",
-                "role": "prepare",
-                "subject": subject,
-                "message": "Maya rig naming validation was requested but is unavailable.",
-            })
+    _select_maya_naming_check(prompt, hosts, subject, selected, gaps)
     maya_control_transfer = bool(
         hosts[0] == "maya"
         and subject == "animation"
@@ -1322,46 +1407,7 @@ def compile_dynamic_pipeline(
             "execution_blocked": True,
             "message": "No verified Blender skin-weight edit is selected; this step cannot be omitted.",
         })
-    if "blender" in hosts:
-        # The registered transfer processor covers names, transforms, bevel,
-        # LODs, material slots, and collisionâ€”not arbitrary mesh editing. Never
-        # compile an export chain that silently drops one of these edits.
-        unverified_blender_edits = (
-            ("UV generation", r"\b(?:generate|create|unwrap|edit|adjust)\b"
-             r".{0,24}\b(?:UVs?|UV\s+maps?|UV\s+unwrap)\b"),
-            ("decimation", r"\bdecimat(?:e|es|ed|ion)\b"),
-            ("blendshape editing", r"\b(?:add|create|edit|adjust|modify)\b"
-             r".{0,24}\b(?:blend\s*shapes?|shape\s*keys?)\b"),
-        )
-        for edit_name, pattern in unverified_blender_edits:
-            if re.search(pattern, str(prompt or ""), flags=re.IGNORECASE):
-                gaps.append({
-                    "kind": "missing_requested_operation",
-                    "host": "blender",
-                    "role": "process",
-                    "subject": subject,
-                    "execution_blocked": True,
-                    "message": f"No verified Blender {edit_name} operation is selected; this step cannot be omitted.",
-                })
-        if re.search(
-            r"\bbevel(?:s|ed|ing)?\b.{0,30}\b(?:selected|specific|marked)\s+edges?\b",
-            str(prompt or ""), flags=re.IGNORECASE,
-        ):
-            gaps.append({
-                "kind": "missing_requested_operation",
-                "host": "blender", "role": "process", "subject": subject,
-                "execution_blocked": True,
-                "message": "The transfer bevel acts on angle-limited edges, not an arbitrary selected edge set.",
-            })
-        if subject == "skeletal_mesh" and re.search(
-            r"\bbevel(?:s|ed|ing)?\b", str(prompt or ""), flags=re.IGNORECASE,
-        ):
-            gaps.append({
-                "kind": "missing_requested_operation",
-                "host": "blender", "role": "process", "subject": subject,
-                "execution_blocked": True,
-                "message": "The transfer bevel is qualified for static meshes only; skinned-mesh export is unverified.",
-            })
+    _flag_unsupported_blender_edits(prompt, hosts, subject, gaps)
     # A prompt may put the edit verb before the first host name, as in
     # "bevel the selected Blender prop, then export". That source clause was
     # computed above and must not be confused with target-host edits.
@@ -1398,20 +1444,15 @@ def compile_dynamic_pipeline(
     else:
         selected.append(exporter)
 
-    # A first-host import is a real stage, not an implicit scene state. This
-    # also applies when a prompt starts with an existing FBX in Maya or Blender.
+    # Only the source host can consume a file before the first export. Later
+    # hosts' imports must not claim the first requested output as an input.
     first_host_import = bool(
         format_name == "fbx"
         and hosts[0] in {"maya", "blender", "motionbuilder"}
-        and (
-            re.search(
-                rf"\bimport\b.{{0,320}}?\.fbx\b.{{0,60}}?\binto\s+{hosts[0]}\b",
-                prompt, re.IGNORECASE,
-            )
-            or re.search(
-                rf"\bin\s+{hosts[0]}\b.{{0,100}}?\bimport\b.{{0,320}}?\.fbx\b",
-                prompt, re.IGNORECASE,
-            )
+        and re.search(
+            r"\bimport\b(?:(?!\bexport\b\s).)*?\.fbx\b",
+            source_clause,
+            re.IGNORECASE | re.DOTALL,
         )
     )
     if first_host_import:
@@ -1579,36 +1620,7 @@ def compile_dynamic_pipeline(
         if subject == "animation"
         else []
     )
-    if (
-        hosts[-1] == "blender"
-        and format_name == "fbx"
-        and subject in {"animation", "skeletal_mesh"}
-        and _requests_blender_control_rig(prompt)
-    ):
-        clean_contract = registered_operation_contract(
-            "blender", "io.clean_imported_skeletal_fbx"
-        )
-        if clean_contract is None or not clean_contract.executable:
-            gaps.append({
-                "kind": "missing_requested_operation", "host": "blender",
-                "operation": "io.clean_imported_skeletal_fbx",
-                "execution_blocked": True,
-                "message": "The requested clean skeleton and mesh FBX handoff is unavailable.",
-            })
-        elif all(item.key != clean_contract.key for item in post_import):
-            post_import.append(clean_contract)
-        rig_contract = registered_operation_contract(
-            "blender", "rigging.build_control_rig_from_import"
-        )
-        if rig_contract is None or not rig_contract.executable:
-            gaps.append({
-                "kind": "missing_requested_operation", "host": "blender",
-                "operation": "rigging.build_control_rig_from_import",
-                "execution_blocked": True,
-                "message": "The requested Blender control-rig rebuild is unavailable.",
-            })
-        elif all(item.key != rig_contract.key for item in post_import):
-            post_import.append(rig_contract)
+    _select_blender_rig_steps(prompt, hosts, subject, format_name, post_import, gaps)
     unavailable_post_import = [
         contract for contract in post_import if not contract.executable
     ]

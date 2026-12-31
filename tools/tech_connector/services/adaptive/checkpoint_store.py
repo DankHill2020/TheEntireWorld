@@ -36,7 +36,8 @@ def _normalized_roots(project_roots: Iterable[str]) -> list[str]:
 
 def checkpoint_fingerprint(prompt: str, project_roots: Iterable[str] = ()) -> str:
     payload = {
-        "prompt": " ".join(str(prompt or "").split()).casefold(),
+        # Case, spaces inside literals, and source indentation can change the task.
+        "prompt": str(prompt or ""),
         "project_roots": _normalized_roots(project_roots),
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")
@@ -136,6 +137,9 @@ class AdaptiveExecutionCheckpointStore:
         self,
         prompt: str,
         project_roots: Iterable[str] = (),
+        *,
+        decision: dict[str, Any] | None = None,
+        active_file: str = "",
     ) -> tuple[AdaptiveExecutionState, dict[str, Any]] | None:
         if not self.root.exists():
             return None
@@ -151,7 +155,10 @@ class AdaptiveExecutionCheckpointStore:
                 if payload.get("fingerprint") != expected:
                     continue
                 state = AdaptiveExecutionState.from_dict(dict(payload.get("state") or {}))
-                if state.request_id != str(payload.get("request_id") or ""):
+                if (state.request_id != str(payload.get("request_id") or "")
+                        or checkpoint_fingerprint(state.original_prompt, state.project_roots) != expected):
+                    continue
+                if decision is not None and not state.reconcile_route(decision, active_file=active_file):
                     continue
                 return state, payload
             except (OSError, TypeError, ValueError, json.JSONDecodeError):

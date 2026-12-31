@@ -3,6 +3,14 @@
 from __future__ import annotations
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
 from tech_connector.services.project_edit_workflow_runner_control import _WorkflowReturn
+from tech_connector.services.project_edit.workflow.method_contracts import (
+    _apply_prompt_signatures,
+    _identify_handler_methods,
+    _assign_explicit_methods,
+    _request_method_proposal,
+    _validate_proposed_methods,
+    _apply_worker_contract,
+)
 
 
 class _ProjectEditContractPhase:
@@ -13,6 +21,14 @@ class _ProjectEditContractPhase:
 
         :return: None.
         """
+        self._bind_requirements_to_plan_chunks()
+        self._check_data_flow_and_required_adapters()
+        self._enrich_plan_and_apply_contract_repairs()
+        self._identify_injected_time_dependencies()
+        self._resolve_method_contracts()
+        self._collect_test_and_requirement_evidence()
+
+    def _bind_requirements_to_plan_chunks(self) -> None:
         for self.plan_chunk in (
             []
             if self.early_cached_approval
@@ -2017,6 +2033,8 @@ class _ProjectEditContractPhase:
                     for intent in self.plan_chunk["unresolved_capability_intents"]
                 )
             )
+
+    def _check_data_flow_and_required_adapters(self) -> None:
         from tech_connector.services.plan_data_flow_contract_service import (
             materialize_plan_data_flow_contracts,
         )
@@ -2122,6 +2140,8 @@ class _ProjectEditContractPhase:
                 * 1000.0,
             }
         )
+
+    def _enrich_plan_and_apply_contract_repairs(self) -> None:
         from tech_connector.services.implementation_plan_quality_service import (
             apply_deterministic_implementation_plan_repairs,
             enrich_implementation_plan,
@@ -2188,6 +2208,8 @@ class _ProjectEditContractPhase:
             for chunk in self.implementation_plan.get("chunks") or []
             if isinstance(chunk, dict)
         ]
+
+    def _identify_injected_time_dependencies(self) -> None:
         self.injected_time_chunk_ids = {
             str(chunk.get("chunk_id") or "")
             for chunk in self.plan_chunks
@@ -2244,6 +2266,8 @@ class _ProjectEditContractPhase:
                         ],
                     }
                 )
+
+    def _resolve_method_contracts(self) -> None:
         for self.plan_chunk in self.implementation_plan.get("chunks") or []:
             if (
                 not isinstance(self.plan_chunk, dict)
@@ -2269,191 +2293,7 @@ class _ProjectEditContractPhase:
             ):
                 self.plan_chunk["method_tasks"] = []
                 continue
-            self.method_requirement_text = ".\n".join(
-                (
-                    str(requirement.get("text") or "")
-                    for requirement in self.plan_chunk.get("requirements") or []
-                    if isinstance(requirement, dict)
-                )
-            )
-            self.existing_callable_signatures = [
-                str(signature)
-                for signature in self.declaration_contract.get("callable_signatures")
-                or []
-            ]
-            self.existing_callable_names = {
-                match.group(1)
-                for signature in self.existing_callable_signatures
-                for match in [
-                    _deps.re.search("\\bdef\\s+([a-z_][A-Za-z0-9_]*)\\s*\\(", signature)
-                ]
-                if match
-            }
-            self.prompt_callable_signatures = [
-                "def "
-                + method_name
-                + (
-                    arguments
-                    if _deps.re.match("\\(\\s*(?:self|cls)\\b", arguments)
-                    else "(self"
-                    + (
-                        ", " + arguments[1:-1].strip()
-                        if arguments[1:-1].strip()
-                        else ""
-                    )
-                    + ")"
-                )
-                + (f" -> {return_type.strip()}" if return_type.strip() else "")
-                for method_name, arguments, return_type in _deps.re.findall(
-                    "\\b([a-z_][A-Za-z0-9_]*)(\\((?:[^()]|\\([^()]*\\))*\\))\\s*(?:->\\s*([^.;\\n]+))?",
-                    self.method_requirement_text,
-                )
-                if method_name.casefold()
-                not in {"callable", "sequence", "tuple", "dict", "list", "set"}
-                and method_name not in self.existing_callable_names
-                and not (
-                    _deps.re.search(
-                        f"\.[ \t]*{_deps.re.escape(method_name)}\s*\(",
-                        self.method_requirement_text,
-                    )
-                    and not _deps.re.search(
-                        f"\b{_deps.re.escape(self.owner_name)}\s*\.\s*"
-                        f"{_deps.re.escape(method_name)}\s*\(",
-                        self.method_requirement_text,
-                    )
-                )
-                and (
-                    not (
-                        method_name.casefold().endswith("_callback")
-                        and (
-                            not _deps.re.search(
-                                f"\\b{_deps.re.escape(self.owner_name)}\\.{_deps.re.escape(method_name)}\\s*\\(|\\b(?:method|function|callable)\\s+(?:named\\s+)?{_deps.re.escape(method_name)}\\b|\\b(?:implement|define|add)\\s+{_deps.re.escape(method_name)}\\s+method\\b",
-                                self.method_requirement_text,
-                                flags=_deps.re.IGNORECASE,
-                            )
-                        )
-                    )
-                )
-            ]
-            if self.prompt_callable_signatures:
-                self.existing_callable_signatures = list(
-                    dict.fromkeys(
-                        [
-                            *self.existing_callable_signatures,
-                            *self.prompt_callable_signatures,
-                        ]
-                    )
-                )
-                self.declaration_contract["callable_signatures"] = (
-                    self.existing_callable_signatures
-                )
-                self.declaration_contract["required_methods"] = list(
-                    dict.fromkeys(
-                        [
-                            *[
-                                str(value)
-                                for value in self.declaration_contract.get(
-                                    "required_methods", []
-                                )
-                            ],
-                            *[
-                                match.group(1)
-                                for signature in self.prompt_callable_signatures
-                                for match in [
-                                    _deps.re.search(
-                                        "\\bdef\\s+([a-z_][A-Za-z0-9_]*)\\s*\\(",
-                                        signature,
-                                    )
-                                ]
-                                if match
-                            ],
-                        ]
-                    )
-                )
-                self.plan_chunk["declaration_contract"] = self.declaration_contract
-                self.existing_method_tasks = {
-                    str(item.get("name") or ""): dict(item)
-                    for item in self.plan_chunk.get("method_tasks") or []
-                    if isinstance(item, _deps.Mapping) and str(item.get("name") or "")
-                }
-                self.requirement_rows = [
-                    item
-                    for item in self.plan_chunk.get("requirements") or []
-                    if isinstance(item, _deps.Mapping)
-                ]
-                self.mechanics_by_requirement = {
-                    str(item.get("requirement_id") or ""): list(item.get("steps") or [])
-                    for item in self.plan_chunk.get("implementation_mechanics") or []
-                    if isinstance(item, _deps.Mapping)
-                }
-                self.validations_by_requirement = {
-                    str(item.get("requirement_id") or ""): list(
-                        item.get("checks") or []
-                    )
-                    for item in self.plan_chunk.get("validation_cases") or []
-                    if isinstance(item, _deps.Mapping)
-                }
-                for self.signature in self.prompt_callable_signatures:
-                    self.method_match = _deps.re.search(
-                        "\\bdef\\s+([a-z_][A-Za-z0-9_]*)\\s*\\(", self.signature
-                    )
-                    if not self.method_match:
-                        continue
-                    self.method_name = self.method_match.group(1)
-                    if self.method_name in self.existing_method_tasks:
-                        continue
-                    self.behavior_ids = [
-                        str(item.get("id") or item.get("requirement_id") or "")
-                        for item in self.requirement_rows
-                        if _deps.re.search(
-                            f"(?<![.\\w]){_deps.re.escape(self.method_name)}\\s*\\(",
-                            str(item.get("text") or ""),
-                        )
-                    ]
-                    self.existing_method_tasks[self.method_name] = {
-                        "name": self.method_name,
-                        "signature": self.signature,
-                        "behavior_ids": self.behavior_ids,
-                        "requirement_ids": self.behavior_ids,
-                        "responsibility": f"Implement the exact requested behavior assigned to {self.method_name} without placeholders.",
-                        "implementation_mechanics": list(
-                            dict.fromkeys(
-                                (
-                                    step
-                                    for requirement_id in self.behavior_ids
-                                    for step in self.mechanics_by_requirement.get(
-                                        requirement_id, []
-                                    )
-                                )
-                            )
-                        ),
-                        "validation_cases": list(
-                            dict.fromkeys(
-                                (
-                                    check
-                                    for requirement_id in self.behavior_ids
-                                    for check in self.validations_by_requirement.get(
-                                        requirement_id, []
-                                    )
-                                )
-                            )
-                        ),
-                    }
-                self.plan_chunk["method_tasks"] = list(
-                    self.existing_method_tasks.values()
-                )
-            self.plan_chunk["method_tasks"] = [
-                {
-                    **dict(task),
-                    "behavior_ids": [
-                        str(value)
-                        for value in task.get("requirement_ids") or []
-                        if str(value)
-                    ],
-                }
-                for task in self.plan_chunk.get("method_tasks") or []
-                if isinstance(task, _deps.Mapping)
-            ]
+            _apply_prompt_signatures(self)
             if self.declaration_contract.get("required_methods") or any(
                 (
                     not _deps.re.search("\\b__init__\\s*\\(", signature)
@@ -2486,673 +2326,13 @@ class _ProjectEditContractPhase:
             )
             if len(self.behavior_clauses) < 4:
                 continue
-            self.behavior_rows = [
-                {"id": f"B{index:02d}", "text": clause}
-                for index, clause in enumerate(self.behavior_clauses, start=1)
-            ]
-            self.connected_handler_groups = _deps.re.findall(
-                "\\bto\\s+(?:self\\.)?([a-z_][A-Za-z0-9_]*)(?:\\s+and\\s+(?:self\\.)?([a-z_][A-Za-z0-9_]*))?",
-                self.method_requirement_text,
-                flags=_deps.re.IGNORECASE,
-            )
-            self.explicit_method_names = list(
-                dict.fromkeys(
-                    [
-                        *_deps.re.findall(
-                            "\\b(?:implement|define|add|create|expose)\\s+(?:the\\s+)?([a-z_][A-Za-z0-9_]*)(?=\\s*(?:\\(|method\\b|with\\b|during\\b|that\\b))",
-                            self.method_requirement_text,
-                            flags=_deps.re.IGNORECASE,
-                        ),
-                        *_deps.re.findall(
-                            "\\b(?:connect|wire)\\b[^\\n.;]{0,160}?\\bto\\s+(?:self\\.)?([a-z_][A-Za-z0-9_]*)\\b",
-                            self.method_requirement_text,
-                            flags=_deps.re.IGNORECASE,
-                        ),
-                        *_deps.re.findall(
-                            "\\b(?:method|function|callable)\\s+(?:named\\s+)?([a-z_][A-Za-z0-9_]*)\\b",
-                            self.method_requirement_text,
-                            flags=_deps.re.IGNORECASE,
-                        ),
-                        *[
-                            handler
-                            for handler_group in self.connected_handler_groups
-                            for handler in handler_group
-                            if handler
-                        ],
-                    ]
-                )
-            )
-            self.explicit_method_names = [
-                name
-                for name in self.explicit_method_names
-                if name.casefold()
-                not in {"a", "an", "asset", "class", "code", "module", "the", "widget"}
-            ]
-            self.approved_attributes = {
-                str(attribute.get("name") or "")
-                for attribute in self.declaration_contract.get("attributes") or []
-                if isinstance(attribute, dict) and str(attribute.get("name") or "")
-            }
-            self.ui_suffixes = (
-                "_push_button",
-                "_tool_button",
-                "_check_box",
-                "_radio_button",
-                "_button",
-                "_checkbox",
-                "_combobox",
-                "_spinbox",
-                "_action",
-                "_combo",
-                "_btn",
-            )
-            self.derived_handler_names: list[str] = []
-            self.connection_pattern = _deps.re.compile(
-                "\\b(?:connect|wire)\\s+(?:self\\.)?(?P<widget>[a-z_][A-Za-z0-9_]*)\\b(?P<body>.*?)(?=\\b(?:and\\s+)?(?:connect|wire)\\b|[.;]|$)",
-                flags=_deps.re.IGNORECASE | _deps.re.DOTALL,
-            )
-            for self.connection_match in self.connection_pattern.finditer(
-                self.method_requirement_text
-            ):
-                self.widget_name = self.connection_match.group("widget")
-                if self.widget_name not in self.approved_attributes:
-                    continue
-                self.connection_body = self.connection_match.group("body")
-                if _deps.re.search(
-                    "\\bto\\s+(?:(?:the|a|an)\\s+)?(?:self\\.)?[a-z_][A-Za-z0-9_]*\\s*(?:\\(|method\\b)",
-                    self.connection_body,
-                    flags=_deps.re.IGNORECASE,
-                ):
-                    continue
-                self.stem = self.widget_name
-                for self.suffix in self.ui_suffixes:
-                    if self.stem.casefold().endswith(self.suffix):
-                        self.stem = self.stem[: -len(self.suffix)]
-                        break
-                self.stem = _deps.re.sub("[^A-Za-z0-9_]+", "_", self.stem).strip("_")
-                if self.stem:
-                    self.derived_handler_names.append(f"_on_{self.stem}")
-            self.explicit_method_names = list(
-                dict.fromkeys(
-                    [*self.explicit_method_names, *self.derived_handler_names]
-                )
-            )
-            if (
-                not self.explicit_method_names
-                and self.approved_attributes
-                and _deps.re.search(
-                    "\\b(?:connect|wire)\\b",
-                    self.method_requirement_text,
-                    flags=_deps.re.IGNORECASE,
-                )
-            ):
-                self.explicit_method_names = [
-                    f"_on_{stem}"
-                    for attribute_name in sorted(self.approved_attributes)
-                    for stem in [
-                        next(
-                            (
-                                attribute_name[: -len(suffix)]
-                                for suffix in self.ui_suffixes
-                                if attribute_name.casefold().endswith(suffix)
-                            ),
-                            "",
-                        )
-                    ]
-                    if stem
-                ]
+            _identify_handler_methods(self)
             if self.explicit_method_names:
-                self.constructor_markers = _deps.re.compile(
-                    "\\b(?:add|connect|construct|construction|dialog|layout|qcheckbox|qcombobox|qdialog|qdouble?spinbox|qlabel|qlineedit|qpushbutton|qwidget|signal|spinbox|widget)\\b",
-                    flags=_deps.re.IGNORECASE,
-                )
-                self.method_tasks: list[dict[str, _deps.Any]] = []
-                self.signature_by_name = {
-                    match.group(1): str(signature)
-                    for signature in self.declaration_contract.get(
-                        "callable_signatures", []
-                    )
-                    for match in [
-                        _deps.re.search(
-                            "\\bdef\\s+([a-z_][A-Za-z0-9_]*)\\s*\\(", str(signature)
-                        )
-                    ]
-                    if match
-                }
-                self.constructor_ids = [
-                    row["id"]
-                    for row in self.behavior_rows
-                    if self.constructor_markers.search(row["text"])
-                    and (
-                        not any(
-                            (
-                                name.casefold() in row["text"].casefold()
-                                and _deps.re.search(
-                                    f"\\b(?:implement|define)\\s+{_deps.re.escape(name)}\\b",
-                                    row["text"],
-                                    flags=_deps.re.IGNORECASE,
-                                )
-                                for name in self.explicit_method_names
-                            )
-                        )
-                    )
-                ]
-                if self.constructor_ids:
-                    self.method_tasks.append(
-                        {
-                            "name": "__init__",
-                            "signature": self.signature_by_name.get(
-                                "__init__", "def __init__(self, parent=None)"
-                            ),
-                            "behavior_ids": self.constructor_ids,
-                            "responsibility": "Construct the requested owner, widgets, layout, defaults, and signal connections.",
-                        }
-                    )
-                self.non_constructor_ids = [
-                    row["id"]
-                    for row in self.behavior_rows
-                    if row["id"] not in set(self.constructor_ids)
-                ]
-                self.method_tokens = {
-                    method_name: {
-                        token
-                        for token in _deps.re.findall(
-                            "[a-z0-9]+", method_name.removeprefix("_on_").casefold()
-                        )
-                        if len(token) >= 3
-                    }
-                    for method_name in self.explicit_method_names
-                }
-                self.semantic_non_constructor_owners: dict[str, list[str]] = {
-                    method_name: [] for method_name in self.explicit_method_names
-                }
-                for self.behavior_id in self.non_constructor_ids:
-                    self.behavior_text = next(
-                        (
-                            row["text"]
-                            for row in self.behavior_rows
-                            if row["id"] == self.behavior_id
-                        )
-                    )
-                    self.behavior_tokens = set(
-                        _deps.re.findall("[a-z0-9]+", self.behavior_text.casefold())
-                    )
-                    self.ranked_methods = sorted(
-                        self.explicit_method_names,
-                        key=lambda method_name: (
-                            len(self.method_tokens[method_name] & self.behavior_tokens),
-                            -self.explicit_method_names.index(method_name),
-                        ),
-                        reverse=True,
-                    )
-                    self.semantic_non_constructor_owners[self.ranked_methods[0]].append(
-                        self.behavior_id
-                    )
-                for self.index, self.method_name in enumerate(
-                    self.explicit_method_names
-                ):
-                    self.owned_ids = [
-                        row["id"]
-                        for row in self.behavior_rows
-                        if self.method_name.casefold() in row["text"].casefold()
-                    ]
-                    self.owned_ids = list(
-                        dict.fromkeys(
-                            [
-                                *self.owned_ids,
-                                *self.semantic_non_constructor_owners.get(
-                                    self.method_name, []
-                                ),
-                            ]
-                        )
-                    )
-                    if not self.owned_ids:
-                        self.owned_ids = self.constructor_ids[:1]
-                    self.method_tasks.append(
-                        {
-                            "name": self.method_name,
-                            "signature": self.signature_by_name.get(
-                                self.method_name, f"def {self.method_name}(self)"
-                            ),
-                            "behavior_ids": self.owned_ids,
-                            "responsibility": f"Implement every explicitly requested behavior assigned to {self.method_name} without placeholders.",
-                        }
-                    )
-                self.covered_ids = {
-                    behavior_id
-                    for method in self.method_tasks
-                    for behavior_id in method["behavior_ids"]
-                }
-                self.missing_ids = [
-                    row["id"]
-                    for row in self.behavior_rows
-                    if row["id"] not in self.covered_ids
-                ]
-                if self.missing_ids and self.method_tasks:
-                    self.method_tasks[-1]["behavior_ids"] = list(
-                        dict.fromkeys(
-                            [*self.method_tasks[-1]["behavior_ids"], *self.missing_ids]
-                        )
-                    )
-                self.declaration_contract["required_methods"] = list(
-                    dict.fromkeys(
-                        [
-                            *[
-                                str(value)
-                                for value in self.declaration_contract.get(
-                                    "required_methods", []
-                                )
-                            ],
-                            *self.explicit_method_names,
-                        ]
-                    )
-                )
-                self.declaration_contract["callable_signatures"] = list(
-                    dict.fromkeys(
-                        [
-                            *[
-                                str(value)
-                                for value in self.declaration_contract.get(
-                                    "callable_signatures", []
-                                )
-                            ],
-                            *[method["signature"] for method in self.method_tasks],
-                        ]
-                    )
-                )
-                self.plan_chunk["declaration_contract"] = self.declaration_contract
-                self.plan_chunk["method_tasks"] = self.method_tasks
-                if self.status_callback:
-                    self.status_callback(
-                        f"Resolved explicit method contract deterministically for {self.plan_chunk.get('owner')}: "
-                        + ", ".join(
-                            (method["signature"] for method in self.method_tasks)
-                        )
-                    )
+                _assign_explicit_methods(self)
                 continue
-            self.method_plan_stage = _deps.ProjectEditPromptStage(
-                key="class_method_contract",
-                label="Designing method contract for "
-                + str(self.plan_chunk.get("owner") or "class"),
-                system_prompt="Design a concise internal Python class method contract, not code. Return JSON only. Assign every behavior ID to one or more exact method signatures. Use __init__ for construction, event handlers for event input, focused helpers for reusable operations, and cleanup methods for lifecycle restoration. Do not invent external APIs or omit any behavior ID. Worker-helper constructor parameters are infrastructure, not domain method parameters: never copy operation, *args, or **kwargs into the owning UI class operation. Derive that operation's inputs from the approved dependency callable contracts. Give each worker signal a distinct UI handler unless two signals have exactly the same payload contract.",
-                user_prompt=_deps.json.dumps(
-                    {
-                        "owner": str(self.plan_chunk.get("owner") or ""),
-                        "base": str(self.declaration_contract.get("base") or ""),
-                        "behaviors": self.behavior_rows,
-                        "declaration_contract": self.declaration_contract,
-                        "approved_dependency_contracts": [
-                            {
-                                "owner": str(dependency_chunk.get("owner") or ""),
-                                "callable_signatures": list(
-                                    (
-                                        dependency_chunk.get("declaration_contract")
-                                        or {}
-                                    ).get("callable_signatures")
-                                    or []
-                                ),
-                                "required_methods": list(
-                                    (
-                                        dependency_chunk.get("declaration_contract")
-                                        or {}
-                                    ).get("required_methods")
-                                    or []
-                                ),
-                            }
-                            for dependency_id in self.plan_chunk.get("depends_on") or []
-                            for dependency_chunk in self.implementation_plan.get(
-                                "chunks", []
-                            )
-                            if isinstance(dependency_chunk, dict)
-                            and str(dependency_chunk.get("chunk_id") or "")
-                            == str(dependency_id)
-                        ],
-                        "verified_api_evidence": [
-                            {
-                                "name": str(item.get("name") or ""),
-                                "signature": str(item.get("signature") or ""),
-                            }
-                            for item in self.plan_chunk.get("evidence") or []
-                            if isinstance(item, dict)
-                        ],
-                        "output": {
-                            "methods": [],
-                            "method_fields": {
-                                "name": "a concrete valid Python method identifier",
-                                "signature": "a matching Python def signature",
-                                "behavior_ids": "one or more IDs from behaviors",
-                                "responsibility": "one concise executable responsibility",
-                            },
-                        },
-                    },
-                    ensure_ascii=True,
-                    separators=(",", ":"),
-                ),
-                model_tier="local_reasoning",
-                num_ctx=4096,
-                num_predict=-1,
-                timeout=60,
-                no_progress_seconds=25,
-                prefer_coder=True,
-                coder_preference="standard",
-                response_format="json",
-            )
-            self.method_response, self.method_timing = _deps._query_stage(
-                self.method_plan_stage,
-                selected_model=_deps._causal_repair_escalation_model(
-                    self.settings, self.selected_model
-                ),
-                settings=self.settings,
-                timeout=self.timeout,
-            )
-            self.method_timing["owner"] = str(self.plan_chunk.get("owner") or "")
-            self.timings.append(self.method_timing)
-            try:
-                self.method_payload = _deps.json.loads(self.method_response)
-            except (TypeError, ValueError, _deps.json.JSONDecodeError):
-                self.method_payload = {}
-            self.method_rows = []
-            if isinstance(self.method_payload, dict):
-                self.method_rows = self.method_payload.get("methods") or []
-                if not self.method_rows:
-                    for self.container_key in ("output", "plan", "contract", "result"):
-                        self.container = self.method_payload.get(self.container_key)
-                        if isinstance(self.container, dict) and self.container.get(
-                            "methods"
-                        ):
-                            self.method_rows = self.container.get("methods") or []
-                            break
-            elif isinstance(self.method_payload, list):
-                self.method_rows = self.method_payload
-            self.accepted_methods: list[dict[str, _deps.Any]] = []
-            self.covered_behavior_ids: set[str] = set()
-            self.valid_behavior_ids = {row["id"] for row in self.behavior_rows}
-            for self.method in self.method_rows or []:
-                if not isinstance(self.method, dict):
-                    continue
-                self.method_name = str(self.method.get("name") or "").strip()
-                self.signature = (
-                    str(self.method.get("signature") or "")
-                    .replace("\\n", "\n")
-                    .splitlines()[0]
-                    .strip()
-                    .rstrip(":")
-                )
-                self.raw_behavior_ids = self.method.get("behavior_ids") or []
-                if isinstance(self.raw_behavior_ids, str):
-                    self.raw_behavior_ids = _deps.re.findall(
-                        "B\\d{2}", self.raw_behavior_ids
-                    )
-                self.behavior_ids = [
-                    str(value)
-                    for value in self.raw_behavior_ids
-                    if str(value) in self.valid_behavior_ids
-                ]
-                if (
-                    not _deps.re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", self.method_name)
-                    or not _deps.re.match(
-                        f"^def\\s+{_deps.re.escape(self.method_name)}\\s*\\(",
-                        self.signature,
-                    )
-                    or (not self.behavior_ids)
-                ):
-                    continue
-                self.accepted_methods.append(
-                    {
-                        "name": self.method_name,
-                        "signature": self.signature,
-                        "behavior_ids": list(dict.fromkeys(self.behavior_ids)),
-                        "responsibility": str(
-                            self.method.get("responsibility") or ""
-                        ).strip(),
-                    }
-                )
-                self.covered_behavior_ids.update(self.behavior_ids)
-            self.worker_helpers = [
-                helper
-                for helper in self.declaration_contract.get("helper_declarations") or []
-                if isinstance(helper, dict)
-                and isinstance(helper.get("operation_protocol"), dict)
-            ]
-            self.worker_contract: dict[str, _deps.Any] = {}
-            if self.worker_helpers and self.accepted_methods:
-                self.worker_helper = self.worker_helpers[0]
-                self.helper_signal_rows = [
-                    signal
-                    for signal in self.worker_helper.get("signals") or []
-                    if isinstance(signal, dict)
-                    and str(signal.get("name") or "").strip()
-                ]
-
-                def signal_terms(signal_name: str) -> set[str]:
-                    normalized = signal_name.casefold()
-                    if normalized in {
-                        "completion",
-                        "complete",
-                        "completed",
-                        "result",
-                        "success",
-                    }:
-                        return {
-                            "completion",
-                            "complete",
-                            "completed",
-                            "result",
-                            "success",
-                        }
-                    if normalized in {"error", "failed", "failure", "exception"}:
-                        return {"error", "failed", "failure", "exception"}
-                    return {normalized}
-
-                self.signal_terms = signal_terms
-                self.ambiguous_signal_methods: list[dict[str, _deps.Any]] = []
-                self.owner_signal_names = {
-                    str(signal.get("name") or "").casefold()
-                    for signal in self.declaration_contract.get("signals") or []
-                    if isinstance(signal, dict) and str(signal.get("name") or "")
-                }
-                for self.method in self.accepted_methods:
-                    self.matched_signal_groups = sum(
-                        (
-                            any(
-                                (
-                                    term in self.method["name"].casefold()
-                                    for term in self.signal_terms(
-                                        str(signal.get("name") or "")
-                                    )
-                                )
-                            )
-                            for signal in self.helper_signal_rows
-                        )
-                    )
-                    self.emit_without_owner_signal = self.method[
-                        "name"
-                    ].casefold().startswith("emit_") and (
-                        not any(
-                            (
-                                signal_name in self.method["name"].casefold()
-                                for signal_name in self.owner_signal_names
-                            )
-                        )
-                    )
-                    if self.matched_signal_groups > 1 or self.emit_without_owner_signal:
-                        self.ambiguous_signal_methods.append(self.method)
-                self.ambiguous_behavior_ids = list(
-                    dict.fromkeys(
-                        (
-                            behavior_id
-                            for method in self.ambiguous_signal_methods
-                            for behavior_id in method.get("behavior_ids") or []
-                        )
-                    )
-                )
-                if self.ambiguous_signal_methods:
-                    self.accepted_methods = [
-                        method
-                        for method in self.accepted_methods
-                        if method not in self.ambiguous_signal_methods
-                    ]
-                self.operation_candidates = [
-                    method
-                    for method in self.accepted_methods
-                    if method["name"] not in {"__init__"}
-                    and _deps.re.search(
-                        "(?:execute|run|perform|process|work|operation|background|worker)",
-                        method["name"],
-                        flags=_deps.re.IGNORECASE,
-                    )
-                    and (
-                        not _deps.re.search(
-                            "(?:complete|result|success|error|fail|finish|handle|emit)",
-                            method["name"],
-                            flags=_deps.re.IGNORECASE,
-                        )
-                    )
-                    and (not method["name"].casefold().startswith(("on_", "handle_")))
-                    and (
-                        not _deps.re.search(
-                            "(?:clicked|triggered|pressed|released|toggled|create.*worker|worker.*create)",
-                            method["name"],
-                            flags=_deps.re.IGNORECASE,
-                        )
-                    )
-                ]
-                if self.operation_candidates:
-                    self.operation_method = self.operation_candidates[0]
-                    self.operation_method["signature"] = (
-                        _deps.re.sub(
-                            "\\s*->\\s*[^:]+$", "", self.operation_method["signature"]
-                        )
-                        + " -> object"
-                    )
-                    self.operation_method["responsibility"] = (
-                        "Execute only the approved blocking operation in the worker thread, return its result payload, never mutate UI-owned widgets, and let exceptions propagate to the worker error boundary."
-                    )
-                    self.worker_contract["operation_method"] = self.operation_method[
-                        "name"
-                    ]
-                    self.worker_contract["operation_source"] = "owner_method"
-                else:
-                    self.worker_contract["operation_source"] = (
-                        "approved_dependency_callable"
-                    )
-                self.signal_handlers: list[dict[str, _deps.Any]] = []
-                self.assigned_handler_names: set[str] = set()
-                self.behavior_text_by_id = {
-                    row["id"]: str(row.get("text") or "") for row in self.behavior_rows
-                }
-                for self.signal in self.helper_signal_rows:
-                    if not isinstance(self.signal, dict):
-                        continue
-                    self.signal_name = str(self.signal.get("name") or "").strip()
-                    self.argument_types = [
-                        str(value or "object")
-                        for value in self.signal.get("arguments") or []
-                    ]
-                    if not self.signal_name:
-                        continue
-                    self.current_signal_terms = self.signal_terms(self.signal_name)
-                    self.handler = next(
-                        (
-                            method
-                            for method in self.accepted_methods
-                            if any(
-                                (
-                                    term in method["name"].casefold()
-                                    for term in self.current_signal_terms
-                                )
-                            )
-                            and method["name"] not in self.assigned_handler_names
-                            and (
-                                method["name"]
-                                != self.worker_contract.get("operation_method")
-                            )
-                        ),
-                        None,
-                    )
-                    self.relevant_behavior_ids = [
-                        behavior_id
-                        for behavior_id, behavior_text in self.behavior_text_by_id.items()
-                        if any(
-                            (
-                                _deps.re.search(
-                                    f"\\b{_deps.re.escape(term)}\\w*\\b",
-                                    behavior_text,
-                                    flags=_deps.re.IGNORECASE,
-                                )
-                                for term in self.current_signal_terms
-                            )
-                        )
-                    ]
-                    if self.handler is None:
-                        self.handler_name = f"handle_{self.signal_name}"
-                        self.existing_names = {
-                            method["name"] for method in self.accepted_methods
-                        }
-                        self.suffix = 2
-                        while self.handler_name in self.existing_names:
-                            self.handler_name = (
-                                f"handle_{self.signal_name}_{self.suffix}"
-                            )
-                            self.suffix += 1
-                        self.handler = {
-                            "name": self.handler_name,
-                            "signature": "",
-                            "behavior_ids": self.relevant_behavior_ids
-                            or [self.behavior_rows[0]["id"]],
-                            "responsibility": "",
-                        }
-                        self.accepted_methods.append(self.handler)
-                    self.parameter_names = []
-                    for self.argument_index, self.argument_type in enumerate(
-                        self.argument_types
-                    ):
-                        if (
-                            self.signal_name.casefold()
-                            in {"error", "failed", "failure", "exception"}
-                            and self.argument_index == 0
-                        ):
-                            self.parameter_name = "message"
-                        elif self.argument_index == 0:
-                            self.parameter_name = "result"
-                        else:
-                            self.parameter_name = f"value_{self.argument_index + 1}"
-                        self.parameter_names.append(
-                            f"{self.parameter_name}: {self.argument_type}"
-                        )
-                    self.parameters = ", ".join(["self", *self.parameter_names])
-                    self.handler["signature"] = (
-                        f"def {self.handler['name']}({self.parameters}) -> None"
-                    )
-                    self.handler["responsibility"] = (
-                        f"Handle the worker `{self.signal_name}` payload on the UI thread and update only UI-owned presentation state."
-                    )
-                    self.handler["behavior_ids"] = list(
-                        dict.fromkeys(
-                            [
-                                *self.handler.get("behavior_ids", []),
-                                *self.relevant_behavior_ids,
-                                *self.ambiguous_behavior_ids,
-                            ]
-                        )
-                    )
-                    self.covered_behavior_ids.update(self.handler["behavior_ids"])
-                    self.assigned_handler_names.add(self.handler["name"])
-                    self.signal_handlers.append(
-                        {
-                            "signal": self.signal_name,
-                            "handler": self.handler["name"],
-                            "argument_types": self.argument_types,
-                        }
-                    )
-                self.worker_contract.update(
-                    {
-                        "helper_owner": str(self.worker_helper.get("owner") or ""),
-                        "signal_handlers": self.signal_handlers,
-                        "ui_updates_only_in_handlers": True,
-                    }
-                )
-                self.declaration_contract["worker_contract"] = self.worker_contract
+            _request_method_proposal(self)
+            _validate_proposed_methods(self)
+            _apply_worker_contract(self)
             if (
                 self.accepted_methods
                 and self.covered_behavior_ids == self.valid_behavior_ids
@@ -3213,6 +2393,8 @@ class _ProjectEditContractPhase:
                     approval_id="",
                 )
             )
+
+    def _collect_test_and_requirement_evidence(self) -> None:
         self.approved_test_surfaces = [
             f"{chunk.get('owner')}: methods="
             + ", ".join(

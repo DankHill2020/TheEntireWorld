@@ -20,7 +20,7 @@ DCC_TRANSPORT_HOSTS = frozenset({
 
 _HOST_ALIASES = {
     "maya": ("maya",),
-    "unreal": ("unreal", "ue5", "enginewire"),
+    "unreal": ("unreal", "ue5", "enginewire", "ludus"),
     "blender": ("blender",),
     "houdini": ("houdini",),
     "substance_painter": ("substance", "painter"),

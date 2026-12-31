@@ -1022,28 +1022,14 @@ def _particle_constraint_weight(particle: Any) -> float:
     return max(0.0, float(particle.inverse_mass))
 
 
-def _constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
-    """Greedy deterministic coloring; constraints in one batch never share a particle."""
+def _group_independent_constraints(constraints: list[Any], *, include_third: bool) -> list[list[int]]:
+    """Greedy deterministic coloring. Constraints in one batch never share a particle."""
     colors: list[list[int]] = []
     occupied: list[set[int]] = []
     for index, constraint in enumerate(constraints):
-        endpoints = {int(constraint.first), int(constraint.second)}
-        for color_index, used in enumerate(occupied):
-            if endpoints.isdisjoint(used):
-                colors[color_index].append(index)
-                used.update(endpoints)
-                break
-        else:
-            colors.append([index])
-            occupied.append(set(endpoints))
-    return colors
-
-
-def _area_constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
-    colors: list[list[int]] = []
-    occupied: list[set[int]] = []
-    for index, constraint in enumerate(constraints):
-        members = {int(constraint.first), int(constraint.second), int(constraint.third)}
+        members = {int(constraint.first), int(constraint.second)}
+        if include_third:
+            members.add(int(constraint.third))
         for color_index, used in enumerate(occupied):
             if members.isdisjoint(used):
                 colors[color_index].append(index)
@@ -1051,8 +1037,16 @@ def _area_constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
                 break
         else:
             colors.append([index])
-            occupied.append(set(members))
+            occupied.append(members)
     return colors
+
+
+def _constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
+    return _group_independent_constraints(constraints, include_third=False)
+
+
+def _area_constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
+    return _group_independent_constraints(constraints, include_third=True)
 
 
 def _apply_world_particle_arrays(world: Any, positions: np.ndarray, velocities: np.ndarray) -> None:
@@ -1549,17 +1543,28 @@ _GPU_COMPUTE_SERVICE: NativeD3D11ParticleCompute | QtRhiParticleCompute | None =
 
 def _register_service(service: Any) -> Any:
     from tech_connector.game_engine.runtime.tc_simulation_ir_service import (
-        SimulationBackendCapabilities, register_simulation_backend, register_simulation_executor,
+        SimulationBackendCapabilities, execute_simulation_fallback, register_simulation_backend, register_simulation_executor,
     )
 
     def executor(compiled: Any, world: Any, dt: float) -> dict[str, Any]:
         started = time.perf_counter()
         effect_system = getattr(world, "effect_system", None)
         existing_service = getattr(world, "_compiled_d3d11_service", None)
+        # CPU emitter modules must see the previous tick before they change particle topology.
+        changes_topology = bool(effect_system is not None or world.emitters or world.reformable_settings)
+        keep_output = bool(compiled.metadata.get("gpu_resident_output", False) and not changes_topology)
+        if changes_topology and isinstance(service, NativeD3D11ParticleCompute):
+            eligible, reason = gpu_world_eligibility(world)
+            if not eligible:
+                return execute_simulation_fallback(compiled, world, dt, "gpu_compute", [reason])
+        if getattr(world, "_gpu_buffers_authoritative", False) and not keep_output:
+            if not synchronize_gpu_world(world):
+                raise RuntimeError("Cannot transfer the previous GPU particle state to the CPU.")
         recovery_world = (
             copy.deepcopy(world, {id(existing_service): existing_service} if existing_service is not None else None)
-            if effect_system is not None else None
+            if changes_topology else None
         )
+        was_resident = bool(getattr(world, "_gpu_buffers_authoritative", False))
         try:
             if effect_system is not None:
                 from tech_connector.game_engine.runtime.tc_effect_system_service import prepare_effect_step
@@ -1580,7 +1585,7 @@ def _register_service(service: Any) -> Any:
                         int(constraint_stage.iterations) if constraint_stage is not None
                         else int(world.constraint_iterations)
                     ),
-                    resident_output=bool(compiled.metadata.get("gpu_resident_output", False)),
+                    resident_output=keep_output,
                 )
             else:
                 telemetry = service.dispatch(world, dt)
@@ -1589,18 +1594,18 @@ def _register_service(service: Any) -> Any:
                 finish_effect_step(effect_system, world, float(dt))
                 telemetry.supported_stages = tuple(sorted(set((*telemetry.supported_stages, "effect_modules_cpu"))))
         except GpuComputeUnavailable as error:
-            from tech_connector.game_engine.runtime.tc_simulation_native_backend_service import execute_native_cpu
+            if was_resident:
+                # The device might already have integrated part of a substep.
+                # An authoritative GPU tick cannot be replayed from a stale host copy.
+                raise
             if recovery_world is not None:
                 world.__dict__.clear()
                 world.__dict__.update(recovery_world.__dict__)
-            compiled.diagnostics.append({
-                "severity": "warning", "code": "gpu_stage_fallback", "message": str(error),
-            })
-            receipt = dict(execute_native_cpu(compiled, world, dt))
-            actual_backend = str(receipt.get("execution_backend") or "native_cpu")
-            compiled.metadata["execution_backend"] = actual_backend
-            compiled.metadata["gpu_resident"] = False
-            receipt.setdefault("fallback_reasons", []).append(str(error))
+            if not any(item.get("code") == "gpu_stage_fallback" for item in compiled.diagnostics):
+                compiled.diagnostics.append({
+                    "severity": "warning", "code": "gpu_stage_fallback", "message": str(error),
+                })
+            receipt = execute_simulation_fallback(compiled, world, dt, "gpu_compute", [str(error)])
             receipt["gpu_fallback_ms"] = (time.perf_counter() - started) * 1000.0
             return receipt
         compiled.metadata["execution_backend"] = "gpu_compute"
@@ -1610,10 +1615,13 @@ def _register_service(service: Any) -> Any:
             "execution_backend": "gpu_compute",
             "stage_ms": {"gpu_dispatch": float(telemetry.dispatch_ms)},
             "memory_bytes": int(telemetry.particle_count * 32),
-            "dispatches": int(telemetry.workgroups),
+            "dispatches": int(telemetry.workgroups > 0),
+            "dispatch_unit": "simulation_tick",
+            "workgroups": int(telemetry.workgroups),
+            "resident_output": bool(telemetry.gpu_resident and not telemetry.synchronized_readback),
             "buffer_residency": "persistent_device" if telemetry.gpu_resident else "device_synchronized",
             "compute_provider": telemetry.backend,
-            "synchronization_points": 0 if not telemetry.synchronized_readback else 2,
+            "synchronization_points": int(telemetry.upload_bytes > 0) + int(telemetry.readback_bytes > 0),
             "dispatch_telemetry": telemetry.to_dict(),
         }
 

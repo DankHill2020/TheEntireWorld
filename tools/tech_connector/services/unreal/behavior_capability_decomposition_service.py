@@ -1584,7 +1584,6 @@ Do not invent asset existence, API support, runtime results, or source authority
             from tech_connector.knowledge.search import (
                 get_installed_ollama_models,
                 query_ollama_json_until_complete,
-                query_ollama_text,
             )
             from tech_connector.services.settings_service import load_settings
 

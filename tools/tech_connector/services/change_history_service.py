@@ -9,10 +9,15 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from uuid import uuid4
 from dataclasses import dataclass, asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+
+from tech_connector.services.project_edit.publication import (
+    PublishedWriteError, RecoveryRequired, write_reviewed_file,
+)
 
 try:
     from tech_connector.models.constants import APP_ROOT
@@ -24,14 +29,18 @@ HISTORY_DIR = Path(APP_ROOT) / ".ai_studio" / "change_history"
 ACTIVE_SESSION_PATH = HISTORY_DIR / "latest_change_session.json"
 
 
-def _write_text_atomically(path: Path, content: str) -> None:
-    """Write a history or restored source file using atomic replacement.
+def _write_text_atomically(path: Path, content: str | Mapping[str, str | None]) -> None:
+    """Write private history metadata or restore a reviewed source version.
 
     :param path: Destination path.
     :param content: Complete text content.
     :return: None.
     """
 
+    if isinstance(content, Mapping):
+        write_reviewed_file(path, content["before"], content["after"])
+        return
+    # Only private session metadata uses unconditional replacement.
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.tech-connector-",
@@ -42,17 +51,15 @@ def _write_text_atomically(path: Path, content: str) -> None:
     temporary_path = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline=None) as stream:
+            descriptor = None  # fdopen now owns it, even if a later replace fails.
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary_path, path)
-    except Exception:
-        try:
+    finally:
+        if descriptor is not None:
             os.close(descriptor)
-        except OSError:
-            pass
         temporary_path.unlink(missing_ok=True)
-        raise
 
 
 @dataclass
@@ -72,7 +79,7 @@ class ChangeSession:
 
 
 def _now_id() -> str:
-    return datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    return datetime.now().strftime("%Y%m%d_%H%M%S_%f_") + uuid4().hex
 
 
 def ensure_history_dir() -> Path:
@@ -97,14 +104,18 @@ def create_change_session(pending_changes: dict[str, dict[str, Any]], summary: s
     for raw_path, data in pending_changes.items():
         path = str(Path(raw_path).resolve())
         action = str(data.get("action") or "modify")
-        after = str(data.get("current") or data.get("new_content") or "")
-        before = str(data.get("original") or data.get("original_content") or "")
-        if action == "modify" and not before:
+        after = data.get("current")
+        if after is None:
+            after = data.get("new_content")
+        before = data.get("original")
+        if before is None:
+            before = data.get("original_content")
+        if action == "modify" and before is None:
             try:
                 before = Path(path).read_text(encoding="utf-8", errors="replace")
             except Exception:
                 before = ""
-        files.append(FileSnapshot(path=path, action=action, before=before, after=after))
+        files.append(FileSnapshot(path=path, action=action, before=str(before or ""), after=str(after or "")))
     return ChangeSession(
         session_id=_now_id(),
         created_at=datetime.now().isoformat(timespec="seconds"),
@@ -122,12 +133,17 @@ def save_change_session(session: ChangeSession) -> Path:
 
     ensure_history_dir()
     path = HISTORY_DIR / f"{session.session_id}.json"
+    if path.parent != HISTORY_DIR or path == ACTIVE_SESSION_PATH or path.exists():
+        raise ValueError("Expected a new change session in the history directory.")
+    try:
+        previous = ACTIVE_SESSION_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        previous = None
     payload = asdict(session)
+    if previous is not None:
+        payload["previous_session"] = Path(json.loads(previous)["path"]).name
     _write_text_atomically(path, json.dumps(payload, indent=2))
-    _write_text_atomically(
-        ACTIVE_SESSION_PATH,
-        json.dumps({"path": str(path)}, indent=2),
-    )
+    write_reviewed_file(ACTIVE_SESSION_PATH, previous, json.dumps({"path": str(path)}, indent=2))
     return path
 
 
@@ -138,53 +154,48 @@ def load_change_session(path: str | Path | None = None) -> ChangeSession | None:
     :return: Loaded session or None.
     """
 
+    active = path is None
     try:
-        if path is None:
-            if not ACTIVE_SESSION_PATH.exists():
-                return None
+        if active:
             pointer = json.loads(ACTIVE_SESSION_PATH.read_text(encoding="utf-8"))
-            path = pointer.get("path")
+            path = pointer["path"]
         p = Path(path)
-        if not p.exists():
-            return None
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return ChangeSession(
-            session_id=data.get("session_id") or p.stem,
-            created_at=data.get("created_at") or "",
-            summary=data.get("summary") or "AI code changes",
-            files=[FileSnapshot(**item) for item in data.get("files", [])],
-        )
-    except Exception:
+        seen = set()
+        while p not in seen:
+            seen.add(p)
+            if active and (p.parent != HISTORY_DIR or p == ACTIVE_SESSION_PATH or p.is_symlink()):
+                return None
+            data = json.loads(p.read_text(encoding="utf-8"))
+            # Explicit paths remain available for inspection even after rollback.
+            if active and data.get("rolled_back"):
+                previous = data.get("previous_session")
+                if not previous or Path(previous).name != previous:
+                    return None
+                p = HISTORY_DIR / previous
+                continue
+            return ChangeSession(
+                session_id=data.get("session_id") or p.stem,
+                created_at=data.get("created_at") or "",
+                summary=data.get("summary") or "",
+                files=[FileSnapshot(**item) for item in data.get("files", [])],
+            )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
+    return None
 
 
 def deactivate_change_session(session: ChangeSession) -> None:
-    """Remove a rolled-back session from the active undo pointer.
-
-    :param session: Session that is no longer applied.
-    :return: None.
-    """
-
-    try:
-        if not ACTIVE_SESSION_PATH.exists():
-            return
-        pointer = json.loads(ACTIVE_SESSION_PATH.read_text(encoding="utf-8"))
-        active_path = Path(str(pointer.get("path") or ""))
-        if active_path.stem != session.session_id:
-            return
-        candidates = [
-            path for path in list_change_sessions()
-            if path.stem != session.session_id
-        ]
-        if candidates:
-            _write_text_atomically(
-                ACTIVE_SESSION_PATH,
-                json.dumps({"path": str(candidates[0])}, indent=2),
-            )
-        else:
-            ACTIVE_SESSION_PATH.unlink(missing_ok=True)
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
-        return
+    """Retire only this record. Another process may already own the latest pointer."""
+    path = HISTORY_DIR / f"{session.session_id}.json"
+    if path.parent != HISTORY_DIR or path == ACTIVE_SESSION_PATH:
+        raise ValueError("Invalid change history path.")
+    original = path.read_text(encoding="utf-8")
+    data = json.loads(original)
+    if data.get("session_id") != session.session_id:
+        raise ValueError("Change history now refers to a different session.")
+    if not data.get("rolled_back"):
+        data["rolled_back"] = True
+        write_reviewed_file(path, original, json.dumps(data, indent=2))
 
 
 def undo_change_session(
@@ -204,10 +215,13 @@ def undo_change_session(
 
     ordered_files = list(reversed(session.files))
     conflicts: list[str] = []
-    if not force:
+    if force is not True:
         for item in ordered_files:
             path = Path(item.path)
             try:
+                if path.is_symlink() or path.resolve() != path.absolute():
+                    conflicts.append(f"{path}: undo destination was redirected.")
+                    continue
                 if item.action == "create":
                     if (
                         path.exists()
@@ -234,48 +248,33 @@ def undo_change_session(
         return False, "Undo refused before changing files:\n" + "\n".join(conflicts), []
 
     changed: list[str] = []
-    rollback_snapshots: list[tuple[Path, bool, str]] = []
+    rollback_snapshots: list[tuple[Path, str | None, str | None]] = []
     try:
         for item in ordered_files:
             path = Path(item.path)
-            existed = path.exists()
-            current = (
-                path.read_text(encoding="utf-8", errors="replace")
-                if existed
-                else ""
-            )
-            if not force:
-                expected = item.after
-                if item.action == "create" and existed and current != expected:
-                    raise RuntimeError(
-                        f"{path}: changed while undo was starting; refusing to remove it."
-                    )
-                if item.action != "create" and (
-                    not existed or current != expected
-                ):
-                    raise RuntimeError(
-                        f"{path}: changed while undo was starting; refusing to overwrite it."
-                    )
-            if item.action == "create":
-                if not existed:
-                    continue
-                rollback_snapshots.append((path, True, current))
-                path.unlink()
-            else:
-                rollback_snapshots.append((path, existed, current))
-                _write_text_atomically(path, item.before)
+            if path.is_symlink() or path.resolve() != path.absolute():
+                raise RuntimeError(f"{path}: undo destination was redirected.")
+            current = path.read_text(encoding="utf-8") if path.exists() else None
+            if item.action == "create" and current is None:
+                continue
+            if force is not True and current != item.after:
+                raise RuntimeError(f"{path}: changed while undo was starting.")
+            restored = None if item.action == "create" else item.before
+            try:
+                _write_text_atomically(path, {"before": current, "after": restored})
+            except PublishedWriteError:
+                rollback_snapshots.append((path, restored, current))
+                raise
+            rollback_snapshots.append((path, restored, current))
             changed.append(str(path))
     except Exception as exc:
         rollback_errors: list[str] = []
-        for path, existed, content in reversed(rollback_snapshots):
+        for path, restored, previous in reversed(rollback_snapshots):
             try:
-                if existed:
-                    _write_text_atomically(path, content)
-                else:
-                    path.unlink(missing_ok=True)
+                _write_text_atomically(path, {"before": restored, "after": previous})
             except Exception as rollback_exc:
                 rollback_errors.append(f"{path}: {rollback_exc}")
-        if rollback_errors:
+        if rollback_errors or isinstance(exc, RecoveryRequired):
             return (
                 False,
                 "Undo failed and rollback was incomplete:\n"

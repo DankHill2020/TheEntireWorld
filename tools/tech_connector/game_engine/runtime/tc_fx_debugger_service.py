@@ -9,7 +9,6 @@ particles, events, budgets, and module stacks that the runtime evaluated.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import copy
 import math
 import statistics
 import time
@@ -68,6 +67,7 @@ def fx_debugger_capabilities() -> dict[str, Any]:
         "runtime_source": "effect_world_from_properties",
         "supports": [
             "deterministic_preview_trace",
+            "solver_selection_and_per_frame_execution",
             "particle_attribute_table",
             "emitter_live_counts",
             "event_timeline",
@@ -91,6 +91,7 @@ def run_fx_debug_session(
     breakpoints: Iterable[Mapping[str, Any] | FxDebugBreakpoint] = (),
     particle_limit: int = 256,
     capture_every: int = 1,
+    backend_order: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Run a bounded native preview and return inspectable frame evidence."""
 
@@ -102,7 +103,7 @@ def run_fx_debug_session(
     normalized_breakpoints = tuple(_breakpoint(item) for item in breakpoints)
     world = effect_world_from_properties(values)
     return _run_world_debug_session(
-        world,
+        world, backend_order=backend_order,
         frames_requested=frames_requested,
         rate=rate,
         normalized_breakpoints=normalized_breakpoints,
@@ -123,13 +124,15 @@ def run_fx_debug_world(
     breakpoints: Iterable[Mapping[str, Any] | FxDebugBreakpoint] = (),
     particle_limit: int = 256,
     capture_every: int = 1,
+    backend_order: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Trace a copy of the current live Garden world without mutating preview."""
 
     if getattr(world, "effect_system", None) is None:
         raise ValueError("FX debug trace requires an active effect system.")
+    from .tc_simulation_runtime_service import copy_simulation_world
     return _run_world_debug_session(
-        copy.deepcopy(world),
+        copy_simulation_world(world), backend_order=backend_order,
         frames_requested=max(1, min(3600, int(frame_count))),
         rate=max(1.0, min(480.0, float(frame_rate))),
         normalized_breakpoints=tuple(_breakpoint(item) for item in breakpoints),
@@ -143,6 +146,7 @@ def run_fx_debug_world(
 def _run_world_debug_session(
     world: Any,
     *,
+    backend_order: tuple[str, ...] | None,
     frames_requested: int,
     rate: float,
     normalized_breakpoints: Sequence[FxDebugBreakpoint],
@@ -158,9 +162,15 @@ def _run_world_debug_session(
     stop_reason = "frame_limit"
     triggered: dict[str, Any] | None = None
 
+    from .tc_simulation_ir_service import compile_simulation_world, execute_compiled_simulation
+    from .tc_simulation_runtime_service import SimulationRuntimeInstance
+
+    compiled = compile_simulation_world(
+        world, profile=SimulationRuntimeInstance.effect_profile(system.quality), backend_order=backend_order,
+    )
     for frame_index in range(frames_requested):
         started = time.perf_counter()
-        world.step(dt)
+        execution = execute_compiled_simulation(compiled, world, dt)
         frame_ms = (time.perf_counter() - started) * 1000.0
         timings.append(frame_ms)
         frame = capture_fx_debug_frame(
@@ -169,6 +179,13 @@ def _run_world_debug_session(
             frame_ms=frame_ms,
             particle_limit=capture_limit if frame_index % capture_stride == 0 else 0,
         )
+        frame["execution"] = {
+            key: execution[key] for key in (
+                "planned_backend", "execution_backend", "execution_device", "particle_count",
+                "gpu_resident", "resident_output", "readback_free",
+            )
+        }
+        frame["execution"]["fallback_reasons"] = list(execution["backend_receipt"].get("fallback_reasons") or [])
         frames.append(frame)
         triggered = _triggered_breakpoint(frame, normalized_breakpoints)
         if triggered is not None:
@@ -195,6 +212,7 @@ def _run_world_debug_session(
         "breakpoints": [asdict(item) for item in normalized_breakpoints],
         "triggered_breakpoint": triggered,
         "profile_overlay": overlay,
+        "execution_diagnostics": list(compiled.diagnostics),
         "cost_estimate": dict(cost_estimate),
         "validation_issues": [dict(item) for item in validation_issues],
         "module_stacks": _module_stack_readback(system),
@@ -251,6 +269,8 @@ def capture_fx_debug_frame(
                 "spawn_rate": float(emitter.spawn_rate),
                 "simulation_update_divisor": int(emitter.update_rate_divisor),
                 "renderer": _json_safe(dict(emitter.renderer)),
+                "renderers": _json_safe(list(emitter.renderers)),
+                "bursts": emitter.bursts,
             }
             for emitter in system.emitters
         ],
@@ -330,7 +350,7 @@ def _module_stack_readback(system: Any) -> list[dict[str, Any]]:
                 {
                     "index": index,
                     "type": module.module_type,
-                    "phase": module.phase,
+                    "phase": {"spawn": "particle_spawn", "update": "particle_update"}.get(module.phase, module.phase),
                     "enabled": bool(module.enabled),
                     "parameters": _json_safe(dict(module.parameters)),
                 }

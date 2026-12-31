@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import math
 from types import SimpleNamespace
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from tech_connector.game_engine.authoring.tc_physics_joint_service import (
     PHYSICS_JOINT_PRESETS,
@@ -40,6 +40,7 @@ class PhysicsAssetAutoSetupReceipt:
     bodies: list[dict[str, Any]]
     constraints: list[dict[str, Any]]
     animation_binding: dict[str, str]
+    joint_selection: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -58,6 +59,9 @@ def automatic_physics_asset(
     root_joint: str = "",
     preset: str = "balanced",
     include_leaf_joints: bool = False,
+    joint_selection: str = "auto",
+    include_joints: Iterable[str] = (),
+    exclude_joints: Iterable[str] = (),
 ) -> PhysicsAssetAutoSetupReceipt:
     """Generate editable bodies and constraints through the runtime ragdoll path."""
 
@@ -70,29 +74,8 @@ def automatic_physics_asset(
         root_joint=str(root_joint),
         density=float(settings["density"]),
         include_leaf_joints=bool(include_leaf_joints),
+        joint_selection=joint_selection, include_joints=include_joints, exclude_joints=exclude_joints,
     )
-    # The legacy runtime helper creates bodies and constraints in one sorted pass.
-    # Complete parent links after every body exists so name ordering cannot drop joints.
-    body_names = {str(value.get("name") or "") for value in world["entities"]}
-    existing_constraint_ids = {str(value.get("id") or "") for value in world["physics_joints"]}
-    for joint_id, joint in rig_graph.joints.items():
-        child_body = f"Ragdoll::{joint_id}"
-        parent_id = str(joint.get("parent_id") or "")
-        parent_body = f"Ragdoll::{parent_id}"
-        constraint_id = f"RagdollJoint::{joint_id}"
-        if child_body not in body_names or parent_body not in body_names or constraint_id in existing_constraint_ids:
-            continue
-        role = str(dict(joint.get("attributes") or {}).get("joint_role") or joint_id).casefold()
-        hinge = any(token in role for token in ("knee", "elbow"))
-        created = create_physics_joint(
-            world, constraint_id, parent_body, child_body, preset="ragdoll", settings={
-                "type": "hinge" if hinge else "cone_twist",
-                "minimum_limit": -5.0 if hinge else -35.0,
-                "maximum_limit": 145.0 if hinge else 35.0,
-            },
-        )
-        created["pose_drive"] = {"enabled": True, "strength": 0.8, "damping": 0.5}
-        existing_constraint_ids.add(constraint_id)
     bodies: list[dict[str, Any]] = []
     for entity in world["entities"]:
         rigid_body = dict(entity.get("rigid_body") or {})
@@ -112,7 +95,7 @@ def automatic_physics_asset(
     constraints = [dict(value) for value in world["physics_joints"]]
     return PhysicsAssetAutoSetupReceipt(
         len(bodies), len(constraints), bodies, constraints,
-        dict(manifest.get("animation_binding") or {}),
+        dict(manifest.get("animation_binding") or {}), manifest["joint_selection"],
     )
 
 

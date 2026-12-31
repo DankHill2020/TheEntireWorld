@@ -6,10 +6,11 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from .asset_metadata_service import _write_asset_json
+from .asset_family_types import AUDIO_PRODUCTION_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -18,12 +19,6 @@ from tech_connector.game_engine.runtime.audio_production_runtime_service import 
 
 AUDIO_PRODUCTION_SCHEMA = "tech_connector.audio_production.v1"
 AUDIO_PRODUCTION_RUNTIME_SCHEMA = "tech_connector.audio_production.runtime.v1"
-AUDIO_PRODUCTION_TYPES = frozenset({
-    "tc.audio_graph", "tc.audio_submix", "tc.dsp_effect_chain", "tc.audio_modulation_patch",
-    "tc.audio_parameter_collection", "tc.audio_concurrency_profile", "tc.dialogue_wave",
-    "tc.voice_profile", "tc.music_sequence", "tc.impulse_response", "tc.audio_bus",
-    "tc.audio_capture_profile",
-})
 
 
 @dataclass(frozen=True)
@@ -62,8 +57,7 @@ class AudioProductionAssetService:
         record = self._require(asset_id); properties = self.properties(asset_id); properties.update(deepcopy(dict(values or {})))
         payload = {"schema": AUDIO_PRODUCTION_SCHEMA, "type_id": record.asset_type,
                    "name": record.source_path.name.split(".", 1)[0], "properties": properties}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         self._register_dependencies(record, properties); return properties
 
     def validate(self, asset_id: str) -> list[AudioProductionIssue]:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import copy
+from tempfile import TemporaryDirectory
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -14,8 +17,35 @@ from tech_connector.game_engine.scene.federated_scene_service import load_federa
 LEVEL_ACTOR_EDIT_SCHEMA = "tech_connector.level_actor_edit.v1"
 
 LEVEL_ACTOR_TYPES = {
-    "empty", "point_light", "directional_light", "camera", "player_start", "trigger",
+    "empty", "cube", "point_light", "directional_light", "camera", "player_start", "trigger",
 }
+
+
+_placement = ContextVar("garden_actor_placement", default=None)
+
+
+@contextmanager
+def reserve_actor_ids(level_asset_id, content_hash, ids):
+    """Reserve unique IDs for one measured level edit. Never carry a reservation into another edit."""
+    token = _placement.set((level_asset_id, content_hash, iter(ids)))
+    try:
+        yield
+    finally:
+        _placement.reset(token)
+
+
+def _has_actor_review():
+    return _placement.get() is not None
+
+
+def _new_id(kind, *, default=None):
+    placement = _placement.get()
+    if placement is None:
+        return default or f"{kind}-{uuid.uuid4().hex}"
+    value = next(placement[2], "")
+    if not value.startswith(kind + "-"):
+        raise ValueError("The actor edit requested an unplanned identity.")
+    return value
 
 
 class LevelActorAuthoringService:
@@ -34,7 +64,7 @@ class LevelActorAuthoringService:
         mesh = self.database.asset(str(mesh_asset_id))
         if mesh is None or mesh.asset_type != "tc.static_mesh" or mesh.source_path.suffix.casefold() != ".obj":
             raise ValueError("Runtime render mesh must be an imported tc.static_mesh OBJ asset.")
-        record, document, blobs, world = self._load(level_asset_id)
+        record, document, blobs, world = self._load(level_asset_id, editing=True)
         matches = [row for row in world.get("entities") or () if isinstance(row, dict) and str(row.get("name") or "") == str(actor_name)]
         if len(matches) != 1:
             raise ValueError(f"Expected exactly one level actor named '{actor_name}', found {len(matches)}.")
@@ -43,13 +73,7 @@ class LevelActorAuthoringService:
             raise ValueError(f"Level actor '{actor_name}' is locked.")
         actor.setdefault("render", {})["mesh"] = str(mesh.source_path)
         document.metadata["runtime_world"] = world
-        save_federated_scene(record.source_path, document, blobs=blobs)
-        dependencies = [edge for edge in self.database.dependency_edges(record.asset_id) if edge[1] != f"actor_mesh:{actor_name}"]
-        dependencies.append((mesh.asset_id, f"actor_mesh:{actor_name}"))
-        self.database.register_asset(
-            record.source_path, record.asset_type, asset_id=record.asset_id,
-            metadata=record.metadata, dependencies=dependencies,
-        )
+        self._save(record, document, blobs, mesh=mesh, mesh_slot=f"actor_mesh:{actor_name}")
         return {
             "schema": LEVEL_ACTOR_EDIT_SCHEMA, "operation": "set_render_mesh",
             "level_asset_id": record.asset_id, "actor_name": str(actor_name),
@@ -108,8 +132,8 @@ class LevelActorAuthoringService:
         kind = str(actor_type or "empty").strip().casefold().replace(" ", "_")
         if kind not in LEVEL_ACTOR_TYPES:
             raise ValueError("Unsupported actor_type: " + kind)
-        actor_id = f"actor-{uuid.uuid4().hex}"
-        component_id = f"component-{uuid.uuid4().hex}"
+        actor_id = _new_id("actor")
+        component_id = _new_id("component")
         position = _vector(location, 0.0)
         step = max(0.0, float(placement_snap))
         if step:
@@ -117,7 +141,7 @@ class LevelActorAuthoringService:
         angles = _vector(rotation, 0.0)
         size = [max(0.001, value) for value in _vector(scale, 1.0)]
         labels = {
-            "empty": "EmptyActor", "point_light": "PointLight",
+            "empty": "EmptyActor", "cube":"Cube", "point_light": "PointLight",
             "directional_light": "DirectionalLight", "camera": "CameraActor",
             "player_start": "PlayerStart", "trigger": "TriggerVolume",
         }
@@ -138,21 +162,27 @@ class LevelActorAuthoringService:
                 "participation": {"editor": True, "play": True, "build": True, "reason": "engine_actor"},
                 "components": [{"component_id": component_id, "type": "transform", "enabled": True}],
             }
-            if kind in {"point_light", "directional_light"}:
+            if kind=='cube':
+                actor['render']={'mesh':'builtin:cube','base_color':[.5,.5,.5],'roughness':.65}
+                actor['collider']={'shape':'box','half_extents':[.5,.5,.5],'layer':2}
+                actor['components'].extend([
+                    {'component_id':_new_id("component"),'type':'mesh_renderer','enabled':True},
+                    {'component_id':_new_id("component"),'type':'collider','enabled':True}])
+            elif kind in {"point_light", "directional_light"}:
                 actor["light"] = {
                     "type": kind.removesuffix("_light"), "color": [1.0, 1.0, 1.0],
                     "intensity": 1000.0 if kind == "point_light" else 10.0, "cast_shadows": True,
                 }
-                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "light", "enabled": True})
+                actor["components"].append({"component_id": _new_id("component"), "type": "light", "enabled": True})
             elif kind == "camera":
                 actor["camera"] = {"fov_degrees": 60.0, "near_clip": 10.0, "far_clip": 100000.0}
-                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "camera", "enabled": True})
+                actor["components"].append({"component_id": _new_id("component"), "type": "camera", "enabled": True})
             elif kind == "player_start":
                 actor["spawn_point"] = {"player_index": 0, "enabled": True}
-                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "player_start", "enabled": True})
+                actor["components"].append({"component_id": _new_id("component"), "type": "player_start", "enabled": True})
             elif kind == "trigger":
                 actor["collision"] = {"shape": "box", "is_trigger": True, "size": [100.0, 100.0, 100.0]}
-                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "trigger", "enabled": True})
+                actor["components"].append({"component_id": _new_id("component"), "type": "trigger", "enabled": True})
             entities.append(actor)
             if select_created:
                 world["editor_selected_actor_ids"] = [actor_id]
@@ -194,13 +224,13 @@ class LevelActorAuthoringService:
             duplicates: list[dict[str, Any]] = []
             for row in rows:
                 duplicate = copy.deepcopy(row)
-                duplicate_id = f"actor-{uuid.uuid4().hex}"
+                duplicate_id = _new_id("actor")
                 duplicate["entity_id"] = duplicate_id
                 duplicate["name"] = f"{str(row.get('name') or 'Actor')} Copy"
                 duplicate["editor_locked"] = False
                 for component in duplicate.get("components") or ():
                     if isinstance(component, dict):
-                        component["component_id"] = f"component-{uuid.uuid4().hex}"
+                        component["component_id"] = _new_id("component")
                 transform = duplicate.setdefault("transform", {})
                 position = _vector(transform.get("position"), 0.0)
                 transform["position"] = [position[0] + 0.5, position[1], position[2] + 0.5]
@@ -230,6 +260,11 @@ class LevelActorAuthoringService:
                 if isinstance(row, dict) and str(row.get("parent_entity_id") or "") in deleted:
                     row["parent_entity_id"] = ""
             world["entities"] = survivors
+            if "editor_selected_actor_ids" in world:
+                world["editor_selected_actor_ids"] = [
+                    key for key in world["editor_selected_actor_ids"] if key not in deleted]
+            for key in deleted:
+                world.get("editor_isolation_visibility", {}).pop(key, None)
 
         receipt = self._edit(level_asset_id, actor_ids, "delete", mutate, skip_locked=True)
         receipt["actor_ids"] = tuple(deleted_ids)
@@ -279,6 +314,22 @@ class LevelActorAuthoringService:
         def mutate(world: dict[str, Any], _rows: list[dict[str, Any]]) -> None:
             world["editor_selected_actor_ids"] = list(wanted)
         return self._edit(level_asset_id, wanted, "set_selection", mutate)
+
+    def set_ground_response(
+        self, level_asset_id: str, actor_ids: Iterable[str], response: dict[str, Any] | str,
+    ) -> dict[str, Any]:
+        from ..runtime.ground_response import assign_ground_response, ground_actors
+
+        record, document, blobs, world = self._load(level_asset_id, editing=True)
+        rows = ground_actors(world["entities"], actor_ids)
+        assign_ground_response(rows, response)
+        document.metadata["runtime_world"] = world
+        self._save(record, document, blobs)
+        return {
+            "schema": LEVEL_ACTOR_EDIT_SCHEMA, "operation": "set_ground_response",
+            "level_asset_id": record.asset_id, "changed_count": len(rows),
+            "actor_ids": tuple(row.get("entity_id") or row["name"] for row in rows),
+        }
 
     def set_collision_profile(
         self, level_asset_id: str, actor_ids: Iterable[str], profile_name: str, *, component_name: str = "",
@@ -334,6 +385,9 @@ class LevelActorAuthoringService:
             raise ValueError(f"Expected a native Effect System asset: {effect_asset_id}")
         created: list[str] = []
         def mutate(_world: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+            if parameters and "formation" in parameters:
+                from ..runtime.player_effect_records import formation_fields
+                formation_fields(parameters, _world.get("entities", ()))
             for actor in rows:
                 component_id = f"component-{uuid.uuid4().hex}"; created.append(component_id)
                 actor.setdefault("components", []).append({
@@ -379,7 +433,7 @@ class LevelActorAuthoringService:
         self, level_asset_id: str, actor_ids: Iterable[str], operation: str,
         mutation: Callable[[dict[str, Any], list[dict[str, Any]]], None], *, skip_locked: bool = False,
     ) -> dict[str, Any]:
-        record, document, blobs, world = self._load(level_asset_id)
+        record, document, blobs, world = self._load(level_asset_id, editing=True)
         wanted = {str(value) for value in actor_ids if str(value)}
         selected = [row for row in world.get("entities") or () if isinstance(row, dict) and str(row.get("entity_id") or "") in wanted]
         missing = sorted(wanted - {str(row.get("entity_id") or "") for row in selected})
@@ -387,17 +441,58 @@ class LevelActorAuthoringService:
         if skip_locked: selected = [row for row in selected if not bool(row.get("editor_locked", False))]
         mutation(world, selected)
         document.metadata["runtime_world"] = world
-        save_federated_scene(record.source_path, document, blobs=blobs)
-        self.database.register_asset(
-            record.source_path, record.asset_type, asset_id=record.asset_id,
-            metadata=record.metadata, dependencies=self.database.dependency_edges(record.asset_id),
-        )
+        self._save(record, document, blobs)
         return {"schema": LEVEL_ACTOR_EDIT_SCHEMA, "operation": operation, "level_asset_id": record.asset_id, "actor_ids": tuple(str(row.get("entity_id") or "") for row in selected), "changed_count": len(selected)}
 
-    def _load(self, level_asset_id: str):
+    def _save(self, record, document, blobs, *, mesh=None, mesh_slot="", anchors=()):
+        """Compress off-lock, then compare the file and catalog before replacing either."""
+        from tech_connector.game_engine.assets.asset_metadata_service import read_asset_metadata
+        from tech_connector.services.project_edit.publication import publish_reviewed_archive
+
+        # The asset database has a single edge per level/resource pair. Per-actor
+        # ownership stays in the scene, even when actors are duplicated or removed.
+        surfaces = {
+            source["asset_id"]
+            for row in document.metadata["runtime_world"]["entities"]
+            if isinstance(source := row.get("surface_source"), dict)
+            and isinstance(source.get("asset_id"), str) and source["asset_id"]
+        }
+        path = record.source_path
+        with TemporaryDirectory(dir=path.parent, prefix=".tc-level-") as folder:
+            staged = save_federated_scene(Path(folder) / path.name, document, blobs=blobs)
+            with self.database.recovery_batch() as batch:
+                if batch.asset(record.asset_id) != record:
+                    raise ValueError("The level registration changed during the edit.")
+                sidecar = read_asset_metadata(path)
+                if record.metadata.get("metadata_sidecar") and (
+                    not sidecar or sidecar["asset_id"] != record.asset_id or sidecar["type_id"] != record.asset_type
+                ):
+                    raise ValueError("The level metadata changed during the edit.")
+                edges = [(key, slot) for key, slot in batch.dependency_edges(record.asset_id)
+                         if not slot.startswith("surface:")]
+                if anchors:
+                    from ..assets.asset_database_service import _file_hash
+                    for item in anchors:
+                        if batch.asset(item.asset_id) != item or _file_hash(item.source_path) != item.content_hash:
+                            raise ValueError(f"{item.source_path.name} changed during the level edit.")
+                if mesh is not None:
+                    if batch.asset(mesh.asset_id) != mesh:
+                        raise ValueError("The render mesh changed during the edit.")
+                    edges = [edge for edge in edges if edge[1] != mesh_slot]
+                    edges.append((mesh.asset_id, mesh_slot))
+                linked = {asset for asset, _ in edges}
+                edges.extend((key, "surface:material") for key in sorted(surfaces - linked))
+                publish_reviewed_archive(path, staged, record.content_hash)
+                batch.register_asset(path, record.asset_type, asset_id=record.asset_id,
+                                     metadata=record.metadata, dependencies=edges)
+
+    def _load(self, level_asset_id: str, *, editing: bool = False):
         record = self.database.asset(str(level_asset_id))
         if record is None or record.asset_type != "tc.level": raise KeyError(f"Expected tc.level asset: {level_asset_id}")
-        document, blobs = load_federated_scene(record.source_path)
+        placement = _placement.get()
+        if editing and placement is not None and placement[:2] != (record.asset_id, record.content_hash):
+            raise ValueError("The level changed after the actor edit was reviewed.")
+        document, blobs = load_federated_scene(record.source_path, expected_sha256=record.content_hash if editing else None)
         world = dict(document.metadata.get("runtime_world") or {}); world.setdefault("entities", [])
         return record, document, blobs, world
 

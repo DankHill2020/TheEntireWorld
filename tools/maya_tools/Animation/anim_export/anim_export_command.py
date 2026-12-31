@@ -46,7 +46,7 @@ def export_animation_to_fbx(export_path, namespace, start_frame, end_frame, node
     if nodes:
         if isinstance(nodes, str):
             nodes = [nodes]
-        cmd += ["--nodes", ",".join(nodes)]
+        cmd += ["--nodes", *nodes]
 
     if reference_paths:
         cmd += ["--reference_paths", (str(reference_paths))]
@@ -87,7 +87,6 @@ def run_export(cmd, maya_env, export_path):
         print(f"Export failed. Error output: \n{e.stderr}")
 
         raise RuntimeError(f"Export failed: {e}")
-        return None
 
 
 def export_animation_async(cmd, maya_env, export_path):

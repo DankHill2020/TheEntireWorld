@@ -9,7 +9,7 @@ from typing import Any, Iterable
 
 from .procedural_generation_service import ProceduralPayload
 from .procedural_mesh_service import join_meshes, mesh_from_data, mesh_to_data
-from .tc_mesh_modeling_service import MeshTopology
+from .tc_mesh_modeling_service import MeshTopology, _face_normal
 
 
 GEOMETRY_DOMAINS = ("point", "edge", "face", "corner", "spline", "instance")
@@ -53,14 +53,6 @@ def _first_mesh(inputs: list[ProceduralPayload]) -> tuple[str, dict[str, Any], M
             name = sorted(payload.meshes)[0]; data = deepcopy(payload.meshes[name])
             return name, data, mesh_from_data(data)
     raise ValueError("This node requires an upstream mesh.")
-
-
-def _face_normal(mesh: MeshTopology, face: tuple[int, ...]) -> tuple[float, float, float]:
-    a, b, c = (mesh.vertices[index] for index in face[:3])
-    ab = tuple(b[i] - a[i] for i in range(3)); ac = tuple(c[i] - a[i] for i in range(3))
-    normal = (ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0])
-    length = math.sqrt(sum(value * value for value in normal)) or 1.0
-    return tuple(value / length for value in normal)
 
 
 def _curve_points(node_id: str, operation: str, parameters: dict[str, Any]) -> ProceduralPayload:
@@ -154,8 +146,40 @@ def _normals(node_id: str, parameters: dict[str, Any], inputs: list[ProceduralPa
     return ProceduralPayload(meshes={name or node_id: data}, metadata={"active_mesh": name})
 
 
+def _pack_face_uvs(mesh: MeshTopology, padding: float) -> list[list[float]]:
+    """Give each polygon a padded cell, preserving aspect within its dominant plane."""
+    if not mesh.faces or not 0 <= padding < 0.5:
+        raise ValueError("Packed UVs need faces and cell padding in [0, 0.5).")
+    side = math.ceil(math.sqrt(len(mesh.faces)))
+    coordinates = []
+    for i, face in enumerate(mesh.faces):
+        normal = _face_normal(mesh, face)
+        axis = max(range(3), key=lambda j: abs(normal[j]))
+        left, right = (axis + 1) % 3, (axis + 2) % 3
+        if normal[axis] < 0:
+            left, right = right, left
+        points = [(mesh.vertices[k][left], mesh.vertices[k][right]) for k in face]
+        u, v = zip(*points)
+        mid_u, mid_v = (min(u) + max(u)) * 0.5, (min(v) + max(v)) * 0.5
+        scale = (1 - 2 * padding) / max(max(u) - min(u), max(v) - min(v))
+        row, column = divmod(i, side)
+        for x, y in points:
+            coordinates.append([(column + 0.5 + (x - mid_u) * scale) / side,
+                                (row + 0.5 + (y - mid_v) * scale) / side])
+    return coordinates
+
+
 def _generate_uv(node_id: str, parameters: dict[str, Any], inputs: list[ProceduralPayload]) -> ProceduralPayload:
-    name, data, mesh = _first_mesh(inputs); axis = str(parameters.get("projection") or "xz")
+    name, data, mesh = _first_mesh(inputs)
+    axis = str(parameters.get("projection") or "xz")
+    if axis == "packed":
+        uv = _pack_face_uvs(mesh, float(parameters.get("padding", 0.02)))
+        uv_name = str(parameters.get("set_name") or "uv")
+        layout = {"name": uv_name, "coordinates": uv, "face_vertex_indices": list(range(len(uv)))}
+        data["uv_sets"] = [item for item in data.get("uv_sets", []) if item.get("name") != uv_name] + [layout]
+        corners = data.setdefault("attributes", {}).setdefault("corner", {})
+        corners[uv_name] = GeometryField(uv_name, "corner", "vector", tuple(uv)).to_dict()
+        return ProceduralPayload(meshes={name or node_id: data}, metadata={"active_mesh": name, "uv_projection": axis})
     pairs = {"xy": (0, 1), "xz": (0, 2), "yz": (1, 2)}; left, right = pairs.get(axis, (0, 2))
     minimum = [min(point[component] for point in mesh.vertices) for component in (left, right)]
     maximum = [max(point[component] for point in mesh.vertices) for component in (left, right)]

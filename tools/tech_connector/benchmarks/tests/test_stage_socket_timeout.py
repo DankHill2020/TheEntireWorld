@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from tech_connector.services.project_edit_agent_service import ProjectEditPromptStage
-from tech_connector.services import project_edit_workflow_part_08 as workflow
+from tech_connector.services.project_edit.workflow import model_requests as workflow
 
 
 class StageSocketTimeoutTests(unittest.TestCase):

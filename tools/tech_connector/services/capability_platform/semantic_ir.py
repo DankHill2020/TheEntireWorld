@@ -34,12 +34,16 @@ class CapabilityProgram:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "CapabilityProgram":
+        from ..execution_conditions import has_conditions
+
+        if has_conditions(dict(payload)):
+            raise ValueError("Conditional action graphs require a reviewed condition before conversion.")
         return cls(
             id=str(payload.get("id") or "anonymous"),
             steps=tuple(CapabilityStep(
                 id=str(item["id"]), capability_id=str(item["capability_id"]),
                 arguments=dict(item.get("arguments") or {}),
-                depends_on=tuple(item.get("depends_on") or ()), when=str(item.get("when") or ""),
+                depends_on=tuple(item.get("depends_on") or ()), when=str(item.get("when", "")),
             ) for item in payload.get("steps", ())),
             inputs=dict(payload.get("inputs") or {}), metadata=dict(payload.get("metadata") or {}),
         )

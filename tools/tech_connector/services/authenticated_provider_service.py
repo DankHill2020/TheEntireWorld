@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 import os
@@ -178,8 +180,11 @@ def provider_account_status(
         connected = completed.returncode == 0
         detail = "Connected through official account login." if connected else "Sign in is required."
     except (OSError, subprocess.SubprocessError) as exc:
-        connected = False
-        detail = f"Could not check login status: {exc}"
+        # A transient launch or timeout failure is not a cached sign-out.
+        _STATUS_CACHE.pop(provider_id, None)
+        return ProviderAccountStatus(
+            provider_id, executable, True, False, f"Could not check login status: {exc}"
+        )
 
     result = ProviderAccountStatus(
         provider_id,
@@ -231,7 +236,11 @@ def _combined_prompt(
     parts = []
     if system:
         parts.append(f"System instructions:\n{system}")
-    parts.append("Do not edit files or run tools. Return only the requested response.")
+    if system and "Tech Connector scoped development tools v1" in system:
+        parts.append("Request scoped operations only through the documented tc_tool JSON. "
+                     "Do not edit files directly or use external tools.")
+    else:
+        parts.append("Do not edit files or run tools. Return only the requested response.")
     if response_format == "json" or isinstance(response_format, dict):
         parts.append("Return valid JSON only, without a Markdown fence.")
     if isinstance(response_format, dict):
@@ -264,6 +273,76 @@ def _extract_text(payload: Any) -> str:
     return ""
 
 
+_active_usage = ContextVar("tc_cloud_usage", default=None)
+
+
+@contextmanager
+def collect_cloud_usage():
+    """Collect counters for one inference, independent of provider and worker thread."""
+    counters = {}
+    token = _active_usage.set(counters)
+    try:
+        yield counters
+    finally:
+        _active_usage.reset(token)
+
+
+def record_cloud_usage(response: Any) -> None:
+    """Collect only reported numeric usage. Missing fields and prices stay unknown."""
+    totals = _active_usage.get()
+    if totals is None or not isinstance(response, dict):
+        return
+    usage = response.get("usage") or response.get("usageMetadata")
+    if not isinstance(usage, dict):
+        return
+    inputs = usage.get("input_tokens_details") or usage.get("prompt_tokens_details")
+    outputs = usage.get("output_tokens_details") or usage.get("completion_tokens_details")
+    inputs = inputs if isinstance(inputs, dict) else {}
+    outputs = outputs if isinstance(outputs, dict) else {}
+    counts = {
+        "input_tokens": usage.get("input_tokens", usage.get("prompt_tokens", usage.get("promptTokenCount"))),
+        "output_tokens": usage.get("output_tokens", usage.get("completion_tokens", usage.get("candidatesTokenCount"))),
+        "cached_input_tokens": usage.get("cached_input_tokens", usage.get("cache_read_input_tokens",
+                                 usage.get("cachedContentTokenCount", inputs.get("cached_tokens")))),
+        "cache_write_input_tokens": usage.get("cache_write_input_tokens", usage.get("cache_creation_input_tokens")),
+        "reasoning_output_tokens": usage.get("reasoning_output_tokens",
+                                       usage.get("thoughtsTokenCount", outputs.get("reasoning_tokens"))),
+    }
+    for name, count in counts.items():
+        if type(count) is int and count >= 0:
+            totals[name] = totals.get(name, 0) + count
+
+
+def _completed_codex_turn(stdout: str) -> tuple[str, dict[str, Any]] | None:
+    """Accept one complete JSONL turn. A partial or failed stream has no final reply."""
+    message = ""
+    terminal = None
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        if terminal is not None:
+            return None
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(event, dict):
+            return None
+        kind = event.get("type")
+        if not isinstance(kind, str) or kind in {"turn.failed", "turn.aborted", "turn.cancelled"}:
+            return None
+        if kind == "turn.started":
+            message = ""
+        elif kind == "item.completed":
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+                message = text if isinstance(text, str) else ""
+        elif kind == "turn.completed":
+            terminal = event
+    return (message, terminal) if terminal is not None else None
+
+
 def _run_provider(
     command: list[str],
     *,
@@ -272,6 +351,7 @@ def _run_provider(
     cwd: str | Path | None = None,
     env: dict[str, str] | None = None,
 ) -> str:
+    codex_jsonl = command[1:2] == ["exec"] and "--json" in command
     if command:
         command = _build_cmd(command[0], command[1:])
     completed = subprocess.run(
@@ -293,9 +373,20 @@ def _run_provider(
         )
 
     output = completed.stdout.strip()
+    if codex_jsonl:
+        turn = _completed_codex_turn(output)
+        if turn is None:
+            raise RuntimeError("Codex did not complete its turn successfully.")
+        message, terminal = turn
+        record_cloud_usage(terminal)
+        if not message.strip():
+            raise RuntimeError("Codex completed without a final agent message.")
+        return message
     try:
-        value = _extract_text(json.loads(output))
+        response = json.loads(output)
+        value = _extract_text(response)
         if value:
+            record_cloud_usage(response)
             return value
     except json.JSONDecodeError:
         pass
@@ -306,6 +397,10 @@ def _run_provider(
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "turn.completed":
+            record_cloud_usage(event)
         if event.get("type") == "item.completed":
             item = event.get("item") or {}
             if item.get("type") == "agent_message":

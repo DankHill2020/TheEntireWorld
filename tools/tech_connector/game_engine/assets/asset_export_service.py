@@ -55,6 +55,15 @@ class AssetExportService:
         include_dependencies: bool = True,
         require_ready: bool = False,
     ) -> AssetExportReceipt:
+        from .package_readback import current_export
+
+        active = current_export()
+        if active is not None:
+            return active.publish(self, asset_ids, destination, target, include_dependencies, require_ready)
+        return self._export_package(asset_ids, destination, target, include_dependencies, require_ready)
+
+    def _export_package(self, asset_ids, destination, target, include_dependencies, require_ready, *,
+                        publication_id=None) -> AssetExportReceipt:
         provider = str(target or "generic").casefold()
         if provider not in EXPORT_TARGETS: raise ValueError(f"Unsupported export target: {target}")
         requested = tuple(dict.fromkeys(str(value) for value in asset_ids if str(value)))
@@ -99,6 +108,8 @@ class AssetExportService:
             mode = row["conversion"]["mode"]
             summary["modes"][mode] = summary["modes"].get(mode, 0) + 1
         manifest = {"schema": "tech_connector.export_package.v2", "target": provider, "project": self.project_root.name, "requested_asset_ids": list(requested), "dependency_closed": bool(include_dependencies), "conversion_ready": not blockers and not missing, "conversion_summary": summary, "assets": rows}
+        if publication_id:
+            manifest["publication_id"] = publication_id
         manifest_path = root / "tech_connector_export.json"; manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
         conversion_report_path = root / "conversion_report.json"
         conversion_report_path.write_text(json.dumps({
@@ -127,8 +138,19 @@ class AssetExportService:
 
     @staticmethod
     def _write_adapter(root: Path, target: str, rows: list[dict[str, Any]]) -> Path | None:
-        if target == "unreal":
-            path = root / "ImportToUnreal.py"; path.write_text("""# Run in Unreal's Python console. One task is required per source file.
+        adapter = adapter_source(target, rows)
+        if adapter is None:
+            return None
+        name, source = adapter
+        path = root / name
+        path.write_text(source, encoding="utf-8")
+        return path
+
+
+def adapter_source(target, rows):
+    """The portable adapter template is part of the package format."""
+    if target == "unreal":
+        return "ImportToUnreal.py", """# Run in Unreal's Python console. One task is required per source file.
 import json, pathlib, unreal
 root = pathlib.Path(__file__).parent
 data = json.loads((root / 'tech_connector_export.json').read_text(encoding='utf-8'))
@@ -148,12 +170,11 @@ if tasks:
 blocked = [row for row in data['assets'] if not row.get('conversion', {}).get('ready')]
 if blocked:
     unreal.log_warning(f'Tech Connector preserved {len(blocked)} source asset(s) that require baking or a native adapter; see conversion_report.json.')
-""", encoding="utf-8"); return path
-        if target == "unity":
-            ready_files = [row["source"] for row in rows if row["conversion"]["ready"] and row["conversion"]["mode"] == "direct_import"]
-            literals = ",\n        ".join(json.dumps(value) for value in ready_files)
-            path = root / "ImportToUnity.cs"
-            path.write_text(f"""// Put this file under Assets/Editor, then run Tools > Tech Connector > Import Package.
+"""
+    if target == "unity":
+        ready_files = [row["source"] for row in rows if row["conversion"]["ready"] and row["conversion"]["mode"] == "direct_import"]
+        literals = ",\n        ".join(json.dumps(value) for value in ready_files)
+        return "ImportToUnity.cs", f"""// Put this file under Assets/Editor, then run Tools > Tech Connector > Import Package.
 #if UNITY_EDITOR
 using System.IO;
 using UnityEditor;
@@ -182,10 +203,9 @@ public static class TechConnectorPackageImporter
     }}
 }}
 #endif
-""", encoding="utf-8")
-            return path
-        if target == "blender":
-            path = root / "ImportToBlender.py"; path.write_text("""# Run from Blender's Scripting workspace.\nimport json, pathlib, bpy\nroot = pathlib.Path(__file__).parent\ndata = json.loads((root / 'tech_connector_export.json').read_text())\nfor row in data['assets']:\n p = root / row['source']; ext = p.suffix.lower()\n if ext == '.fbx': bpy.ops.import_scene.fbx(filepath=str(p))\n elif ext in {'.gltf','.glb'}: bpy.ops.import_scene.gltf(filepath=str(p))\n elif ext == '.obj': bpy.ops.wm.obj_import(filepath=str(p))\n""", encoding="utf-8"); return path
-        if target in {"maya", "houdini"}:
-            path = root / f"IMPORT_{target.upper()}.md"; path.write_text(f"# Tech Connector → {target.title()}\n\nImport interchange-ready files under `Content/`. `tech_connector_export.json` preserves UUIDs, types, dependencies, and metadata for an importer or pipeline script. Native Tech Connector authoring files are retained as source data rather than silently flattened.\n", encoding="utf-8"); return path
-        return None
+"""
+    if target == "blender":
+        return "ImportToBlender.py", """# Run from Blender's Scripting workspace.\nimport json, pathlib, bpy\nroot = pathlib.Path(__file__).parent\ndata = json.loads((root / 'tech_connector_export.json').read_text())\nfor row in data['assets']:\n p = root / row['source']; ext = p.suffix.lower()\n if ext == '.fbx': bpy.ops.import_scene.fbx(filepath=str(p))\n elif ext in {'.gltf','.glb'}: bpy.ops.import_scene.gltf(filepath=str(p))\n elif ext == '.obj': bpy.ops.wm.obj_import(filepath=str(p))\n"""
+    if target in {"maya", "houdini"}:
+        return f"IMPORT_{target.upper()}.md", f"# Tech Connector → {target.title()}\n\nImport interchange-ready files under `Content/`. `tech_connector_export.json` preserves UUIDs, types, dependencies, and metadata for an importer or pipeline script. Native Tech Connector authoring files are retained as source data rather than silently flattened.\n"
+    return None

@@ -21,6 +21,7 @@ from reasoning_runtime.engine.progress_events import ActivityEvent, EngineResult
 from reasoning_runtime.engine.request_context import RequestContext
 from reasoning_runtime.prompt import extract_plan_verification
 from tech_connector.services.context_providers import ContextItem, ContextProviderRegistry
+from tech_connector.services.execution_conditions import has_conditions
 
 ProgressCallback = Callable[[ProgressEvent], None]
 ActivityCallback = Callable[[ActivityEvent], None]
@@ -32,6 +33,48 @@ CAP_PYTHON_SYMBOLS = "python_symbols"
 CAP_WORKFLOW_GRAPH = "workflow_graph"
 CAP_DCC_CONNECTION = "dcc_connection"
 CAP_LLM = "llm"
+
+
+_CONDITION_REVIEW = (
+    "Review the conditional operation and its prerequisite before running it. "
+    "Only a fresh observation can select a branch."
+)
+
+
+def _conditional_request(decision, context):
+    extras = context.extras or {}
+    return has_conditions((decision, extras.get("prompt_execution_context"), extras.get("request_goal_graph")))
+
+
+def _scheduling_graph(value):
+    """Read restored goal lists and keyed rows without flattening branch metadata."""
+    invalid = {"valid": False, "invalid_dependencies": ["Invalid workflow goal records."]}
+    if isinstance(value, (list, tuple)):
+        value = {"goals": value}
+    if not isinstance(value, dict):
+        return invalid
+    graph = dict(value)
+    for key in ("goals", "tasks", "ordered_goals"):
+        rows = graph.get(key)
+        if rows is None:
+            continue
+        if isinstance(rows, dict):
+            if not all(isinstance(row, dict) for row in rows.values()):
+                return invalid
+            rows = graph[key] = [
+                row if row.get("task_id") or row.get("goal_id") else {**row, "task_id": identifier}
+                for identifier, row in rows.items()
+            ]
+        if not isinstance(rows, (list, tuple)) or not all(isinstance(row, dict) for row in rows):
+            return invalid
+    return graph
+
+
+def _wait_for_condition(decision, **details):
+    return EngineResult(
+        action="clarify", label="Waiting for condition", text=_CONDITION_REVIEW,
+        metadata={"result_type": "condition_not_satisfied", "route_decision": decision, **details},
+    )
 
 
 class PromptRouteHandler(Protocol):
@@ -133,6 +176,8 @@ class DeterministicCapabilityProgramRouteHandler:
 
         extras = dict(context.extras or {})
         program = extras.get("capability_program") or decision.get("capability_program")
+        if _conditional_request(decision, context) or has_conditions(program):
+            return _wait_for_condition(decision)
         if not isinstance(program, dict):
             return EngineResult(
                 action="error", label="Capability Program",
@@ -209,7 +254,7 @@ class DeterministicCapabilityProgramRouteHandler:
                     "route_decision": decision, "handler_id": self.handler_id,
                 },
             )
-        if bool(extras.get("capability_preview_only", False)):
+        if extras.get("capability_preview_only") or decision.get("operation_mode") == "preview":
             card = build_experience_card(compiled_plan, context=capability_context)
             platform.timeline.append({
                 "program_id": card.program_id, "fingerprint": card.fingerprint,
@@ -221,14 +266,20 @@ class DeterministicCapabilityProgramRouteHandler:
                 metadata={
                     "engine_path": "capability_platform", "result_type": "capability_program_preview",
                     "capability_experience": card.to_dict(), "route_decision": decision,
-                    "capability_program": program,
+                    "capability_program": {
+                        **program,
+                        "metadata": {**dict(program.get("metadata") or {}),
+                                     "reviewed_contract": compiled_plan.contract_digest,
+                                     "reviewed_bindings": platform.runtime.review_bindings(compiled_plan),
+                                     "target_lock": card.target_lock},
+                    },
                     "handler_id": self.handler_id,
                 },
             )
         card = build_experience_card(compiled_plan, context=capability_context)
         receipt = platform.execute(
             program,
-            approval_granted=bool(extras.get("capability_approval_granted", False)),
+            approval_granted=extras.get("capability_approval_granted") is True,
             context=capability_context,
             progress=lambda event: emit(ProgressEvent(
                 "capability_step",
@@ -238,17 +289,29 @@ class DeterministicCapabilityProgramRouteHandler:
             )),
         )
         succeeded = receipt.status == "completed"
+        has_writes = any(spec.mutating for spec in compiled_plan.specs)
+        if receipt.status == "contract_changed":
+            message = "A tool definition changed after preview. Review the new plan before applying."
+        elif receipt.status == "binding_changed":
+            message = "A tool implementation or check changed after preview. Review the new plan before applying."
+        elif not succeeded:
+            message = f"Capability execution stopped ({receipt.status.replace('_', ' ')})."
+        elif has_writes:
+            steps = "one step" if len(receipt.results) == 1 else f"{len(receipt.results)} steps"
+            message = f"Ran {steps}. The resulting changes still need independent verification."
+        else:
+            message = f"Completed {len(receipt.results)} deterministic capability step(s)."
+        if getattr(receipt, "timeline_warning", ""):
+            message += " " + receipt.timeline_warning
         return EngineResult(
             action="answer" if succeeded else "error",
             label="Capability Program",
-            text=(
-                f"Completed {len(receipt.results)} deterministic capability step(s)."
-                if succeeded else f"Capability execution stopped: {receipt.status.replace('_', ' ')}."
-            ),
+            text=message,
             metadata={
                 "engine_path": "capability_platform",
                 "result_type": "capability_program_result",
                 "capability_receipt": receipt.to_dict(),
+                **({"execution_verified": False} if has_writes else {}),
                 "capability_experience": card.to_dict(),
                 "capability_undo_available": bool(receipt.undo),
                 "capability_undo": list(receipt.undo),
@@ -270,6 +333,8 @@ class NativeEngineCapabilityRouteHandler:
         emit: ProgressCallback,
         activity: ActivityCallback | None = None,
     ) -> EngineResult:
+        if _conditional_request(decision, context):
+            return _wait_for_condition(decision)
         from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
         from tech_connector.game_engine.integration.gameplay_feature_assessment_service import (
             assess_native_gameplay_features,
@@ -298,6 +363,7 @@ class NativeEngineCapabilityRouteHandler:
         target_identifier = str(decision.get("target_identifier") or "")
         if target_identifier.startswith("native."):
             from tech_connector.game_engine.integration.native_editor_operation_service import (
+                NativeRollbackIncomplete,
                 execute_native_editor_operation,
                 native_editor_operation_catalog,
             )
@@ -342,7 +408,7 @@ class NativeEngineCapabilityRouteHandler:
                         "route_decision": decision,
                     },
                 )
-            if operation.mutates_project and not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+            if operation.mutates_project and not _is_approved(decision):
                 locked_decision = dict(decision)
                 locked_decision["keyword_args"] = dict(params)
                 locked_decision["locked_native_asset_id"] = str(
@@ -372,6 +438,7 @@ class NativeEngineCapabilityRouteHandler:
                     text=f"Native editor operation failed: {exc}",
                     metadata={
                         "result_type": "native_operation_failed",
+                        "requires_reconciliation": isinstance(exc, NativeRollbackIncomplete),
                         "operation": target_identifier,
                         "arguments": params,
                         "error": str(exc),
@@ -379,8 +446,9 @@ class NativeEngineCapabilityRouteHandler:
                     },
                 )
             result_text = (
-                f"Completed `{target_identifier}`.\n"
-                f"Verified: {bool(result['verified'])}\n"
+                (f"Completed `{target_identifier}`.\n" if result["verified"] else
+                 f"Dispatched `{target_identifier}`. Inspect its result before retrying.\n")
+                + f"Verified: {bool(result['verified'])}\n"
                 f"Affected asset: `{result.get('affected_asset_id') or 'none'}`"
             )
             if target_identifier == "native.competitive_readiness_report":
@@ -402,6 +470,7 @@ class NativeEngineCapabilityRouteHandler:
                 metadata={
                     "engine_path": "prompt_dispatch",
                     "result_type": "native_editor_operation",
+                    "requires_reconciliation": result.get("requires_reconciliation", False),
                     "operation_result": result,
                     "route_decision": decision,
                 },
@@ -451,7 +520,7 @@ class NativeEngineCapabilityRouteHandler:
                     text="Provide values for: " + ", ".join(missing),
                     metadata={"result_type": "missing_native_gameplay_arguments", "missing": missing, "route_decision": decision},
                 )
-            if not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+            if not _is_approved(decision):
                 return EngineResult(
                     action="clarify",
                     label="Native Gameplay Edit Confirmation",
@@ -496,7 +565,7 @@ class NativeEngineCapabilityRouteHandler:
                     text="Provide values for: " + ", ".join(missing),
                     metadata={"result_type": "missing_native_asset_arguments", "missing": missing, "route_decision": decision},
                 )
-            if not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+            if not _is_approved(decision):
                 return EngineResult(
                     action="clarify",
                     label="Native Asset Operation Confirmation",
@@ -531,7 +600,7 @@ class NativeEngineCapabilityRouteHandler:
                 format_native_asset_compile,
             )
 
-            if not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+            if not _is_approved(decision):
                 return EngineResult(
                     action="clarify",
                     label="Native Asset Compile Confirmation",
@@ -602,6 +671,13 @@ class NativeEngineCapabilityRouteHandler:
         )
 
 
+# These creators return a set of roles with no primary asset. A later step
+# must name its target even when another creation or selection is available.
+_NATIVE_ASSET_SETS = frozenset({
+    "create_character_surface_materials", "create_starter_character", "create_game_project_from_template",
+})
+
+
 @dataclass
 class NativeOperationSequenceRouteHandler:
     handler_id: str = "NativeOperationSequenceHandler"
@@ -614,18 +690,18 @@ class NativeOperationSequenceRouteHandler:
         emit: ProgressCallback,
         activity: ActivityCallback | None = None,
     ) -> EngineResult:
+        if _conditional_request(decision, context):
+            return _wait_for_condition(decision)
         from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
-        from tech_connector.game_engine.assets.asset_operations_service import AssetOperationsService
         from tech_connector.game_engine.integration.native_editor_operation_service import (
-            _restore_asset_checkpoint,
-            execute_native_editor_operation,
             native_editor_operation_catalog,
-        )
-        from tech_connector.game_engine.integration.native_editor_undo_service import (
-            NativeEditorUndoJournal,
         )
 
         project_root = str((context.project_roots or ("",))[0] or "")
+        if not project_root:
+            return EngineResult(action="clarify", label="Native Operation Sequence",
+                                text="Select a project before preparing this sequence.",
+                                metadata={"result_type":"missing_native_project"})
         extras = dict(context.extras or {})
         database = extras.get("asset_database")
         if not isinstance(database, AssetDatabase):
@@ -638,8 +714,10 @@ class NativeOperationSequenceRouteHandler:
         catalog = native_editor_operation_catalog()
         operations = [dict(row or {}) for row in decision.get("operations") or []]
         prepared = []
-        available_asset = active_asset
-        prior_produces_asset = False
+        producer_index = None
+        if not operations:
+            return EngineResult(action="error", label="Native Operation Sequence",
+                                text="No operations were provided.", metadata={"result_type":"native_sequence_invalid"})
         for row in operations:
             key = str(row.get("operation") or "")
             operation = catalog.get(key)
@@ -650,10 +728,15 @@ class NativeOperationSequenceRouteHandler:
                     metadata={"result_type": "native_sequence_invalid", "route_decision": decision},
                 )
             params = dict(row.get("keyword_args") or {})
-            if "asset_id" in operation.required and available_asset:
-                params.setdefault("asset_id", available_asset)
+            source_index = None
+            if "asset_id" in operation.required and not params.get("asset_id"):
+                if producer_index is not None:
+                    if prepared[producer_index]["operation"].method not in _NATIVE_ASSET_SETS:
+                        source_index = producer_index
+                elif active_asset:
+                    params["asset_id"] = active_asset
             missing = [name for name in operation.required if params.get(name) in (None, "")]
-            unresolved = [name for name in missing if not (name == "asset_id" and prior_produces_asset)]
+            unresolved = [name for name in missing if not (name == "asset_id" and source_index is not None)]
             if unresolved:
                 return EngineResult(
                     action="clarify", label="Native Operation Sequence",
@@ -665,14 +748,16 @@ class NativeOperationSequenceRouteHandler:
                         "route_decision": decision,
                     },
                 )
-            prepared.append({"operation": operation, "arguments": params})
-            prior_produces_asset = prior_produces_asset or operation.method.startswith("create_")
+            prepared.append({"operation": operation, "arguments": params, "asset_source": source_index})
+            if operation.mutates_project and operation.method.startswith("create_"):
+                producer_index = len(prepared) - 1
 
         if decision.get("operation_mode") == "preview":
             return EngineResult(
                 action="answer", label="Native Operation Sequence Preview",
                 text="Native sequence preview\n" + "\n".join(
                     f"{index}. {item['operation'].key} {json.dumps(item['arguments'], sort_keys=True, default=str)}"
+                    + (f" using asset from step {item['asset_source'] + 1}" if item["asset_source"] is not None else "")
                     for index, item in enumerate(prepared, 1)
                 ) + "\nNothing has been executed.",
                 metadata={
@@ -685,8 +770,11 @@ class NativeOperationSequenceRouteHandler:
                     "route_decision": decision,
                 },
             )
-        approved = bool(decision.get("approved") or decision.get("confirmation_accepted"))
-        if decision.get("requires_confirmation") and not approved:
+        approved = _is_approved(decision)
+        if not approved and (decision.get("requires_confirmation") or
+                             any(item["operation"].mutates_project for item in prepared)):
+            locked = {**decision, "operations":[{**row, "keyword_args":dict(item["arguments"])}
+                                                for row,item in zip(operations, prepared)]}
             return EngineResult(
                 action="clarify", label="Native Operation Sequence Confirmation",
                 text="Ready to run this ordered native sequence: " + ", ".join(
@@ -695,82 +783,129 @@ class NativeOperationSequenceRouteHandler:
                 metadata={
                     "result_type": "native_sequence_confirmation_required",
                     "operations": [item["operation"].key for item in prepared],
-                    "route_decision": decision,
+                    "route_decision": locked,
                 },
             )
 
-        completed = []
-        checkpoints = []
-        created_assets = []
-        current_asset = active_asset
-        sequence_journal = NativeEditorUndoJournal(project_root, database)
-        sequence_undo_token = ""
-        if any(item["operation"].mutates_project for item in prepared):
-            sequence_undo_token = sequence_journal.begin(
-                "native.operation_sequence",
-                {
-                    "asset_id": active_asset,
-                    "operations": [
-                        item["operation"].key for item in prepared
-                    ],
-                },
-            )
+        from ..execution_journal import BusyTarget, hold_targets
         try:
-            for item in prepared:
+            with hold_targets({}, project_root):
+                return self._run_sequence(prepared, project_root, database, decision)
+        except BusyTarget as exc:
+            return EngineResult(action="error", label="Native Operation Sequence", text=str(exc),
+                                metadata={"result_type": "native_sequence_busy", "executed": False})
+
+    @staticmethod
+    def _run_sequence(prepared, project_root, database, decision):
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            NativeRollbackIncomplete, execute_native_editor_operation,
+        )
+        from tech_connector.game_engine.integration.native_editor_undo_service import NativeEditorUndoJournal
+
+        completed = []
+        created_assets = set()
+        created_sources = {}
+        affected_asset_id = ""
+        touched = {}
+        journal = NativeEditorUndoJournal(project_root, database)
+        sequence_undo_token = ""
+        sequence_undo = None
+
+        def checkpoint_changes():
+            changes = {"created": created_assets, "expected_states": touched}
+            if created_sources:
+                changes["created_sources"] = created_sources
+            return changes
+
+        try:
+            if any(item["operation"].mutates_project for item in prepared):
+                sequence_undo_token = journal.begin("native.operation_sequence", {
+                    "steps": [{"operation": item["operation"].key, "arguments": item["arguments"]}
+                              for item in prepared],
+                    "operations": [item["operation"].key for item in prepared],
+                    **{f"step_{i}_{k}": v for i, item in enumerate(prepared)
+                       for k, v in item["arguments"].items() if k == "asset_id" or k.endswith("_asset_id")},
+                })
+                baseline = journal.baseline(sequence_undo_token)
+            for number, item in enumerate(prepared, 1):
+                if created_sources:
+                    journal.check_sources(created_sources)
                 operation = item["operation"]
                 params = dict(item["arguments"])
-                if "asset_id" in operation.required and not params.get("asset_id") and current_asset:
-                    params["asset_id"] = current_asset
-                record = database.asset(str(params.get("asset_id") or "")) if params.get("asset_id") else None
-                if record and record.source_path.is_file():
-                    checkpoints.append((record, record.source_path.read_bytes(), database.dependency_edges(record.asset_id)))
+                if item["asset_source"] is not None:
+                    source = completed[item["asset_source"]]
+                    bound_asset = source.get("affected_asset_id")
+                    if (not bound_asset or set(source.get("created_asset_ids") or ()) != {bound_asset}
+                            or database.asset(bound_asset) is None):
+                        raise ValueError("The referenced creation must supply exactly one verified asset.")
+                    params["asset_id"] = bound_asset
+                if operation.mutates_project:
+                    for asset_id, state in {**baseline, **touched}.items():
+                        journal.assert_unchanged(asset_id, state)
+                    journal.start_sequence_step(sequence_undo_token, number)
                 result = execute_native_editor_operation(
-                    project_root,
-                    database,
-                    operation.key,
-                    params,
-                    record_undo=False,
+                    project_root, database, operation.key, params, record_undo=False,
                 )
-                next_asset = str(result.get("affected_asset_id") or "")
-                if next_asset and database.asset(next_asset) is not None:
-                    if record is None and next_asset != active_asset:
-                        created_assets.append(next_asset)
-                    current_asset = next_asset
+                if result.get("verified") is not True:
+                    raise NativeRollbackIncomplete("The native editor could not verify the change.")
+                if operation.mutates_project:
+                    after = result.get("expected_states")
+                    created = set(result.get("created_asset_ids") or ())
+                    if not isinstance(after, dict) or not created.issubset(after):
+                        raise NativeRollbackIncomplete("Missing ownership evidence for native changes.")
+                    sources = result.get("created_sources", {})
+                    if (not isinstance(sources, dict)
+                            or not all(isinstance(p, str) and Path(p).is_absolute() for p in sources)
+                            or len({Path(p) for p in (*created_sources, *sources)})
+                            != len(created_sources) + len(sources)):
+                        raise NativeRollbackIncomplete("Missing or duplicate native source ownership.")
+                    target = result.get("affected_asset_id")
+                    if operation.method in _NATIVE_ASSET_SETS:
+                        if not created or created != after.keys() or (target and target not in created):
+                            raise NativeRollbackIncomplete("The creation did not supply a verified asset set.")
+                        affected_asset_id = ""
+                    elif operation.method.startswith("create_") and (not target or database.asset(target) is None):
+                        raise NativeRollbackIncomplete("The creation did not return an existing asset.")
+                    elif target:
+                        affected_asset_id = target
+                    created_assets.update(created)
+                    created_sources.update(sources)
+                    touched.update(after)
+                    journal.finish_sequence_step(sequence_undo_token, number, **checkpoint_changes())
                 completed.append(result)
-        except Exception as exc:
-            for record, payload, edges in reversed(checkpoints):
-                _restore_asset_checkpoint(database, record, payload, edges)
-            for asset_id in reversed(list(dict.fromkeys(created_assets))):
-                if database.asset(asset_id) is not None:
-                    try:
-                        AssetOperationsService(project_root, database).delete_asset(asset_id)
-                    except Exception:
-                        pass
             if sequence_undo_token:
-                sequence_journal.discard(sequence_undo_token)
+                sequence_undo = journal.commit(sequence_undo_token, **checkpoint_changes())
+        except Exception as exc:
+            failures = [str(exc)] if isinstance(exc, NativeRollbackIncomplete) else []
+            if sequence_undo_token and not failures:
+                try:
+                    if touched or created_sources:
+                        journal.commit(sequence_undo_token, **checkpoint_changes())
+                        journal.undo(sequence_undo_token, rollback=True)
+                    else:
+                        journal.discard(sequence_undo_token)
+                except Exception as problem:
+                    failures.append(str(problem))
             return EngineResult(
                 action="error", label="Native Operation Sequence",
-                text=f"Native sequence failed and completed changes were rolled back: {exc}",
+                text=(f"Native sequence failed. Rollback needs review. {exc}" if failures else
+                      f"Native sequence failed and completed changes were rolled back: {exc}"),
                 metadata={
-                    "result_type": "native_sequence_rolled_back",
+                    "result_type": "native_sequence_rollback_incomplete" if failures else "native_sequence_rolled_back",
                     "completed_steps": completed,
-                    "error": str(exc),
-                    "rolled_back": True,
+                    "error": str(exc), "rollback_errors": failures,
+                    "rolled_back": not failures, "requires_reconciliation": bool(failures),
+                    "undo_token": sequence_undo_token if failures else "",
                     "route_decision": decision,
                 },
             )
-        sequence_undo = (
-            sequence_journal.commit(sequence_undo_token)
-            if sequence_undo_token
-            else None
-        )
         return EngineResult(
             action="answer", label="Native Operation Sequence",
-            text="Completed native sequence: " + ", ".join(item["operation"] for item in completed),
+            text="Ran the native sequence. " + ", ".join(item["operation"] for item in completed),
             metadata={
                 "result_type": "native_sequence_completed",
                 "completed_steps": completed,
-                "affected_asset_id": current_asset,
+                "affected_asset_id": affected_asset_id,
                 "undo_token": str((sequence_undo or {}).get("token") or ""),
                 "undo_available": bool(
                     sequence_undo and sequence_undo.get("recoverable")
@@ -778,6 +913,15 @@ class NativeOperationSequenceRouteHandler:
                 "route_decision": decision,
             },
         )
+
+
+def _needs_write_inspection(report,actions):
+    """A terminal dispatch confirms delivery only. Keep query-only answers usable."""
+    from tech_connector.services.execution_acceptance import acceptance
+    return (report.get("status")=="completed"
+            and any(a["type"] not in {"query_dcc","mcp_read_tool"} for a in actions)
+            and (not acceptance(report)["verified"]
+                 or (report.get("acceptance") or {}).get("verified") is False))
 
 
 @dataclass
@@ -804,20 +948,37 @@ class DccExecutionRouteHandler:
         )
 
         request = build_dcc_execution_request(decision, context)
+        if request.operation_mode == "query":
+            from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+            descriptor = registered_dcc_operation(request.execution_environment, request.target_identifier)
+            if descriptor is not None and descriptor.mutates_project:
+                return EngineResult(action="error", label="DCC Query",
+                                    text="This operation changes the project and cannot run as a query.",
+                                    metadata={"result_type":"unsafe_scene_query"})
         execution_plan = build_execution_plan(decision, request.to_dict())
         emit(ProgressEvent("execution_plan", "I found the operation and am checking what it needs.", 1, len(execution_plan)))
-        if request.approved or bool(decision.get("supervise_execution")):
-            supervised = self._execute_supervised(decision, context)
+
+        if not request.missing_slots and (request.approved or (
+                decision.get("supervise_execution") is True and request.operation_mode == "query")):
+            supervised = self._execute_supervised({
+                **decision,
+                "host": request.execution_environment,
+                "operation_mode": request.operation_mode,
+                "target_identifier": request.target_identifier,
+                "keyword_args": request.keyword_args,
+            }, context)
             if supervised is not None:
                 status = str(supervised.get("status") or ("succeeded" if supervised.get("ok") else "failed"))
                 return EngineResult(
-                    action="answer" if supervised.get("ok") else "error",
+                    action="answer" if supervised.get("ok") or status=="executed_unverified" else "error",
                     label="DCC Execution",
                     text=self._format_supervised_result(supervised),
                     metadata={
                         "engine_path": "prompt_dispatch",
                         "result_type": f"dcc_supervised_{status}",
                         "supervised_result": supervised,
+                        "acceptance": (supervised.get("execution_report") or supervised.get("report") or {}).get("acceptance", {}),
+                        "execution_report": supervised.get("execution_report") or supervised.get("report") or {},
                         "dcc_request": request.to_dict(),
                         "selected_adapter": request.execution_environment,
                         "execution_plan": update_execution_plan(execution_plan, status=status, result_type=f"dcc_supervised_{status}"),
@@ -825,6 +986,7 @@ class DccExecutionRouteHandler:
                         "recovery_options": recovery_options(result_type=f"dcc_supervised_{status}", dispatch_result=supervised),
                     },
                 )
+
         adapters = default_dcc_execution_adapters()
         adapter = adapters.get(request.execution_environment)
         if not adapter:
@@ -893,37 +1055,32 @@ class DccExecutionRouteHandler:
             )
 
         emit(ProgressEvent("argument_validation", "The inputs are ready." if not request.missing_slots else "I need one more input before I can run this.", 3, len(execution_plan)))
-        if request.approved or bool(decision.get("supervise_execution")):
-            supervised = self._execute_supervised(decision, context)
-            if supervised is not None:
-                status = str(supervised.get("status") or ("succeeded" if supervised.get("ok") else "failed"))
-                return EngineResult(
-                    action="answer" if supervised.get("ok") else "error",
-                    label="DCC Execution",
-                    text=self._format_supervised_result(supervised),
-                    metadata={
-                        "engine_path": "prompt_dispatch",
-                        "result_type": f"dcc_supervised_{status}",
-                        "supervised_result": supervised,
-                        "dcc_request": request.to_dict(),
-                        "selected_adapter": request.execution_environment,
-                        "execution_plan": update_execution_plan(execution_plan, status=status, result_type=f"dcc_supervised_{status}"),
-                        "result_card": build_result_card(decision=decision, request=request.to_dict()),
-                        "recovery_options": recovery_options(result_type=f"dcc_supervised_{status}", dispatch_result=supervised),
-                    },
-                )
+
         if request.preview_only or request.operation_mode == "preview":
             result = adapter.preview(request, context)
         elif request.operation_mode == "query":
             result = adapter.query(request, context)
         else:
-            result = adapter.execute(request, context)
+            from tech_connector.game_engine.integration.dcc_execution_service import DccDispatchResult
+            from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+            descriptor = registered_dcc_operation(request.execution_environment, request.target_identifier)
+            if request.missing_slots:
+                result = DccDispatchResult("missing_slots", request.execution_environment, request.operation_mode,
+                                           "Required inputs are missing.", missing_slots=request.missing_slots)
+            elif descriptor is not None and not descriptor.mutates_project:
+                result = adapter.query(request, context)
+            else:
+                result = DccDispatchResult(
+                    "confirmation_required", request.execution_environment, request.operation_mode,
+                    "Review the operation before making a change.",
+                    confirmation_request={"operation": request.target_identifier, "arguments": request.keyword_args},
+                )
         execution_plan = update_execution_plan(execution_plan, status=result.status, result_type=f"dcc_{result.status}")
 
         action = "answer"
         if result.status in {"confirmation_required", "missing_slots"}:
             action = "clarify"
-        elif result.status in {"failed", "terminal_failure"}:
+        elif result.status not in {"success", "completed", "ok", "preview", "preview_only"}:
             action = "error"
         clarification_metadata = {}
         text = result.rendered_output or result.user_message
@@ -974,24 +1131,63 @@ class DccExecutionRouteHandler:
                 **clarification_metadata,
             },
         )
-    def _execute_supervised(self, decision: dict, context: RequestContext) -> dict[str, Any] | None:
+    @staticmethod
+    def _dispatch_graph(actions, decision, context):
         from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 
+        # Sequence and single-operation adapters project inputs to a smaller
+        # schema. Check the source before that projection can hide a guard.
+        if any(row["type"] != "query_dcc" for row in actions) and (
+                _conditional_request(decision, context) or has_conditions(actions)):
+            return {"status": "rejected", "results": {}, "error": _CONDITION_REVIEW}
+        extras = context.extras or {}
+        from tech_connector.services.state_inspection import controller_review
+        services = dict(extras.get("services") or {})
+        for key, value in extras.items():
+            if key.endswith("_bridge") or key in {"execution_repair", "model_escalation"}:
+                services.setdefault(key, value)
+        graph = {key:decision[key] for key in (
+            "host_session_snapshot", "dcc_session_ports", "jira_task_snapshot", "dcc_context_snapshots",
+            "dcc_inspection_snapshots", "unreal_context_snapshot", "development_part",
+            "planning_review") if key in decision}
+        for key in ("reviewed_document_versions", "reviewed_asset_versions"):
+            if key in services:
+                graph[key] = dict(services[key])
+        graph["goal"] = context.text
+        try:
+            graph["actions"] = _direct_observations(actions, context.text)
+        except (KeyError, TypeError, ValueError) as exc:
+            return {"status":"rejected", "results":{}, "error":f"Cannot bind host inspection. {exc}"}
+        preview = (decision.get("operation_mode") == "preview" or decision.get("preview_only") is True
+                   or decision.get("mutation_scope") == "read_only" and any(a["type"] != "query_dcc" for a in actions))
+        return ActionExecutionEngine().execute_plan(graph, ExecutionContext(
+            project_root=str(context.project_roots[0]) if context.project_roots else "",
+            project_roots=list(context.project_roots or []),
+            active_file=str(context.current_file_path or ""),
+            window=extras.get("window"), services=services,
+            approved=_is_approved(decision),
+            dry_run=preview,
+            policy={**controller_review(services),
+                    "goal": context.text, "settings":dict(extras.get("settings") or {}),
+                    "submission_id":extras.get("submission_id") or decision.get("_submission_id")},
+        ))
+
+    def _execute_supervised(self, decision: dict, context: RequestContext) -> dict[str, Any] | None:
         host = str(decision.get("host") or decision.get("execution_environment") or "").strip().lower()
         params = dict(decision.get("keyword_args") or {})
         operation = str(decision.get("target_identifier") or decision.get("operation") or "").strip()
-        services = dict((context.extras or {}).get("services") or {})
-        for key, value in dict(context.extras or {}).items():
-            if key.endswith("_bridge") or key in {"execution_repair", "model_escalation"}:
-                services.setdefault(key, value)
-
-        if host == "unreal" and params.get("code"):
+        max_retries = decision.get("max_retries")
+        if max_retries is None:
+            max_retries = 2
+        if type(max_retries) is not int or max_retries < 0:
+            return {"ok":False, "error":"The retry count must be a nonnegative integer."}
+        if host == "unreal" and params.get("code") and operation in {"", "script.run", "execute_unreal_python"}:
             action = {
                 "type": "execute_unreal_python",
                 "id": "prompt_unreal_python",
-                "args": {"code": params.get("code"), "timeout": params.get("timeout") or 30},
+                "args": {**params, "timeout": params.get("timeout") or 30},
                 "expected_outcomes": list(decision.get("expected_outcomes") or []),
-                "max_retries": int(decision.get("max_retries") or 2),
+                "max_retries": max_retries,
             }
         elif host:
             action = {
@@ -1004,37 +1200,43 @@ class DccExecutionRouteHandler:
                     "timeout": params.get("timeout") or 30,
                 },
                 "expected_outcomes": list(decision.get("expected_outcomes") or []),
-                "max_retries": int(decision.get("max_retries") or 2),
+                "max_retries": max_retries,
             }
-            if params.get("code"):
-                action["args"]["code"] = params.get("code")
         else:
             return None
 
-        return ActionExecutionEngine().execute_action(
-            action,
-            ExecutionContext(
-                project_root=str(context.project_roots[0]) if context.project_roots else "",
-                project_roots=list(context.project_roots or []),
-                active_file=str(context.current_file_path or ""),
-                window=(context.extras or {}).get("window"),
-                services=services,
-                approved=True,
-                policy={"goal": context.text},
-            ),
-        )
+        if decision.get("operation_mode") == "query":
+            if action["type"] != "execute_dcc":
+                return {"ok":False, "error":"Use a registered inspection for a read-only request."}
+            action["type"] = "query_dcc"
+        report = self._dispatch_graph([action], decision, context)
+        result = report.get("results", {}).get(action["id"])
+        if report["status"] == "dry_run":
+            return {"ok":True, "status":"preview", "mutations_executed":False, "report":report}
+        if result and result.get("ok") and _needs_write_inspection(report,[action]):
+            return {**result,"ok":False,"status":"executed_unverified","requires_inspection":True,
+                    "retryable":False,"outcome":report.get("outcome"),"execution_report":report}
+        if result and (not result.get("ok") or report["status"] == "completed"):
+            return {**result, "outcome":report.get("outcome"), "execution_report":report}
+        failure = next((r for r in report.get("results", {}).values() if r.get("ok") is not True), {})
+        return {"ok":False, "status":report["status"], "error":report.get("error") or failure.get("error") or
+                "; ".join(report.get("validation", {}).get("errors", [])) or report["status"],
+                "outcome":report.get("outcome"), "execution_report":report, "report":report}
 
     @staticmethod
     def _format_supervised_result(result: dict[str, Any]) -> str:
         status = result.get("status") or ("succeeded" if result.get("ok") else "failed")
-        lines = [f"Supervised execution {status}."]
+        lines = (["The application acknowledged the change. Inspect the result before retrying."]
+                 if status=="executed_unverified" else [f"Supervised execution {status}."])
+        if (result.get("outcome") or {}).get("summary"):
+            lines.append(result["outcome"]["summary"])
         if result.get("retry_count"):
             lines.append(f"Repair attempts: {result.get('retry_count')}.")
         if result.get("failure_category"):
             lines.append(f"Failure category: {result.get('failure_category')}.")
         validations = result.get("validation_results") or []
         if validations:
-            passed = sum(1 for item in validations if item.get("passed"))
+            passed = sum(1 for item in validations if item.get("passed") is True)
             lines.append(f"Validation: {passed}/{len(validations)} passed.")
         error = result.get("error") or result.get("stderr") or ""
         if error and not result.get("ok"):
@@ -1064,6 +1266,44 @@ class DccExecutionRouteHandler:
         return "\n".join(lines)
 
 
+def _direct_observations(actions, prompt):
+    """Bind the same registered readbacks as the planner without rewriting approved edits."""
+    from .prompt_execution_context_service import _attach_registered_inspections
+    from .revision_bindings import rebind_positions
+    from .row_inspection_bindings import bind_row_inspections
+
+    if not any(a["type"] == "execute_dcc" for a in actions):
+        return actions
+    ids = {a["id"]:f"planned_{i}" for i, a in enumerate(actions, 1)}
+    if len(ids) != len(actions):
+        raise ValueError("Duplicate action IDs")
+    calls = rebind_positions([{
+        "action_type":a["type"], "arguments":a["args"], "_original":a["id"],
+        "expected_outcomes":a.get("expected_outcomes", []),
+        "depends_on":a.get("depends_on", []),
+    } for a in actions], ids)
+    calls, _ = _attach_registered_inspections(calls, prompt, read_only_additions=True)
+    bind_row_inspections(calls)
+    restore = {f"planned_{i}":row.get("_original", f"inspection_{i}") for i, row in enumerate(calls, 1)}
+    originals = {a["id"]:a for a in actions}
+    ordered = []
+    for i, row in enumerate(rebind_positions(calls, restore), 1):
+        key = restore[f"planned_{i}"]
+        if "_original" not in row and (row["action_type"] != "query_dcc" or key in originals):
+            raise ValueError("Automatic observations must be distinct read-only steps")
+        parents = list(row.get("depends_on") or [])
+        if ordered and ordered[-1]["id"] not in parents:
+            parents.append(ordered[-1]["id"])
+        ordered.append({**originals.get(key, {}), "id":key, "type":row["action_type"],
+                        "args":row["arguments"], "depends_on":parents,
+                        "expected_outcomes":row.get("expected_outcomes", [])})
+    return ordered
+
+
+def _is_approved(decision):
+    return decision.get("approved") is True or decision.get("confirmation_accepted") is True
+
+
 @dataclass
 class DccOperationSequenceRouteHandler:
     """Execute an explicitly grounded, dependency-ordered DCC operation list."""
@@ -1079,13 +1319,13 @@ class DccOperationSequenceRouteHandler:
         activity: ActivityCallback | None = None,
     ) -> EngineResult:
         operations = [dict(row or {}) for row in decision.get("operations") or []]
-        approved = bool(decision.get("approved") or decision.get("confirmation_accepted"))
-        if decision.get("requires_confirmation") and not approved:
+        approved = _is_approved(decision)
+        if decision.get("requires_confirmation") and not approved and decision.get("operation_mode") != "preview":
             labels = ", ".join(str(row.get("operation") or row.get("id") or "operation") for row in operations)
             return EngineResult(
                 action="clarify",
                 label="DCC Sequence Confirmation",
-                text=f"Ready to run this ordered Unreal sequence: {labels}. Confirm to continue.",
+                text=f"Ready to run these operations in order. {labels}. Confirm to continue.",
                 metadata={
                     "engine_path": "prompt_dispatch",
                     "result_type": "dcc_sequence_confirmation_required",
@@ -1094,62 +1334,66 @@ class DccOperationSequenceRouteHandler:
                 },
             )
 
-        completed: list[dict[str, Any]] = []
-        texts: list[str] = []
-        single_handler = DccExecutionRouteHandler("DCCSequenceStepHandler")
+        from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+        actions = []
         for index, row in enumerate(operations, 1):
-            child = {
-                "route": "unreal_capability",
-                "execution_route": "unreal.capability_pipeline",
-                "host": str(row.get("host") or decision.get("host") or "unreal"),
-                "execution_environment": str(row.get("host") or decision.get("host") or "unreal"),
-                "operation_mode": "execute" if row.get("mutates_project") else "query",
-                "target_type": "dcc_callable",
-                "target_identifier": str(row.get("operation") or ""),
-                "callable_name": str(row.get("callable") or ""),
-                "keyword_args": dict(row.get("keyword_args") or {}),
-                "missing_info": list(row.get("missing_slots") or []),
-                "mutation_scope": "dcc_scene_mutation" if row.get("mutates_project") else "read_only",
-                "risk_level": "high" if row.get("mutates_project") else "low",
-                "requires_confirmation": bool(row.get("mutates_project")),
-                "approved": approved,
-                "requires_dcc_connection": True,
-            }
-            result = single_handler.execute(child, context, emit, activity)
-            step = {
-                "id": row.get("id") or f"operation_{index}",
-                "operation": row.get("operation"),
-                "action": result.action,
-                "result_type": result.metadata.get("result_type"),
-                "text": result.text,
-            }
+            host = str(row.get("host") or decision.get("host") or "unreal")
+            operation = str(row.get("operation") or "")
+            registered = registered_dcc_operation(host, operation)
+            read = registered is not None and not registered.mutates_project
+            parents = list(row.get("depends_on") or [])
+            if actions and actions[-1]["id"] not in parents:
+                parents.append(actions[-1]["id"])
+            actions.append({
+                "id":row.get("id") or f"operation_{index}",
+                "type":"query_dcc" if read else "execute_dcc",
+                "args":{"host":host, "operation":operation, "params":dict(row.get("keyword_args") or {}),
+                        "callable":row.get("callable") or ""},
+                "depends_on":parents,
+                "expected_outcomes":list(row.get("expected_outcomes") or []),
+            })
+        report = DccExecutionRouteHandler._dispatch_graph(actions, decision, context)
+        completed = []
+        texts = []
+        failed = None
+        for index, action in enumerate(actions, 1):
+            receipt = report.get("results", {}).get(action["id"])
+            if not receipt:
+                continue
+            text = DccExecutionRouteHandler._format_supervised_result(receipt)
+            step = {"id":action["id"], "operation":action["args"]["operation"],
+                    "action":"answer" if receipt.get("ok") else "error",
+                    "result_type":"dcc_supervised_" + str(receipt.get("status")), "text":text}
+            texts.append(f"{index}. {step['operation']}: {text}")
+            if not receipt.get("ok"):
+                failed = step
+                break
             completed.append(step)
-            texts.append(f"{index}. {row.get('operation')}: {result.text}")
-            if result.action in {"error", "clarify"}:
-                return EngineResult(
-                    action=result.action,
-                    label="DCC Operation Sequence",
-                    text="\n\n".join(texts),
-                    metadata={
-                        "engine_path": "prompt_dispatch",
-                        "result_type": "dcc_sequence_incomplete",
-                        "completed_steps": completed,
-                        "failed_step": step,
-                        "route_decision": decision,
-                    },
-                )
+        status = report["status"]
+        delivered = bool(actions) and status == "completed" and len(completed) == len(actions)
+        unverified = delivered and _needs_write_inspection(report,actions)
+        ok = delivered and not unverified
+        preview = status == "dry_run"
+        if report.get("outcome", {}).get("summary"):
+            texts.append(report["outcome"]["summary"])
+        if unverified:
+            texts.insert(0,"The application acknowledged the operations. Inspect the result before retrying.")
+        elif not ok:
+            texts.extend(report.get("validation", {}).get("errors", []))
+            for key, failed_receipt in report.get("results", {}).items():
+                if not failed_receipt.get("ok") and not failed:
+                    texts.append(f"{key} " + DccExecutionRouteHandler._format_supervised_result(failed_receipt))
+            texts.append(str(report.get("error") or status))
         return EngineResult(
-            action="answer",
-            label="DCC Operation Sequence",
-            text="\n\n".join(texts) or "No operations were supplied.",
-            metadata={
-                "engine_path": "prompt_dispatch",
-                "result_type": "dcc_sequence_completed",
-                "completed_steps": completed,
-                "route_decision": decision,
-            },
+            action="answer" if delivered or preview else "clarify" if status == "approval_required" else "error",
+            label="DCC Operation Sequence", text="\n\n".join(texts),
+            metadata={"engine_path":"prompt_dispatch", "execution_report":report,
+                      "acceptance":report.get("acceptance", {}),
+                      "result_type":"dcc_sequence_completed" if ok else
+                          "dcc_sequence_executed_unverified" if unverified else
+                          "dcc_sequence_preview" if preview else "dcc_sequence_incomplete",
+                      "completed_steps":completed, "failed_step":failed, "route_decision":decision},
         )
-
 
 
 @dataclass
@@ -1171,6 +1415,27 @@ class DccSceneQueryRouteHandler(DccExecutionRouteHandler):
                 metadata={"engine_path": "prompt_dispatch", "result_type": "unsafe_scene_query"},
             )
         safe_decision = {**decision, "approved": False, "confirmation_accepted": False, "supervise_execution": False}
+        # A UI shortcut for "scene" may only show a file name. Preserve the
+        # concrete reader and arguments approved by the common planner.
+        from .dcc_capability_checks import resolve_host_read
+
+        plan = (decision.get("execution_context") or {}).get("planning_result") or {}
+        calls = plan.get("function_calls") or []
+        host = str(decision.get("host") or "")
+        reader = resolve_host_read(host, str(decision.get("target_identifier") or ""))
+        if reader and len(calls) == 1 and calls[0].get("action_type") == "query_dcc":
+            args = calls[0].get("arguments") or {}
+            if (args.get("host") == host and args.get("operation") == reader[0]
+                    and args.get("params", {}) == reader[1]):
+                safe_decision["operations"] = [{"host": host, "operation": reader[0],
+                                               "keyword_args": reader[1]}]
+                return DccOperationSequenceRouteHandler().execute(safe_decision, context, emit, activity)
+        if reader and calls:
+            return EngineResult(
+                action="clarify", label="DCC Query",
+                text="The planned inspection and its registered reader differ. Refresh the request before running it.",
+                metadata={"engine_path": "prompt_dispatch", "result_type": "scene_query_mismatch"},
+            )
         return super().execute(safe_decision, context, emit, activity)
 
 
@@ -1376,6 +1641,44 @@ def default_route_handlers() -> dict[str, PromptRouteHandler]:
     }
 
 
+def _bound_dispatch_conflict(decision, execution, context, intent):
+    """Compare the submitted destination with the current request before any handler runs."""
+    from .prompt_execution_context_service import _same_edit_target
+
+    submitted = execution.get("execution_decision") or {}
+    original = execution.get("prompt") or intent.get("objective")
+    if original and context.text not in (original, execution.get("normalized_prompt")):
+        return "The request changed after interpretation. Refresh its context before dispatch."
+    if submitted.get("execution_route") and submitted["execution_route"] != decision.get("execution_route"):
+        return "The selected handler changed after interpretation. Review the revised plan first."
+    for field in ("host", "execution_environment"):
+        if submitted.get(field) and submitted[field] != decision.get(field):
+            return "The selected host changed after interpretation. Refresh before execution."
+    source = (intent.get("kind") in {"editor_edit", "source_edit", "edit_then_verify"}
+              or submitted.get("target_type") == "code"
+              or decision.get("execution_route") == "engine.target_discovery")
+    target = intent.get("target") if source else None
+    target = target or submitted.get("target_identifier")
+    proposed = decision.get("target_identifier")
+    root = decision.get("project_root")
+    if target:
+        if source:
+            if not proposed or not _same_edit_target(proposed, target, root):
+                return "The proposed source file differs from the submitted target. Refresh before editing."
+            active = (context.extras or {}).get("active_editor") or {}
+            if (intent.get("source") == "active_editor" or intent.get("kind") == "editor_edit"
+                    or submitted.get("intent_category") == "context_bound_code_edit"):
+                for path in (context.current_file_path, active.get("path")):
+                    if path and not _same_edit_target(path, target, root):
+                        return "The active editor file changed after the request. Refresh before editing."
+        elif proposed != target:
+            return "The selected destination changed after interpretation. Review the revised plan first."
+    if submitted.get("mutation_scope") == "read_only" and decision.get("mutation_scope") not in (
+            "read_only", "", None):
+        return "The submitted request does not permit a change."
+    return ""
+
+
 class PromptDispatchService:
     """Single route-decision-to-handler orchestrator."""
 
@@ -1390,8 +1693,104 @@ class PromptDispatchService:
         activity: ActivityCallback | None = None,
     ) -> EngineResult:
         started = time.perf_counter()
+        from uuid import uuid4
         decision = dict(decision or {})
-        if isinstance((context.extras or {}).get("capability_program"), dict):
+        decision.setdefault("_submission_id", uuid4().hex)
+        from tech_connector.services.execution_diagnostics import capture_event
+        capture_event("request", route=decision.get("execution_route"), host=decision.get("host"),
+                      payload={"prompt": context.text, "intent": decision.get("request_understanding"),
+                               "operation": decision.get("target_identifier")})
+        if context.project_roots:
+            decision["project_root"] = str(context.project_roots[0])
+        from tech_connector.services.route_diagnostics_service import (
+            build_route_diagnostic_report, build_routing_inspector,
+        )
+        # Request context may refine an incomplete record. An explicit
+        # read-only ceiling survives even when the original plan allowed writes.
+        submitted_read_only = (decision.get("request_understanding") or {}).get("read_only_requested") is True
+        # A newer scheduling view must not silently remove a guard from the submission.
+        submitted_conditions = _conditional_request(decision, context)
+        selected = str(decision.get("route") or "")
+        conflicts = []
+        canonical_context = dict(
+            decision.get("execution_context") or (context.extras or {}).get("prompt_execution_context") or {}
+        )
+        if canonical_context:
+            decision["execution_context"] = canonical_context
+            for field_name, alias in (("request_understanding", "understanding"),
+                                      ("semantic_execution_contract", "semantic_contract"),
+                                      ("task_graph", "goal_graph"), ("evidence_state", "evidence_state")):
+                value = canonical_context.get(field_name) or canonical_context.get(alias)
+                if value:
+                    decision[field_name] = _scheduling_graph(value) if field_name == "task_graph" else dict(value)
+            if decision.get("task_graph"):
+                decision["goal_graph"] = decision["task_graph"]
+        if submitted_read_only:
+            decision["request_understanding"] = {**decision.get("request_understanding", {}),
+                                                  "read_only_requested": True, "mutation_requested": False}
+        intent = (decision.get("semantic_execution_contract") or {}).get("request_intent") or {}
+        plan = canonical_context.get("planning_result") or {}
+        review = plan.get("request_plan_verification") or {}
+        graph_bound = bool(review.get("reviewed_invocations_sha256"))
+        kind = intent.get("kind")
+        expected = {"guidance": "llm.chat", "code_reply": "llm.chat",
+                    "edit_then_verify": "engine.target_discovery", "source_edit": "engine.target_discovery"}.get(kind)
+        if graph_bound and not expected:
+            expected = "engine.action_graph"
+        if (not expected and intent.get("route") == "project_search"
+                and plan.get("primary_route") == "project_search"
+                and not plan.get("mutation_requested") and not plan.get("execution_requested")
+                and not intent.get("permissions", {}).get("write")):
+            expected = "engine.project_search"
+        # A bound read or operation can have no special destination kind.
+        # It still owns dispatch and cannot be replaced by memory or UI hints.
+        bound = bool(intent.get("objective") and intent.get("permissions"))
+        locked = bool(bound or expected or kind in {"run", "host_document"})
+        issue = ""
+        profile = decision.get("user_prompt_preferences") or {}
+        inspection = (profile.get("mode") in {"ask", "review", "plan"}
+                      and decision.get("mutation_scope") == "read_only"
+                      and decision.get("execution_route") in {"engine.project_search", "llm.chat"})
+        permissions = intent.get("permissions") or {}
+        if locked and not inspection:
+            issue = _bound_dispatch_conflict(decision, canonical_context, context, intent)
+            if plan.get("planning_failure"):
+                issue = issue or str(plan["planning_failure"])
+        if expected == "engine.target_discovery" and not inspection:
+            if submitted_read_only or permissions.get("write") is False:
+                issue = "The submitted read-only scope prevents this edit."
+        if (intent.get("ambiguities") and (decision.get("request_understanding") or {}).get("requires_clarification")
+                and not inspection):
+            issue = " ".join(map(str, intent["ambiguities"]))
+        if (locked and intent.get("host") and decision.get("host")
+                and decision["host"] != intent["host"] and not inspection):
+            issue = "The selected host changed after interpretation. Refresh before execution."
+        if expected and decision.get("execution_route") != expected and not inspection:
+            issue = f"Dispatch changed from {expected} to {decision.get('execution_route')}. Replan before execution."
+        if graph_bound and not inspection:
+            from .prompt_plan_verification_service import planning_block_reason
+            issue = issue or planning_block_reason(plan)
+            if (review.get("matches_request") is not True or not plan.get("function_calls")
+                    or decision.get("operation_mode") == "clarify"):
+                issue = issue or "No complete, aligned operation graph is available for dispatch."
+        if locked and (context.extras or {}).get("capability_program"):
+            conflicts.append("Ignored a competing capability program because the delivery path was already bound.")
+        if decision.get("intent_category") == "missing_active_editor_file":
+            issue = "Select the requested source file or provide its path before editing."
+        elif decision.get("intent_category") == "missing_execution_host":
+            issue = "Which application should receive this change? No scene has been modified."
+        elif "verified_read_operation" in (decision.get("missing_info") or []):
+            issue = "I need a verified read operation for this host before I can report its state."
+        if issue:
+            decision["routing_inspector"] = build_routing_inspector(context.text, decision, conflicts=[issue])
+            decision["routing_inspector"]["dispatch"] = "blocked"
+            result = EngineResult(action="clarify", label="Request changed", text=issue,
+                metadata={"result_type": "route_contract_conflict", "route_decision": decision,
+                          "routing_inspector": decision["routing_inspector"]})
+            self._record_metric(decision, result, started)
+            return result
+
+        if not locked and isinstance((context.extras or {}).get("capability_program"), dict):
             decision.update({
                 "route": "capability_program",
                 "provider": "capability_platform",
@@ -1400,24 +1799,17 @@ class PromptDispatchService:
                 "operation_mode": "execute",
                 "can_execute_directly": True,
             })
-        canonical_context = dict(
-            decision.get("execution_context")
-            or (context.extras or {}).get("prompt_execution_context")
-            or {}
-        )
-        if canonical_context:
-            decision["execution_context"] = canonical_context
-            decision.setdefault("request_understanding", dict(canonical_context.get("understanding") or canonical_context.get("request_understanding") or {}))
-            decision.setdefault("semantic_execution_contract", dict(canonical_context.get("semantic_contract") or canonical_context.get("semantic_execution_contract") or {}))
-            decision.setdefault("task_graph", dict(canonical_context.get("goal_graph") or canonical_context.get("task_graph") or {}))
-            decision.setdefault("goal_graph", dict(canonical_context.get("goal_graph") or canonical_context.get("task_graph") or {}))
-            decision.setdefault("evidence_state", dict(canonical_context.get("evidence_state") or {}))
         try:
             from tech_connector.services.operation_memory_service import apply_operation_memory_to_decision
 
             memory = (context.extras or {}).get("operation_memory") or (context.extras or {}).get("active_operation_memory")
-            if memory:
-                decision = apply_operation_memory_to_decision(decision, memory)
+            if memory and not graph_bound and not bound:
+                updated = apply_operation_memory_to_decision(decision, memory)
+                if locked and any(updated.get(k) != decision.get(k) for k in
+                        ("route", "execution_route", "provider", "mutation_scope", "host", "target_identifier")):
+                    conflicts.append("Operation memory proposed a different destination. Kept the bound request.")
+                else:
+                    decision = updated
         except Exception:
             pass
         # Final ownership guard: import-coverage language must never reach the
@@ -1431,7 +1823,7 @@ class PromptDispatchService:
             or decision.get("prompt_preview")
             or ""
         )
-        if re.search(
+        if not locked and re.search(
             r"\b(?:files?|modules?)\s+(?:(?:are|is)\s+)?(?:not|never)\s+(?:being\s+)?imported\b|"
             r"\b(?:files?|modules?)\s+(?:aren['’]?t|isn['’]?t)\s+imported\b|"
             r"\bunimported\s+(?:files?|modules?)\b",
@@ -1458,13 +1850,9 @@ class PromptDispatchService:
                 "can_execute_directly": True,
             })
 
-        try:
-            from tech_connector.services.route_diagnostics_service import build_route_diagnostic_report
-
-            decision["route_diagnostics"] = build_route_diagnostic_report(decision).to_dict()
-        except Exception:
-            pass
-        goal_graph = dict(decision.get("task_graph") or {})
+        decision["routing_inspector"] = build_routing_inspector(
+            context.text, decision, selected=selected, conflicts=conflicts)
+        goal_graph = _scheduling_graph(decision.get("task_graph") or decision.get("goal_graph") or {})
         goals = list(goal_graph.get("goals") or goal_graph.get("tasks") or [])
         goal_type = str(
             decision.get("goal_type")
@@ -1506,22 +1894,38 @@ class PromptDispatchService:
             )
         }
 
-        try:
-            from tech_connector.services.prompt.prompt_task_splitter_service import next_achievable_goals
+        from tech_connector.services.prompt.prompt_task_splitter_service import next_achievable_goals
 
-            ready_goals = next_achievable_goals(goal_graph, completed_goal_ids)
-        except Exception:
-            ready_goals = []
-            for goal in list(goal_graph.get("ordered_goals") or goals):
-                goal_id = str(goal.get("task_id") or goal.get("goal_id") or "")
-                if not goal_id or goal_id in completed_goal_ids:
-                    continue
-                dependencies = {
-                    str(value)
-                    for value in (goal.get("depends_on") or [])
-                }
-                if dependencies.issubset(completed_goal_ids):
-                    ready_goals.append(goal)
+        outcomes = (context.extras or {}).get("condition_outcomes")
+        ready_goals = next_achievable_goals(
+            goal_graph, completed_goal_ids,
+            condition_outcomes=outcomes if isinstance(outcomes, dict) else {},
+        )
+        # Dispatch can submit a whole program, not just the first ready goal.
+        # An available read does not release an independent gated mutation.
+        from .prompt_task_splitter_service import blocked_conditional_goals
+
+        executable_route = decision.get("execution_route") not in {
+            "llm.chat", "engine.project_search", "engine.project_health", "engine.connection_status",
+            "engine.import_coverage", "dcc.scene_query",
+        }
+        # Scheduler hints can describe a possible next goal. They are never
+        # evidence for executing the whole program, even after confirmation.
+        guarded = submitted_conditions or has_conditions(decision)
+        if decision.get("execution_route") == "capability.program":
+            guarded = guarded or has_conditions(
+                (context.extras or {}).get("capability_program") or decision.get("capability_program")
+            )
+        if executable_route and guarded and not inspection:
+            decision["routing_inspector"]["dispatch"] = "blocked"
+            decision["routing_inspector"]["conflicts"].append(_CONDITION_REVIEW)
+            result = _wait_for_condition(
+                decision, goal_graph=goal_graph, ready_goals=ready_goals,
+                blocked_goal_ids=blocked_conditional_goals(goal_graph, completed_goal_ids, ()),
+                routing_inspector=decision["routing_inspector"],
+            )
+            self._record_metric(decision, result, started)
+            return result
 
         decision = dict(decision)
         decision["task_graph"] = goal_graph
@@ -1602,8 +2006,9 @@ class PromptDispatchService:
         # Emitting every goal as an ActivityEvent caused raw dataclass output, large
         # chat transcripts, and unnecessary UI work.
 
-        read_only_requested = bool(request_understanding.get("read_only_requested"))
-        mutation_requested = bool(request_understanding.get("mutation_requested"))
+        read_only_requested = (request_understanding.get("read_only_requested") is True
+                               or permissions.get("write") is False)
+        mutation_requested = request_understanding.get("mutation_requested") is True
         mutation_goal_ids = {
             str(value)
             for value in (goal_graph.get("mutation_goal_ids") or [])
@@ -1647,7 +2052,7 @@ class PromptDispatchService:
         )
         if (
             str(decision.get("route") or "") == "target_discovery"
-            and not _td_is_explicit_code_gen
+            and not locked and not _td_is_explicit_code_gen
             and not generated_code_artifact
             and str(decision.get("operation_mode") or "").lower() != "plan"
             and not explicit_source_mutation
@@ -1702,7 +2107,7 @@ class PromptDispatchService:
         # Teaching, explanation, comparison, and read-only generation must stay
         # on the LLM route even when project search is a supporting goal.
         if (
-            goal_type in {"learn", "explain", "compare", "respond", "generate"}
+            not locked and goal_type in {"learn", "explain", "compare", "respond", "generate"}
             and not mutation_requested
             and str(decision.get("route") or "") == "project_search"
         ):
@@ -1741,6 +2146,10 @@ class PromptDispatchService:
                 )
 
         execution_route = str(decision.get("execution_route") or "")
+        if decision.get("route") != selected:
+            decision["routing_inspector"] = build_routing_inspector(
+                context.text, decision, selected=selected, conflicts=conflicts)
+        decision["route_diagnostics"] = build_route_diagnostic_report(decision).to_dict()
         handler = self.handlers.get(execution_route)
         if not handler:
             result = EngineResult(
@@ -1758,14 +2167,22 @@ class PromptDispatchService:
             return result
 
         route = str(decision.get("route") or "").lower()
-        route_guard_enabled = route not in {"chat", "project_search"}
+        if read_only_requested and execution_route in {
+            "capability.program", "engine.native_capability", "native.operation_sequence", "engine.action_graph",
+            "dcc.execution_pipeline", "dcc.operation_sequence", "dcc.prototype_pipeline", "unreal.capability_pipeline"
+        }:
+            decision.update(approved=False, confirmation_accepted=False, mutation_scope="read_only")
+            # The graph provider derives mutation from the executable handlers.
+            # A route-level "execute" can be a pure read. Keep explicit previews.
+            if execution_route != "engine.action_graph" and (
+                    decision.get("operation_mode") != "query" or execution_route in {
+                    "capability.program", "native.operation_sequence", "dcc.operation_sequence"}):
+                decision.update(operation_mode="preview", preview_only=True)
+        route_guard_enabled = execution_route not in {"llm.chat", "engine.project_search"}
         if route_guard_enabled:
             plan_verification = extract_plan_verification(decision)
             matches_request = plan_verification.get("matches_request")
-            if isinstance(matches_request, str):
-                raw_match = matches_request.strip().lower()
-                matches_request = raw_match not in {"false", "0", "no", "off"}
-            if bool(plan_verification) and matches_request is False:
+            if "matches_request" in plan_verification and matches_request is not True:
                 from tech_connector.services.reasoning.clarification_service import build_plan_mismatch_clarification
 
                 blocker = self._build_plan_mismatch_clarification(decision, route, plan_verification)
@@ -1848,6 +2265,17 @@ class PromptDispatchService:
         result = handler.execute(decision, context, emit, activity)
         metadata = dict(result.metadata or {})
         metadata.setdefault("route_decision", decision)
+        metadata["routing_inspector"] = decision["routing_inspector"]
+        if kind == "edit_then_verify":
+            # A source preview has no applied revision or independent runtime
+            # evidence. Keep the dependent steps visible and unfulfilled.
+            metadata["pending_host_verification"] = [
+                row for row in intent["stages"] if row["action"] == "verify_in_host"]
+            metadata["execution_verified"] = False
+            result.text = (result.text or "") + "\n\nHost verification is pending. The source change must be applied and checked in the host."
+        report = metadata.get("execution_report") or (metadata.get("supervised_result") or {}).get("execution_report") or {}
+        if report:
+            metadata.setdefault("execution_report", report)
         metadata.setdefault("route_diagnostics", decision.get("route_diagnostics") or {})
         metadata.setdefault("handler_id", handler.handler_id)
         metadata.setdefault("goal_graph", decision.get("goal_graph") or decision.get("task_graph") or {})
@@ -1862,7 +2290,8 @@ class PromptDispatchService:
                 route_decision=decision,
                 execution_request=metadata.get("dcc_request") or {},
                 binding=(context.extras or {}).get("clarification_binding") or {},
-                result=metadata.get("dispatch_result") or {"result_type": metadata.get("result_type")},
+                result={**(metadata.get("dispatch_result") or {"result_type": metadata.get("result_type")}),
+                        **({"execution_report":report} if report else {})},
             )
         except Exception:
             pass
@@ -1936,6 +2365,22 @@ class PromptDispatchService:
         return "\n".join(lines)
 
     def _missing_capabilities(self, requires: set[str], decision: dict, context: RequestContext) -> set[str]:
+        canonical = dict(decision.get("execution_context") or {})
+        planned = dict(canonical.get("planning_result") or {})
+        calls = list(planned.get("function_calls") or [])
+        if (
+            decision.get("execution_route") == "engine.action_graph"
+            and planned.get("scope") == "host"
+            and (planned.get("dcc_context_snapshots") or (
+                not planned.get("mutation_requested")
+                and all(call.get("action_type") == "query_dcc" for call in calls)))
+            and calls
+            and all(call.get("action_type") in {"execute_dcc", "query_dcc"} for call in calls)
+        ):
+            # A session-bound scene graph needs its native target checks, not
+            # a source repository or Python symbol index. Mixed graphs keep
+            # those project prerequisites.
+            requires = set(requires) - {CAP_ACTIVE_PROJECT, CAP_PROJECT_INDEX, CAP_PYTHON_SYMBOLS}
         if decision.get("route") == "pipeline_graph":
             # Registered operation contracts can compose a graph even while
             # the separate project text index is still warming up.
@@ -1948,7 +2393,7 @@ class PromptDispatchService:
         if (
             CAP_DCC_CONNECTION in requires
             and decision.get("requires_confirmation")
-            and not (decision.get("approved") or decision.get("confirmation_accepted"))
+            and not _is_approved(decision)
         ):
             return missing
         if (
@@ -2022,14 +2467,28 @@ class PromptDispatchService:
 
     def _record_metric(self, decision: dict, result: EngineResult, started: float) -> None:
         try:
+            from tech_connector.services.diagnostic_service import log_ui_event
+            metadata = result.metadata or {}
+            report = metadata.get("execution_report") or (metadata.get("supervised_result") or {}).get("execution_report") or {}
+            from tech_connector.services.execution_diagnostics import capture_event
+            capture_event("dispatch", execution_id=report.get("execution_id"), route=decision.get("execution_route"),
+                          result_type=metadata.get("result_type"), intent=decision.get("intent_category"),
+                          elapsed_ms=round((time.perf_counter() - started) * 1000, 2))
+            log_ui_event("prompt_dispatch", submission=decision.get("_submission_id"),
+                         execution_id=report.get("execution_id"), route=decision.get("execution_route"),
+                         host=decision.get("host"), intent=decision.get("intent_category"),
+                         result_type=metadata.get("result_type"),
+                         outcome=(report.get("outcome") or {}).get("state"),
+                         elapsed_ms=round((time.perf_counter()-started)*1000, 2))
             from tech_connector.services.route_diagnostics_service import record_route_metric
 
+            clarification = metadata.get("clarification") or {}
             record_route_metric(
                 {
                     "route": decision.get("route"),
                     "execution_route": decision.get("execution_route"),
-                    "handler_id": (result.metadata or {}).get("handler_id"),
-                    "selected_adapter": (result.metadata or {}).get("selected_adapter"),
+                    "handler_id": metadata.get("handler_id"),
+                    "selected_adapter": metadata.get("selected_adapter"),
                     "confidence": decision.get("confidence"),
                     "operation_mode": decision.get("operation_mode"),
                     "risk_level": decision.get("risk_level"),
@@ -2048,19 +2507,21 @@ class PromptDispatchService:
                     "result_type": result.result_type,
                     "action": result.action,
                     "capability_failure": result.result_type in {"capability_failure", "missing_capabilities"},
-                    "missing_argument_resolution": bool((result.metadata or {}).get("missing_slots")),
-                    "confirmation_requested": result.result_type in {"dcc_confirmation_required"},
-                    "clarification_type": (result.metadata or {}).get("clarification_type"),
-                    "clarification_rendering": (result.metadata or {}).get("clarification_rendering"),
-                    "clarification_model_tier": (result.metadata or {}).get("clarification_model_tier"),
-                    "clarification_slot_count": len(((result.metadata or {}).get("clarification") or {}).get("unresolved_slot_names") or []),
-                    "deterministic_clarification": (result.metadata or {}).get("clarification_rendering") == "deterministic",
-                    "enterprise_clarification": (result.metadata or {}).get("clarification_model_tier") == "enterprise",
-                    "automatic_slot_resolution": len([slot for slot in (((result.metadata or {}).get("clarification") or {}).get("slots") or []) if slot.get("state") == "resolved"]),
-                    "clarification_avoidance": bool((result.metadata or {}).get("operation_memory") and not (result.metadata or {}).get("pending_clarification")),
-                    "resume_success": bool((result.metadata or {}).get("operation_memory") and result.action in {"answer", "action_plan"}),
-                    "recovery_option_count": len((result.metadata or {}).get("recovery_options") or []),
-                    "follow_up_suggestion_count": len(((result.metadata or {}).get("result_card") or {}).get("follow_up_suggestions") or []),
+                    "missing_argument_resolution": bool(metadata.get("missing_slots")),
+                    "confirmation_requested": result.result_type == "dcc_confirmation_required",
+                    "clarification_type": metadata.get("clarification_type"),
+                    "clarification_rendering": metadata.get("clarification_rendering"),
+                    "clarification_model_tier": metadata.get("clarification_model_tier"),
+                    "clarification_slot_count": len(clarification.get("unresolved_slot_names") or []),
+                    "deterministic_clarification": metadata.get("clarification_rendering") == "deterministic",
+                    "enterprise_clarification": metadata.get("clarification_model_tier") == "enterprise",
+                    "automatic_slot_resolution": sum(
+                        1 for slot in clarification.get("slots") or [] if slot.get("state") == "resolved"
+                    ),
+                    "clarification_avoidance": bool(metadata.get("operation_memory") and not metadata.get("pending_clarification")),
+                    "resume_success": bool(metadata.get("operation_memory") and result.action in {"answer", "action_plan"}),
+                    "recovery_option_count": len(metadata.get("recovery_options") or []),
+                    "follow_up_suggestion_count": len((metadata.get("result_card") or {}).get("follow_up_suggestions") or []),
                     "preview": str(decision.get("operation_mode") or "") == "preview",
                     "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                     "used_llm": bool(result.action == "send_raw" or decision.get("model_capability") not in {"none", "none_deterministic"}),

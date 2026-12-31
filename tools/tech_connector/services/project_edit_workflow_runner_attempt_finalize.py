@@ -136,27 +136,45 @@ def _bounded_repair_model_sequence(
     models: list[str],
     *,
     one_shot: bool,
+    feedback: str = "",
 ) -> list[str]:
-    """Build a bounded repair ladder without erasing feedback retries.
-
-    :param models: Preferred model sequence from compact to strong.
-    :param one_shot: Whether the diagnostic is a deterministic mechanical fix.
-    :return: One or two model slots for the focused repair loop.
-    """
-
+    """Try distinct models first. Repeat one model only with fresh validator feedback."""
     unique_models = list(dict.fromkeys(model for model in models if model))
-    if not unique_models:
-        return []
     if one_shot:
         return unique_models[:1]
-    if len(unique_models) == 1:
-        # Re-running the same local model with the same owner capsule was the
-        # main source of the visible "model 1/2, model 2/2" stall.  A useful
-        # second attempt must change either the model or the repair strategy;
-        # duplicating the same slot only repeats inference and commonly returns
-        # the same rejected source.
-        return unique_models
+    if len(unique_models) == 1 and feedback.strip():
+        return unique_models * 2
     return unique_models[:2]
+
+
+def _prepare_repair_retry(
+    stage: _deps.ProjectEditPromptStage,
+    models: list[str],
+    error: str,
+    rejected_source: str,
+    *,
+    allow_retry: bool,
+    settings: dict,
+) -> tuple[_deps.ProjectEditPromptStage, list[str]]:
+    """Carry the rejection forward, scheduling one local retry only for new evidence."""
+    from tech_connector.services.llm_router_service import current_llm_provider_route
+    from tech_connector.services.repair_rejection_feedback_service import carry_rejection_feedback
+
+    error = error.strip()
+    updated = carry_rejection_feedback(
+        stage, error or "Source validation failed.", rejected_source,
+    )
+    if not allow_retry or len(models) != 1 or not rejected_source.strip() or not error:
+        return updated, models
+    metadata = stage.metadata or {}
+    contract = metadata.get("canonical_repair_contract") or {}
+    previous = contract.get("all_validation_errors") or metadata.get("all_validation_errors") or []
+    if error in previous or updated.metadata["all_validation_errors"] == list(previous):
+        return updated, models
+    route = current_llm_provider_route() or _deps.resolve_llm_provider_route(models[0], settings)
+    if route.cloud_active:
+        return updated, models
+    return updated, _bounded_repair_model_sequence(models, one_shot=False, feedback=error)
 
 
 def _repair_models_for_lane(
@@ -928,23 +946,13 @@ class _ProjectEditAttemptFinalizePhase:
         :return: None.
         """
         if self.callable_targets:
-            self.generated_files, self.early_path_policy_repairs = (
-                _deps._repair_explicit_path_policy_semantics(
-                    self.generated_files,
-                    request_prompt=self.prompt,
-                )
-            )
             self.generated_files, self.early_delegation_repairs = (
                 _deps._repair_explicit_cross_file_delegation(
                     self.generated_files,
                     request_prompt=self.prompt,
                 )
             )
-            self.early_explicit_contract_repairs = [
-                *self.early_path_policy_repairs,
-                *self.early_delegation_repairs,
-            ]
-            if self.early_explicit_contract_repairs:
+            if self.early_delegation_repairs:
                 self.delegated_owners = {
                     note.split(":", 1)[1].split(" ", 1)[0]
                     for note in self.early_delegation_repairs
@@ -977,7 +985,7 @@ class _ProjectEditAttemptFinalizePhase:
                 if self.status_callback:
                     self.status_callback(
                         "Applied explicit cross-file contract before model repair: "
-                        + "; ".join(self.early_explicit_contract_repairs)
+                        + "; ".join(self.early_delegation_repairs)
                     )
                 raise _WorkflowContinue()
             self.repaired_any = False
@@ -1883,12 +1891,20 @@ class _ProjectEditAttemptFinalizePhase:
                     ]
                     if len(self.repair_models) == 1:
                         self.repair_models.append(self.strong_model)
+                from tech_connector.services.llm_router_service import current_llm_provider_route
+                route = current_llm_provider_route()
+                if (len(self.manifest) == 1 and not (route and route.cloud_active)
+                        and self.settings.get("local_model_policy") == "hardware_aware"
+                        and ":" in self.selected_model and self.selected_model.split(":")[0] in
+                        {"ollama", "qwen3", "qwen3.5", "qwen2.5-coder", "ministral-3"}):
+                    from tech_connector.services.ollama_service import short_task_models
+                    self.repair_models = short_task_models("repair") or self.repair_models
+                one_shot = (
+                    self.target_has_explicit_mechanical_fix
+                    or bool(self.settings.get("project_edit_first_pass", False))
+                )
                 self.repair_models = _bounded_repair_model_sequence(
-                    self.repair_models,
-                    one_shot=(
-                        self.target_has_explicit_mechanical_fix
-                        or bool(self.settings.get("project_edit_first_pass", False))
-                    ),
+                    self.repair_models, one_shot=one_shot,
                 )
                 self.repair_portfolio_enabled = _repair_portfolio_enabled(
                     behavior_contract_count=len(self.target_behavior_contracts),
@@ -1920,9 +1936,10 @@ class _ProjectEditAttemptFinalizePhase:
                     if manager_route.cloud_active:
                         self.manager_repair_model = configured_manager
                         self.repair_models.append(configured_manager)
-                for self.symbol_attempt, self.repair_model in enumerate(
-                    self.repair_models, 1
-                ):
+                self.symbol_attempt = 0
+                while self.symbol_attempt < len(self.repair_models):
+                    self.repair_model = self.repair_models[self.symbol_attempt]
+                    self.symbol_attempt += 1
                     if self.repair_model.casefold() == self.compact_model.casefold():
                         self.compact_callable_attempts[self.target_key] = (
                             self.compact_callable_attempts.get(self.target_key, 0) + 1
@@ -2025,11 +2042,23 @@ class _ProjectEditAttemptFinalizePhase:
                         }
                     )
                     self.timings.append(self.timing)
-                    if not self.replacement and self.timing.get('rejected_response_fingerprint'):
-                        from tech_connector.services.repair_rejection_feedback_service import carry_rejection_feedback
-                        self.repair_stage=carry_rejection_feedback(self.repair_stage,str(self.timing.get('call_error') or 'Source validation failed.'),str(self.timing.get('rejected_response_source') or ''))
+                    allow_feedback_retry = (
+                        not one_shot
+                        and not self.target_documentation_only
+                        and not self.timing.get("model_call_skipped")
+                    )
+                    if not self.replacement and self.timing.get("rejected_response_fingerprint"):
+                        self.repair_stage, self.repair_models = _prepare_repair_retry(
+                            self.repair_stage, self.repair_models,
+                            str(self.timing.get("call_error") or ""),
+                            str(self.timing.get("rejected_response_source") or ""),
+                            allow_retry=allow_feedback_retry, settings=self.settings,
+                        )
                         if self.status_callback:
-                            self.status_callback('Retained original '+str(self.target['symbol'])+'; carrying exact source rejection into the next bounded repair attempt.')
+                            message = f"Retained the original {self.target['symbol']} after source validation failed."
+                            if self.symbol_attempt < len(self.repair_models):
+                                message += " The next attempt will use the rejection details."
+                            self.status_callback(message)
                         continue
                     from tech_connector.services.helper_documentation_service import (
                         requests_nested_helper_documentation,
@@ -2566,9 +2595,10 @@ class _ProjectEditAttemptFinalizePhase:
                     # Transaction-level findings are discovered after query response
                     # validation. Carry them into the same canonical contract used
                     # by all retry adapters, not just a free-text suffix.
-                    from tech_connector.services.repair_rejection_feedback_service import carry_rejection_feedback
-                    self.repair_stage = carry_rejection_feedback(
-                        self.repair_stage, self.failure_detail, str(self.replacement or ""),
+                    self.repair_stage, self.repair_models = _prepare_repair_retry(
+                        self.repair_stage, self.repair_models,
+                        self.failure_detail, str(self.replacement or ""),
+                        allow_retry=allow_feedback_retry, settings=self.settings,
                     )
                     if self.target_is_verification and self.focused_regressions:
                         self.repair_feedback = (
@@ -2765,141 +2795,4 @@ class _ProjectEditAttemptFinalizePhase:
                 + self.errors,
                 timings=self.timings,
             )
-        )
-        self.affected_paths = [
-            path
-            for path in self.file_records
-            if any(
-                (
-                    path.lower() in error.lower()
-                    or _deps.re.search(
-                        f"(?<![A-Za-z0-9_]){_deps.re.escape(_deps.Path(path).name.lower())}(?![A-Za-z0-9_.])",
-                        error.lower(),
-                    )
-                    for error in self.errors
-                )
-            )
-        ]
-        if self.fixture_targets:
-            self.affected_paths = list(
-                dict.fromkeys(
-                    (
-                        str(target.get("path") or "")
-                        for target in [
-                            *self.fixture_targets,
-                            *self.failing_test_targets,
-                        ]
-                        if str(target.get("path") or "") in self.file_records
-                    )
-                )
-            )
-        if not self.affected_paths and any(
-            ("disposable" in error.lower() for error in self.errors)
-        ):
-            self.affected_paths = [
-                path
-                for path in self.file_records
-                if _deps.Path(path).name.startswith("test_")
-            ]
-        if not self.affected_paths and self.test_proof_failure:
-            self.affected_paths = list(
-                dict.fromkeys(
-                    (
-                        str(target.get("path") or "")
-                        for target in self.test_callable_targets
-                        if str(target.get("path") or "") in self.file_records
-                    )
-                )
-            )
-            if not self.affected_paths:
-                self.affected_paths = [
-                    path
-                    for path in self.file_records
-                    if _deps.Path(path).name.startswith("test_")
-                ]
-        if not self.affected_paths:
-            self.error_text = "\n".join(self.errors)
-            for self.path, self._original, self.source in self.generated_files:
-                try:
-                    self.tree = _deps.ast.parse(self.source, filename=self.path)
-                except SyntaxError:
-                    continue
-                self.defined_symbols = {
-                    node.name
-                    for node in _deps.ast.walk(self.tree)
-                    if isinstance(
-                        node,
-                        (
-                            _deps.ast.ClassDef,
-                            _deps.ast.FunctionDef,
-                            _deps.ast.AsyncFunctionDef,
-                        ),
-                    )
-                }
-                if any(
-                    (
-                        _deps.re.search(
-                            f"\\b{_deps.re.escape(symbol)}\\b", self.error_text
-                        )
-                        for symbol in self.defined_symbols
-                    )
-                ):
-                    self.affected_paths.append(self.path)
-        if not self.affected_paths:
-            raise _WorkflowReturn(
-                _deps.ProjectEditWorkflowResult(
-                    ok=False,
-                    status="repair_unmapped",
-                    candidate=self.candidate,
-                    preview=self.preview,
-                    errors=["Could not map validation failures to an owning file."]
-                    + self.errors,
-                    timings=self.timings,
-                )
-            )
-        self.affected_paths = [
-            path
-            for path in self.affected_paths
-            if self.file_repair_attempts.get(path, 0) < 3
-        ]
-        if not self.affected_paths:
-            raise _WorkflowReturn(
-                _deps.ProjectEditWorkflowResult(
-                    ok=False,
-                    status="repair_strategy_exhausted",
-                    candidate=self.candidate,
-                    preview=self.preview,
-                    errors=[
-                        "Every proven file owner exhausted its task-local 3B, 3B, 7B repair ladder without clearing validation.",
-                        *self.errors,
-                    ],
-                    timings=self.timings,
-                )
-            )
-        raise _WorkflowReturn(
-            _deps.ProjectEditWorkflowResult(
-                ok=False,
-                status="bounded_repair_owner_required",
-                candidate=self.candidate,
-                preview=self.preview,
-                errors=[
-                    "Validation reached a file-level fallback without proving an exact module, class, callable, import, or syntax-region owner. The candidate was preserved; complete-file regeneration and replacement are forbidden.",
-                    *self.errors,
-                ],
-                timings=self.timings,
-            )
-        )
-        self.generated_files = _deps._normalize_generated_files(
-            self.generated_files, project_root=self.root, request_prompt=self.prompt
-        )
-        self.generated_files = _deps._enforce_manifest_symbol_owners(
-            self.generated_files, self.symbol_owners, project_root=self.root
-        )
-        self.generated_files, self._cross_file_repairs = (
-            _deps.resolve_project_edit_cross_file_symbols(
-                self.generated_files, project_root=self.root
-            )
-        )
-        self.candidate = _deps.build_project_edit_multi_file_candidate(
-            self.generated_files
         )

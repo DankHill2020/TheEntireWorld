@@ -5,10 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from .asset_metadata_service import _write_asset_json
+from .asset_family_types import PIPELINE_ASSET_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -17,12 +18,6 @@ from tech_connector.game_engine.runtime.pipeline_product_runtime_service import 
 
 PIPELINE_ASSET_SCHEMA = "tech_connector.pipeline_asset.v1"
 PIPELINE_MANIFEST_SCHEMA = "tech_connector.pipeline_manifest.v1"
-PIPELINE_ASSET_TYPES = frozenset({
-    "tc.platform_profile", "tc.device_profile", "tc.quality_profile", "tc.asset_bundle",
-    "tc.asset_label", "tc.cook_manifest", "tc.packaging_manifest", "tc.patch_definition",
-    "tc.localization_build_target", "tc.automated_test", "tc.performance_budget",
-    "tc.import_preset", "tc.export_preset", "tc.validation_rule_set", "tc.plugin_manifest",
-})
 
 
 @dataclass(frozen=True)
@@ -72,9 +67,7 @@ class PipelineAssetService:
             "schema": PIPELINE_ASSET_SCHEMA, "type_id": record.asset_type,
             "name": record.source_path.name.split(".", 1)[0], "properties": properties,
         }
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         self._register_dependencies(record, properties)
         return properties
 

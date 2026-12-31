@@ -1,98 +1,170 @@
-"""Order already-selected failing repairs by verified local import dependencies."""
+"""Order selected repairs and invalidate proof from the same local module identities."""
+from __future__ import annotations
+
 import ast
 from pathlib import Path
 from typing import Any
 
 
-def order_selected_repairs(targets: list[dict[str, Any]], files: list[tuple[str,str,str]]) -> tuple[list[dict[str,Any]], set[tuple[str,str]]]:
-    """Place a failing provider before its selected failing consumer.
-
-    :param targets: Existing failed-owner selection; no owners are added.
-    :param files: Current source overlay and original import evidence.
-    :return: Stable dependency order and provider keys needing revalidation after repair.
-    """
-    def key(target): return (str(target.get('path') or ''),str(target.get('symbol') or ''))
-    def normalized(path): return str(Path(path).resolve()).casefold()
-    trees={}
-    for path,original,source in files:
-        try: current_tree=ast.parse(source)
-        except SyntaxError: continue
-        try: original_tree=ast.parse(original)
-        except SyntaxError: original_tree=ast.Module(body=[],type_ignores=[])
-        trees[normalized(path)]=(original_tree,current_tree)
-    selected={key(target):target for target in targets}
-    dependencies={item:set() for item in selected}
-    def matches(module,level,path,consumer):
-        parts=tuple((module or '').split('.')) if module else ()
-        if level:
-            base=Path(consumer).parent
-            for _ in range(level-1): base=base.parent
-            return normalized(base.joinpath(*parts).with_suffix('.py'))==normalized(path)
-        return bool(parts and tuple(Path(path).with_suffix('').parts[-len(parts):])==parts)
-    def dotted(node):
-        return node.id if isinstance(node,ast.Name) else dotted(node.value)+'.'+node.attr if isinstance(node,ast.Attribute) else ''
-    for consumer in selected:
-        if '.' in consumer[1] or normalized(consumer[0]) not in trees: continue
-        original,tree=trees[normalized(consumer[0])]
-        owner=next((node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name==consumer[1]),None)
-        if owner is None: continue
-        calls={dotted(node.func) for node in ast.walk(owner) if isinstance(node,ast.Call)}
-        imports=[node for source in (original,tree) for node in ast.walk(source) if isinstance(node,(ast.Import,ast.ImportFrom))]
-        for provider in selected:
-            if provider==consumer or '.' in provider[1]: continue
-            provider_tree=trees.get(normalized(provider[0]),(None,None))[1]
-            if provider_tree is None or not any(isinstance(node,ast.FunctionDef) and node.name==provider[1] for node in provider_tree.body): continue
-            linked=normalized(provider[0])==normalized(consumer[0]) and provider[1] in calls
-            for statement in imports:
-                if isinstance(statement,ast.ImportFrom):
-                    for alias in statement.names:
-                        local=alias.asname or alias.name
-                        linked |= alias.name==provider[1] and local in calls and matches(statement.module,statement.level,provider[0],consumer[0])
-                        module='.'.join(part for part in (statement.module,alias.name) if part)
-                        linked |= local+'.'+provider[1] in calls and matches(module,statement.level,provider[0],consumer[0])
-                else:
-                    for alias in statement.names:
-                        linked |= (alias.asname or alias.name)+'.'+provider[1] in calls and matches(alias.name,0,provider[0],consumer[0])
-            if linked: dependencies[consumer].add(provider)
-    providers=set().union(*dependencies.values()) if dependencies else set()
-    remaining=list(selected); ordered=[]
-    while remaining:
-        ready=[item for item in remaining if not dependencies[item].intersection(remaining)]
-        if not ready: ordered.extend(remaining); break
-        ordered.extend(ready)
-        remaining=[item for item in remaining if item not in ready]
-    return [selected[item] for item in ordered],providers
+def _path(path):
+    return str(Path(path).resolve()).casefold()
 
 
-def expand_proof_dependency_paths(files: list[tuple[str,str,str]], selected_paths: set[str]) -> set[str]:
-    """Include transitive local imports when hashing a caller's behavioral proof.
+def _module_matches(module, level, provider, consumer):
+    parts = tuple(module.split(".")) if module else ()
+    path = Path(provider).with_suffix("")
+    if path.name == "__init__":
+        path = path.parent
+    if level:
+        base = Path(consumer).parent
+        for _ in range(level - 1):
+            base = base.parent
+        return _path(base.joinpath(*parts)) == _path(path)
+    return bool(parts and path.parts[-len(parts):] == parts)
 
-    :param files: Generated overlay; external modules are not read.
-    :param selected_paths: Initial owned source paths.
-    :return: Owned paths plus evidenced local import dependencies.
-    """
-    def normalized(path): return str(Path(path).resolve()).casefold()
-    by_path={normalized(path):(path,source) for path,_,source in files}
-    selected={normalized(path) for path in selected_paths}; pending=list(selected)
+
+def _imports(statements):
+    """Yield local spelling, module, relative level and imported symbol."""
+    for node in statements:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.asname or alias.name, alias.name, 0, ""
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                local = alias.asname or alias.name
+                yield local, node.module or "", node.level, alias.name
+                module = ".".join(filter(None, (node.module, alias.name)))
+                yield local, module, node.level, ""
+
+
+def _dotted(expr):
+    if isinstance(expr, ast.Name):
+        return expr.id
+    if isinstance(expr, ast.Attribute):
+        base = _dotted(expr.value)
+        return base + "." + expr.attr if base else ""
+    return ""
+
+
+def _declarations(body, prefix=""):
+    for node in body:
+        if isinstance(node, ast.ClassDef):
+            yield from _declarations(node.body, prefix + node.name + ".")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield prefix + node.name, node
+
+
+def order_selected_repairs(targets: list[dict[str, Any]], files: list[tuple[str, str, str]]):
+    """Follow calls through unchanged helpers but only schedule selected owners."""
+    if len(targets) < 2:
+        return list(targets), set()
+    paths, declarations, imports = {}, {}, {}
+    for path, original, source in files:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        key = _path(path)
+        paths[key] = path
+        bindings = list(_imports(tree.body))
+        try:
+            old = _imports(ast.parse(original).body)
+            names = {item[0] for item in bindings}
+            bindings.extend(item for item in old if item[0] not in names)
+        except SyntaxError:
+            pass
+        imports[key] = bindings
+        declarations.update({(key, name): node for name, node in _declarations(tree.body)})
+
+    edges = {}
+
+    def parents(owner):
+        if owner in edges:
+            return edges[owner]
+        result = edges[owner] = set()
+        node = declarations.get(owner)
+        if node is None:
+            return result
+        key, name = owner
+        scope = name.rpartition(".")[0]
+        local = list(_imports(node.body))
+        shadowed = {row[0] for row in local}
+        params = {p.arg for p in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)}
+        bindings = local + [row for row in imports[key] if row[0] not in shadowed]
+        # A dependency may be passed as a callback instead of called here.
+        references = {_dotted(n) for n in ast.walk(node)
+                      if isinstance(n, (ast.Name, ast.Attribute)) and isinstance(n.ctx, ast.Load)}
+        locals_ = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        for call in references:
+            root, _, tail = call.partition(".")
+            if scope and root in {"self", "cls"} and root in params and tail:
+                result.add((key, scope + "." + tail))
+            if not call or root in params or root in locals_:
+                continue
+            if (key, call) in declarations and root not in shadowed:
+                result.add((key, call))
+                continue
+            for alias, module, level, member in bindings:
+                if call != alias and not call.startswith(alias + "."):
+                    continue
+                symbol = ".".join(filter(None, (member, call[len(alias):].lstrip("."))))
+                matches = [(p, symbol) for p, path in paths.items() if (p, symbol) in declarations
+                           and _module_matches(module, level, path, paths[key])]
+                if len(matches) == 1:
+                    result.add(matches[0])
+        return result
+
+    selected = {}
+    for item in targets:
+        key = (_path(item.get("path") or ""), str(item.get("symbol") or ""))
+        selected.setdefault(key, []).append(item)
+    dependencies = {}
+    for owner in selected:
+        seen, pending = set(), [owner]
+        while pending:
+            child = pending.pop()
+            if child not in seen:
+                seen.add(child)
+                pending.extend(parents(child))
+        dependencies[owner] = (seen & selected.keys()) - {owner}
+
+    providers = {(str(t["path"]), t["symbol"]) for deps in dependencies.values()
+                 for dep in deps for t in selected[dep]}
+    # Mutual reachability identifies a cycle. Retain its original internal
+    # order, but still schedule every external producer before that group.
+    pending = {a: {b for b in deps if a not in dependencies[b]} for a, deps in dependencies.items()}
+    ordered = []
     while pending:
-        item=pending.pop()
-        if item not in by_path: continue
-        path,source=by_path[item]
-        try: tree=ast.parse(source)
-        except SyntaxError: continue
-        for node in ast.walk(tree):
-            if not isinstance(node,(ast.Import,ast.ImportFrom)): continue
-            modules=[alias.name for alias in node.names] if isinstance(node,ast.Import) else [
-                node.module or '',*('.'.join(part for part in (node.module,alias.name) if part) for alias in node.names)]
-            for module in modules:
-                parts=tuple(module.split('.')) if module else ()
-                for provider,(provider_path,_) in by_path.items():
-                    if isinstance(node,ast.ImportFrom) and node.level:
-                        base=Path(path).parent
-                        for _ in range(node.level-1): base=base.parent
-                        matches=normalized(base.joinpath(*parts).with_suffix('.py'))==provider
-                    else:
-                        matches=bool(parts and tuple(Path(provider_path).with_suffix('').parts[-len(parts):])==parts)
-                    if matches and provider not in selected:
-                        selected.add(provider); pending.append(provider)
+        ready = [key for key, deps in pending.items() if not deps.intersection(pending)]
+        for key in ready:
+            ordered.extend(selected[key])
+            del pending[key]
+    return ordered, providers
+
+
+def expand_proof_dependency_paths(files: list[tuple[str, str, str]], selected_paths: set[str]) -> set[str]:
+    """Hash transitive imports, including package initialization, without loading modules."""
+    by_path = {_path(path): (path, source) for path, _, source in files}
+    selected = {_path(path) for path in selected_paths}
+    pending = list(selected)
+    while pending:
+        item = pending.pop()
+        if item not in by_path:
+            continue
+        path, source = by_path[item]
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for _, module, level, _ in _imports(ast.walk(tree)):
+            for provider, (provider_path, _) in by_path.items():
+                if provider in selected:
+                    continue
+                modules = [module]
+                if Path(provider_path).stem == "__init__":
+                    parts = module.split(".")
+                    modules.extend(".".join(parts[:i]) for i in range(1, len(parts)))
+                if any(_module_matches(m, level, provider_path, path) for m in modules):
+                    selected.add(provider)
+                    pending.append(provider)
     return {by_path[path][0] for path in selected if path in by_path}

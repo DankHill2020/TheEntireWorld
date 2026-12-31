@@ -133,3 +133,22 @@ def test_epic_proxy_mutation_requires_installation_policy(monkeypatch):
     ))
 
     assert result["status"] == "approval_required"
+
+
+def test_truthy_non_boolean_input_cannot_authorize_a_write(monkeypatch):
+    monkeypatch.setenv(MUTATION_ENV, "1")
+    monkeypatch.setenv(RAW_EXECUTION_ENV, "1")
+    monkeypatch.setattr(unreal_mcp_server, "_epic_client", None)
+    monkeypatch.setattr(unreal_mcp_server, "_bridge", None)
+    for value in ("false", "true", 1):
+        for method in (unreal_mcp_server.unreal_call, unreal_mcp_server.unreal_epic_mcp_call):
+            assert json.loads(method("do_work", approved=value))["status"] == "approval_required"
+
+
+def test_unreal_raw_nested_failure_requires_inspection(monkeypatch):
+    monkeypatch.setenv(MUTATION_ENV, "1")
+    monkeypatch.setenv(RAW_EXECUTION_ENV, "1")
+    monkeypatch.setattr(unreal_mcp_server, "_bridge", SimpleNamespace(
+        safe_call=lambda *a, **kw: {"ok": True, "result": {"status": "queued"}}))
+    result = json.loads(unreal_mcp_server.unreal_call("do_work", approved=True))
+    assert not result["ok"] and result["requires_reconciliation"] and not result["retryable"]

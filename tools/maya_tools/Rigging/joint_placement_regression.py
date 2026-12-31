@@ -243,6 +243,7 @@ def capture_anchor_baseline(
     case_id: str = "",
     notes: str = "",
     thresholds: Optional[Dict[str, object]] = None,
+    *, adjustment=None,
 ) -> Dict[str, object]:
     """Capture approved core anchors from an older or differently named rig."""
     unknown = sorted(set(canonical_to_source_joint) - set(joint_placer.BUILD_ORDER))
@@ -288,6 +289,13 @@ def capture_anchor_baseline(
         },
         "thresholds": merged_thresholds,
     }
+    if adjustment is not None:
+        data["adjustment"] = adjustment
+        root = adjustment["root"]
+        data["skeleton"]["template_joint_count"] = 1 + len(
+            cmds.listRelatives(root, allDescendents=True, type="joint") or [])
+        # External rigs may have no separate reverse-foot hierarchy.
+        data["skeleton"].pop("reverse_foot_joint_count", None)
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
     return data
@@ -636,6 +644,128 @@ def evaluate_studio_foot_contract(
         "mirror_required": bool(require_mirror),
         "sides": sides,
     }
+
+
+def _measure_foot_frame(authored, joint, child, direction, sign, tolerance):
+    """Transport authored Y by Maya's shortest arc, independently of the fitter."""
+    import maya.api.OpenMaya as om
+
+    source = {axis: om.MVector(*authored[axis]).normal() for axis in "xyz"}
+    fitted = joint_placer._joint_world_axes(joint)
+    hinge, upright = sorted("yz", key=lambda axis: abs(source[axis].y))
+    transported = source["y"].rotateBy(source["x"].rotateTo(fitted["x"]))
+    tx, ty, tz = cmds.getAttr(child + ".translate")[0]
+    signed_dot = float(fitted["x"] * om.MVector(*direction).normal()) * sign
+    return {
+        "hinge": hinge.upper(),
+        "hinge_vertical": abs(float(fitted[hinge].y)),
+        "upright_vertical": abs(float(fitted[upright].y)),
+        "roll_dot": float(transported * fitted["y"]),
+        "signed_x_dot": signed_dot,
+        "signed_x": tx * sign > 1e-8 and max(abs(ty), abs(tz)) <= tolerance
+                    and signed_dot >= 1.0 - 1e-6,
+    }
+
+
+def _check_toe_rotation_record(record, data, tolerance):
+    """Compare both recorded endpoints and pivot with the live scene."""
+    checks = data["checks"]
+    if not record or record.get("status") != "grounded":
+        checks["rotation_grounded"] = False
+        data["rotation_error"] = (record or {}).get("reason", "Missing grounding evidence")
+        return
+    pivot, before, after = record["pivot"], record["before"], record["after"]
+    toe, tip = data["points"]["toe"], data["points"]["toeTip"]
+    before_length = math.dist(pivot, before)
+    after_length = math.dist(pivot, after)
+    live_length = math.dist(toe, tip)
+    data.update(
+        pivot_error=math.dist(pivot, toe), endpoint_error=math.dist(after, tip),
+        length_before=before_length, length_after=after_length, length_final=live_length,
+    )
+    checks["pivot_unchanged"] = data["pivot_error"] <= tolerance
+    checks["final_tip_matches"] = data["endpoint_error"] <= tolerance
+    checks["length_unchanged"] = before_length > 1e-8 and all(
+        math.isclose(before_length, value, rel_tol=1e-6, abs_tol=1e-8)
+        for value in (after_length, live_length, record["length"])
+    )
+    channel = "rotate" + data["toe"]["hinge"]
+    checks["rotation_channel"] = channel in record and math.isclose(
+        data["toe_rotate"]["XYZ".index(data["toe"]["hinge"])], record[channel], abs_tol=1e-5
+    )
+
+
+def evaluate_template_foot_contract(
+    mesh: str,
+    namespace: str = "",
+    template_path: str = DEFAULT_PLACEMENT_TEMPLATE,
+    final_toe_ground_rotation: Optional[dict] = None,
+) -> Dict[str, object]:
+    """Read-only authored hinge diagnostic, separate from the legacy Z-roll gate."""
+    failures, sides = [], {}
+    report = {"passed": False, "failures": failures, "sides": sides, "minimum_roll_dot": 0.98}
+    try:
+        authored = joint_placer.extract_studio_template_joint_axes(template_path)
+        ground = float(joint_placer.get_mesh_bounds(mesh)["min"].y)
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+        failures.append("template_or_mesh: " + str(exc))
+        return report
+    tolerance = 1e-4
+    report.update(ground_y=ground, position_tolerance=tolerance)
+    for side in ("l", "r"):
+        names = {part: side + "_" + part for part in ("ankle", "toe", "toeTip")}
+        nodes = {part: joint_placer._find_template_joint(name, namespace)
+                 for part, name in names.items()}
+        if not all(nodes.values()):
+            failures.append(side + ":missing_foot_chain")
+            continue
+        checks = {}
+        data = sides[side] = {"checks": checks}
+        try:
+            points = data["points"] = {
+                part: tuple(cmds.xform(node, query=True, worldSpace=True, translation=True))
+                for part, node in nodes.items()
+            }
+            # The studio toeTip has zero bind translation. Continue the signed
+            # forefoot axis in that case instead of using floating-point noise.
+            toe_x = authored[names["toe"]]["translate"][0]
+            if abs(toe_x) <= 1e-8:
+                raise ValueError("No authored forefoot direction")
+            for parent, child in (("ankle", "toe"), ("toe", "toeTip")):
+                tx = authored.get(names[child], {}).get("translate", (0.0,))[0]
+                sign = math.copysign(1.0, tx if abs(tx) > 1e-8 else toe_x)
+                direction = tuple(b - a for a, b in zip(points[parent], points[child]))
+                frame = data[parent] = _measure_foot_frame(
+                    authored[names[parent]], nodes[parent], nodes[child], direction, sign, tolerance
+                )
+                checks[parent + "_signed_x"] = frame["signed_x"]
+                checks[parent + "_horizontal_hinge"] = (
+                    frame["hinge_vertical"] < frame["upright_vertical"]
+                    and frame["upright_vertical"] > 0.5
+                )
+                checks[parent + "_roll"] = frame["roll_dot"] >= report["minimum_roll_dot"]
+            data["ground_error"] = abs(points["toeTip"][1] - ground)
+            checks["tip_grounded"] = data["ground_error"] <= tolerance
+            data["toe_rotate"] = tuple(cmds.getAttr(nodes["toe"] + ".rotate")[0])
+            checks["toe_hinge_only"] = data["toe"]["hinge"] == data["ankle"]["hinge"] and all(
+                abs(angle) <= 1e-5 for axis, angle in zip("XYZ", data["toe_rotate"])
+                if axis != data["toe"]["hinge"]
+            )
+            checks["tip_rotate_zero"] = all(
+                abs(angle) <= 1e-5 for angle in cmds.getAttr(nodes["toeTip"] + ".rotate")[0]
+            )
+            checks["no_hidden_rotation"] = all(
+                abs(angle) <= 1e-5 for part in ("toe", "toeTip")
+                for attribute in (".jointOrient", ".rotateAxis")
+                for angle in cmds.getAttr(nodes[part] + attribute)[0]
+            )
+            if final_toe_ground_rotation is not None:
+                _check_toe_rotation_record(final_toe_ground_rotation.get(side), data, tolerance)
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError, RuntimeError) as exc:
+            failures.append(side + ":invalid_foot_evidence: " + str(exc))
+        failures.extend(side + ":" + key for key, passed in checks.items() if not passed)
+    report["passed"] = not failures
+    return report
 
 
 def evaluate_studio_pelvis_contract(

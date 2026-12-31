@@ -200,7 +200,14 @@ def run_application():
         app.quit()
         return
 
+    from tech_connector.services.ollama_service import (
+        shutdown_desktop_models,
+        start_desktop_model_tracking,
+    )
+    start_desktop_model_tracking()
+
     def _on_app_exit():
+        shutdown_desktop_models(unload_shared=bool(service.settings.get("ollama_unload_on_exit", True)))
         try:
             single_instance.close()
         except Exception:
@@ -211,8 +218,6 @@ def run_application():
             clear_bridge_session()
         except Exception:
             pass
-        # MainWindow owns model and bridge cleanup. Repeating it here made
-        # shutdown perform the same potentially slow network work twice.
 
     app.aboutToQuit.connect(_on_app_exit)
 

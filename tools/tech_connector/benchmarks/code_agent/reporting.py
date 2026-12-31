@@ -141,10 +141,7 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     round(statistics.fmean(command_calls), 2) if command_calls else 0.0
                 ),
                 "human_intervention_rate": round(
-                    sum(
-                        bool(item.get("human_intervention_required", not completed_attempt(item)))
-                        for item in items
-                    )
+                    sum(bool(item.get("human_intervention_required")) for item in items)
                     / len(items),
                     4,
                 ),
@@ -160,11 +157,6 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     1,
                 ) if eligible_items else 0.0,
                 "failure_categories": dict(sorted(failure_categories.items())),
-                "human_intervention_rate": round(
-                    sum(bool(item.get("human_intervention_required")) for item in items)
-                    / len(items),
-                    4,
-                ),
             }
         )
     return rows

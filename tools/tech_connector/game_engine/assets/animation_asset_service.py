@@ -6,12 +6,11 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import math
-import os
 from pathlib import Path
 import re
-from uuid import uuid4
 from typing import Any, Iterable, Mapping, Sequence
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
@@ -395,26 +394,13 @@ class AnimationAssetService:
     def convert_file(self, source_path: str | Path, *, provider: str,
                      folder: str | Path = "Assets/Animation/Converted") -> AnimationConversionReceipt:
         """Convert an Unreal/Unity editor export file into native editable assets."""
-        path = Path(source_path).expanduser().resolve()
-        if path.suffix.casefold() in {".uasset", ".controller", ".anim"}:
-            raise ValueError(
-                f"'{path.suffix}' is an engine-private format. Export it with the Tech Connector "
-                f"{str(provider).title()} editor adapter, then import the resulting .json file."
-            )
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"Animation export is not readable JSON: {path}") from exc
-        if not isinstance(payload, Mapping):
-            raise ValueError("Animation export root must be a JSON object.")
-        return self._convert(provider, payload, folder)
+        from .asset_batch_readback import publish_animation
+        return publish_animation(self, "convert_animation_export_file",
+                                 {"source_path": source_path, "provider": provider, "folder": folder})
 
     def import_interchange(self, payload: Mapping[str, Any], *, folder: str | Path = "Assets/Animation/Converted") -> AnimationConversionReceipt:
-        data = dict(payload or {})
-        if data.get("schema") != ANIMATION_INTERCHANGE_SCHEMA:
-            raise ValueError(f"Unsupported animation interchange schema: {data.get('schema')!r}")
-        provider = str(data.get("provider") or "portable").casefold()
-        return self._convert(provider, data, folder)
+        from .asset_batch_readback import publish_animation
+        return publish_animation(self, "import_animation_interchange", {"payload": payload, "folder": folder})
 
     def export_interchange(self, asset_ids: Iterable[str], *, provider: str = "tech_connector") -> dict[str, Any]:
         assets = []
@@ -424,38 +410,8 @@ class AnimationAssetService:
         return {"schema": ANIMATION_INTERCHANGE_SCHEMA, "provider": str(provider), "provider_version": "1", "assets": assets}
 
     def _convert(self, provider: str, payload: Mapping[str, Any], folder: str | Path) -> AnimationConversionReceipt:
-        provider = str(provider).casefold()
-        if provider not in {"unreal", "unity", "portable", "tech_connector"}:
-            raise ValueError(f"Unsupported animation provider: {provider}")
-        document, diagnostics = _normalize_interchange(provider, payload)
-        destination = (self.project_root / folder).resolve()
-        try: destination.relative_to(self.project_root)
-        except ValueError: raise ValueError("Animation conversion folder must stay inside project") from None
-        source_archive = destination / "Source" / (uuid4().hex + ".json")
-        source_text = json.dumps(dict(payload), ensure_ascii=False, indent=2, allow_nan=False)
-        source_archive.parent.mkdir(parents=True, exist_ok=True)
-        source_archive.write_text(source_text, encoding="utf-8")
-        created: list[str] = []
-        mapping: dict[str, str] = {}
-        # Motions are created before controllers so references can be resolved.
-        priority = {"tc.animation_clip": 0, "tc.blend_space": 1, "tc.animation_mask": 2, "tc.animation_controller": 3}
-        for row in sorted(document.get("assets") or [], key=lambda value: priority.get(str(value.get("type_id")), 9)):
-            type_id = str(row.get("type_id") or "")
-            if type_id not in self._TYPES:
-                diagnostics.append(AnimationIssue("warning", "unsupported_asset_type", f"Preserved unsupported {provider} asset type '{type_id}'.", str(row.get("source_id") or ""), "Export it as an animation clip, blend space, mask, or controller."))
-                continue
-            properties = _replace_source_refs(deepcopy(dict(row.get("properties") or {})), mapping)
-            name = _safe_name(str(row.get("name") or type_id.removeprefix("tc.")))
-            receipt = self.operations.create_asset(type_id, _available_name(self.project_root / Path(folder), name, self.operations, type_id), folder=folder)
-            properties.setdefault("source", {"provider": provider, "version": str(document.get("provider_version") or ""), "source_id": str(row.get("source_id") or "")})
-            self._save(receipt.asset_id, properties)
-            created.append(receipt.asset_id)
-            source_id = str(row.get("source_id") or name)
-            mapping[source_id] = receipt.asset_id
-        # Resolve forward references after every source object has an ID.
-        for asset_id in created:
-            self._save(asset_id, _replace_source_refs(self.properties(asset_id), mapping))
-        return AnimationConversionReceipt(provider, str(document.get("provider_version") or ""), tuple(created), tuple(diagnostics), mapping, str(source_archive))
+        from .asset_batch_readback import publish_animation
+        return publish_animation(self, f"convert_{provider}_animation", {"exported_data": payload, "folder": folder})
 
     def _load(self, asset_id: str):
         record = self.database.asset(asset_id)
@@ -703,6 +659,132 @@ def compile_animation_payload(type_id: str, values: Mapping[str, Any], *, platfo
     return _compile_asset(type_id, normalized, platform=platform, quality=quality)
 
 
+def _read_export(source_path, provider):
+    """Read a local export once, pinning its bytes and incarnation even outside the project."""
+    from tech_connector.services.state_inspection import _unique_fields, inspect_project_output
+
+    path = Path(source_path).expanduser().absolute()
+    if path.suffix.casefold() in {".uasset", ".controller", ".anim"}:
+        raise ValueError(
+            f"'{path.suffix}' is an engine-private format. Export it with the Tech Connector "
+            f"{str(provider).title()} editor adapter, then import the resulting .json file."
+        )
+    data = bytearray()
+    try:
+        observed = inspect_project_output(path.parent, str(path), capture=data)
+        payload = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Animation export is not readable JSON: {path}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Animation export root must be a JSON object.")
+    return payload, observed
+
+
+def _animation_request(method, params):
+    folder = "Assets/Animation/Converted"
+    original = None
+    if method == "convert_animation_export_file":
+        provider = str(params["provider"]).casefold()
+        payload, original = _read_export(params["source_path"], provider)
+    elif method == "import_animation_interchange":
+        payload = deepcopy(dict(params["payload"]))
+        if payload.get("schema") != ANIMATION_INTERCHANGE_SCHEMA:
+            raise ValueError(f"Unsupported animation interchange schema: {payload.get('schema')!r}")
+        provider = str(payload.get("provider") or "portable").casefold()
+    else:
+        provider = method.split("_")[1]
+        payload = deepcopy(dict(params["exported_data"]))
+        folder += "/" + provider.title()
+    if provider not in {"unreal", "unity", "portable", "tech_connector"}:
+        raise ValueError(f"Unsupported animation provider: {provider}")
+    return provider, payload, folder, original
+
+
+def _bind_animation(values, kind, plan, *, host_export, diagnostics, source_id):
+    """Bind only runtime references. Source extensions, events and host metadata are opaque."""
+    def link(row, field, *types):
+        ref = str(row.get(field) or "")
+        if not ref:
+            return
+        key = plan.mapping.get(ref, ref)
+        row[field] = key
+        allowed = plan.expected_types.setdefault(key, set(types))
+        allowed.intersection_update(types)
+        if not allowed:
+            raise ValueError(f"Animation reference has incompatible roles: {ref}")
+
+    def motion(row):
+        target = row.get("motion")
+        if target is None:
+            return
+        if not isinstance(target, dict) or not target.get("asset_id"):
+            raise ValueError("An animation motion needs a clip or blend space reference.")
+        role = str(target.get("type") or "motion").casefold()
+        if role in {"blend_space", "blendspace"}:
+            link(target, "asset_id", "tc.blend_space")
+        elif role == "clip":
+            link(target, "asset_id", "tc.animation_clip")
+        else:
+            link(target, "asset_id", "tc.animation_clip", "tc.blend_space")
+
+    skeleton = str(values.get("skeleton_id") or "")
+    if host_export and skeleton and not skeleton.startswith("tc.asset."):
+        # A native engine path or avatar GUID is provenance, not a Garden ID.
+        values["source"]["skeleton"] = skeleton
+        values["skeleton_id"] = ""
+        diagnostics.append(AnimationIssue("warning", "host_skeleton_preserved",
+            "Source skeleton or avatar retained as metadata. Bind a Garden skeleton before playback.", source_id))
+    else:
+        link(values, "skeleton_id", "tc.skeleton")
+    if kind == "tc.animation_clip":
+        additive = values.get("additive") or {}
+        if additive.get("enabled") and additive.get("base_pose") == "clip" and not additive.get("base_clip_id"):
+            raise ValueError("An additive base clip is missing.")
+        link(additive, "base_clip_id", "tc.animation_clip")
+    elif kind == "tc.blend_space":
+        for sample in values.get("samples") or []:
+            if not sample.get("clip_asset_id"):
+                sample["clip_asset_id"] = sample.get("clip") or sample.get("animation")
+            if not sample.get("clip_asset_id"):
+                raise ValueError("A blend sample is missing its clip reference.")
+            link(sample, "clip_asset_id", "tc.animation_clip")
+    elif kind == "tc.animation_controller":
+        for layer in values.get("layers") or []:
+            link(layer, "mask_asset_id", "tc.animation_mask")
+            for state in (layer.get("state_machine") or {}).get("states") or []:
+                motion(state)
+        for slot in values.get("slots") or []:
+            motion(slot)
+
+
+def _plan_conversion(plan, payload):
+    document, diagnostics = _normalize_interchange(plan.provider, payload)
+    version = str(document.get("provider_version") or "")
+    priority = {"tc.animation_clip": 0, "tc.blend_space": 1, "tc.animation_mask": 2, "tc.animation_controller": 3}
+    rows = []
+    for row in sorted(document.get("assets") or [], key=lambda item: priority.get(item.get("type_id"), 9)):
+        kind = str(row.get("type_id") or "")
+        if kind not in AnimationAssetService._TYPES:
+            diagnostics.append(AnimationIssue("warning", "unsupported_asset_type",
+                f"Preserved unsupported {plan.provider} asset type '{kind}'.", str(row.get("source_id") or ""),
+                "Export it as an animation clip, blend space, mask, or controller."))
+            continue
+        name = _safe_name(str(row.get("name") or kind.removeprefix("tc.")))
+        source_id = str(row.get("source_id") or name)
+        path = plan.reserve(kind, name, source_id, suffix=True)
+        rows.append((path, kind, source_id, row))
+    plan.bind()
+    host_export = payload.get("schema") != ANIMATION_INTERCHANGE_SCHEMA
+    for path, kind, source_id, row in rows:
+        values = _normalize_properties(kind, row.get("properties") or {})
+        if not values.get("source"):
+            values["source"] = {"provider": plan.provider, "version": version, "source_id": source_id}
+        _bind_animation(values, kind, plan, host_export=host_export, diagnostics=diagnostics, source_id=source_id)
+        plan.document(path, _schema_for(kind), values, _asset_references(kind, values))
+    return AnimationConversionReceipt(plan.provider, version, tuple(plan.ids.values()), tuple(diagnostics),
+                                      plan.mapping, str(next(iter(plan.archive))))
+
+
 def _normalize_interchange(provider: str, payload: Mapping[str, Any]) -> tuple[dict[str, Any], list[AnimationIssue]]:
     data = deepcopy(dict(payload or {})); diagnostics: list[AnimationIssue] = []
     if data.get("schema") == ANIMATION_INTERCHANGE_SCHEMA:
@@ -778,7 +860,11 @@ def _normalize_unity(data: dict[str, Any], diagnostics: list[AnimationIssue]) ->
                     generated_spaces.append(_unity_blend_tree(dict(motion), source_id, str(row.get("skeleton") or "")))
                     motion_ref = {"type": "blend_space", "asset_id": source_id}
                 else:
-                    motion_ref = {"type": "clip", "asset_id": str(dict(motion).get("clip") or dict(motion).get("id") or "")} if isinstance(motion, Mapping) else ({"type": "clip", "asset_id": str(motion)} if motion else None)
+                    if isinstance(motion, Mapping):
+                        ref = motion.get("clip") or motion.get("id") or motion.get("guid") or motion.get("asset_id")
+                        motion_ref = {"type": "clip", "asset_id": str(ref or "")} if motion else None
+                    else:
+                        motion_ref = {"type": "clip", "asset_id": str(motion)} if motion else None
                 states.append({"id": str(state.get("id") or state.get("name") or f"state_{state_index}"), "name": str(state.get("name") or f"State {state_index}"), "motion": motion_ref, "speed": float(state.get("speed") or 1.0), "loop": bool(state.get("loop", True)), "write_defaults": bool(state.get("write_defaults", state.get("writeDefaultValues", True))), "source_extensions": deepcopy(list(state.get("behaviours") or []))})
                 if state.get("behaviours"): diagnostics.append(AnimationIssue("warning", "unity_behaviour_preserved", "Unity StateMachineBehaviour was preserved as source metadata and needs a Tech Connector gameplay callback.", str(state.get("name") or "state")))
             transitions = [_unity_transition(value, index) for index, value in enumerate(machine.get("transitions") or [])]
@@ -795,7 +881,13 @@ def _unreal_machine(value: Mapping[str, Any], index: int) -> dict[str, Any]:
     for state_index, item in enumerate(row.get("states") or []):
         state = dict(item); source_motion = state.get("motion") or state.get("animation") or state.get("blend_space")
         kind = "blend_space" if state.get("blend_space") or str(dict(source_motion).get("type") if isinstance(source_motion, Mapping) else "").casefold() in {"blendspace", "blend_space"} else "clip"
-        reference = str(dict(source_motion).get("asset_id") or dict(source_motion).get("asset") or "") if isinstance(source_motion, Mapping) else str(source_motion or "")
+        if isinstance(source_motion, Mapping):
+            reference = str(source_motion.get("asset_id") or source_motion.get("asset") or
+                            source_motion.get("object_path") or source_motion.get("id") or "")
+            if source_motion and not reference:
+                raise ValueError("An Unreal animation motion has no source reference.")
+        else:
+            reference = str(source_motion or "")
         states.append({"id": str(state.get("id") or state.get("name") or f"state_{state_index}"), "name": str(state.get("name") or f"State {state_index}"), "motion": {"type": kind, "asset_id": reference} if reference else None, "speed": float(state.get("speed") or 1.0), "loop": bool(state.get("loop", True))})
     return {"id": str(row.get("id") or f"layer_{index}"), "name": str(row.get("name") or f"State Machine {index}"), "weight": 1.0, "blend_mode": "override", "mask_asset_id": "", "state_machine": {"entry_state": str(row.get("entry_state") or row.get("initial_state") or (states[0]["id"] if states else "")), "states": states, "transitions": [_unreal_transition(item, i) for i, item in enumerate(row.get("transitions") or [])]}}
 
@@ -916,13 +1008,6 @@ def _asset_references(type_id: str, values: Mapping[str, Any]) -> set[tuple[str,
     return references
 
 
-def _replace_source_refs(value: Any, mapping: Mapping[str, str]) -> Any:
-    if isinstance(value, dict):
-        return {key: (mapping.get(str(item), item) if key in {"asset_id", "clip_asset_id", "mask_asset_id", "skeleton_id", "base_clip_id"} else _replace_source_refs(item, mapping)) for key, item in value.items()}
-    if isinstance(value, list): return [_replace_source_refs(item, mapping) for item in value]
-    return value
-
-
 def _normalize_sample(value: Mapping[str, Any], dimensions: int) -> dict[str, Any]:
     row = dict(value); position = list(row.get("position") or [row.get("x", row.get("speed", 0.0)), row.get("y", row.get("direction", 0.0))])[:dimensions]
     return {"id": str(row.get("id") or row.get("clip_asset_id") or row.get("clip") or f"sample_{abs(hash(tuple(position))) & 0xffff:x}"), "clip_asset_id": str(row.get("clip_asset_id") or row.get("clip") or row.get("animation") or row.get("slot") or ""), "position": [float(item) for item in position], "rate_scale": float(row.get("rate_scale") or 1.0), "mirror": bool(row.get("mirror", False)), "sync_marker": str(row.get("sync_marker") or "")}
@@ -955,17 +1040,8 @@ def _safe_name(value: str) -> str:
     return cleaned or "AnimationAsset"
 
 
-def _available_name(folder: Path, name: str, _operations: AssetOperationsService, type_id: str) -> str:
-    extensions = {"tc.animation_clip": ".anim.tcasset", "tc.blend_space": ".blendspace.tcasset", "tc.animation_mask": ".animmask.tcasset", "tc.animation_controller": ".animgraph.tcasset"}
-    candidate = name; index = 2
-    while (folder / f"{candidate}{extensions[type_id]}").exists(): candidate, index = f"{name}_{index}", index + 1
-    return candidate
-
-
 def _atomic_json_write(path: Path, value: Mapping[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(dict(value), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _write_asset_json(path, value)
 
 
 __all__ = [

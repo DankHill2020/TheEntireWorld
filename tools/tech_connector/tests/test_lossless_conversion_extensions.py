@@ -530,10 +530,36 @@ def test_unreal_niagara_reconstruction_routes_typed_operations_and_readback():
     }, bridge)
     assert result["ok"] is True and result["reconstructed"] is True
     assert result["operation_count"] == 5
+    assert result["readback"]["asset"] == "/Game/FX/NS_Hero"
     functions = [item[0] for item in bridge.calls]
     assert any("set_user_parameter" in function for function in functions)
     assert any("set_module_input" in function for function in functions)
     assert any("inspect_system" in function for function in functions)
+
+
+def test_niagara_json_failure_triggers_rollback():
+    class Bridge:
+        def backup_blueprint_asset(self, asset_path, **kwargs):
+            return {"ok": True, "data": {"backup_asset": asset_path + "_Backup"}}
+
+        def call(self, function, **kwargs):
+            return True, json.dumps({"ok": False, "error": "parameter unavailable"})
+
+        def restore_blueprint_backup(self, backup, target, **kwargs):
+            return {"ok": True, "restored": target, "from": backup}
+
+    result = reconstruct_niagara_payload({
+        "native_payload": {
+            "asset_path": "/Game/FX/NS_Smoke",
+            "user_parameters": {"User.Size": 3.0},
+        },
+    }, Bridge())
+    assert result["status"] == "apply_failed"
+    assert result["ok"] is False
+    assert result["receipts"][0]["result"]["error"] == "parameter unavailable"
+    assert result["automatic_rollback"] == {
+        "ok": True, "restored": "/Game/FX/NS_Smoke", "from": "/Game/FX/NS_Smoke_Backup",
+    }
 
 
 def test_unreal_capture_splits_blueprint_graphs_and_niagara_assets_into_native_operations():
@@ -561,8 +587,48 @@ def test_unreal_capture_splits_blueprint_graphs_and_niagara_assets_into_native_o
     assert plan["native_reconstruction_count"] == 4
 
 
-def test_unreal_typed_graph_spec_is_idempotent_for_round_trip_replay():
-    blueprint_source = (Path(conversion.__file__).resolve().parents[3] / "unreal_tools" / "blueprint.py").read_text(encoding="utf-8")
-    assert "existing_nodes.get(requested_id)" in blueprint_source
-    assert 'report["reused_nodes"]' in blueprint_source
-    assert "already_connected" in blueprint_source
+def test_unreal_typed_graph_spec_is_idempotent_for_round_trip_replay(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from unreal_tools import blueprint
+
+    nodes, links, metadata = [], [], {}
+
+    def create_node(action, *args):
+        name = f"Generated_{len(nodes)}"
+        node = SimpleNamespace(get_name=lambda: name)
+        nodes.append(node)
+        return node
+
+    editor = SimpleNamespace(list_all_nodes=lambda: nodes, create_node_from_name=create_node)
+    unreal = SimpleNamespace(
+        Vector2D=lambda x, y: (x, y),
+        EditorAssetLibrary=SimpleNamespace(
+            get_metadata_tag=lambda asset, key: metadata.get(key),
+            set_metadata_tag=lambda asset, key, value: metadata.update({key: value}),
+        ),
+        BlueprintEditorLibrary=SimpleNamespace(list_member_variable_names=lambda bp: []),
+        BlueprintGraphPinLibrary=SimpleNamespace(
+            list_connected_pins=lambda pin: [b for a, b in links if a == pin],
+            try_create_connection=lambda a, b: links.append((a, b)) is None,
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "unreal", unreal)
+    monkeypatch.setattr(blueprint, "_load_blueprint", lambda *args: object())
+    monkeypatch.setattr(blueprint, "_graph_editor", lambda *args: editor)
+    monkeypatch.setattr(blueprint, "_pin_by_name", lambda api, node, name: (node.get_name(), name))
+    monkeypatch.setattr(blueprint, "_compile_and_save", lambda *args: {"compiled": True})
+    graph = {
+        "nodes": [{"id": "A", "palette_action": "Start"}, {"id": "B", "palette_action": "Target"}],
+        "links": [{"source_node": "A", "source_pin": "Out", "target_node": "B", "target_pin": "In"}],
+    }
+
+    def apply():
+        return json.loads(blueprint._apply_graph_spec_impl("/Game/Test", "EventGraph", graph, save=False))
+
+    assert apply()["created_nodes"] == ["Generated_0", "Generated_1"]
+    replay = apply()
+    assert replay["reused_nodes"] == ["A", "B"]
+    assert replay["created_nodes"] == []
+    assert len(nodes) == 2
+    assert links == [(("Generated_0", "Out"), ("Generated_1", "In"))]

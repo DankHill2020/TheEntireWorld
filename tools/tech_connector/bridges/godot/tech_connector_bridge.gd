@@ -4,14 +4,17 @@ extends EditorPlugin
 const FIRST_PORT := 7071
 const PORT_COUNT := 20
 const MAX_REQUEST_BYTES := 1048576
+const SAVE_PROTOCOL := "scene.save_reviewed.v1"
 
 var _server := TCPServer.new()
 var _peers: Array[StreamPeerTCP] = []
 var _buffers: Dictionary = {}
 var _active_port := 0
+var _save_session_id := ""
 
 
 func _enter_tree() -> void:
+	_save_session_id = Crypto.new().generate_random_bytes(16).hex_encode()
 	for candidate in range(FIRST_PORT, FIRST_PORT + PORT_COUNT):
 		if _server.listen(candidate, "127.0.0.1") == OK:
 			_active_port = candidate
@@ -77,10 +80,14 @@ func _handle_request(peer: StreamPeerTCP, raw: String) -> void:
 func _dispatch(command: String, params: Dictionary) -> Dictionary:
 	match command:
 		"session.info":
+			var active_root := get_editor_interface().get_edited_scene_root()
 			return _ok({
+				"session_id": _save_session_id,
+				"scene_save_protocol": SAVE_PROTOCOL,
+				"scene_root_id": str(active_root.get_instance_id()) if active_root else "",
 				"project": ProjectSettings.get_setting("application/config/name", ""),
 				"project_path": ProjectSettings.globalize_path("res://"),
-				"scene": get_editor_interface().get_edited_scene_root().scene_file_path if get_editor_interface().get_edited_scene_root() else "",
+				"scene": active_root.scene_file_path if active_root else "",
 				"process_id": OS.get_process_id(),
 				"godot_version": Engine.get_version_info().get("string", ""),
 				"active_port": _active_port,
@@ -99,20 +106,60 @@ func _dispatch(command: String, params: Dictionary) -> Dictionary:
 		"scene.set_transform":
 			return _set_transform(params)
 		"scene.save":
-			var save_error := get_editor_interface().save_scene()
-			if save_error != OK:
-				return _error("Godot failed to save the active scene: %s" % save_error)
-			var saved_root := get_editor_interface().get_edited_scene_root()
-			var scene_path := saved_root.scene_file_path if saved_root else ""
-			return _ok({
-				"saved": true,
-				"scene_path": scene_path,
-				"absolute_path": ProjectSettings.globalize_path(scene_path) if not scene_path.is_empty() else "",
-			})
+			return _save_scene()
+		SAVE_PROTOCOL:
+			return _save_reviewed_scene(params)
+		"scene.inspect_created_node":
+			return _inspect_created_node(params)
+		"scene.inspect_selection":
+			return _inspect_selection(params)
+		"scene.inspect_transform":
+			return _inspect_transform(params)
 		"workflow.inspect_scene_assembly":
 			return _inspect_scene_assembly(params)
 		_:
 			return _error("Unknown Godot bridge command: %s" % command)
+
+
+func _save_scene() -> Dictionary:
+	var save_error := get_editor_interface().save_scene()
+	if save_error != OK:
+		return _error("Godot failed to save the active scene: %s" % save_error)
+	var saved_root := get_editor_interface().get_edited_scene_root()
+	var scene_path := saved_root.scene_file_path if saved_root else ""
+	return _ok({
+		"saved": true,
+		"scene_path": scene_path,
+		"absolute_path": ProjectSettings.globalize_path(scene_path) if not scene_path.is_empty() else "",
+	})
+
+
+# Recheck on the editor thread, immediately before the save. The controller's
+# session.info request alone cannot protect against a switch to another tab.
+func _save_reviewed_scene(params: Dictionary) -> Dictionary:
+	if _save_session_id.is_empty() or params.get("session_id") != _save_session_id:
+		return _error("The reviewed Godot session changed.")
+	if params.get("process_id") != str(OS.get_process_id()) or params.get("port") != _active_port:
+		return _error("The reviewed Godot process or port changed.")
+	var root := get_editor_interface().get_edited_scene_root()
+	if not root or params.get("scene_root_id") != str(root.get_instance_id()):
+		return _error("The active scene instance changed after review.")
+	var path := root.scene_file_path
+	if not path.begins_with("res://") or params.get("scene_path") != path:
+		return _error("The active scene path changed after review.")
+	if params.get("project_path") != ProjectSettings.globalize_path("res://"):
+		return _error("The active project changed after review.")
+	if params.get("absolute_path") != ProjectSettings.globalize_path(path):
+		return _error("The scene is outside the reviewed destination.")
+	var digest := FileAccess.get_sha256(path)
+	if digest.length() != 64 or params.get("sha256") != digest:
+		return _error("The saved scene changed after review.")
+	var response := _save_scene()
+	if response.get("ok", false):
+		if not is_instance_valid(root) or root != get_editor_interface().get_edited_scene_root() or root.scene_file_path != path:
+			return _error("The editor changed scenes while saving. Inspect before retrying.")
+		response["result"]["protocol"] = SAVE_PROTOCOL
+	return response
 
 
 func _scene_snapshot(params: Dictionary) -> Dictionary:
@@ -144,7 +191,10 @@ func _create_node(params: Dictionary) -> Dictionary:
 		return _error("Open or create a Godot scene before adding a node.")
 	var parent: Node = _find_node(str(params.get("parent_path", "")))
 	if parent == null:
-		parent = root
+		return _error("The requested parent was not found.")
+	var child_name := str(params.get("name", ""))
+	if child_name.is_empty() or child_name.contains("/") or parent.has_node(NodePath(child_name)):
+		return _error("Choose a valid, unused child name.")
 	var type_name := str(params.get("type", "Node3D"))
 	if not ClassDB.can_instantiate(type_name) or not ClassDB.is_parent_class(type_name, "Node"):
 		return _error("Unsupported Godot node type: %s" % type_name)
@@ -166,6 +216,35 @@ func _set_transform(params: Dictionary) -> Dictionary:
 	if params.get("scale") is Array and params.scale.size() == 3:
 		node.scale = Vector3(float(params.scale[0]), float(params.scale[1]), float(params.scale[2]))
 	return _ok({"node_path": str(node.get_path()), "position": [node.position.x, node.position.y, node.position.z]})
+
+
+func _inspect_created_node(params: Dictionary) -> Dictionary:
+	var root := get_editor_interface().get_edited_scene_root()
+	var parent := _find_node(str(params.get("parent_path", "")))
+	var child_name := str(params.get("name", ""))
+	if root == null or parent == null or child_name.is_empty() or child_name.contains("/"):
+		return _error("An explicit child and its reviewed scene parent are required.")
+	var child := parent.get_node_or_null(NodePath(child_name))
+	if child == null or child.get_parent() != parent or child.owner != root:
+		return _error("The requested child is missing or belongs to another scene.")
+	return _ok({"name": str(child.name), "type": child.get_class(), "path": str(child.get_path())})
+
+
+func _inspect_selection(params: Dictionary) -> Dictionary:
+	var target := _find_node(str(params.get("node_path", "")))
+	var selected := get_editor_interface().get_selection().get_selected_nodes()
+	return _ok({"selected_alone": target != null and selected.size() == 1 and selected[0] == target})
+
+
+func _inspect_transform(params: Dictionary) -> Dictionary:
+	var target := _find_node(str(params.get("node_path", "")))
+	if not target is Node3D:
+		return _error("No matching Node3D in the active scene.")
+	return _ok({
+		"position": [target.position.x, target.position.y, target.position.z],
+		"rotation_degrees": [target.rotation_degrees.x, target.rotation_degrees.y, target.rotation_degrees.z],
+		"scale": [target.scale.x, target.scale.y, target.scale.z],
+	})
 
 
 func _inspect_scene_assembly(params: Dictionary) -> Dictionary:

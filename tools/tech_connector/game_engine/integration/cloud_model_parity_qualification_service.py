@@ -12,6 +12,7 @@ import statistics
 import time
 from typing import Any
 
+from reasoning_runtime.engine.request_context import redact_sensitive_text as _redact_sensitive_text
 from tech_connector.game_engine.integration.unreal_parity_scorecard_service import (
     DEFAULT_UNREAL_REFERENCE,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
@@ -49,42 +50,6 @@ _GENERATED_SEARCH_PATH_MARKERS = (
     "/benchmarks/results/",
     "/workflow_checkpoints/",
 )
-
-_SENSITIVE_ASSIGNMENT = re.compile(
-    r"(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)\b"
-    r"\s*[:=]\s*)(?:[\"'][^\"'\r\n]+[\"']|[^\s,;]+)"
-)
-_SENSITIVE_BEARER = re.compile(r"(?i)\b(bearer\s+)[a-z0-9._~+/=-]{12,}")
-_SENSITIVE_PROVIDER_TOKEN = re.compile(
-    r"\b(?:sk|xox[baprs]|gh[pousr]|glpat)-[A-Za-z0-9_-]{12,}\b"
-)
-
-
-def _redact_sensitive_text(value: str) -> tuple[str, int]:
-    """Remove common credential forms before any payload is provider-visible."""
-
-    count = 0
-
-    def assignment(match: re.Match[str]) -> str:
-        nonlocal count
-        count += 1
-        return match.group(1) + "[REDACTED]"
-
-    def bearer(match: re.Match[str]) -> str:
-        nonlocal count
-        count += 1
-        return match.group(1) + "[REDACTED]"
-
-    text = _SENSITIVE_ASSIGNMENT.sub(assignment, str(value or ""))
-    text = _SENSITIVE_BEARER.sub(bearer, text)
-
-    def provider_token(_match: re.Match[str]) -> str:
-        nonlocal count
-        count += 1
-        return "[REDACTED]"
-
-    return _SENSITIVE_PROVIDER_TOKEN.sub(provider_token, text), count
-
 
 def _utf8_prefix(value: str, maximum_bytes: int) -> str:
     return str(value or "").encode("utf-8")[:max(0, int(maximum_bytes))].decode(

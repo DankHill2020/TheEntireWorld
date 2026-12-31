@@ -46,6 +46,7 @@ class SimulationBackendCapabilities:
     sparse_volumes: bool
     max_particles: int
     notes: str = ""
+    contract_version: int = 1
 
 
 BACKENDS = {
@@ -137,7 +138,14 @@ class CompiledSimulationIR:
 
 
 def register_simulation_backend(capabilities: SimulationBackendCapabilities) -> None:
-    BACKENDS[str(capabilities.backend_id)] = capabilities
+    name = capabilities.backend_id
+    if not name or name == "auto" or name != name.strip().lower():
+        raise ValueError("Use a lowercase simulation backend ID other than auto.")
+    if capabilities.contract_version != 1:
+        raise ValueError(f"Unsupported simulation backend version {capabilities.contract_version} for {name}.")
+    if not capabilities.domains or capabilities.max_particles < 1:
+        raise ValueError("A backend must declare supported simulation types and a positive particle limit.")
+    BACKENDS[name] = capabilities
 
 
 def register_simulation_executor(backend_id: str, executor: Any) -> None:
@@ -160,6 +168,7 @@ def simulation_backend_status(backend_id: str) -> dict[str, Any]:
         reason = "Backend capabilities are registered, but no runtime executor is installed."
     return {
         "backend_id": capabilities.backend_id,
+        "contract_version": capabilities.contract_version,
         "available": available,
         "executor_installed": executor_installed,
         "execution_device": capabilities.execution_device,
@@ -176,18 +185,43 @@ def simulation_backend_statuses() -> list[dict[str, Any]]:
     return [simulation_backend_status(backend_id) for backend_id in BACKENDS]
 
 
+def plan_simulation_backend(
+    domains: list[str], *, backend: str = "auto", backend_order: tuple[str, ...] | None = None,
+    authored_backend: str = "auto",
+) -> dict[str, Any]:
+    """Resolve the preferred solver for the given domains without dispatching a tick."""
+    requested = str(backend or "auto").strip().lower()
+    order = _backend_preferences(requested, backend_order, authored_backend)
+    portable_auto = requested == "auto" and backend_order is None and str(authored_backend or "auto").lower() == "auto"
+    target, diagnostics = _select_backend(domains, order, portable_auto=portable_auto)
+    planned = target.backend_id if simulation_backend_status(target.backend_id)["available"] else "reference_cpu"
+    return {
+        "schema": "tech_connector.simulation_backend_plan.v1",
+        "requested_backend": requested, "backend_order": list(order),
+        "compiled_backend": target.backend_id, "planned_backend": planned,
+        "execution_device": BACKENDS[planned].execution_device, "diagnostics": diagnostics,
+    }
+
+
 def compile_simulation_world(
     world: Any,
     *,
     profile: str = "realtime",
     backend: str = "auto",
+    backend_order: tuple[str, ...] | None = None,
 ) -> CompiledSimulationIR:
     """Compile a mutable reference world into a validated staged execution plan."""
     execution_profile = EXECUTION_PROFILES.get(str(profile).lower())
     if execution_profile is None:
         raise KeyError(f"Unknown simulation execution profile: {profile}")
     domains = _simulation_domains(world)
-    selected_backend, diagnostics = _select_backend(domains, execution_profile, backend)
+    plan = plan_simulation_backend(
+        domains, backend=backend, backend_order=backend_order,
+        authored_backend=getattr(getattr(world, "effect_system", None), "backend_preference", "auto"),
+    )
+    selected_backend = BACKENDS[plan["compiled_backend"]]
+    diagnostics = list(plan["diagnostics"])
+    planned = plan["planned_backend"]
     particle_count = len(getattr(world, "particles", ()) or ())
     constraint_count = (
         len(getattr(world, "constraints", ()) or ())
@@ -257,8 +291,13 @@ def compile_simulation_world(
     if getattr(world, "volumes", None):
         cell_count = sum(len(volume.cells) for volume in world.volumes.values())
         resources.append(SimulationResource(
-            "sparse_volume", "sparse_tiled_grid", cell_count,
-            metadata={"resolution_scale": execution_profile.volume_resolution_scale},
+            "sparse_volume", "sparse_indexed_grid", cell_count,
+            metadata={
+                "resolution_scale": 1.0,  # CPU transport respects the authored voxel spacing.
+                "requested_resolution_scale": execution_profile.volume_resolution_scale,
+                "voxel_sizes": {name: volume.voxel_size for name, volume in world.volumes.items()},
+                "bounds": {name: volume.bounds for name, volume in world.volumes.items()},
+            },
         ))
     if getattr(world, "pic_grids", None):
         cell_count = sum(
@@ -344,9 +383,17 @@ def compile_simulation_world(
             },
         ))
     if getattr(world, "volumes", None):
+        projection = {name: max(0, int(volume.pressure_iterations)) for name, volume in world.volumes.items()}
+        operations = ["advect", "dissipate", "combust", "cool", "buoyancy"]
+        if any(projection.values()):
+            operations.append("project")
         stages.append(SimulationStage(
-            "volume", "sparse_volume_solve", reads=["sparse_volume", "particles"], writes=["sparse_volume"],
-            parameters={"operations": ["advect", "project", "combust", "dissipate"]},
+            "volume", "sparse_volume_solve", reads=["sparse_volume"], writes=["sparse_volume"],
+            parameters={
+                "operations": operations,
+                "advection": "conservative_forward_trilinear",
+                "projection_iterations": projection,
+            },
         ))
     if getattr(world, "pic_grids", None):
         stages.insert(1, SimulationStage(
@@ -403,17 +450,16 @@ def compile_simulation_world(
             "target_frame_ms": execution_profile.target_frame_ms,
             "particle_budget": min(selected_backend.max_particles, max(1, round(particle_count * execution_profile.particle_scale))),
             "reference_world_attached": True,
-            "requested_backend": str(backend or "auto"),
+            "requested_backend": plan["requested_backend"],
+            "backend_order": plan["backend_order"],
+            "planned_backend": planned,
+            "selection_reasons": [item["message"] for item in plan["diagnostics"]],
+            "actual_backend": None,
+            "execution_state": "pending",
             "scale": asdict(getattr(world, "scale", {})) if hasattr(getattr(world, "scale", None), "__dataclass_fields__") else {},
-            "execution_backend": (
-                selected_backend.backend_id
-                if simulation_backend_status(selected_backend.backend_id)["available"]
-                else "reference_cpu"
-            ),
-            "gpu_resident": bool(
-                selected_backend.execution_device == "gpu"
-                and simulation_backend_status(selected_backend.backend_id)["available"]
-            ),
+            # v1 readers use execution_backend as a prediction before the first tick.
+            "execution_backend": planned,
+            "gpu_resident": False,
             "workflow": dict(getattr(getattr(world, "effect_system", None), "workflow", {}) or {}),
             "multiphysics_coupling": coupling_plan.to_dict(),
         },
@@ -422,6 +468,28 @@ def compile_simulation_world(
     if errors:
         raise ValueError("Invalid compiled simulation IR: " + "; ".join(errors))
     return compiled
+
+
+def synchronize_simulation_inputs(world: Any) -> None:
+    """A fallback must read the latest positions and volume cells before stepping."""
+    if getattr(world, "_gpu_buffers_authoritative", False):
+        from .tc_gpu_compute_service import synchronize_gpu_world
+        if not synchronize_gpu_world(world):
+            from .tc_simulation_gpu_backend_service import synchronize_gpu_particles
+            synchronize_gpu_particles(world)
+    if getattr(world, "_gpu_volumes_authoritative", False):
+        from .tc_simulation_gpu_volume_service import synchronize_gpu_sparse_volumes
+        synchronize_gpu_sparse_volumes(world)
+    if getattr(world, "_native_buffers_authoritative", False):
+        from .tc_simulation_native_backend_service import synchronize_native_particles
+        synchronize_native_particles(world)
+    if getattr(world, "_native_volumes_authoritative", False):
+        from .tc_simulation_native_volume_service import synchronize_native_sparse_volumes
+        synchronize_native_sparse_volumes(world)
+    for owner in ("gpu", "native"):
+        for resource in ("buffers", "volumes"):
+            if getattr(world, f"_{owner}_{resource}_authoritative", False):
+                raise RuntimeError(f"Could not read {owner} {resource} for reference simulation.")
 
 
 def execute_compiled_reference(compiled: CompiledSimulationIR, world: Any, dt: float) -> None:
@@ -433,6 +501,7 @@ def execute_compiled_reference(compiled: CompiledSimulationIR, world: Any, dt: f
     :return: None.
     """
 
+    synchronize_simulation_inputs(world)
     substeps = int(getattr(world, "substeps", 1))
     iterations = int(getattr(world, "constraint_iterations", 1))
     try:
@@ -447,30 +516,80 @@ def execute_compiled_reference(compiled: CompiledSimulationIR, world: Any, dt: f
 
 def execute_compiled_simulation(compiled: CompiledSimulationIR, world: Any, dt: float) -> dict[str, Any]:
     """Dispatch one compiled tick to the installed runtime backend."""
-    executor = SIMULATION_EXECUTORS.get(compiled.backend.backend_id)
+    compiled.metadata.update(execution_state="running", actual_backend=None, execution_backend=None, gpu_resident=False)
+    for key in ("dispatch_telemetry", "last_execution", "execution_error"):
+        compiled.metadata.pop(key, None)
+    try:
+        telemetry = _execute_tick(compiled, world, dt)
+    except Exception as error:
+        # An executor may have modified the world. Never replay the same tick speculatively.
+        compiled.metadata.update(execution_state="failed", execution_error=str(error),
+                                 execution_backend=None, actual_backend=None, gpu_resident=False)
+        raise
+    compiled.metadata.update(execution_state="completed", actual_backend=telemetry["execution_backend"])
+    return telemetry
+
+
+def execute_simulation_fallback(
+    compiled: CompiledSimulationIR, world: Any, dt: float, declined: str, reasons: list[str],
+) -> dict[str, Any]:
+    """Advance a tick only after the previous provider declined or restored its inputs."""
+    order = tuple(compiled.metadata.get("backend_order") or ("gpu_compute", "native_cpu", "reference_cpu"))
+    remaining = order[order.index(declined) + 1:] if declined in order else ("reference_cpu",)
+    failures = list(reasons)
+    for name in remaining:
+        limit = _backend_limit(name, compiled.domains)
+        if limit:
+            failures.append(f"{name}: {limit}")
+            continue
+        synchronize_simulation_inputs(world)
+        started = time.perf_counter()
+        result = SIMULATION_EXECUTORS[name](compiled, world, float(dt))
+        if result is not None and not isinstance(result, dict):
+            raise TypeError("A simulation executor must return a receipt dictionary or None.")
+        receipt = dict(result or {})
+        receipt.setdefault("execution_backend", name)
+        receipt["fallback_reasons"] = failures + list(receipt.get("fallback_reasons") or [])
+        if name == "reference_cpu":
+            receipt.setdefault("stage_ms", {"reference_fallback": (time.perf_counter() - started) * 1000.0})
+            receipt.setdefault("buffer_residency", "host_objects")
+            receipt.setdefault("dispatches", 1)
+        return receipt
+    raise RuntimeError("Cannot advance the simulation. " + " ".join(failures))
+
+
+def _execute_tick(compiled: CompiledSimulationIR, world: Any, dt: float) -> dict[str, Any]:
     execution_backend = compiled.backend.backend_id
-    forced_fallback_reasons: list[str] = []
+    forced_fallback_reasons = list(compiled.metadata.get("selection_reasons") or [])
     coupling = dict(compiled.metadata.get("multiphysics_coupling") or {})
     if int(coupling.get("fallback_stage_count", 0) or 0) > 0 and execution_backend != "reference_cpu":
-        executor = SIMULATION_EXECUTORS.get("reference_cpu")
         execution_backend = "reference_cpu"
         forced_fallback_reasons.append(
             f"{coupling['fallback_stage_count']} multiphysics coupling stage(s) require reference execution; "
             "hybrid per-stage device scheduling is not installed."
         )
-    if executor is None or not compiled.backend.available:
-        executor = SIMULATION_EXECUTORS.get("reference_cpu")
-        execution_backend = "reference_cpu"
-    if executor is None:
-        raise RuntimeError(f"No runtime executor is registered for {compiled.backend.backend_id}.")
+    reason = _backend_limit(execution_backend, compiled.domains)
     started = time.perf_counter()
-    result = executor(compiled, world, float(dt))
+    if reason:
+        if execution_backend == "reference_cpu":
+            raise RuntimeError("Cannot advance the simulation. " + reason)
+        result = execute_simulation_fallback(compiled, world, dt, execution_backend, [reason])
+        execution_backend = result["execution_backend"]
+    else:
+        result = SIMULATION_EXECUTORS[execution_backend](compiled, world, float(dt))
     elapsed_ms = (time.perf_counter() - started) * 1000.0
-    backend_receipt = dict(result or {}) if isinstance(result, dict) else {}
+    if result is not None and not isinstance(result, dict):
+        raise TypeError("A simulation executor must return a receipt dictionary or None.")
+    backend_receipt = dict(result or {})
+    if execution_backend != compiled.metadata.get("planned_backend") and execution_backend == compiled.backend.backend_id:
+        # An embedded host may have installed the portable target since compilation.
+        forced_fallback_reasons = []
     if forced_fallback_reasons:
-        backend_receipt.setdefault("fallback_reasons", []).extend(forced_fallback_reasons)
+        backend_receipt["fallback_reasons"] = [*backend_receipt.get("fallback_reasons", ()), *forced_fallback_reasons]
     execution_backend = str(backend_receipt.get("execution_backend") or execution_backend)
-    actual_capabilities = BACKENDS.get(execution_backend, BACKENDS["reference_cpu"])
+    if execution_backend not in BACKENDS:
+        raise ValueError(f"Executor reported an unregistered backend: {execution_backend}")
+    actual_capabilities = BACKENDS[execution_backend]
     compiled.metadata["execution_backend"] = execution_backend
     compiled.metadata["gpu_resident"] = bool(
         actual_capabilities.execution_device == "gpu"
@@ -487,6 +606,8 @@ def execute_compiled_simulation(compiled: CompiledSimulationIR, world: Any, dt: 
         })
     telemetry = {
         "schema": "tech_connector.simulation_execution.v1",
+        "requested_backend": compiled.metadata.get("requested_backend", "auto"),
+        "planned_backend": compiled.metadata.get("planned_backend", compiled.backend.backend_id),
         "compiled_backend": compiled.backend.backend_id,
         "execution_backend": execution_backend,
         "execution_device": actual_capabilities.execution_device,
@@ -494,7 +615,7 @@ def execute_compiled_simulation(compiled: CompiledSimulationIR, world: Any, dt: 
         "resident_output": bool(backend_receipt.get("resident_output", False)),
         "synchronization_points": int(backend_receipt.get("synchronization_points", 0) or 0),
         "readback_free": bool(
-            actual_capabilities.execution_device == "gpu"
+            compiled.metadata["gpu_resident"]
             and backend_receipt.get("resident_output", False)
             and int(backend_receipt.get("synchronization_points", 0) or 0) == 0
         ),
@@ -531,49 +652,57 @@ def effect_system_is_stateless(system: Any) -> bool:
     )
 
 
+def _backend_preferences(requested: str, order: tuple[str, ...] | None, authored_backend: str) -> tuple[str, ...]:
+    """A call overrides an authored preference. Every chain ends with the portable solver."""
+    if order is not None:
+        if requested != "auto" or not isinstance(order, (list, tuple)) or not order:
+            raise ValueError("Choose a backend or provide a nonempty backend order for Auto.")
+        names = tuple(str(item).strip().lower() for item in order)
+        if len(set(names)) != len(names) or "reference_cpu" in names[:-1]:
+            raise ValueError("Choose each backend once and put reference_cpu last.")
+        unknown = sorted(set(names) - BACKENDS.keys())
+        if unknown:
+            raise ValueError("Unknown simulation backends: " + ", ".join(unknown))
+    else:
+        if requested == "auto":
+            requested = str(authored_backend or "auto").strip().lower()
+        if requested == "reference_cpu":
+            return ("reference_cpu",)
+        names = ("native_cpu",) if requested in {"auto", "native_cpu"} else (requested, "native_cpu")
+    return names if names[-1] == "reference_cpu" else (*names, "reference_cpu")
+
+
+def _backend_limit(backend_id: str, domains: list[str]) -> str:
+    if backend_id not in BACKENDS:
+        return "No provider is registered under this name."
+    status = simulation_backend_status(backend_id)
+    if not status["available"]:
+        return status["reason"]
+    missing = sorted(set(domains).difference(status["domains"]))
+    return "Unsupported simulation types: " + ", ".join(missing) if missing else ""
+
+
 def _select_backend(
-    domains: list[str], profile: SimulationExecutionProfile, requested: str
+    domains: list[str], order: tuple[str, ...], *, portable_auto: bool,
 ) -> tuple[SimulationBackendCapabilities, list[dict[str, Any]]]:
-    diagnostics: list[dict[str, Any]] = []
-    requested = str(requested or "auto").lower()
-    if requested == "auto":
-        native = BACKENDS["native_cpu"]
-        if set(domains) <= set(native.domains):
-            if not simulation_backend_status("native_cpu")["available"]:
-                diagnostics.append({
-                    "severity": "warning", "code": "production_backend_unavailable",
-                    "message": "Compiled native CPU IR; no native executor is installed in this process.",
-                })
-            return native, diagnostics
-    candidates = [requested]
-    for backend_id in candidates:
-        candidate = BACKENDS.get(backend_id)
-        if candidate and candidate.available and set(domains) <= set(candidate.domains):
-            if backend_id == "reference_cpu" and requested != "reference_cpu":
-                diagnostics.append({
-                    "severity": "warning",
-                    "code": "production_backend_unavailable",
-                    "message": "Using the deterministic reference CPU backend; native/GPU execution is not installed yet.",
-                })
-            return candidate, diagnostics
-    native = BACKENDS["native_cpu"]
-    if requested not in {"auto", "native_cpu", "reference_cpu"} and (
-        simulation_backend_status("native_cpu")["available"]
-        and set(domains) <= set(native.domains)
-    ):
-        diagnostics.append({
-            "severity": "warning",
-            "code": "requested_backend_native_fallback",
-            "message": f"Requested backend {requested} cannot cover this domain; using the installed native CPU backend.",
-        })
-        return native, diagnostics
-    if requested != "auto":
-        diagnostics.append({
-            "severity": "warning",
-            "code": "requested_backend_unavailable",
-            "message": f"Requested backend {requested} is unavailable; using reference_cpu.",
-        })
-    return BACKENDS["reference_cpu"], diagnostics
+    rejected = []
+    for name in order:
+        reason = _backend_limit(name, domains)
+        if reason:
+            rejected.append(f"{name}: {reason}")
+            continue
+        if not rejected:
+            return BACKENDS[name], []
+        code = "requested_backend_native_fallback" if name == "native_cpu" else "requested_backend_unavailable"
+        target = name
+        # Preserve a portable native IR for Auto in embedded hosts without NumPy.
+        if portable_auto and name == "reference_cpu" and set(domains) <= set(BACKENDS["native_cpu"].domains):
+            target, code = "native_cpu", "production_backend_unavailable"
+        return BACKENDS[target], [{
+            "severity": "warning", "code": code,
+            "message": f"Using {name}. " + " ".join(rejected),
+        }]
+    raise RuntimeError("No compatible simulation executor. " + " ".join(rejected))
 
 
 def _simulation_domains(world: Any) -> list[str]:

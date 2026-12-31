@@ -39,7 +39,7 @@ option(TC_CRYPTO_BUILD_TESTS "Build focused native cryptography tests" OFF)
 option(TC_FACIAL_CURVE_BUILD_TESTS "Build focused native facial-curve runtime tests" OFF)
 option(TC_RUNTIME_BUILD_PLAYER "Build the standalone TC player" ON)
 
-add_library(tc_gpu_compute SHARED src/tc_gpu_compute.cpp)
+add_library(tc_gpu_compute SHARED src/tc_gpu_compute.cpp src/tc_gpu_compute_gas.cpp)
 target_compile_features(tc_gpu_compute PUBLIC cxx_std_23)
 target_include_directories(tc_gpu_compute PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(tc_gpu_compute PRIVATE TC_GPU_COMPUTE_BUILD=1 NOMINMAX)
@@ -117,7 +117,7 @@ else()
     target_compile_options(tc_graph_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_library(tc_runtime_core STATIC src/tc_runtime_core.cpp src/tc_foot_placement.cpp src/tc_spatial_index.cpp src/tc_force_tree.cpp src/tc_job_system.cpp src/tc_world_streaming.cpp)
+add_library(tc_runtime_core STATIC src/tc_runtime_core.cpp src/tc_water.cpp src/tc_spatial_match.cpp src/tc_ground_tracks.cpp src/tc_effects.cpp src/tc_fracture.cpp src/tc_deformers.cpp src/tc_foot_placement.cpp src/tc_spatial_index.cpp src/tc_force_tree.cpp src/tc_job_system.cpp src/tc_world_streaming.cpp)
 target_compile_features(tc_runtime_core PUBLIC cxx_std_23)
 target_include_directories(tc_runtime_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(tc_runtime_core PUBLIC tc_graph_runtime)
@@ -189,7 +189,39 @@ target_include_directories(tc_gpu_renderer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/in
 target_link_libraries(tc_gpu_renderer PUBLIC tc_runtime_core)
 if(WIN32)
     target_compile_definitions(tc_gpu_renderer PRIVATE NOMINMAX UNICODE _UNICODE)
+    if(NOT CMAKE_CROSSCOMPILING)
+        # The baker embeds the HLSL. Re-running an old executable on a header
+        # change would silently publish old bytecode under a fresh timestamp.
+        # Make the input revision part of the compile command even for Visual
+        # Studio, which does not implement OBJECT_DEPENDS.
+        set(shader_source "${CMAKE_CURRENT_SOURCE_DIR}/src/tc_runtime_shaders.h")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader_source}")
+        file(SHA256 "${shader_source}" shader_revision)
+        add_executable(tc_bake_shaders src/tc_bake_shaders.cpp)
+        target_compile_definitions(tc_bake_shaders PRIVATE TC_SHADER_REVISION="${shader_revision}")
+        target_compile_features(tc_bake_shaders PRIVATE cxx_std_23)
+        target_link_libraries(tc_bake_shaders PRIVATE d3dcompiler)
+        set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders/$<CONFIG>")
+        set(shader_header "${shader_dir}/tc_baked_shaders.h")
+        add_custom_command(
+            OUTPUT "${shader_header}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${shader_dir}"
+            COMMAND tc_bake_shaders "${shader_header}"
+            DEPENDS tc_bake_shaders src/tc_runtime_shaders.h
+            COMMENT "Compiling Garden rendering shaders"
+            VERBATIM)
+        target_sources(tc_gpu_renderer PRIVATE "${shader_header}")
+        target_compile_definitions(tc_gpu_renderer PRIVATE TC_BAKED_SHADERS=1)
+        target_include_directories(tc_gpu_renderer PRIVATE "${shader_dir}")
+    endif()
     target_link_libraries(tc_gpu_renderer PRIVATE d3d11 d3d12 dxgi d3dcompiler windowscodecs d2d1 dwrite)
+    if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        # Choose the translation layer before resolving the first DXGI import.
+        # Default and D3D12 launches never search the optional Vulkan directory.
+        target_compile_definitions(tc_gpu_renderer PRIVATE TC_OPTIONAL_DXVK=1)
+        target_link_libraries(tc_gpu_renderer PRIVATE delayimp)
+        target_link_options(tc_gpu_renderer INTERFACE /DELAYLOAD:dxgi.dll /DELAYLOAD:d3d11.dll)
+    endif()
 endif()
 if(MSVC)
     target_compile_options(tc_gpu_renderer PRIVATE /W4 /WX /permissive- /EHsc)
@@ -214,6 +246,15 @@ if(TC_GRAPH_BUILD_TESTS)
     endif()
     add_test(NAME tc_graph_runtime_tests COMMAND tc_graph_runtime_tests)
 
+    add_executable(tc_effect_tests tests/tc_effect_tests.cpp)
+    target_link_libraries(tc_effect_tests PRIVATE tc_runtime_core)
+    add_test(NAME tc_effect_tests COMMAND tc_effect_tests)
+    add_executable(tc_deformer_tests tests/tc_deformer_tests.cpp)
+    target_link_libraries(tc_deformer_tests PRIVATE tc_runtime_core)
+    add_test(NAME tc_deformer_tests COMMAND tc_deformer_tests)
+    add_executable(tc_fracture_tests tests/tc_fracture_tests.cpp)
+    target_link_libraries(tc_fracture_tests PRIVATE tc_runtime_core)
+    add_test(NAME tc_fracture_tests COMMAND tc_fracture_tests)
     add_executable(tc_runtime_core_tests tests/tc_runtime_core_tests.cpp)
     target_compile_features(tc_runtime_core_tests PRIVATE cxx_std_23)
     target_link_libraries(tc_runtime_core_tests PRIVATE tc_runtime_core)
@@ -255,7 +296,7 @@ if(TC_GRAPH_BUILD_TESTS)
     add_test(NAME tc_audio_mixer_tests COMMAND tc_audio_mixer_tests)
 
     # Release acceptance must still execute assert-based native checks.
-    foreach(test_target IN ITEMS tc_graph_runtime_tests tc_runtime_core_tests
+    foreach(test_target IN ITEMS tc_graph_runtime_tests tc_runtime_core_tests tc_fracture_tests tc_deformer_tests tc_effect_tests
                                  tc_gpu_renderer_tests tc_gamepad_input_tests tc_audio_mixer_tests)
         if(MSVC)
             target_compile_options(${test_target} PRIVATE /UNDEBUG)

@@ -7,9 +7,7 @@ import time
 
 
 APP_ROOT = Path(__file__).resolve().parents[1]
-TOOLS_ROOT = next(
-    candidate for candidate in (APP_ROOT, *APP_ROOT.parents) if candidate.name.lower() == "tools"
-)
+TOOLS_ROOT = APP_ROOT.parent
 TARGET = TOOLS_ROOT / "maya_tools" / "maya_menu.py"
 
 

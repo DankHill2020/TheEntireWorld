@@ -200,6 +200,8 @@ def _bridge_port_scan_count():
 
 
 def _write_port_files(port):
+    if os.environ.get("TECH_CONNECTOR_BRIDGE_PUBLISH_DISCOVERY", "1") == "0":
+        return
     paths = []
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
@@ -588,6 +590,16 @@ def version_needs_install(version_root):
 
 
 from tech_connector.services.modular_provider_utils import DCCBridgeDelegateMixin
+
+
+def _native_scene_capture_code(manifest_path: Path, float_path: Path, uint_path: Path) -> str:
+    """Build the Blender-side script that packs a loaded character for Garden."""
+    return "\n".join((
+        "import json",
+        "from tech_connector.game_engine.integration.blender_fbx_extract import extract",
+        f"extract('__TECH_CONNECTOR_CURRENT_SCENE__', {str(manifest_path)!r}, {str(float_path)!r}, {str(uint_path)!r})",
+        "print(json.dumps({'ok': True}))",
+    ))
 
 
 class BlenderBridge(DCCBridgeDelegateMixin):

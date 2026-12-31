@@ -4,15 +4,46 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Iterable, Mapping, MutableMapping, Sequence
+from typing import Any, Literal, Iterable, Mapping, MutableMapping, Sequence
 
+from ._editor_animation_import import (
+    inspect_imported_animation_pipeline as _inspect_imported_animation_pipeline,
+    report_animation_pipeline_assets as _report_animation_pipeline_assets,
+    resolve_animation_target as _resolve_animation_target,
+    retarget_imported_animations_if_needed as _retarget_imported_animations_if_needed,
+)
+from ._editor_combat import (
+    configure_combat_body_zone as _configure_combat_body_zone,
+    configure_combat_hit_reaction as _configure_combat_hit_reaction,
+    damage_profile_values as _damage_profile_values,
+    generate_combat_hit_volumes as _generate_combat_hit_volumes,
+    preview_combat_hit as _preview_combat_hit,
+    preview_combat_hit_volumes as _preview_combat_hit_volumes,
+    set_combat_gore_mode as _set_combat_gore_mode,
+)
+from ._editor_gameplay_gates import (
+    evaluate_gameplay_boolean_gate as _evaluate_gameplay_boolean_gate,
+    set_gameplay_boolean_expression as _set_gameplay_boolean_expression,
+)
+from ._editor_play_validation import (
+    inspect_native_authority_flow as _inspect_native_authority_flow,
+    validate_native_character_montages as _validate_native_character_montages,
+    validate_native_multiplayer_play as _validate_native_multiplayer_play,
+    validate_native_play_session as _validate_native_play_session,
+)
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
+from .asset_references import (
+    find_asset_references,
+    find_reference_paths as _json_exact_reference_paths,
+    rename_asset_references,
+    replace_references as _replace_exact_json_symbol,
+    set_property_by_name_or_path as _set_unambiguous_property,
+)
 from .asset_bulk_operation_service import BulkAssetOperationService
 from .content_browser_lifecycle_service import ContentBrowserLifecycleService
 from .asset_production_service import AssetCookReceipt, AssetProductionService
@@ -31,7 +62,7 @@ from .canonical_geometry_service import CanonicalGeometryService
 from .static_mesh_runtime_service import StaticMeshRuntimeService
 from .video_runtime_service import VideoRuntimeService
 from .font_runtime_service import FontRuntimeService
-from .asset_metadata_service import read_asset_metadata, write_asset_metadata
+from .asset_metadata_service import _write_asset_json, read_asset_metadata, write_asset_metadata
 from .asset_schema_service import asset_property_schema
 from .asset_graph_compile_service import AssetGraphCompileService
 from .asset_export_service import AssetExportService
@@ -62,6 +93,7 @@ from .rig_asset_service import (
     RIG_ASSET_TYPES, RigAssetService,
     automatic_chain_mapping,
     automatic_ik_chains,
+    ordered_rig_bones,
     compile_rig_asset_payload,
     validate_control_rig_properties,
     validate_ik_retargeter_properties,
@@ -88,7 +120,10 @@ from .default_character_service import (
     qualify_default_character as qualify_bundled_default_character,
 )
 from .prefab_service import PrefabService
-from .material_asset_service import MaterialService, analyze_material_graph, material_preset, shader_backend_capabilities
+from .material_asset_service import (
+    MATERIAL_EDITOR_PRESETS, MaterialService, analyze_material_graph,
+    material_finish, material_preset, shader_backend_capabilities,
+)
 from .character_surface_material_service import (
     compile_character_surface_bindings,
     compile_character_surface_material_set,
@@ -188,6 +223,166 @@ from tech_connector.game_engine.authoring.facial_performance_service import (
 from tech_connector.game_engine.runtime.tc_physics_stress_service import audit_physics_stress_scene, build_physics_stress_scene
 from tech_connector.game_engine.runtime.tc_simulation_service import create_soft_body_from_geometry
 from tech_connector.game_engine.runtime.tc_ocean_surface_service import OceanSurface, create_ocean_surface
+
+
+def _add_stamina(values, component_asset_id, sprint_action):
+    components = [deepcopy(dict(row)) for row in values.get("components") or ()]
+    if not any(str(row.get("id") or "") == "stamina" for row in components):
+        components.append({
+            "id": "stamina", "name": "Stamina", "type": "stamina", "parent_id": "root", "enabled": True,
+            "properties": {"archetype_asset_id": str(component_asset_id)},
+        })
+    variables = [deepcopy(dict(row)) for row in values.get("variables") or ()]
+    known_variables = {str(row.get("name") or "") for row in variables}
+    if "MaxStamina" not in known_variables:
+        variables.append({"name": "MaxStamina", "type": "float", "default": 100.0, "replication": "replicated"})
+    if "Stamina" not in known_variables:
+        variables.append({"name": "Stamina", "type": "float", "default": 100.0, "replication": "replicated"})
+    graph = deepcopy(dict(values.get("event_graph") or {})); nodes = [deepcopy(dict(row)) for row in graph.get("nodes") or ()]
+    node_ids = {str(row.get("id") or "") for row in nodes}
+    if "ReadSprint" not in node_ids:
+        nodes.append({"id": "ReadSprint", "operation": "input.read_axis", "parameters": {"axis": str(sprint_action)}})
+    if "SpendStamina" not in node_ids:
+        nodes.append({"id": "SpendStamina", "operation": "variable.add", "parameters": {"name": "Stamina", "amount": -1.0}})
+    connections = [deepcopy(dict(row)) for row in graph.get("connections") or ()]
+    edge = {"source": "ReadSprint", "source_pin": "value", "target": "SpendStamina", "target_pin": "amount"}
+    if edge not in connections: connections.append(edge)
+    graph.update({"nodes": nodes, "connections": connections})
+    values.update({"components": components, "variables": variables, "event_graph": graph})
+
+
+def _output_pose_node():
+    return {"id": "OutputPose", "title": "Output Pose", "opcode": "output_pose",
+            "position": [560, 160], "inputs": ["pose:pose"], "outputs": []}
+
+
+def _control_node(stable_id, label):
+    return {"id": stable_id, "title": label, "opcode": "control", "position": [0, 0],
+            "inputs": [], "outputs": ["value:any"], "control_id": stable_id}
+
+
+def _sha256_file(path: Path) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _qualification_directory(editor, *parts: str, output_directory: str | Path | None = None) -> Path:
+    """Use an explicit output directory or a project-relative qualification folder."""
+    if output_directory is not None:
+        return Path(output_directory).expanduser().resolve()
+    root = editor.project_root / ".tech_connector" / "qualification"
+    return root.joinpath(*parts)
+
+
+class _EditorCatalog:
+    """Queries that can run without opening a project or asset database."""
+
+    @staticmethod
+    def describe_material_surfaces() -> dict[str, Any]:
+        """Discover editable presets, valid parameter ranges, draw modes and transfer limits."""
+        from ..rendering.material_animation import animation_channels
+        from ..rendering.material_layer_examples import layer_examples
+        from ..rendering.material_layers import mask_language
+        from ..rendering.surface_authoring import (
+            ANIMATED_FAMILIES, ELEMENT_CONTROLS, ELEMENT_FAMILIES, SURFACE_CONTROLS, SURFACE_FAMILIES, SURFACE_SCHEMA,
+        )
+
+        return {
+            "schema": SURFACE_SCHEMA, "families": list(SURFACE_FAMILIES),
+            "presets": {key: material_preset(key) for key in _EditorCatalog.material_presets()},
+            "controls": {key: dict(label=name, minimum=low, maximum=high, default=value, help=info)
+                         for key, (name, low, high, value, info) in SURFACE_CONTROLS.items()},
+            "element_controls": {key: dict(label=name, minimum=low, maximum=high, default=value, help=info)
+                                 for key, (name, low, high, value, info) in ELEMENT_CONTROLS.items()},
+            "element_families": list(ELEMENT_FAMILIES), "procedural_motion": sorted(ANIMATED_FAMILIES),
+            "layers": {"examples": layer_examples(), **mask_language()},
+            "keyframes": {"time_unit": "seconds", "playback_rate": [-16, 16], "offset": [0, 86400],
+                          "ping_pong": True, "layer_channels": ["weight", "parameters.<name>"], "interpolation": ["step", "linear", "smooth"],
+                          "example_format": {"roughness": [[0, .2], [1, .7]]},
+                          "channels": {name: animation_channels({"surface_detail": {"family": name}})
+                                       for name in SURFACE_FAMILIES}},
+            "colors": ["secondary_color", "shadow_color"], "color_format": "#RRGGBB",
+            "player": "D3D11 per-surface shading", "binding": "linked, refreshed on viewport or player compilation",
+            "transfer": "UV maps and a glTF preview card approximate the surface. Full detail stays in material.json.",
+        }
+
+    @staticmethod
+    def material_presets() -> tuple[str, ...]:
+        return MATERIAL_EDITOR_PRESETS
+
+    @staticmethod
+    def shader_backend_capabilities() -> dict[str, Any]:
+        return shader_backend_capabilities()
+
+    @staticmethod
+    def available_game_templates() -> tuple[dict[str, Any], ...]:
+        """List versioned project templates and variants shown by the editor."""
+
+        from tech_connector.game_engine.authoring.game_template_service import available_game_templates
+
+        return available_game_templates()
+
+    @staticmethod
+    def preview_game_template(
+        template_id: str, variant_id: str = "", visual_style: str = "", quality_profile: str = "",
+    ) -> dict[str, Any]:
+        """Inspect a starter layout without creating any project files."""
+        from tech_connector.game_engine.authoring.game_template_service import preview_template_world
+        return preview_template_world(template_id, variant_id, visual_style, quality_profile)
+
+    @staticmethod
+    def available_game_quality_profiles() -> tuple[dict[str, Any], ...]:
+        """List the same resolution and scalability presets shown by the New Game UI."""
+
+        from tech_connector.game_engine.authoring.game_template_service import available_game_quality_profiles
+
+        return available_game_quality_profiles()
+
+    @staticmethod
+    def audit_game_template_parity() -> dict[str, Any]:
+        """Report template-catalog and executable-runtime parity without overstating support."""
+
+        from tech_connector.game_engine.authoring.game_template_service import audit_game_template_parity
+
+        return audit_game_template_parity()
+
+    @staticmethod
+    def gameplay_graph_operation_catalog(query: str = "") -> tuple[dict[str, Any], ...]:
+        """Search the native executable graph-operation catalog without mutating a graph."""
+        needle = str(query).strip().casefold()
+        rows = [
+            {"operation": name, "available": True, "source": "native_graph_registry"}
+            for name in create_default_graph_operation_registry().operation_names()
+            if not needle or needle in name.casefold()
+        ]
+        return tuple(rows)
+
+    @staticmethod
+    def describe_gameplay_graph_operation(operation: str) -> dict[str, Any]:
+        """Describe whether a native graph action resolves to an executable handler."""
+        handler = create_default_graph_operation_registry().resolve(operation)
+        return {
+            "operation": str(operation), "available": callable(handler),
+            "handler": getattr(handler, "__name__", "") if callable(handler) else "",
+            "source": "native_graph_registry",
+        }
+
+    @staticmethod
+    def probe_gameplay_graph_operation(operation: str) -> dict[str, Any]:
+        """Probe a native graph action without executing it or changing an asset."""
+        return _EditorCatalog.describe_gameplay_graph_operation(operation)
+
+    @staticmethod
+    def get_device_template_target_contract() -> dict[str, Any]:
+        """Describe the physical OpenXR and handheld-AR qualification contract."""
+        from tech_connector.game_engine.integration.device_template_matrix_qualification_service import (
+            device_template_target_contract,
+        )
+        return device_template_target_contract()
 
 
 class TCEditorAPI:
@@ -437,6 +632,7 @@ class TCEditorAPI:
         return audit_motion_training_library(manifest, **options)
 
     def create_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets", properties: Mapping[str, Any] | None = None):
+        """Create a named asset of the given type with the supplied initial properties in the project folder."""
         return self.assets.create_asset(type_id, name, folder=folder, properties=dict(properties or {}))
 
     def facs_control_catalog(self) -> list[dict[str, Any]]:
@@ -650,24 +846,24 @@ class TCEditorAPI:
         folder: str | Path = "Assets/Characters/Materials",
     ) -> dict[str, Any]:
         """Create editable skin, eye, tearline, teeth, tongue, and hair materials."""
+        from .asset_operations_service import _safe_asset_name
+        from .character_surface_material_service import SURFACE_PRESETS
+        from .material_asset_service import MATERIAL_SCHEMA, material_preset
+
         profile = default_character_surface_material_set(quality=quality)
-        presets = {
-            "skin": "production_skin", "eye_sclera": "eye_sclera",
-            "eye_iris": "eye_iris", "eye_cornea": "eye_cornea",
-            "tearline": "tearline", "eye_occlusion": "eye_occlusion", "eye_caruncle": "eye_caruncle",
-            "teeth": "teeth", "tongue": "tongue", "gums": "gums", "saliva": "saliva",
-            "hair": "hair", "eyelashes": "eyelashes", "eyebrows": "eyebrows",
-        }
-        assets: dict[str, str] = {}
-        for surface, preset in presets.items():
-            receipt = self.materials.create_material(
-                f"{name}_{surface.title().replace('_', '')}", preset=preset, folder=folder,
-            )
-            self.materials.update_properties(receipt.asset_id, dict(profile[surface]))
-            assets[surface] = receipt.asset_id
-        compiled = compile_character_surface_material_set(
-            profile, platform="desktop", quality=quality,
-        )
+        compiled = compile_character_surface_material_set(profile, platform="desktop", quality=quality)
+        documents = []
+        for surface, preset in SURFACE_PRESETS.items():
+            properties = material_preset(preset)
+            properties.update(profile[surface])
+            payload = {
+                "schema": MATERIAL_SCHEMA, "type_id": "tc.material",
+                "name": _safe_asset_name(f"{name}_{surface.title().replace('_', '')}"),
+                "properties": properties,
+            }
+            documents.append((payload, {"character_surface": surface, "quality": profile["quality"]}, ()))
+        receipts = self.materials.operations._create_documents(folder, documents)
+        assets = {role: receipt.asset_id for role, receipt in zip(SURFACE_PRESETS, receipts)}
         return {
             "schema": profile["schema"], "name": str(name), "quality": str(quality),
             "materials": assets, "profile": profile, "compiled_bytes": len(compiled),
@@ -821,7 +1017,7 @@ class TCEditorAPI:
         channels: Sequence[Mapping[str, Any] | str] = ("trajectory",), sample_rate: float = 30.0,
         folder: str | Path = "Assets/Animation/MotionMatching",
     ):
-        """Create an editable native Motion Matching feature schema."""
+        """Create a Motion Matching feature schema for pose search. sample_rate is in Hz."""
         if skeleton_asset_id and self.database.asset(skeleton_asset_id) is None:
             raise KeyError(f"Unknown Motion Matching skeleton: {skeleton_asset_id}")
         normalized = []
@@ -852,14 +1048,18 @@ class TCEditorAPI:
         return {"asset_id": asset_id, **deepcopy(channel)}
 
     def create_motion_matching_database(
-        self, name: str, *, skeleton_asset_id: str, animation_asset_ids: Sequence[str],
-        schema_asset_id: str = "", sample_rate: float = 30.0,
+        self, name: str, *, skeleton_asset_id: str = "", animation_asset_ids: Sequence[str] = (),
+        schema_asset_id: str = "", sample_rate: float = 30.0, allow_draft: bool = False,
         folder: str | Path = "Assets/Animation/MotionMatching",
     ):
-        """Create a native Motion Matching search database from registered animation assets."""
+        """Create a Motion Matching database. An explicit allow_draft permits a schema-only
+        document without skeleton or clips. Inspect its dependency issues before runtime use.
+        """
         self._require_registered_assets(animation_asset_ids, "Motion Matching animation")
-        if self.database.asset(skeleton_asset_id) is None:
-            raise KeyError(f"Unknown Motion Matching skeleton: {skeleton_asset_id}")
+        if skeleton_asset_id:
+            self._require_asset_type(skeleton_asset_id, "tc.skeleton")
+        elif allow_draft is not True or animation_asset_ids or not schema_asset_id:
+            raise ValueError("A skeleton is required except for an explicit schema-only draft.")
         if schema_asset_id:
             self._require_asset_type(schema_asset_id, "tc.motion_matching_schema")
         features = [
@@ -880,6 +1080,8 @@ class TCEditorAPI:
         values = self.animation_production.properties(asset_id)
         issues = [item.to_dict() for item in self.animation_production.validate(asset_id)]
         return {"asset_id": asset_id, "properties": values, "issues": issues,
+                "missing_inputs": {key: not bool(values.get(key))
+                                   for key in ("skeleton_asset_id", "clip_asset_ids")},
                 "valid": not any(row["severity"] == "error" for row in issues)}
 
     def add_motion_matching_animation(self, asset_id: str, animation_asset_id: str) -> dict[str, Any]:
@@ -937,6 +1139,145 @@ class TCEditorAPI:
         missing = [str(value) for value in asset_ids if self.database.asset(str(value)) is None]
         if missing: raise KeyError(f"Unknown {label} assets: " + ", ".join(missing))
 
+    def available_scientific_simulations(self, preset_id: str = "") -> dict[str, Any]:
+        """Discover SI experiments, physical materials, numerical modes and editable initial conditions."""
+        from ..runtime import scientific_simulation as science
+        from ..runtime.physical_quantities import material_presets
+
+        return {"templates": science.templates(), "materials": material_presets(), "modes": list(science.MODES),
+                "spec": science.template(preset_id) if preset_id else None,
+                "units": "SI numbers or dimensional strings. Temperatures in kelvin. Positions relative to origin.",
+                "required": (["volume.model", "volume.shape", "volume.size", "volume.temperature",
+                              "bodies", "step", "steps"] if preset_id in science.volume_dynamics.PRESETS else
+                             ["gas", "bodies", "step", "steps"] if preset_id == "shock_tube" else
+                             ["bodies[].name", "bodies[].mass", "bodies[].position", "step", "steps"])}
+
+    def place_mesh_effect(
+        self, level_asset_id: str, mesh_asset_id: str, name: str, stages: Sequence[Mapping[str, Any]], *,
+        position: Sequence[float] = (0., 0., 0.), scale: float = 1.,
+        color: Sequence[float] = (.6, .4, .2),
+    ) -> dict[str, Any]:
+        """Place a tinted static mesh copy with ordered bend, taper, twist or melt stages and matching collision."""
+        from ..authoring.playable_level_service import place_mesh_effect
+
+        return place_mesh_effect(self, level_asset_id, mesh_asset_id, name, stages,
+                                 position=position, scale=scale, color=color)
+
+    def scientific_volume_from_mesh(
+        self, mesh_asset_id: str, spec: Mapping[str, Any], *, mode: str = "solid", padding: float = .2,
+    ) -> dict[str, Any]:
+        """Seed a 3D physical field from an indexed mesh. Returns an editable definition without changing the mesh."""
+        from copy import deepcopy
+        from ..runtime import mesh_volume, scientific_simulation as science
+
+        definition = deepcopy(dict(spec))
+        if definition.get("domain") != "volume_3d":
+            raise ValueError("Select a 3D preset before adding a source.")
+        volume = definition["volume"]
+        source = mesh_volume.from_asset(self, mesh_asset_id, volume["shape"], mode=mode, padding=padding)
+        lower, upper = source["bounds"]
+        volume.update(profile="mesh", source=source, size=[b-a for a, b in zip(lower, upper)])
+        science.inspect_spec(definition)
+        return dict(spec=definition, mode=mode, shape=volume["shape"], size=volume["size"],
+                    occupied_cells=source["occupied_cells"])
+
+    def bake_scientific_volume(
+        self, level_asset_id: str, simulation_asset_id: str, *, sample: int = -1,
+        channel: str = "temperature", value_range: Sequence[float] | None = None,
+        temperature_range: Sequence[float] | None = None, center: Sequence[float] = (0., 1.5, 2.),
+        size: Sequence[float] | None = None, extinction: float = 3., replace_existing: bool = False,
+        playback_seconds: float = 0., target_mesh_asset_id: str = "", target_clip: str = "",
+        target_time_s: float = 0., form_seconds: float = 0.,
+        transfer_layers: list[dict[str, Any]] | None = None, visible: bool = True,
+    ) -> dict[str, Any]:
+        """Bake a verified 3D sample or timed sequence to a level. Confirm replacement, or supply an empty source to remove."""
+        from ..authoring.playable_level_service import bake_scientific_volume
+
+        return bake_scientific_volume(self, level_asset_id, simulation_asset_id, sample=sample,
+                                      channel=channel, value_range=value_range, temperature_range=temperature_range,
+                                      center=center, size=size, extinction=extinction, replace_existing=replace_existing,
+                                      playback_seconds=playback_seconds, target_mesh_asset_id=target_mesh_asset_id,
+                                      target_clip=target_clip, target_time_s=target_time_s, form_seconds=form_seconds,
+                                      transfer_layers=transfer_layers, visible=visible)
+
+    def set_volume_appearance(self, level_asset_id: str, *,
+                              transfer_layers: list[dict[str, Any]] | None = None,
+                              visible: bool | None = None) -> dict[str, Any]:
+        """Edit density and heat layers without recomputing the simulation. An empty list resets shading."""
+        from ..authoring.playable_level_service import set_volume_appearance
+        return set_volume_appearance(self, level_asset_id, transfer_layers=transfer_layers, visible=visible)
+
+    def set_wave_surface(self, level_asset_id: str, actor_id: str, *, amplitude: float = .12,
+                         wavelength: float = 3., period: float = 2., direction: Sequence[float] = (0., 1.),
+                         phase: float = 0., size: Sequence[float] | None = None, divisions: int = 48,
+                         enabled: bool = True, water: Mapping[str, Any] | bool | None = None) -> dict[str, Any]:
+        """Animate an upright static cube or restore it with enabled=False.
+
+        Solid by default. Set water=True for buoyancy, or supply a mapping of density (kg/m³),
+        depth (m), drag, angular_damping (1/s), flow ([world X,Z] m/s) and wake_strength (0–1).
+        Omit water to keep existing settings. Set water=False to return to solid waves.
+        """
+        from ..authoring.wave_surfaces import set_wave_surface
+        return set_wave_surface(self, level_asset_id, actor_id, amplitude=amplitude, wavelength=wavelength,
+                                period=period, direction=direction, phase=phase, size=size, divisions=divisions,
+                                enabled=enabled, water=water)
+
+    def sample_wave_surface(self, level_asset_id: str, actor_id: str, *, u: float = .5, v: float = .5,
+                            time_seconds: float = 0.) -> dict[str, Any]:
+        """Read a position and support normal on the displaced collision triangles at a given time."""
+        from ..authoring.wave_surfaces import sample_wave_surface
+        return sample_wave_surface(self, level_asset_id, actor_id, u=u, v=v, time_seconds=time_seconds)
+
+    def create_scientific_simulation(self, name: str, spec: Mapping[str, Any]) -> dict[str, Any]:
+        """Save a validated physical experiment as a Garden procedural simulation graph."""
+        from ..runtime.scientific_simulation import to_graph
+
+        receipt = self.create_simulation_asset("tc.procedural_simulation_graph", name,
+                                               properties={"graph": to_graph(spec), "fallback_policy": "error"})
+        return self.inspect_scientific_simulation(receipt.asset_id)
+
+    def inspect_scientific_simulation(self, asset_id: str) -> dict[str, Any]:
+        """Read the authored initial conditions, units, solver limitations and memory estimate."""
+        from ..runtime.scientific_simulation import from_graph, inspect_spec
+
+        record = self.database.asset(asset_id)
+        if record is None or record.asset_type != "tc.procedural_simulation_graph":
+            raise ValueError("Choose a project simulation graph.")
+        spec = from_graph(self.get_simulation_asset(asset_id).get("graph"))
+        report = inspect_spec(spec)
+        return {**report, "asset_id": asset_id, "spec": spec, "experiment": report["experiment"]}
+
+    def update_scientific_simulation(
+        self, asset_id: str, spec: Mapping[str, Any], *, expected_experiment: str = "",
+    ) -> dict[str, Any]:
+        """Replace a physical graph after validating all body names, initial states and links."""
+        from ..runtime.scientific_simulation import to_graph
+
+        previous = self.inspect_scientific_simulation(asset_id)
+        if expected_experiment and previous["experiment"] != expected_experiment:
+            raise ValueError("The experiment changed. Reload before editing.")
+        self.update_simulation_asset(asset_id, {"graph": to_graph(spec)})
+        return self.inspect_scientific_simulation(asset_id)
+
+    def evaluate_scientific_simulation(
+        self, *, asset_id: str = "", spec: Mapping[str, Any] | None = None,
+        until_step: int | None = None, checkpoint: Mapping[str, Any] | None = None,
+        include_frames: bool = False,
+    ) -> dict[str, Any]:
+        """Run a physical experiment and report measured gravity, energy and temperature with solver limits."""
+        from ..runtime.scientific_simulation import simulate
+
+        if bool(asset_id) == (spec is not None):
+            raise ValueError("Provide one saved asset or one explicit experiment definition.")
+        if asset_id:
+            spec = self.inspect_scientific_simulation(asset_id)["spec"]
+        result = simulate(spec, until_step=until_step, checkpoint=checkpoint)
+        if not include_frames:
+            result["sample_count"] = len(result.pop("frames"))
+        # A paused experiment has a valid checkpoint but is not a verified final result.
+        # Keep numerical status separate from the tool transport's own success receipt.
+        return {"experiment": result}
+
     def create_simulation_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Simulation", properties: Mapping[str, Any] | None = None):
         return self.simulation_assets.create(type_id, name, folder=folder, properties=properties)
 
@@ -988,34 +1329,10 @@ class TCEditorAPI:
         folder: str | Path = "Assets/Gameplay/Combat",
     ):
         """Create a safe, editable character damage profile with useful humanoid zones."""
-
-        from tech_connector.game_engine.runtime.tc_combat_damage_service import (
-            GORE_MODES, humanoid_damage_profile,
+        values = _damage_profile_values(
+            name, profile_id=profile_id, maximum_health=maximum_health, body_zones=body_zones,
+            gore_mode=gore_mode, properties=properties,
         )
-
-        selected_gore = str(gore_mode).casefold()
-        if selected_gore not in GORE_MODES:
-            raise ValueError("gore_mode must be none, reduced, or full")
-        values = dict(properties or {})
-        if body_zones is None:
-            default_profile = humanoid_damage_profile(
-                profile_id=str(profile_id or name), gore_mode=selected_gore,
-            )
-            default_zones = []
-            for zone in default_profile.body_zones:
-                row = asdict(zone)
-                # Dismemberment is opt-in after detached mesh and wound-cap assets exist.
-                row["severable"] = False
-                default_zones.append(row)
-            values.setdefault("body_zones", default_zones)
-            values.setdefault("default_zone", default_profile.default_zone)
-        else:
-            values["body_zones"] = [dict(row) for row in body_zones]
-        values.update({
-            "profile_id": str(profile_id or name),
-            "maximum_health": max(1.0, float(maximum_health)),
-            "gore_mode": selected_gore,
-        })
         return self.gameplay_systems.create(
             "tc.combat_damage_profile", name, folder=folder, properties=values,
         )
@@ -1026,21 +1343,10 @@ class TCEditorAPI:
         gore_mode: str = "",
     ) -> dict[str, Any]:
         """Preview one authoritative hit through the same resolver used by validation."""
-
-        context: dict[str, Any] = {
-            "hit": dict(hit), "base_damage": float(base_damage),
-            "resistance": float(resistance),
-        }
-        if health is not None:
-            context["health"] = float(health)
-        if gore_mode:
-            context["gore_mode"] = str(gore_mode).casefold()
-        preview = self.gameplay_systems.preview(profile_asset_id, context=context)
-        if "receipt" not in preview:
-            raise ValueError(f"Asset is not a combat damage profile: {profile_asset_id}")
-        result = dict(preview["receipt"])
-        result["presentation_plan"] = deepcopy(preview.get("presentation_plan") or {})
-        return result
+        return _preview_combat_hit(
+            self, profile_asset_id, hit=hit, base_damage=base_damage, health=health,
+            resistance=resistance, gore_mode=gore_mode,
+        )
 
     def configure_combat_body_zone(
         self, profile_asset_id: str, zone_id: str, *,
@@ -1057,150 +1363,57 @@ class TCEditorAPI:
         blood_decal_asset_id: str | None = None,
     ) -> dict[str, Any]:
         """Add or safely edit one hit zone without replacing the rest of the profile."""
-
-        from tech_connector.game_engine.runtime.tc_combat_damage_service import validate_damage_profile
-
-        record = self.database.asset(str(profile_asset_id))
-        if record is None or record.asset_type != "tc.combat_damage_profile":
-            raise ValueError(f"Combat damage profile is unavailable: {profile_asset_id}")
-        identifier = str(zone_id).strip()
-        if not identifier:
-            raise ValueError("zone_id is required")
-        values = self.gameplay_systems.properties(record.asset_id)
-        zones = [dict(row) for row in values.get("body_zones") or () if isinstance(row, Mapping)]
-        index = next((i for i, row in enumerate(zones) if str(row.get("zone_id") or row.get("id")) == identifier), -1)
-        zone = dict(zones[index]) if index >= 0 else {
-            "zone_id": identifier, "bone_patterns": (), "damage_multiplier": 1.0,
-            "armor": 0.0, "stagger_multiplier": 1.0, "critical": False,
-            "severable": False, "sever_threshold": 100.0,
-        }
-        updates = {
-            "damage_multiplier": damage_multiplier, "armor": armor,
-            "stagger_multiplier": stagger_multiplier, "critical": critical,
-            "severable": severable, "sever_threshold": sever_threshold,
-            "detached_mesh_asset_id": detached_mesh_asset_id,
-            "wound_cap_asset_id": wound_cap_asset_id,
-            "blood_effect_asset_id": blood_effect_asset_id,
-            "impact_effect_asset_id": impact_effect_asset_id,
-            "impact_audio_asset_id": impact_audio_asset_id,
-            "impact_decal_asset_id": impact_decal_asset_id,
-            "blood_decal_asset_id": blood_decal_asset_id,
-        }
-        if bone_patterns is not None:
-            zone["bone_patterns"] = [str(value) for value in bone_patterns if str(value)]
-        for key, value in updates.items():
-            if value is not None:
-                zone[key] = value
-        zone["zone_id"] = identifier
-        if index >= 0:
-            zones[index] = zone
-        else:
-            zones.append(zone)
-        candidate = {**values, "body_zones": zones}
-        issues = validate_damage_profile(candidate)
-        if issues:
-            raise ValueError("Invalid combat body zone: " + "; ".join(issues))
-        for reference_key in ("detached_mesh_asset_id", "wound_cap_asset_id", "blood_effect_asset_id",
-                              "impact_effect_asset_id", "impact_audio_asset_id", "impact_decal_asset_id",
-                              "blood_decal_asset_id"):
-            reference = str(zone.get(reference_key) or "")
-            if reference and self.database.asset(reference) is None:
-                raise ValueError(f"{reference_key} does not reference an existing asset: {reference}")
-        return self.gameplay_systems.update(record.asset_id, {"body_zones": zones})
+        return _configure_combat_body_zone(
+            self, profile_asset_id, zone_id, bone_patterns=bone_patterns,
+            damage_multiplier=damage_multiplier, armor=armor, stagger_multiplier=stagger_multiplier,
+            critical=critical, severable=severable, sever_threshold=sever_threshold,
+            detached_mesh_asset_id=detached_mesh_asset_id, wound_cap_asset_id=wound_cap_asset_id,
+            blood_effect_asset_id=blood_effect_asset_id, impact_effect_asset_id=impact_effect_asset_id,
+            impact_audio_asset_id=impact_audio_asset_id, impact_decal_asset_id=impact_decal_asset_id,
+            blood_decal_asset_id=blood_decal_asset_id,
+        )
 
     def set_combat_gore_mode(self, profile_asset_id: str, gore_mode: str) -> dict[str, Any]:
         """Set none, reduced, or full presentation without changing gameplay damage."""
-
-        selected = str(gore_mode).casefold()
-        if selected not in {"none", "reduced", "full"}:
-            raise ValueError("gore_mode must be none, reduced, or full")
-        return self.gameplay_systems.update(profile_asset_id, {"gore_mode": selected})
+        return _set_combat_gore_mode(self, profile_asset_id, gore_mode)
 
     def generate_combat_hit_volumes(
         self, profile_asset_id: str, skeleton_asset_id: str, *, replace: bool = True,
     ) -> dict[str, Any]:
         """Generate editable per-bone combat volumes from a skeleton asset."""
-
-        from tech_connector.game_engine.runtime.tc_combat_damage_service import damage_profile_from_mapping
-        from tech_connector.game_engine.runtime.tc_combat_hit_volume_service import automatic_combat_hit_volumes
-
-        profile_record = self.database.asset(str(profile_asset_id))
-        if profile_record is None or profile_record.asset_type != "tc.combat_damage_profile":
-            raise ValueError(f"Combat damage profile is unavailable: {profile_asset_id}")
-        skeleton_record = self.database.asset(str(skeleton_asset_id))
-        if skeleton_record is None or skeleton_record.asset_type != "tc.skeleton":
-            raise ValueError(f"Skeleton asset is unavailable: {skeleton_asset_id}")
-        skeleton_values = self.properties(skeleton_record.asset_id)
-        bones = list(skeleton_values.get("bones") or skeleton_values.get("hierarchy") or ())
-        if not bones:
-            raise ValueError("Skeleton has no authored bones to generate hit volumes from")
-        profile_values = self.gameplay_systems.properties(profile_record.asset_id)
-        generated = [asdict(volume) for volume in automatic_combat_hit_volumes(
-            damage_profile_from_mapping(profile_values), bones,
-        )]
-        if not generated:
-            raise ValueError("No skeleton bones matched the configured combat body zones")
-        if not replace:
-            existing = [dict(row) for row in profile_values.get("hit_volumes") or () if isinstance(row, Mapping)]
-            existing_ids = {str(row.get("volume_id") or row.get("id") or "") for row in existing}
-            generated = existing + [row for row in generated if row["volume_id"] not in existing_ids]
-        updated = self.gameplay_systems.update(profile_record.asset_id, {
-            "hit_volumes": generated, "skeleton_asset_id": skeleton_record.asset_id,
-        })
-        return {"asset_id": profile_record.asset_id, "skeleton_asset_id": skeleton_record.asset_id,
-                "hit_volumes": deepcopy(updated["hit_volumes"]), "volume_count": len(updated["hit_volumes"])}
+        return _generate_combat_hit_volumes(
+            self, profile_asset_id, skeleton_asset_id, replace=replace,
+        )
 
     def preview_combat_hit_volumes(self, profile_asset_id: str) -> dict[str, Any]:
         """Return selectable viewport primitives for the profile's skeletal hit volumes."""
-
-        from tech_connector.game_engine.runtime.tc_combat_damage_service import damage_profile_from_mapping
-        from tech_connector.game_engine.runtime.tc_combat_hit_volume_service import combat_hit_volume_preview
-
-        return combat_hit_volume_preview(damage_profile_from_mapping(
-            self.gameplay_systems.properties(profile_asset_id),
-        ))
+        return _preview_combat_hit_volumes(self, profile_asset_id)
 
     def configure_combat_hit_reaction(
         self, profile_asset_id: str, reaction_key: str, clip_asset_id: str, *,
         blend_seconds: float | None = None, cooldown_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Assign a directional zone/severity animation with deterministic fallback."""
-
-        record = self.database.asset(str(profile_asset_id))
-        if record is None or record.asset_type != "tc.combat_damage_profile":
-            raise ValueError(f"Combat damage profile is unavailable: {profile_asset_id}")
-        key = str(reaction_key).strip().casefold()
-        if not key:
-            raise ValueError("reaction_key is required")
-        clip_id = str(clip_asset_id).strip()
-        if clip_id and self.database.asset(clip_id) is None:
-            raise ValueError(f"Reaction clip asset is unavailable: {clip_id}")
-        values = self.gameplay_systems.properties(record.asset_id)
-        clips = {str(k): str(v) for k, v in dict(values.get("reaction_clips") or {}).items()}
-        if clip_id:
-            clips[key] = clip_id
-        else:
-            clips.pop(key, None)
-        updates: dict[str, Any] = {"reaction_clips": clips}
-        if blend_seconds is not None:
-            if float(blend_seconds) < 0.0: raise ValueError("blend_seconds cannot be negative")
-            updates["reaction_blend_seconds"] = float(blend_seconds)
-        if cooldown_seconds is not None:
-            if float(cooldown_seconds) < 0.0: raise ValueError("cooldown_seconds cannot be negative")
-            updates["reaction_cooldown_seconds"] = float(cooldown_seconds)
-        return self.gameplay_systems.update(record.asset_id, updates)
+        return _configure_combat_hit_reaction(
+            self, profile_asset_id, reaction_key, clip_asset_id, blend_seconds=blend_seconds,
+            cooldown_seconds=cooldown_seconds,
+        )
 
     def create_item_definition(
-        self, name: str, *, item_id: str, category: str = "misc",
+        self, name: str, *, item_id: str = "", category: str = "misc",
         max_stack: int = 1, properties: Mapping[str, Any] | None = None,
         folder: str | Path = "Assets/Gameplay/Items",
     ):
-        """Create an editable pickup/equipment definition for native runtime items."""
+        """Create an editable pickup/equipment definition for native runtime items.
+
+        An omitted item_id uses the asset name as its stable logical item ID.
+        This logical ID is distinct from the returned persistent asset_id.
+        """
 
         values = dict(properties or {})
         values.update({
-            "item_id": str(item_id), "category": str(category),
-            "max_stack": max(1, int(max_stack)),
+            "item_id": str(item_id or name).strip(), "category": str(category),
+            "max_stack": max_stack,
         })
         return self.gameplay_systems.create(
             "tc.item_definition", name, folder=folder, properties=values,
@@ -1212,13 +1425,19 @@ class TCEditorAPI:
         quick_slots: Sequence[Mapping[str, Any]] | None = None,
         ability_slots: Sequence[Mapping[str, Any]] | None = None,
         assignments: Sequence[Mapping[str, Any]] = (),
+        initial_storage: Sequence[Mapping[str, Any] | None] | None = None,
         properties: Mapping[str, Any] | None = None,
         folder: str | Path = "Assets/Gameplay/Inventory",
     ):
-        """Create an inventory with explicit equipment-slot rules."""
+        """Create storage capacity plus optional equipment/quick/ability slots.
+
+        Storage pickups fill existing compatible stacks before empty slots,
+        using each registered Item Definition's max_stack. Execute through
+        execute_gameplay_system_asset with inventory_slots/pickup_requests.
+        """
 
         values = dict(properties or {})
-        values["capacity"] = max(1, int(capacity))
+        values["capacity"] = capacity
         if slots is not None:
             values["slots"] = [dict(row) for row in slots]
         if quick_slots is not None:
@@ -1226,6 +1445,8 @@ class TCEditorAPI:
         if ability_slots is not None:
             values["ability_slots"] = [dict(row) for row in ability_slots]
         values["assignments"] = [dict(row) for row in assignments]
+        if initial_storage is not None:
+            values["initial_storage"] = list(initial_storage)
         return self.gameplay_systems.create(
             "tc.inventory_definition", name, folder=folder, properties=values,
         )
@@ -1252,7 +1473,8 @@ class TCEditorAPI:
         )
 
     def get_gameplay_system_asset(self, asset_id: str) -> dict[str, Any]:
-        return self.gameplay_systems.properties(asset_id)
+        """Reopen the saved asset by ID from disk and return its properties, including ordered entries and empty positions."""
+        return self.gameplay_systems.properties(asset_id, refresh=True)
 
     def update_gameplay_system_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         return self.gameplay_systems.update(asset_id, values)
@@ -1347,7 +1569,16 @@ class TCEditorAPI:
     def execute_gameplay_system_asset(
         self, asset_id: str, *, context: Mapping[str, Any] | None = None, max_steps: int = 512,
     ) -> dict[str, Any]:
-        """Execute a Behavior Tree, State Tree, EQS, perception, ability, effect, or attribute asset."""
+        """Execute authored gameplay/AI through the portable runtime.
+
+        Inventory context accepts inventory_slots (item stacks or null) and
+        pickup_requests (asset_id, positive integer quantity, optional
+        instance_state/pickup_id). Compatible stacks fill before empty slots.
+        Returned runtime_state contains inventory_slots and pickup_results
+        with accepted/remaining quantities, and consumes the pending request
+        list once. This does not delete world entities or persist a save game.
+        Item stack limits come from registered Item Definitions.
+        """
         return self.gameplay_systems.execute(asset_id, context=context, max_steps=max_steps)
 
     def cook_gameplay_system_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
@@ -1656,16 +1887,22 @@ class TCEditorAPI:
         self, asset_id: str, *, center: tuple[float, float], radius: float,
         strength: float, mode: str = "raise", target_height: float | None = None,
     ) -> dict[str, Any]:
-        values = apply_terrain_brush(self.world.properties(asset_id), center=center, radius=radius,
+        original = self.world.properties(asset_id)
+        values = apply_terrain_brush(original, center=center, radius=radius,
                                      strength=strength, mode=mode, target_height=target_height)
+        if values == original:
+            return original
         return self.world.update(asset_id, values, replace=True)
 
     def paint_terrain_layer(
         self, asset_id: str, layer: str, *, center: tuple[float, float], radius: float,
         strength: float,
     ) -> dict[str, Any]:
-        values = apply_terrain_brush(self.world.properties(asset_id), center=center, radius=radius,
+        original = self.world.properties(asset_id)
+        values = apply_terrain_brush(original, center=center, radius=radius,
                                      strength=strength, mode="paint", layer=layer)
+        if values == original:
+            return original
         return self.world.update(asset_id, values, replace=True)
 
     def paint_foliage(
@@ -1693,10 +1930,122 @@ class TCEditorAPI:
     def build_world_backend(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> dict[str, Any]:
         return self.world_builds.build(asset_id, platform=platform, quality=quality).to_dict()
 
+    def preview_sideview_water(self, heights: list[float], rainfall: list[float]) -> dict[str, Any]:
+        """Preview water depth and spill on unit-width height columns with open map ends."""
+        from .sideview_water import preview_sideview_water
+        return preview_sideview_water(heights, rainfall)
+
+    def preview_room_layout(self, spec: dict[str, Any], seed: int) -> dict[str, Any]:
+        """Preview a seeded dungeon from predefined rectangular rooms and authored door sockets."""
+        from .procedural_room_layout import preview_room_layout
+        return preview_room_layout(spec, seed)
+
+    def preview_continuous_reach(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Compute shortest point-unit paths and an obstacle-safe inner contour, without writing assets."""
+        from .continuous_reach_preview import preview_continuous_reach
+        return preview_continuous_reach(spec)
+
+    def preview_streamed_rivers(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Preview seeded terrain and continuous river masks across independently sampled fine chunks."""
+        from .streamed_river_preview import preview_streamed_rivers
+        return preview_streamed_rivers(spec)
+
+    def preview_rpg_pacing(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Preview a seeded RPG encounter timeline with exact XP, tiers, and per-turn reinforcement budgets."""
+        from .rpg_pacing_preview import preview_rpg_pacing
+        return preview_rpg_pacing(spec)
+
+    def preview_chunk_persistence(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Rehearse sparse tile-world persistence, offscreen movement and track expiry without saving a level."""
+        from .chunk_persistence_preview import preview_chunk_persistence
+        return preview_chunk_persistence(spec)
+
+    def preview_cooperative_navigation(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Rehearse grid routes for a player, allies and wanderers on one clock, including mid-edge speed changes."""
+        from .cooperative_navigation_preview import preview_cooperative_navigation
+        return preview_cooperative_navigation(spec)
+
+    def preview_portal_navigation(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Rehearse NPC and escort routes through changing non-spatial room portals with a protected squad exit."""
+        from .portal_navigation_preview import preview_portal_navigation
+        return preview_portal_navigation(spec)
+
+    def preview_grid_meeting_point(self, grid: list[str], goals: list[list[int]]) -> dict[str, Any]:
+        """Find every base cell minimizing the sum of separate shortest trips to all goal cells, avoiding blocked tiles."""
+        from .grid_navigation_analytics import preview_meeting_point
+        return preview_meeting_point(grid, goals)
+
+    def preview_grid_pursuit(self, turns: list[dict[str, Any]]) -> dict[str, Any]:
+        """Preview both teams' nearest opposing unit and next step by shortest walkable path in each moving-unit and door snapshot."""
+        from .grid_navigation_analytics import preview_pursuit_turns
+        return preview_pursuit_turns(turns)
+
+    def preview_dynamic_grid_obstacles(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Preview routes around off-grid breakable solids, including overlap and paths after destruction."""
+        from .dynamic_grid_obstacle_preview import preview_dynamic_grid_obstacles
+        return preview_dynamic_grid_obstacles(spec, self.preview_grid_path)
+
+    def preview_dungeon_corridors(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Prune redundant dungeon corridors while preserving reachability and entrance distances."""
+        from .dungeon_corridor_preview import preview_dungeon_corridors
+        return preview_dungeon_corridors(spec)
+
+    def preview_waypoint_progress(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Convert agent distance along an ordered waypoint route to positions and in-range target order."""
+        from ..runtime.waypoint_progress_service import preview_waypoint_progress
+        return preview_waypoint_progress(spec)
+
+    def preview_projected_grid_route(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Route by logical tile and return waypoints and travel samples in an authored 2D basis."""
+        from .projected_grid_route_preview import preview_projected_grid_route
+        return preview_projected_grid_route(spec, self.preview_grid_path)
+
+    def preview_grid_path(self, grid: list[str], footprint: list[int], start: list[int], goal: list[int],
+                          heading: str = "", action_tiles: list = None) -> dict[str, Any]:
+        """Find a cardinal route for a rectangular footprint. Grid # is blocked, . is open. Coordinates are minimum corner cells, points are normalized centers."""
+        if not grid or len(grid)>128 or not 1<=len(grid[0])<=128:
+            raise ValueError("Use a grid up to 128 by 128")
+        w,h=len(grid[0]),len(grid)
+        if any(not isinstance(row,str) or len(row)!=w or set(row)-set(".#") for row in grid):
+            raise ValueError("Expected rectangular rows of . and #")
+        for cell in (start,goal):
+            if len(cell)!=2 or any(type(i)!=int or not 0<=i<n for i,n in zip(cell,(w,h))):
+                raise ValueError("Choose start and goal cells inside the grid")
+        if heading or action_tiles is not None:
+            if footprint != [1, 1]:
+                raise ValueError("Directional routes require a single-cell footprint")
+            from .world_asset_service import directional_grid_route
+            return directional_grid_route(grid, start, goal, heading, action_tiles)
+        values=dict(tile_size=1, agents=[dict(name="preview",footprint_cells=footprint)],
+                    blocked_cells=[(x,z) for z,row in enumerate(grid) for x,c in enumerate(row) if c=="#"])
+        def center(cell):
+            return ((cell[0]+.5)/w,(cell[1]+.5)/h)
+        return query_navigation_path(values,start=center(start),goal=center(goal),extent=(w,h),agent_name="preview")
+
     def query_navigation_path(
         self, asset_id: str, *, start: tuple[float, float], goal: tuple[float, float], agent_name: str = "",
     ) -> dict[str, Any]:
         return query_navigation_path(self.world.properties(asset_id), start=start, goal=goal, agent_name=agent_name)
+
+    def add_navigating_characters(
+        self, runtime_world: dict[str, Any], intents: Sequence[Mapping[str, Any]], *,
+        source_actor: str, walk_clip: str, idle_clip: str = "",
+        follow_terrain: bool = False, step_height: float = 0.25,
+        maximum_slope: float = 45.0, ground_offset: float = 0.0,
+        agent_height: float = 1.8, goal_platform: str = "",
+    ) -> list[str]:
+        """Create walkers and editable world-space goals. Enable follow_terrain
+        for layered box and triangle floors. Set agent_height for clearance
+        and goal_platform to anchor the goal on a moving deck.
+        """
+        from tech_connector.game_engine.authoring.world_intelligence_service import add_navigating_characters
+
+        return add_navigating_characters(
+            runtime_world, intents, source_actor=source_actor, walk_clip=walk_clip, idle_clip=idle_clip,
+            follow_terrain=follow_terrain, step_height=step_height,
+            maximum_slope=maximum_slope, ground_offset=ground_offset,
+            agent_height=agent_height, goal_platform=goal_platform,
+        )
 
     def preview_crowd_steering(
         self, intents: Sequence[Mapping[str, Any]], *, neighbor_distance: float = 2.0,
@@ -1765,7 +2114,16 @@ class TCEditorAPI:
         """Convert an adapter document from Unreal, Blender, Houdini, Unity, or Godot into a TC graph asset."""
         graph = deserialize_native_procedural_graph(document)
         graph.name = str(name or graph.name)
-        return self.procedural.create(graph.name, graph=graph, folder=folder)
+        from .asset_batch_readback import Review, active_review
+        from .procedural_graph_asset_service import import_graph
+
+        method = "import_procedural_native_document"
+        review = active_review(method, self.project_root) or Review(
+            self.project_root, method, {"document": document, "name": name, "folder": folder},
+            database=self.database.database_path,
+        )
+        with review.guard():
+            return import_graph(self.procedural, graph, folder)
 
     def procedural_diagnostics(self, asset_id: str) -> dict[str, Any]:
         return self.procedural.diagnostics(asset_id)
@@ -1851,10 +2209,13 @@ class TCEditorAPI:
 
     def create_level_sequence(
         self, name: str, *, folder: str | Path = "Assets/Cinematics",
-        duration_frames: int = 300, fps: int = 30,
+        duration_frames: int = 300, fps: int = 30, frame_handles: int = 0,
     ):
-        """Create a native cinematic Level Sequence asset."""
-        return self.sequence.create(name, folder=folder, duration_frames=duration_frames, fps=fps)
+        """Create a cinematic shot timeline at fps. Playback duration_frames excludes render padding.
+        frame_handles adds this many frames before AND after playback, default zero per end.
+        """
+        return self.sequence.create(name, folder=folder, duration_frames=duration_frames, fps=fps,
+                                    frame_handles=frame_handles)
 
     @staticmethod
     def sequence_binding(
@@ -2041,114 +2402,26 @@ class TCEditorAPI:
     @staticmethod
     def preflight_level_sequence_interchange(document: Mapping[str, Any]) -> dict[str, Any]:
         """Translate and validate an Unreal sequence document without writing assets."""
-        source_rows = list(document.get("level_sequences") or ())
-        if not source_rows:
-            source_rows = [dict(document)]
-        rows = []
-        for index, source in enumerate(source_rows):
-            values = unreal_level_sequence_to_native(dict(source))
-            issues = [
-                {"severity": issue.severity, "code": issue.code, "message": issue.message, "path": issue.path}
-                for issue in validate_sequence(values)
-            ]
-            rows.append({
-                "index": index,
-                "name": str(source.get("name") or f"ImportedSequence_{index}"),
-                "values": values,
-                "issues": issues,
-                "valid": not any(str(item.get("severity") or "").casefold() == "error" for item in issues),
-            })
-        return {
-            "schema": "tech_connector.level_sequence_interchange_preflight.v1",
-            "valid": bool(rows) and all(row["valid"] for row in rows),
-            "sequence_count": len(rows),
-            "sequences": rows,
-        }
+        from .sequence_import_service import preflight
+        return preflight(document)
 
     def import_level_sequence_interchange(
         self, document: Mapping[str, Any], *, folder: str | Path = "Assets/Cinematics",
     ) -> dict[str, Any]:
         """Create validated native Level Sequence assets from Unreal interchange data."""
-        preflight = self.preflight_level_sequence_interchange(document)
-        if not preflight["valid"]:
-            raise ValueError("Level Sequence interchange preflight failed; no assets were created.")
-        created = []
-        try:
-            for row in preflight["sequences"]:
-                values = dict(row["values"])
-                playback = dict(values.get("playback_range") or {})
-                display_rate = dict(values.get("display_rate") or {})
-                fps = max(1, int(display_rate.get("numerator") or 30) // max(1, int(display_rate.get("denominator") or 1)))
-                receipt = self.sequence.create(
-                    str(row["name"]), folder=folder,
-                    duration_frames=max(1, int(playback.get("end") or 300)), fps=fps,
-                )
-                created.append({
-                    "asset_id": receipt.asset_id,
-                    "path": str(receipt.destination_path),
-                    "name": row["name"],
-                    "issues": [],
-                })
-                self.sequence.update(receipt.asset_id, values)
-                updated = self.sequence.properties(receipt.asset_id)
-                issues = [
-                    {"severity": issue.severity, "code": issue.code, "message": issue.message, "path": issue.path}
-                    for issue in validate_sequence(updated)
-                ]
-                if any(str(item.get("severity") or "").casefold() == "error" for item in issues):
-                    raise RuntimeError(f"Imported Level Sequence failed post-write validation: {receipt.asset_id}")
-                created[-1]["issues"] = issues
-        except Exception:
-            for asset in reversed(created):
-                try:
-                    self.operations.delete_asset(str(asset["asset_id"]), _record_undo=False)
-                except Exception:
-                    pass
-            raise
-        return {
-            "schema": "tech_connector.level_sequence_interchange_import.v1",
-            "status": "created",
-            "asset_ids": [row["asset_id"] for row in created],
-            "assets": created,
-            "preflight": preflight,
-        }
+        from .sequence_import_service import import_sequences
+        return import_sequences(self, document, folder)
 
     def retry_failed_level_sequence_interchange(
         self, document: Mapping[str, Any], previous_result: Mapping[str, Any], *,
         folder: str | Path = "Assets/Cinematics",
     ) -> dict[str, Any]:
         """Retry only sequence rows named by a previous structured failure result."""
-        failed_ids = {
-            str(row.get("id") or row.get("name") or "")
-            for row in (previous_result.get("failed") or ())
-            if isinstance(row, Mapping)
-            and str(row.get("id") or row.get("name") or "") not in {"", "master_sequence"}
-        }
-        if not failed_ids:
-            return {
-                "schema": "tech_connector.level_sequence_interchange_retry.v1",
-                "status": "skipped", "reason": "no_failed_entries", "asset_ids": [],
-            }
-        source_rows = list(document.get("level_sequences") or ())
-        if not source_rows:
-            source_rows = [dict(document)]
-        selected = [
-            dict(row) for row in source_rows
-            if isinstance(row, Mapping)
-            and str(row.get("id") or row.get("name") or "") in failed_ids
-        ]
-        missing = sorted(failed_ids - {
-            str(row.get("id") or row.get("name") or "") for row in selected
-        })
-        if missing:
-            raise ValueError("Failed sequence IDs are absent from the interchange document: " + ", ".join(missing))
-        result = self.import_level_sequence_interchange({"level_sequences": selected}, folder=folder)
-        return {
-            **result,
-            "schema": "tech_connector.level_sequence_interchange_retry.v1",
-            "status": "retried",
-            "retried_ids": sorted(failed_ids),
-        }
+        from .sequence_import_service import failed_ids, import_sequences
+        if not failed_ids(previous_result):
+            return {"schema": "tech_connector.level_sequence_interchange_retry.v1", "status": "skipped",
+                    "reason": "no_failed_entries", "asset_ids": []}
+        return import_sequences(self, document, folder, previous_result)
 
     @staticmethod
     def sequence_from_unreal(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -2176,7 +2449,7 @@ class TCEditorAPI:
         )
 
     def material_presets(self) -> tuple[str, ...]:
-        return ("default_lit", "unlit", "glass", "clear_coat", "skin", "cloth", "decal", "post_process")
+        return _EditorCatalog.material_presets()
 
     def create_material(
         self, name: str, *, preset: str = "default_lit", domain: str = "",
@@ -2212,7 +2485,9 @@ class TCEditorAPI:
                     ("texture", "sample_texture"), ("multiply", "multiply"), ("add", "add"),
                     ("subtract", "subtract"), ("divide", "divide"), ("lerp", "lerp"),
                     ("parameter", "parameter"), ("constant", "constant"),
-                ) if token in class_name), "constant")
+                ) if token in class_name), "")
+                if not opcode:
+                    raise ValueError(f"Material node {node_id} requires a supported opcode or expression class.")
             authored_nodes.append({
                 "id": node_id, "opcode": opcode,
                 "title": str(node.get("title") or node.get("expression_class") or node.get("class") or opcode),
@@ -2261,10 +2536,17 @@ class TCEditorAPI:
         saved = self.materials.update_properties(
             receipt.asset_id, {**dict(material_properties or {}), "domain": domain, "graph": graph},
         )
+        try:
+            material_finish(saved)
+            diagnostic = ""
+        except ValueError as exc:
+            diagnostic = str(exc)
         return {
             "asset_id": receipt.asset_id, "path": str(receipt.destination_path), "created": True,
             "properties": saved, "statistics": statistics,
-            "validation": [item.to_dict() for item in issues], "verified": True,
+            "validation": [item.to_dict() for item in issues],
+            "verified": saved.get("graph") == graph, "verification": "saved_graph",
+            "uniform_surface_supported": not diagnostic, "surface_diagnostic": diagnostic,
         }
 
     def create_parameterized_pbr_material(
@@ -2276,6 +2558,8 @@ class TCEditorAPI:
         color = [float(value) for value in base_color]
         if len(color) not in {3, 4}:
             raise ValueError("base_color must contain RGB or RGBA values")
+        if any(not 0.0 <= v <= 1.0 for v in color):
+            raise ValueError("Linear base_color components must be between 0 and 1.")
         if len(color) == 3:
             color.append(1.0)
         if not 0.0 <= float(roughness) <= 1.0:
@@ -2314,6 +2598,124 @@ class TCEditorAPI:
     def resolve_material(self, asset_id: str) -> dict[str, Any]:
         return self.materials.resolve(asset_id).to_dict()
 
+    def material_finish(self, asset_id: str, *, preserve_maps: bool = False) -> dict[str, Any]:
+        """Snapshot resolved surface and lighting controls into fields for an actor's render component."""
+        return material_finish(self.materials.resolve(asset_id).properties, preserve_maps=preserve_maps)
+
+    def describe_material_surfaces(self) -> dict[str, Any]:
+        """Discover editable presets, valid parameter ranges, draw modes and transfer limits."""
+        return _EditorCatalog.describe_material_surfaces()
+
+    def check_material_shader(self, source: str) -> dict[str, Any]:
+        """Compile a layer HLSL body against the Garden pixel inputs without editing a project."""
+        from ..rendering.material_shader import check_material_shader
+        return check_material_shader(source)
+
+    def verify_material_mask_gpu(self, layer: dict[str, Any], *, width: int = 64, height: int = 64,
+                                 seconds: float = 0., backend: str = "vulkan",
+                                 inputs: dict[str, float] | None = None) -> dict[str, Any]:
+        """Compare a device-computed mask against CPU samples on the application thread."""
+        from ..rendering.material_mask_gpu import verify_material_mask_gpu
+        return verify_material_mask_gpu(layer, width=width, height=height, seconds=seconds,
+                                        backend=backend, **(inputs or {}))
+
+    def set_material_layers(
+        self, asset_id: str, layers: list[dict[str, Any]], *, parameters: Mapping[str, float] | None = None,
+        functions: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Replace ordered surface layers. Omitted shared parameters and functions are preserved."""
+        from ..rendering.material_layers import compiled_layers
+
+        material = self.materials.resolve(asset_id)
+        changes = {"material_layers": layers}
+        if parameters is not None:
+            changes["material_layer_parameters"] = dict(parameters)
+        if functions is not None:
+            changes["material_layer_functions"] = dict(functions)
+        passes = compiled_layers({**material.properties, **changes})
+        if material.source_type == "tc.material_instance":
+            self.materials.set_instance_overrides(asset_id, changes)
+        else:
+            self.materials.update_properties(asset_id, changes)
+        saved = self.materials.resolve(asset_id)
+        if any(saved.properties.get(key) != value for key, value in changes.items()):
+            raise RuntimeError("The saved layer graph differs from the requested changes.")
+        return {"verified": True, "verification": "saved_layer_graph", "asset_id": asset_id,
+                "fingerprint": saved.fingerprint, "passes": [
+                    {"name": layer["name"], "instructions": len(layer["mask"]),
+                     "field_side": (layer["state"] or {}).get("resolution", 0)} for layer in passes]}
+
+    def set_material_animation(
+        self, asset_id: str, tracks: Mapping[str, Any], *, duration: float = 2.,
+        loop: bool = True, interpolation: str = "linear", playback_rate: float = 1.,
+        offset: float = 0., ping_pong: bool = False,
+    ) -> dict[str, Any]:
+        """Replace the clip on a material or instance. Use channel names mapped to [seconds, value] keys or {} to stop."""
+        from ..rendering.material_animation import normalize_animation
+
+        resolved = self.materials.resolve(asset_id)
+        if not isinstance(tracks, Mapping):
+            raise ValueError("Use a mapping from material channels to time/value pairs.")
+        clip = normalize_animation(
+            dict(duration=duration, loop=loop, interpolation=interpolation, tracks=tracks,
+                 playback_rate=playback_rate, offset=offset, ping_pong=ping_pong) if tracks else {},
+            resolved.properties,
+        )
+        changes = {"material_animation": clip}
+        if resolved.source_type == "tc.material_instance":
+            self.materials.set_instance_overrides(asset_id, changes)
+        else:
+            self.materials.update_properties(asset_id, changes)
+        observed = self.materials.resolve(asset_id)
+        if observed.properties.get("material_animation") != clip:
+            raise RuntimeError("The saved animation differs from the requested clip. Check inherited overrides.")
+        return {"asset_id": asset_id, "material_animation": clip, "verified": True,
+                "verification": "saved_material_keys", "fingerprint": observed.fingerprint}
+
+    def sample_material_animation(self, asset_id: str, seconds: float) -> dict[str, Any]:
+        """Inspect interpolated material fields without advancing gameplay or changing any files."""
+        from ..rendering.material_layers import sample_uniforms
+
+        resolved = self.materials.resolve(asset_id)
+        sampled = sample_uniforms(resolved.properties, seconds)
+        return {"asset_id": asset_id, "seconds": seconds, "finish": material_finish(sampled),
+                "fingerprint": resolved.fingerprint, "scope": "keyframed_uniforms"}
+
+    def apply_material_to_level_actors(
+        self, level_asset_id: str, actor_ids: list[str], material_asset_id: str, *, preserve_maps: bool = True,
+        tint_existing_color: bool = False,
+    ) -> dict[str, Any]:
+        """Compile and apply a material or instance to unlocked actors. Preserve maps not replaced by the material."""
+        from ..authoring.material_assignment import apply_to_actors
+
+        return apply_to_actors(self, level_asset_id, actor_ids, material_asset_id, preserve_maps=preserve_maps,
+                               tint_existing_color=tint_existing_color)
+
+    def render_material_preview(
+        self, asset_ids: list[str], *, lighting: str = "studio", mesh: str = "sphere",
+        renderer: Literal["d3d11", "d3d12", "vulkan"] | None = None,
+    ) -> dict[str, Any]:
+        """Render up to three saved materials on sphere, fabric, plane or pool in studio, daylight, grazing or backlight."""
+        from ..authoring.material_preview import render_material_preview
+
+        return render_material_preview(self, asset_ids, lighting, mesh, renderer=renderer)
+
+    def import_material_bundle(
+        self, source: str, name: str, *, folder: str = "Assets/Materials",
+    ) -> dict[str, Any]:
+        """Validate a project-local material.json and restore its editable surface as a separate material."""
+        from ..authoring.material_bundle_import import import_bundle
+
+        return import_bundle(self, source, name, folder=folder)
+
+    def bake_material_textures(
+        self, asset_id: str, *, width: int = 512, height: int = 512, normal_convention: str = "opengl",
+    ) -> dict[str, Any]:
+        """Bake the procedural layer to reusable maps, including normal, ORM and a source snapshot."""
+        from ..authoring.material_assignment import bake_maps
+
+        return bake_maps(self, asset_id, width, height, normal_convention)
+
     def set_material_instance_overrides(
         self, asset_id: str, overrides: Mapping[str, Any], *, replace: bool = False,
         static_switches: Mapping[str, bool] | None = None,
@@ -2343,9 +2745,13 @@ class TCEditorAPI:
         issues, statistics = analyze_material_graph(
             dict(resolution.properties.get("graph") or {}), platform=platform,
         )
+        if resolution.properties.get("material_layers"):
+            from ..rendering.material_layers import layer_statistics
+            statistics.update(layer_statistics(resolution.properties))
         return {"statistics": statistics, "issues": [item.to_dict() for item in issues]}
 
     def validate_material(self, asset_id: str, *, platform: str = "desktop") -> list[dict[str, Any]]:
+        """Read resolved material settings and report validation issues. Does not edit or compare with requested values."""
         return [item.to_dict() for item in self.materials.validate(asset_id, platform=platform)]
 
     def cook_material(
@@ -2377,7 +2783,7 @@ class TCEditorAPI:
         return receipt
 
     def shader_backend_capabilities(self) -> dict[str, Any]:
-        return shader_backend_capabilities()
+        return _EditorCatalog.shader_backend_capabilities()
 
     def validate_shader_graph(self, asset_id: str, *, platform: str = "desktop") -> list[dict[str, Any]]:
         record = self.database.asset(asset_id)
@@ -2545,24 +2951,21 @@ class TCEditorAPI:
 
     def available_game_templates(self) -> tuple[dict[str, Any], ...]:
         """List versioned project templates and variants shown by the editor."""
+        return _EditorCatalog.available_game_templates()
 
-        from tech_connector.game_engine.authoring.game_template_service import available_game_templates
-
-        return available_game_templates()
+    def preview_game_template(
+        self, template_id: str, variant_id: str = "", visual_style: str = "", quality_profile: str = "",
+    ) -> dict[str, Any]:
+        """Inspect a starter's layout, controls and objectives before creation. IDs are provisional."""
+        return _EditorCatalog.preview_game_template(template_id, variant_id, visual_style, quality_profile)
 
     def available_game_quality_profiles(self) -> tuple[dict[str, Any], ...]:
         """List the same resolution and scalability presets shown by the New Game UI."""
-
-        from tech_connector.game_engine.authoring.game_template_service import available_game_quality_profiles
-
-        return available_game_quality_profiles()
+        return _EditorCatalog.available_game_quality_profiles()
 
     def audit_game_template_parity(self) -> dict[str, Any]:
         """Report template-catalog and executable-runtime parity without overstating support."""
-
-        from tech_connector.game_engine.authoring.game_template_service import audit_game_template_parity
-
-        return audit_game_template_parity()
+        return _EditorCatalog.audit_game_template_parity()
 
     def create_game_project_from_template(
         self,
@@ -2618,6 +3021,16 @@ class TCEditorAPI:
             ruleset_asset_id, build_profile_asset_id,
         )
 
+    def inspect_level_change(
+        self, level_asset_id: str, field: str, *, actor_ids: Sequence[str] = (),
+        actor_name: str = "", actor_id: str = "", component_name: str = "", component_id: str = "", slot: int = 0,
+    ) -> dict[str, Any]:
+        """Reopen the saved scene and inspect one stable set of actors and its related references."""
+        from .level_readback import inspect_level_change
+        return inspect_level_change(self, level_asset_id=level_asset_id, field=field, actor_ids=actor_ids,
+                                    actor_name=actor_name, actor_id=actor_id, component_name=component_name,
+                                    component_id=component_id, slot=slot)
+
     def level_actors(self, level_asset_id: str) -> tuple[dict[str, Any], ...]:
         """Return editable actor data from a saved Level."""
 
@@ -2648,31 +3061,192 @@ class TCEditorAPI:
             raise ValueError(f"Actor query '{query}' resolved {len(matches)} actors; provide a unique identity or name.")
         return matches[0]
 
+    def build_figure(self, name: str, materials: list, parts: list) -> dict:
+        """Create a new editable character or creature level with linked native meshes and materials."""
+        from ..authoring.figure_asset_service import build_figure
+        return build_figure(name, materials, parts, project_root=self.project_root, database=self.database)
+
+    def inspect_figure(self, name: str) -> dict:
+        """Inspect a stored figure and verify the native level, mesh data and material bindings."""
+        from ..authoring.figure_asset_service import inspect_figure
+        return inspect_figure(name, project_root=self.project_root, database=self.database)
+
+    @staticmethod
+    def inspect_character_template(family: str) -> dict:
+        """Get the existing biped or quadruped skeleton in metres for create_skeleton or fitting.
+        Returns the selected template ID, original bone names and parents, reference transforms,
+        roots and named slots. Inspect the target mesh before binding. No host or project needed.
+        """
+        from ..authoring.tc_rig_template_service import character_template_joints, default_character_template
+        from .starter_character_service import _skeleton_bones
+
+        if family not in ("biped", "quadruped"):
+            raise ValueError("Choose biped or quadruped for the character template.")
+        template_id, rows = character_template_joints(default_character_template(family == "quadruped"))
+        bones = _skeleton_bones(rows)
+        slots = {r[k]: r["id"] for r in rows for k in ("slot", "face_slot") if r.get(k)}
+        return {"template_id": template_id, "family": family, "bones": bones, "slots": slots,
+                "roots": [b["name"] for b in bones if not b["parent"]],
+                "units": "m", "up": "Y", "forward": "+Z"}
+
+    @staticmethod
+    def inspect_3d_generation_options() -> dict:
+        """Check native alternatives, Hunyuan3D hardware fit, installation and usage limits before generation."""
+        from tech_connector.services.local_model_optimizer_service import inspect_3d_generation_options
+        return inspect_3d_generation_options()
+
+    def preview_character_rig(
+        self, source_asset_id: str, family: str, *, scale: float = 1., up_axis: str = "Y",
+        forward_axis: str = "Z", landmarks: dict | None = None, weights: list | None = None,
+        locked_joints: list | None = None, pose: dict | None = None, repair: bool = True,
+        correctives: bool = True, template_id: str | None = None, layer_asset_ids: list | None = None,
+        limb_modules: list | None = None,
+    ) -> dict:
+        """Fit the existing biped or quadruped template to one imported OBJ, GLB or editable body.
+        Extra limb_modules copy a template limb onto measured pivots and a distinct surface region.
+        Supply separate aligned clothing meshes from inner to outer in layer_asset_ids.
+        Scale to metres and choose signed up and forward axes. Override fitted joint positions
+        in Y-up, Z-forward metres. Test continuous skin, IK/FK and corrective deformation before
+        saving. Review ok, warnings and repairs, then pass source_asset_id and document unchanged
+        to ingest_dcc_rig. Supplied weights address the welded vertices in preview order.
+        """
+        from ..authoring.imported_character import preview_character_rig
+
+        return preview_character_rig(
+            source_asset_id, family, project_root=self.project_root, database=self.database,
+            scale=scale, up_axis=up_axis, forward_axis=forward_axis, landmarks=landmarks, weights=weights,
+            locked_joints=locked_joints, pose=pose, repair=repair, correctives=correctives,
+            template_id=template_id, layer_asset_ids=layer_asset_ids, limb_modules=limb_modules)
+
+    def evaluate_character_pose(self, rig_definition_asset_id: str, pose: dict) -> dict:
+        """Evaluate a saved character's FK angles and IK targets, skin and correctives without writes.
+        Returns posed vertices, joint positions and matrices, reach errors and deformation measurements.
+        """
+        from ..authoring.imported_character import evaluate_character_pose
+
+        return evaluate_character_pose(self, rig_definition_asset_id, pose)
+
+    def match_character_limb(self, rig_definition_asset_id: str, pose: dict, limb: str, mode: str) -> dict:
+        """Switch one saved character limb to ik or fk and return a matched pose without moving the limb."""
+        from ..authoring.character_limbs import match_character_limb
+        from ..authoring.imported_character import character_fit_from_document, load_saved_character
+
+        document, _ = load_saved_character(self, rig_definition_asset_id)
+        return match_character_limb(character_fit_from_document(document), pose, limb, mode)
+
+    def character_glb_bytes(self, rig_definition_asset_id: str) -> bytes:
+        """Export an imported character with continuous skin, corrective targets and a pose-test clip."""
+        from ..authoring.imported_character import export_character_glb
+
+        return export_character_glb(self, rig_definition_asset_id)
+
+    def figure_glb_bytes(self, rig_definition_asset_id: str) -> bytes:
+        """Export a saved native figure rig to glTF binary with packed UVs and a rest-pose-rest clip."""
+        from ..authoring.figure_exchange import figure_glb_bytes
+        return figure_glb_bytes(self, rig_definition_asset_id)
+
+    def preview_figure_rig(self, name: str, *, links: list | None = None, pose: list | None = None) -> dict:
+        """Fit, rigidly bind and pose-check a saved multi-part figure natively without writes.
+        Preview once to discover part names and fitted biped or quadruped joints. A links row
+        selects a joint for a character part, or a parent for a generic assembly. It can also set
+        a world pivot in metres (Y up) and detachability. Pose rows use a part or joint name and
+        XYZ degrees. Pivots and rotations affect every piece sharing that joint. Review before
+        passing the returned document and source_asset_id to ingest_dcc_rig.
+        """
+        from ..authoring.figure_rig import preview_figure_rig
+        return preview_figure_rig(name, links, pose, project_root=self.project_root, database=self.database)
+
     def create_validation_world(
         self, name: str = "Disposable_TestMap", *, folder: str | Path = "Assets/Developers/AI_Validation",
         spawn_actors: Sequence[Mapping[str, Any]] = (), test_steps: Sequence[Mapping[str, Any] | str] = (),
     ) -> dict[str, Any]:
         """Create an isolated native validation Level, populate it, and return readback evidence."""
-        level = self.create_asset("tc.level", name, folder=folder)
-        try:
-            created = []
-            for spec in spawn_actors:
-                row = dict(spec)
-                created.append(self.create_level_actor(
-                    level.asset_id, str(row.get("actor_type") or row.get("type") or "empty"),
-                    name=str(row.get("name") or ""), location=row.get("location") or (0.0, 0.0, 0.0),
-                    rotation=row.get("rotation") or (0.0, 0.0, 0.0), scale=row.get("scale") or (1.0, 1.0, 1.0),
-                    select_created=bool(row.get("select_created", False)),
-                ))
-            return {
-                "schema": "tech_connector.validation_world.v1", "status": "created",
-                "level_asset_id": level.asset_id, "path": str(level.destination_path),
-                "actors": list(self.level_actors(level.asset_id)), "creation_results": created,
-                "test_steps": [dict(step) if isinstance(step, Mapping) else {"instruction": str(step)} for step in test_steps],
-            }
-        except Exception:
-            self.operations.delete_asset(level.asset_id, _record_undo=False)
-            raise
+        from .validation_world_service import create_world
+        return create_world(self, name, folder, spawn_actors, test_steps)
+
+    def create_spatial_game(self, design: Mapping[str, Any]) -> dict[str, Any]:
+        """Build a new saved top-down level with the reviewed actors, controls, HUD and game rules."""
+        from tech_connector.game_engine.authoring.spatial_game import create_game
+        return create_game(self.project_root, design, api=self)
+
+    def inspect_spatial_game(self, level_asset_id: str) -> dict[str, Any]:
+        """Reconstruct positions, rules and presentation from the saved playable level."""
+        from tech_connector.game_engine.authoring.spatial_game import inspect_game
+        return inspect_game(self.project_root, level_asset_id, api=self)
+
+    def apply_playable_world_part(self, level_asset_id: str, patch: Mapping[str, Any]) -> dict[str, Any]:
+        """Edit a saved Level. Use transforms to move or resize existing actors by name. Use entities only for new actors with transform, render, collider, rigid_body, mesh_deformers, camera or light components. Use fracture_collections to connect named solid pieces to supports. Graph rows append with unique node_id, operation, positional arguments and optional all-of guards over runtime variables. Omit unchanged simulation, hud_text and input_bindings. No raw scripts or file paths."""
+        from tech_connector.game_engine.authoring.playable_level_service import apply_playable_world_part
+        return apply_playable_world_part(self, level_asset_id, patch)
+
+    def inspect_playable_world(self, level_asset_id: str) -> dict[str, Any]:
+        """Read actor components, simulation settings, input bindings, HUD and graph nodes from the saved level."""
+        record, _, _, world = self.level_authoring._load(level_asset_id)
+        entities = [row for row in world.get("entities", ()) if isinstance(row, dict)]
+        return {"level_asset_id": record.asset_id, "path": str(record.source_path),
+                "entity_names": [row.get("name") for row in entities],
+                "actors": {row["name"]: {key: row[key] for key in ("role", "transform", "collider", "camera", "render", "light", "rigid_body",
+                                                                    "components", "mesh_deformers", "wave_surface", "attachment", "navigation_obstacle")
+                                         if key in row} for row in entities if row.get("name")},
+                **{key: world[key] for key in ("input_bindings", "hud_text", "simulation", "begin_play", "tick",
+                                                   "fracture_collections", "presentation_event_bindings") if key in world}}
+
+    def inspect_level_runtime_replay(
+        self, level_asset_id: str, segments: Sequence[Mapping[str, Any]], *, trace_events: bool = False,
+        review_render: bool = False, mesh_contacts: bool | Literal["all"] = False, capture_every: int | None = None,
+        renderer: Literal["d3d11", "d3d12", "vulkan"] | None = None,
+    ) -> dict[str, Any]:
+        """Replay 60 Hz controls on a fresh level. Use trace_events for ordered gameplay events
+        or review_render for Windows gameplay frames, trajectory warnings and GPU timings.
+        mesh_contacts also enables rendering and checks skinned vertices against supports
+        on captured frames. Use mesh_contacts="all" to measure every frame while keeping
+        only screenshots at the positive capture_every interval. Selecting a renderer
+        also enables render review and requires the same hardware backend on every frame.
+        """
+        from tech_connector.game_engine.authoring.playable_level_service import inspect_level_runtime
+        return inspect_level_runtime(
+            self, level_asset_id, segments, trace_events=trace_events, review_render=review_render,
+            mesh_contacts=mesh_contacts, capture_every=capture_every, renderer=renderer,
+        )
+
+    @staticmethod
+    def vehicle_reference_rig(reference: str, *, fit_published_turn: bool = False) -> dict[str, Any]:
+        """Return editable reference settings for mx5_2020_at or mtvr_mk23, without creating an asset."""
+        from ..runtime.vehicle_reference import vehicle_reference_rig
+        return vehicle_reference_rig(reference, fit_published_turn=fit_published_turn)
+
+    @staticmethod
+    def vehicle_tire_footprint(wheel: Mapping[str, Any], normal_load: float) -> dict[str, float]:
+        """Estimate an individual rig wheel's level-road footprint given normal load in newtons."""
+        from ..runtime.tc_vehicle_dynamics_service import tire_footprint
+        return tire_footprint(wheel, normal_load)
+
+    def get_vehicle_rig(self, asset_id: str) -> dict[str, Any]:
+        """Return the saved portable rig including any custom host data."""
+        from ..authoring.vehicle_level_service import get_vehicle_rig
+        return get_vehicle_rig(self, asset_id)
+
+    def bind_level_vehicle_rig(
+        self, level_asset_id: str, actor_name: str, rig_asset_id: str, *,
+        wheel_bindings: Mapping[str, str] | None = None, create_wheel_meshes: bool = True,
+        fit_cargo_body: bool = False,
+    ) -> dict[str, Any]:
+        """Drive a chassis and independent wheel actors from a saved Vehicle Rig."""
+        from ..authoring.vehicle_level_service import bind_level_vehicle_rig
+        return bind_level_vehicle_rig(self, level_asset_id, actor_name, rig_asset_id,
+                                      wheel_bindings=wheel_bindings, create_wheel_meshes=create_wheel_meshes,
+                                      fit_cargo_body=fit_cargo_body)
+
+    def capture_vehicle_motion(
+        self, level_asset_id: str, actor_name: str, segments: Sequence[Mapping[str, Any]], *,
+        ground_height: float | None = None, require_motion: bool = False,
+        require_steering: bool = False, require_meshes: bool = False,
+    ) -> dict[str, Any]:
+        """Record wheel transforms at 60 Hz and check the requested contacts and movement."""
+        from ..authoring.vehicle_level_service import capture_vehicle_motion
+        return capture_vehicle_motion(self, level_asset_id, actor_name, segments, ground_height=ground_height,
+                                      require_motion=require_motion, require_steering=require_steering,
+                                      require_meshes=require_meshes)
 
     def set_level_actor_render_mesh(self, level_asset_id: str, actor_name: str, mesh_asset_id: str) -> dict[str, Any]:
         """Bind an imported runtime OBJ mesh to a uniquely named Level actor."""
@@ -2757,6 +3331,18 @@ class TCEditorAPI:
 
         return self.level_authoring.set_selected_actors(level_asset_id, actor_ids)
 
+    @staticmethod
+    def get_ground_response_presets() -> dict[str, dict[str, Any]]:
+        """Return editable ground profiles for footprints, tire tracks, grip and residue transfer."""
+        from ..runtime.ground_response import ground_response_presets
+        return ground_response_presets()
+
+    def set_level_ground_response(
+        self, level_asset_id: str, actor_ids: Iterable[str], response: dict[str, Any] | str,
+    ) -> dict[str, Any]:
+        """Assign a surface by actor ID or unique name. Supply a preset name or an object with kind and optional overrides from get_ground_response_presets. Dry clears tracks."""
+        return self.level_authoring.set_ground_response(level_asset_id, actor_ids, response)
+
     def set_level_actor_collision_profile(
         self, level_asset_id: str, actor_ids: Iterable[str], profile_name: str, *,
         component_name: str = "",
@@ -2782,7 +3368,9 @@ class TCEditorAPI:
         component_name: str = "Effect", socket_name: str = "",
         parameters: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Attach an editable native Effect System to selected Level actors."""
+        """Attach an effect. Optional parameters.formation uses target (static/skinned OBJ actor name),
+        start and finish (fractions of particle lifetime). Screen overlays stay in screen space.
+        """
 
         return self.level_authoring.attach_effect(
             level_asset_id, actor_ids, effect_asset_id, component_name=component_name,
@@ -2944,6 +3532,34 @@ class TCEditorAPI:
     def resolve_gameplay_class(self, asset_id: str) -> dict[str, Any]:
         return self.gameplay_classes.resolve(asset_id)
 
+    def inspect_gameplay_development_context(self, asset_id: str, *, max_assets: int = 12, max_chars: int = 14000) -> dict[str, Any]:
+        """Read class implementations, inherited owners and referenced classes without writing."""
+        import hashlib
+        self.gameplay_classes.resolve(asset_id)  # Validate the selected class and ancestry.
+        queue, seen, assets, fingerprints, omitted = [asset_id], set(), [], {}, []
+        budget = max(2000, min(int(max_chars), 48000))
+        while queue and len(seen) < max(1, min(int(max_assets), 24)):
+            current = queue.pop(0)
+            if current in seen:
+                continue
+            seen.add(current)
+            record = self.database.asset(current)
+            if record is None or record.asset_type != "tc.gameplay_class":
+                continue
+            values = self.gameplay_classes.properties(current)
+            fingerprints[current] = hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+            parent = str(values.get("parent_class_id") or "")
+            references = [parent, *self.database.dependencies(current)]
+            queue.extend(value for value in references if value and value not in seen and value not in queue
+                         and (linked := self.database.asset(value)) is not None and linked.asset_type == "tc.gameplay_class")
+            row = {"asset_id": current, "name": record.source_path.stem, "implementation": values}
+            if len(json.dumps([*assets, row], default=str)) <= budget:
+                assets.append(row)
+            else:
+                omitted.append(current)
+        return {"ok": True, "read_only": True, "target_asset_id": asset_id, "assets": assets,
+                "fingerprints": fingerprints, "truncated": bool(queue or omitted), "omitted_assets": omitted}
+
     def add_gameplay_component(
         self, asset_id: str, name: str, component_type: str, *, component_id: str = "",
         parent_id: str = "root", properties: Mapping[str, Any] | None = None,
@@ -2952,8 +3568,16 @@ class TCEditorAPI:
         values = self.gameplay_classes.properties(asset_id)
         components = [deepcopy(dict(row)) for row in values.get("components") or ()]
         stable_id = str(component_id or name).strip().replace(" ", "_")
-        if not stable_id or any(str(row.get("id") or "") == stable_id for row in components):
-            raise ValueError(f"Gameplay component already exists or has no ID: {name}")
+        if not stable_id:
+            raise ValueError(f"Gameplay component has no ID: {name}")
+        existing=next((row for row in self.gameplay_classes.resolve(asset_id).get('components',())
+                       if str(row.get('id') or '')==stable_id),None)
+        if existing is not None:
+            requested={'name':str(name),'type':str(component_type),'parent_id':str(parent_id)}
+            if any(existing.get(k)!=v for k,v in requested.items()) or (
+                    properties is not None and any(existing.get('properties',{}).get(k)!=v for k,v in properties.items())):
+                raise ValueError(f'Gameplay component {stable_id} exists with different settings; use an explicit component edit')
+            return deepcopy(existing)
         component = {
             "id": stable_id, "name": str(name), "type": str(component_type),
             "parent_id": str(parent_id), "enabled": True, "properties": deepcopy(dict(properties or {})),
@@ -3024,22 +3648,11 @@ class TCEditorAPI:
 
     def gameplay_graph_operation_catalog(self, query: str = "") -> tuple[dict[str, Any], ...]:
         """Search the native executable graph-operation catalog without mutating a graph."""
-        needle = str(query).strip().casefold()
-        rows = [
-            {"operation": name, "available": True, "source": "native_graph_registry"}
-            for name in create_default_graph_operation_registry().operation_names()
-            if not needle or needle in name.casefold()
-        ]
-        return tuple(rows)
+        return _EditorCatalog.gameplay_graph_operation_catalog(query)
 
     def describe_gameplay_graph_operation(self, operation: str) -> dict[str, Any]:
         """Describe whether a native graph action resolves to an executable handler."""
-        registry = create_default_graph_operation_registry(); handler = registry.resolve(operation)
-        return {
-            "operation": str(operation), "available": callable(handler),
-            "handler": getattr(handler, "__name__", "") if callable(handler) else "",
-            "source": "native_graph_registry",
-        }
+        return _EditorCatalog.describe_gameplay_graph_operation(operation)
 
     def probe_gameplay_graph_operation(self, operation: str) -> dict[str, Any]:
         """Probe a native graph action without executing it or changing an asset."""
@@ -3090,29 +3703,7 @@ class TCEditorAPI:
             raise ValueError("Stamina integration requires a character Gameplay Class.")
         if component_asset_id:
             self._require_asset_type(component_asset_id, "tc.component_archetype")
-        components = [deepcopy(dict(row)) for row in values.get("components") or ()]
-        if not any(str(row.get("id") or "") == "stamina" for row in components):
-            components.append({
-                "id": "stamina", "name": "Stamina", "type": "stamina", "parent_id": "root", "enabled": True,
-                "properties": {"archetype_asset_id": str(component_asset_id)},
-            })
-        variables = [deepcopy(dict(row)) for row in values.get("variables") or ()]
-        known_variables = {str(row.get("name") or "") for row in variables}
-        if "MaxStamina" not in known_variables:
-            variables.append({"name": "MaxStamina", "type": "float", "default": 100.0, "replication": "replicated"})
-        if "Stamina" not in known_variables:
-            variables.append({"name": "Stamina", "type": "float", "default": 100.0, "replication": "replicated"})
-        graph = deepcopy(dict(values.get("event_graph") or {})); nodes = [deepcopy(dict(row)) for row in graph.get("nodes") or ()]
-        node_ids = {str(row.get("id") or "") for row in nodes}
-        if "ReadSprint" not in node_ids:
-            nodes.append({"id": "ReadSprint", "operation": "input.read_axis", "parameters": {"axis": str(sprint_action)}})
-        if "SpendStamina" not in node_ids:
-            nodes.append({"id": "SpendStamina", "operation": "variable.add", "parameters": {"name": "Stamina", "amount": -1.0}})
-        connections = [deepcopy(dict(row)) for row in graph.get("connections") or ()]
-        edge = {"source": "ReadSprint", "source_pin": "value", "target": "SpendStamina", "target_pin": "amount"}
-        if edge not in connections: connections.append(edge)
-        graph.update({"nodes": nodes, "connections": connections})
-        values.update({"components": components, "variables": variables, "event_graph": graph})
+        _add_stamina(values, component_asset_id, sprint_action)
         self._save_valid_gameplay_class(asset_id, values)
         return {"asset_id": asset_id, "component_id": "stamina", "sprint_action": str(sprint_action),
                 "variables": ["Stamina", "MaxStamina"], "graph_nodes": ["ReadSprint", "SpendStamina"]}
@@ -3122,18 +3713,26 @@ class TCEditorAPI:
         folder: str | Path = "Assets/Gameplay/Classes",
     ):
         """Create a native gameplay prototype from a bounded, validated template."""
+        from .gameplay_class_service import _asset_references, gameplay_class_defaults
+
         key = str(template).casefold().replace(" ", "_")
         authored = deepcopy(dict(parameters or {}))
         if key in {"stamina", "stamina_character", "sprint"}:
-            receipt = self.gameplay_classes.create(name, class_kind="character", folder=folder)
-            self.integrate_stamina_character(receipt.asset_id, sprint_action=str(authored.get("sprint_action") or "Sprint"))
-            return receipt
-        if key in {"actor", "character", "component", "pawn", "controller"}:
-            return self.gameplay_classes.create(
-                name, class_kind=key, components=authored.get("components") or (),
-                variables=authored.get("variables") or (), folder=folder,
-            )
-        raise KeyError(f"Unknown native gameplay template: {template}")
+            values = gameplay_class_defaults(class_kind="character")
+            _add_stamina(values, "", str(authored.get("sprint_action") or "Sprint"))
+        elif key in {"actor", "character", "component", "pawn", "controller"}:
+            values = gameplay_class_defaults(class_kind=key)
+            for field in ("components", "variables"):
+                if authored.get(field):
+                    values[field] = [dict(item) for item in authored[field]]
+        else:
+            raise KeyError(f"Unknown native gameplay template: {template}")
+        errors = [issue.message for issue in validate_gameplay_class(values) if issue.severity == "error"]
+        if errors:
+            raise ValueError("Invalid Gameplay Class: " + "; ".join(errors))
+        references = sorted((ref, "class_reference") for ref in _asset_references(values)
+                            if self.database.asset(ref) is not None)
+        return self.assets._create_document("tc.gameplay_class", name, folder, values, references)
 
     def validate_stamina_feature(
         self, asset_id: str, *, component_asset_id: str = "", input_map_asset_id: str = "",
@@ -3174,6 +3773,7 @@ class TCEditorAPI:
 
     def create_image_project(self, name: str, *, width: int = 1024, height: int = 1024,
                              layers: Sequence[Mapping[str, Any]] = (), folder: str | Path = "Assets/Images"):
+        """Create a layered image project with an editable canvas. Width and height are in pixels."""
         return self.image_projects.create(name, width=width, height=height, layers=layers, folder=folder)
 
     def validate_image_project(self, asset_id: str) -> list[dict[str, Any]]:
@@ -3193,6 +3793,30 @@ class TCEditorAPI:
 
     def debug_gameplay_class(self, asset_id: str, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
         return self.gameplay_classes.debug_event(asset_id, context)
+
+    def evaluate_gameplay_boolean_gate(self, asset_id: str, cases: Sequence[Mapping[str, Any]], *, output_path: str) -> dict[str, Any]:
+        """Run a native gameplay graph against isolated Boolean input cases.
+
+        output_path identifies an actual field under the graph receipt's outputs.
+        The native graph layout differs from Unreal function graphs; neither a
+        simulated truth table nor an asset inspection substitutes for execution.
+        """
+        return _evaluate_gameplay_boolean_gate(
+            self, asset_id, cases, output_path=output_path,
+        )
+
+    def set_gameplay_boolean_expression(self, asset_id: str, expression: str, *, node_id: str = "boolean_gate",
+                                        variables: Sequence[Mapping[str, Any]] = (), preserve_existing: bool = False) -> dict[str, Any]:
+        """Author/update one native event-graph Boolean output; preserve other nodes.
+
+        Native event graphs expose a result pin, rather than Unreal's named
+        function interface. The same bounded semantics and exhaustive cases
+        serve both compilers. Editor undo is supplied by the existing API journal.
+        """
+        return _set_gameplay_boolean_expression(
+            self, asset_id, expression, node_id=node_id, variables=variables,
+            preserve_existing=preserve_existing,
+        )
 
     def begin_gameplay_class_debug_session(
         self, asset_id: str, *, instance_id: str = "EditorPreview",
@@ -3257,7 +3881,7 @@ class TCEditorAPI:
     def temporal_debug_query(
         self, *, start_frame: int = 0, end_frame: int | None = None,
         subsystems: Sequence[str] = (), entity_id: str = "",
-        correlation_id: str = "", limit: int = 1000,
+        correlation_id: str = "", limit: int = 1000, timeline_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Query a frame range without pausing the editor or runtime producers."""
         from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
@@ -3266,35 +3890,35 @@ class TCEditorAPI:
 
         return default_temporal_debug_recorder().query(
             start_frame=start_frame, end_frame=end_frame, subsystems=subsystems,
-            entity_id=entity_id, correlation_id=correlation_id, limit=limit,
+            entity_id=entity_id, correlation_id=correlation_id, limit=limit, timeline_id=timeline_id,
         )
 
-    def temporal_debug_rewind(self, frame: int) -> dict[str, Any]:
-        """Reconstruct the nearest checkpoint and events leading to one runtime frame."""
+    def temporal_debug_rewind(self, frame: int, *, timeline_id: str | None = None) -> dict[str, Any]:
+        """Inspect one run. Select a timeline from temporal_debug_capture when multiple runs exist."""
         from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
             default_temporal_debug_recorder,
         )
 
-        return default_temporal_debug_recorder().rewind(frame)
+        return default_temporal_debug_recorder().rewind(frame, timeline_id=timeline_id)
 
-    def temporal_debug_why(self, field_path: str, *, frame: int | None = None) -> dict[str, Any]:
+    def temporal_debug_why(self, field_path: str, *, frame: int | None = None, timeline_id: str | None = None) -> dict[str, Any]:
         """Explain the most recent recorded change to an exact runtime field."""
         from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
             default_temporal_debug_recorder,
         )
 
-        return default_temporal_debug_recorder().why(field_path, frame=frame)
+        return default_temporal_debug_recorder().why(field_path, frame=frame, timeline_id=timeline_id)
 
-    def temporal_debug_frame(self, frame: int) -> dict[str, Any]:
+    def temporal_debug_frame(self, frame: int, *, timeline_id: str | None = None) -> dict[str, Any]:
         """Summarize correlated subsystem and thread work for one runtime frame."""
         from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
             default_temporal_debug_recorder,
         )
 
-        return default_temporal_debug_recorder().frame_summary(frame)
+        return default_temporal_debug_recorder().frame_summary(frame, timeline_id=timeline_id)
 
     def inspect_network_replication(
-        self, *, entity_id: str = "", correlation_id: str = "", limit: int = 1000,
+        self, *, entity_id: str = "", correlation_id: str = "", limit: int = 1000, timeline_id: str | None = None,
     ) -> dict[str, Any]:
         """Inspect recorded replication, ownership, travel, reconnect, and rollback events."""
         from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
@@ -3302,16 +3926,16 @@ class TCEditorAPI:
         )
 
         return default_temporal_debug_recorder().network_replication_inspector(
-            entity_id=entity_id, correlation_id=correlation_id, limit=limit,
+            entity_id=entity_id, correlation_id=correlation_id, limit=limit, timeline_id=timeline_id,
         )
 
-    def temporal_debug_memory(self, *, correlation_id: str = "") -> dict[str, Any]:
+    def temporal_debug_memory(self, *, correlation_id: str = "", timeline_id: str | None = None) -> dict[str, Any]:
         """Summarize recorded allocation and free events for one runtime correlation."""
         from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
             default_temporal_debug_recorder,
         )
 
-        return default_temporal_debug_recorder().memory_summary(correlation_id=correlation_id)
+        return default_temporal_debug_recorder().memory_summary(correlation_id=correlation_id, timeline_id=timeline_id)
 
     def export_temporal_debug_capture(self, path: str | Path | None = None) -> dict[str, Any]:
         """Export the shared temporal timeline as a portable JSON capture."""
@@ -3368,127 +3992,40 @@ class TCEditorAPI:
         required_events: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Validate observed play evidence; authored asset existence is not accepted as proof."""
-        snapshot = self.gameplay_class_debug_command(session_id, "status")
-        outputs = dict(snapshot.get("outputs") or {})
-        events = [dict(row) for row in dict(snapshot.get("runtime_state") or {}).get("events") or ()]
-        event_names = {
-            str(row.get("action") or row.get("name") or row.get("type") or "") for row in events
-        }
-        assertions = {
-            "session_not_failed": str(snapshot.get("status") or "") != "failed",
-            "required_status": not required_status or str(snapshot.get("status") or "") == str(required_status),
-            "required_outputs": all(str(name) in outputs for name in required_outputs),
-            "required_events": all(str(name) in event_names for name in required_events),
-        }
-        return {
-            "valid": all(assertions.values()), "assertions": assertions,
-            "observed": snapshot, "read_only": True,
-        }
+        return _validate_native_play_session(
+            self, session_id, required_status=required_status, required_outputs=required_outputs,
+            required_events=required_events,
+        )
 
     def inspect_native_authority_flow(
         self, asset_id: str, *, required_variables: Sequence[str] = (),
         required_server_functions: Sequence[str] = (), required_onrep_functions: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Inspect replicated properties, server functions, authority graph nodes, and compile state."""
-
-        values = self.gameplay_classes.properties(asset_id)
-        variables = [dict(row) for row in values.get("variables") or () if isinstance(row, Mapping)]
-        functions = [dict(row) for row in values.get("functions") or () if isinstance(row, Mapping)]
-        nodes = [dict(row) for row in dict(values.get("event_graph") or {}).get("nodes") or () if isinstance(row, Mapping)]
-        replicated = [row for row in variables if str(row.get("replication") or "local") != "local"]
-        server_functions = [row for row in functions if str(row.get("authority") or "any") in {"server", "authority"}]
-        onrep_functions = [row for row in functions if str(row.get("name") or "").casefold().startswith("onrep_")]
-        authority_nodes = [row for row in nodes if "authority" in str(row.get("operation") or row.get("opcode") or "").casefold()]
-        assertions = {
-            "required_variables": all(str(name) in {str(row.get("name") or "") for row in replicated} for name in required_variables),
-            "required_server_functions": all(str(name) in {str(row.get("name") or "") for row in server_functions} for name in required_server_functions),
-            "required_onrep_functions": all(str(name) in {str(row.get("name") or "") for row in onrep_functions} for name in required_onrep_functions),
-            "compiles": not self.gameplay_compile_errors(asset_id),
-        }
-        return {
-            "schema": "tech_connector.native_authority_flow.v1", "asset_id": str(asset_id),
-            "replication": deepcopy(dict(values.get("replication") or {})),
-            "replicated_variables": replicated, "server_functions": server_functions,
-            "onrep_functions": onrep_functions, "authority_nodes": authority_nodes,
-            "compile_errors": self.gameplay_compile_errors(asset_id),
-            "assertions": assertions, "valid": all(assertions.values()), "read_only": True,
-        }
+        return _inspect_native_authority_flow(
+            self, asset_id, required_variables=required_variables,
+            required_server_functions=required_server_functions,
+            required_onrep_functions=required_onrep_functions,
+        )
 
     def validate_native_multiplayer_play(
         self, asset_id: str, *, client_count: int = 2,
         expected: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run isolated server/client native-play instances and validate observed peer evidence."""
-
-        count = max(1, int(client_count)); expected_values = dict(expected or {})
-        sessions: list[str] = []; observations = []
-        try:
-            for peer_index, role in enumerate(["server", *(["client"] * count)]):
-                session_id = f"multiplayer:{asset_id}:{role}:{peer_index}"
-                snapshot = self.begin_native_play_session(
-                    asset_id, instance_id=f"{role.title()}{peer_index}", session_id=session_id,
-                    context={"authority": role, "metadata": {"network_role": role, "peer_index": peer_index}},
-                )
-                sessions.append(session_id); observations.append(snapshot)
-            roles = [str(dict(row.get("runtime_state") or {}).get("metadata", {}).get("network_role") or "") for row in observations]
-            assertions = {
-                "peer_count": len(observations) == count + 1,
-                "server_observed": roles.count("server") == 1,
-                "clients_observed": roles.count("client") == count,
-                "no_failed_session": all(str(row.get("status") or "") != "failed" for row in observations),
-            }
-            required_status = str(expected_values.get("status") or "")
-            if required_status:
-                assertions["required_status"] = all(str(row.get("status") or "") == required_status for row in observations)
-            return {"schema": "tech_connector.native_multiplayer_play.v1", "valid": all(assertions.values()),
-                    "assertions": assertions, "client_count": count, "observations": observations, "read_only": True}
-        finally:
-            for session_id in sessions:
-                try: self.end_native_play_session(session_id)
-                except Exception: pass
+        return _validate_native_multiplayer_play(
+            self, asset_id, client_count=client_count, expected=expected,
+        )
 
     def validate_native_character_montages(
         self, asset_id: str, montage_asset_ids: Sequence[str], *,
         expected_animation_controller_id: str = "",
     ) -> dict[str, Any]:
         """Evaluate montage segments as live timeline observations; existence alone is insufficient."""
-
-        character = self.database.asset(str(asset_id))
-        if character is None or character.asset_type != "tc.gameplay_class":
-            raise ValueError(f"Character gameplay class is unavailable: {asset_id}")
-        if expected_animation_controller_id:
-            controller = self.database.asset(str(expected_animation_controller_id))
-            if controller is None or controller.asset_type != "tc.animation_controller":
-                raise ValueError(f"Animation Controller is unavailable: {expected_animation_controller_id}")
-        observations = []
-        for montage_id in montage_asset_ids:
-            record = self.database.asset(str(montage_id))
-            if record is None or record.asset_type != "tc.animation_montage":
-                observations.append({"montage_asset_id": str(montage_id), "played": False, "error": "unavailable_montage"})
-                continue
-            values = self.animation_production.properties(record.asset_id)
-            segments = [dict(row) for row in values.get("segments") or () if isinstance(row, Mapping)]
-            timeline = []
-            cursor = 0.0
-            for index, segment in enumerate(segments):
-                clip_id = str(segment.get("clip_asset_id") or segment.get("asset_id") or "")
-                clip = self.database.asset(clip_id)
-                clip_values = self.animation.properties(clip_id) if clip is not None and clip.asset_type == "tc.animation_clip" else {}
-                duration = float(segment.get("duration_seconds") or clip_values.get("duration_seconds") or 0.0)
-                start = float(segment.get("start_time") if segment.get("start_time") is not None else cursor)
-                end = start + max(0.0, duration)
-                timeline.append({"segment_index": index, "clip_asset_id": clip_id, "start_time": start,
-                                 "end_time": end, "observed_at": start + max(0.0, duration) * 0.5,
-                                 "active": bool(clip is not None and duration > 0.0)})
-                cursor = end
-            observations.append({"montage_asset_id": record.asset_id, "played": bool(timeline) and all(row["active"] for row in timeline),
-                                 "duration_seconds": cursor, "timeline_observations": timeline})
-        assertions = {
-            "all_montages_observed": bool(observations) and all(row.get("played") for row in observations),
-            "controller_available": not expected_animation_controller_id or self.database.asset(str(expected_animation_controller_id)) is not None,
-        }
-        return {"schema": "tech_connector.native_montage_validation.v1", "valid": all(assertions.values()),
-                "assertions": assertions, "character_asset_id": str(asset_id), "observations": observations, "read_only": True}
+        return _validate_native_character_montages(
+            self, asset_id, montage_asset_ids,
+            expected_animation_controller_id=expected_animation_controller_id,
+        )
 
     def end_native_play_session(self, session_id: str) -> dict[str, Any]:
         """Stop and detach an isolated native play session without keeping preview changes."""
@@ -3516,6 +4053,11 @@ class TCEditorAPI:
         self, name: str, *, preset: str = "sparks", quality: str = "high", seed: int = 1,
         folder: str | Path = "Assets/Effects",
     ):
+        """Create a saved, editable particle effect from a preset and return its asset_id.
+
+        Edit the resulting effect's properties and user parameters separately.
+        A preset creates the system only. It does not place or trigger it in a level.
+        """
         return self.effects.create(name, preset=preset, quality=quality, seed=seed, folder=folder)
 
     def apply_effect_preset(self, asset_id: str, preset: str, *, preserve_parameters: bool = True) -> dict[str, Any]:
@@ -3529,10 +4071,9 @@ class TCEditorAPI:
         quality: str = "high", seed: int = 1,
     ) -> dict[str, Any]:
         """Preview a prompt-authored native emitter graph without changing the asset."""
-        return propose_fx_from_prompt(
-            prompt, existing=self.effects.properties(asset_id), platform=platform,
-            quality=quality, seed=seed,
-        )
+        from .effect_edit_service import preview
+
+        return preview(self.effects, asset_id, prompt, platform, quality, seed)
 
     def apply_ai_effect(self, asset_id: str, proposal: Mapping[str, Any]) -> dict[str, Any]:
         """Apply an approved AI FX preview with stale-edit protection and rollback."""
@@ -3547,24 +4088,18 @@ class TCEditorAPI:
         seed: int = 1, folder: str | Path = "Assets/Effects",
     ) -> dict[str, Any]:
         """Create, preview, validate, and apply a prompt-authored Effect System."""
-        created = self.effects.create(name, preset="sparks", quality=quality, seed=seed, folder=folder)
-        proposal = self.preview_ai_effect(created.asset_id, prompt, platform=platform, quality=quality, seed=seed)
-        try:
-            receipt = self.apply_ai_effect(created.asset_id, proposal)
-        except Exception:
-            # Keep the created, valid starter asset recoverable instead of deleting user data.
-            raise
-        return {"asset_id": created.asset_id, "proposal": proposal, "receipt": receipt}
+        from .effect_creation_service import create_effect
+
+        return create_effect(self, name, prompt, platform, quality, seed, folder)
 
     def preview_ai_effect_media(
         self, asset_id: str, prompt: str, *, seed: int = 1, resolution: int = 256,
         frame_count: int = 16,
     ) -> dict[str, Any]:
         """Preview production media generation without writing source files or assets."""
-        return preview_fx_media_generation(
-            prompt, self.effects.properties(asset_id), seed=seed,
-            resolution=resolution, frame_count=frame_count,
-        )
+        from .effect_media_publication import preview
+
+        return preview(self.effects, asset_id, prompt, seed, resolution, frame_count)
 
     def generate_ai_effect_media(
         self, asset_id: str, proposal: Mapping[str, Any], *,
@@ -3676,6 +4211,19 @@ class TCEditorAPI:
     def estimate_effect_cost(self, asset_id: str, *, quality: str = "high") -> dict[str, Any]:
         return self.effects.estimate(asset_id, quality=quality).to_dict()
 
+    def inspect_effect_execution(
+        self, asset_id: str, *, backend_order: tuple[str, ...] | None = None,
+    ) -> dict[str, Any]:
+        """Show the intended solver, available providers and fallback reasons without playing the effect."""
+        from tech_connector.game_engine.assets.effect_asset_service import effect_world_from_properties
+        from tech_connector.game_engine.runtime.tc_fx_workflow_service import audit_fx_world
+        from tech_connector.game_engine.runtime.tc_simulation_ir_service import simulation_backend_statuses
+
+        world = effect_world_from_properties(self.effects.properties(asset_id))
+        report = audit_fx_world(world, backend_order=backend_order).to_dict()
+        report["providers"] = simulation_backend_statuses()
+        return report
+
     def effect_debugger_capabilities(self) -> dict[str, Any]:
         """Describe native FX tracing, inspection, profiling, and breakpoints."""
         from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
@@ -3693,6 +4241,7 @@ class TCEditorAPI:
         breakpoints: Iterable[Mapping[str, Any]] = (),
         particle_limit: int = 256,
         capture_every: int = 1,
+        backend_order: tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         """Trace an authored effect through the same runtime used by Garden."""
         from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
@@ -3706,6 +4255,7 @@ class TCEditorAPI:
             breakpoints=breakpoints,
             particle_limit=particle_limit,
             capture_every=capture_every,
+            backend_order=backend_order,
         )
 
     def inspect_effect_particles(
@@ -3847,195 +4397,37 @@ class TCEditorAPI:
 
     def resolve_animation_target(self, target_hint: str = "") -> dict[str, Any]:
         """Resolve one native mesh, Skeleton, and Animation Controller target from project assets."""
-        supported = {"tc.skeletal_mesh", "tc.skeleton", "tc.animation_controller"}
-        records = [record for record in self.database.list_assets() if record.asset_type in supported]
-        hint = str(target_hint or "").strip().casefold()
-        if hint:
-            matched = [record for record in records if hint in record.asset_id.casefold()
-                       or hint in record.source_path.stem.casefold()
-                       or hint in str(record.source_path).casefold()]
-            if len(matched) != 1:
-                raise ValueError(f"Animation target '{target_hint}' resolved {len(matched)} assets; provide a unique hint.")
-            seed = matched[0]
-        elif len(records) == 1:
-            seed = records[0]
-        else:
-            raise ValueError(f"Animation target requires a unique hint; found {len(records)} candidate assets.")
-        try:
-            seed_values = self.properties(seed.asset_id)
-        except Exception:
-            seed_values = {}
-        skeleton_id = seed.asset_id if seed.asset_type == "tc.skeleton" else str(
-            seed_values.get("skeleton_id") or seed_values.get("skeleton_asset_id") or ""
-        )
-        def owned(record: Any) -> bool:
-            try:
-                values = self.properties(record.asset_id)
-            except Exception:
-                return False
-            return str(values.get("skeleton_id") or values.get("skeleton_asset_id") or "") == skeleton_id
-        mesh = seed if seed.asset_type == "tc.skeletal_mesh" else next(
-            (record for record in records if record.asset_type == "tc.skeletal_mesh" and owned(record)), None,
-        )
-        controller = seed if seed.asset_type == "tc.animation_controller" else next(
-            (record for record in records if record.asset_type == "tc.animation_controller" and owned(record)), None,
-        )
-        return {
-            "schema": "tech_connector.animation_target.v1", "resolved": True,
-            "seed_asset_id": seed.asset_id, "skeletal_mesh_id": mesh.asset_id if mesh else "",
-            "skeleton_id": skeleton_id, "animation_controller_id": controller.asset_id if controller else "",
-        }
+        return _resolve_animation_target(self, target_hint)
 
     def inspect_imported_animation_pipeline(
         self, imported_asset_ids: Sequence[str], *, target_skeleton_id: str = "",
         target_skeletal_mesh_id: str = "",
     ) -> dict[str, Any]:
         """Inspect imported animation timing, root motion, ownership, and target compatibility."""
-
-        if target_skeleton_id:
-            target = self.database.asset(str(target_skeleton_id))
-            if target is None or target.asset_type != "tc.skeleton":
-                raise ValueError(f"Target Skeleton is unavailable: {target_skeleton_id}")
-        if target_skeletal_mesh_id and self.database.asset(str(target_skeletal_mesh_id)) is None:
-            raise ValueError(f"Target Skeletal Mesh is unavailable: {target_skeletal_mesh_id}")
-        animation_types = {
-            "tc.animation_clip", "tc.animation_take", "tc.animation_montage",
-            "tc.additive_animation", "tc.animation_layer_stack", "tc.camera_animation",
-        }
-        assets = []
-        missing = []
-        for asset_id in dict.fromkeys(str(value) for value in imported_asset_ids if str(value)):
-            record = self.database.asset(asset_id)
-            if record is None:
-                missing.append(asset_id)
-                continue
-            if record.asset_type not in animation_types:
-                continue
-            values = self.properties(asset_id)
-            skeleton_id = str(values.get("skeleton_id") or values.get("skeleton_asset_id") or "")
-            duration = float(values.get("duration_seconds") or values.get("duration") or 0.0)
-            sample_rate = float(values.get("sample_rate") or values.get("frame_rate") or 0.0)
-            compatible = not target_skeleton_id or skeleton_id == str(target_skeleton_id)
-            assets.append({
-                "asset_id": asset_id, "asset_type": record.asset_type,
-                "source_path": str(record.source_path), "skeleton_id": skeleton_id,
-                "duration_seconds": duration, "sample_rate": sample_rate,
-                "frame_count": max(0, int(round(duration * sample_rate))),
-                "root_motion": deepcopy(dict(values.get("root_motion") or {})),
-                "compatible": compatible,
-                "compatibility_reason": "matching_skeleton" if compatible else "skeleton_mismatch",
-            })
-        return {
-            "schema": "tech_connector.animation_pipeline_compatibility.v1",
-            "imported_asset_ids": [str(value) for value in imported_asset_ids],
-            "animation_asset_ids": [row["asset_id"] for row in assets],
-            "target_skeleton_id": str(target_skeleton_id),
-            "target_skeletal_mesh_id": str(target_skeletal_mesh_id),
-            "assets": assets, "missing_asset_ids": missing,
-            "compatible_count": sum(row["compatible"] for row in assets),
-            "retarget_required_count": sum(not row["compatible"] for row in assets),
-            "read_only": True,
-        }
+        return _inspect_imported_animation_pipeline(
+            self, imported_asset_ids, target_skeleton_id=target_skeleton_id,
+            target_skeletal_mesh_id=target_skeletal_mesh_id,
+        )
 
     def retarget_imported_animations_if_needed(
         self, compatibility_report: Mapping[str, Any], *, target_skeleton_id: str = "",
         output_folder: str | Path = "Assets/Animation/Retargeted", retargeter_asset_id: str = "",
     ) -> dict[str, Any]:
         """Preserve compatible clips and create target-owned copies only for mismatches."""
-
-        report = dict(compatibility_report or {})
-        target_id = str(target_skeleton_id or report.get("target_skeleton_id") or "")
-        target = self.database.asset(target_id) if target_id else None
-        if target is None or target.asset_type != "tc.skeleton":
-            raise ValueError("A valid target Skeleton is required to retarget imported animation.")
-        if retargeter_asset_id:
-            retargeter = self.database.asset(str(retargeter_asset_id))
-            if retargeter is None or retargeter.asset_type not in {"tc.ik_retargeter", "tc.retarget_profile"}:
-                raise ValueError(f"Retargeter is unavailable or incompatible: {retargeter_asset_id}")
-        rows = [dict(row) for row in report.get("assets") or () if isinstance(row, Mapping)]
-        created: list[str] = []
-        preserved: list[str] = []
-        results = []
-        try:
-            for row in rows:
-                source_id = str(row.get("asset_id") or "")
-                source = self.database.asset(source_id)
-                if source is None or source.asset_type != "tc.animation_clip":
-                    raise ValueError(f"Retargeting currently requires a native Animation Clip: {source_id}")
-                if bool(row.get("compatible")) and str(row.get("skeleton_id") or "") == target_id:
-                    preserved.append(source_id)
-                    results.append({"source_asset_id": source_id, "asset_id": source_id, "action": "preserved"})
-                    continue
-                source_values = self.animation.properties(source_id)
-                name = source.source_path.name.split(".")[0] + "_Retargeted"
-                receipt = self.animation.create_clip(
-                    name, skeleton_id=target_id,
-                    duration_seconds=float(source_values.get("duration_seconds") or 0.0),
-                    sample_rate=float(source_values.get("sample_rate") or 30.0),
-                    loop=bool(source_values.get("loop", True)), folder=output_folder,
-                )
-                created.append(receipt.asset_id)
-                retargeted = deepcopy(source_values)
-                retargeted["skeleton_id"] = target_id
-                retargeted["source"] = {
-                    **dict(retargeted.get("source") or {}), "retargeted_from_asset_id": source_id,
-                    "retargeter_asset_id": str(retargeter_asset_id),
-                }
-                retargeted["retargeting"] = {
-                    **dict(retargeted.get("retargeting") or {}), "target_skeleton_id": target_id,
-                    "retargeter_asset_id": str(retargeter_asset_id), "status": "retargeted",
-                }
-                self.animation.update(receipt.asset_id, retargeted, replace=True)
-                errors = [item.message for item in self.animation.validate(receipt.asset_id) if item.severity == "error"]
-                if errors:
-                    raise ValueError("Retargeted clip is invalid: " + "; ".join(errors))
-                results.append({"source_asset_id": source_id, "asset_id": receipt.asset_id, "action": "retargeted"})
-        except Exception:
-            for created_id in reversed(created):
-                try: self.assets.delete_asset(created_id)
-                except Exception: pass
-            raise
-        return {
-            "schema": "tech_connector.animation_pipeline_retarget.v1",
-            "asset_id": created[0] if created else (preserved[0] if preserved else ""),
-            "animation_asset_ids": [row["asset_id"] for row in results],
-            "created_asset_ids": created, "preserved_asset_ids": preserved,
-            "target_skeleton_id": target_id, "results": results,
-        }
+        return _retarget_imported_animations_if_needed(
+            self, compatibility_report, target_skeleton_id=target_skeleton_id,
+            output_folder=output_folder, retargeter_asset_id=retargeter_asset_id,
+        )
 
     def report_animation_pipeline_assets(
         self, imported_asset_ids: Sequence[str], animation_asset_ids: Sequence[str], *,
         target_skeleton_id: str = "", target_animation_controller_id: str = "",
     ) -> dict[str, Any]:
         """Report final animation-pipeline existence, revisions, ownership, and controller evidence."""
-
-        all_ids = list(dict.fromkeys(
-            [str(value) for value in imported_asset_ids] + [str(value) for value in animation_asset_ids]
-        ))
-        rows = []
-        for asset_id in all_ids:
-            record = self.database.asset(asset_id)
-            values = self.properties(asset_id) if record is not None else {}
-            rows.append({
-                "asset_id": asset_id, "exists": record is not None,
-                "asset_type": record.asset_type if record else "",
-                "source_path": str(record.source_path) if record else "",
-                "saved": bool(record and record.source_path.is_file()),
-                "revision": record.revision if record else 0,
-                "skeleton_id": str(values.get("skeleton_id") or values.get("skeleton_asset_id") or ""),
-            })
-        controller = self.database.asset(str(target_animation_controller_id)) if target_animation_controller_id else None
-        controller_values = self.properties(controller.asset_id) if controller is not None else {}
-        return {
-            "schema": "tech_connector.animation_pipeline_report.v1",
-            "target_skeleton_id": str(target_skeleton_id),
-            "target_animation_controller_id": str(target_animation_controller_id),
-            "controller_exists": controller is not None,
-            "controller_skeleton_id": str(controller_values.get("skeleton_id") or ""),
-            "assets": rows, "asset_count": len(rows),
-            "missing_asset_ids": [row["asset_id"] for row in rows if not row["exists"]],
-            "saved_count": sum(row["saved"] for row in rows), "read_only": True,
-        }
+        return _report_animation_pipeline_assets(
+            self, imported_asset_ids, animation_asset_ids, target_skeleton_id=target_skeleton_id,
+            target_animation_controller_id=target_animation_controller_id,
+        )
 
     def validate_animation_asset(self, asset_id: str) -> list[dict[str, Any]]:
         return [item.to_dict() for item in self.animation.validate(asset_id)]
@@ -4190,6 +4582,7 @@ class TCEditorAPI:
         return self.ui_documents.cook(asset_id, platform=platform, quality=quality)
 
     def properties(self, asset_id: str) -> dict[str, Any]:
+        """Read back the specified asset's property values by asset ID. Returns a dictionary keyed by property name, without a field filter."""
         record = self.database.asset(asset_id)
         if record is not None and record.asset_type == "tc.ui_document":
             return self.ui_documents.properties(asset_id)
@@ -4210,11 +4603,130 @@ class TCEditorAPI:
         _record, payload = self._authored_payload(asset_id)
         return dict(payload.get("properties") or {})
 
+    def inspect_cooked_product(self, asset_id: str, family: str, platform: str, quality: str) -> dict[str, Any]:
+        """Check stored variant identity and independently hash the source and cooked file."""
+        from .cooked_readback import inspect_product
+        return inspect_product(self, asset_id, family, platform, quality)
+
+    def _check_saved_source(self, record) -> None:
+        from .asset_database_service import _file_hash
+        source = record.source_path
+        if (record.status != "ready" or not source.is_file() or source.is_symlink()
+                or not source.resolve().is_relative_to(self.project_root)
+                or _file_hash(source) != record.content_hash):
+            raise ValueError("Saved asset differs from its registered source")
+
+    def _check_saved_links(self, asset_id, required):
+        edges = set(self.database.dependency_edges(asset_id))
+        for target, kind in required:
+            record = self.database.asset(target)
+            if ((target, kind) not in edges or not record or record.status != "ready"
+                    or not record.source_path.is_file()):
+                raise ValueError(f"Missing registered dependency for {kind}")
+
+    def inspect_persisted_properties(self, asset_id: str) -> dict[str, Any]:
+        """Read persisted fields and corroborate links or importer settings in the registry."""
+        from .asset_metadata_service import asset_metadata_path
+        record = self.database.asset(asset_id)
+        if record is None:
+            raise KeyError(f"Unknown asset: {asset_id}")
+        self._check_saved_source(record)
+        metadata_key = {"tc.texture": "importer_settings", "tc.audio_clip": "audio_settings"}.get(record.asset_type)
+        if metadata_key:
+            if asset_metadata_path(record.source_path).is_symlink():
+                raise ValueError("Cannot verify redirected importer settings")
+            data = read_asset_metadata(record.source_path)
+            values = data.get("importer_settings")
+            if (data.get("asset_id") != record.asset_id or data.get("type_id") != record.asset_type
+                    or Path(data.get("source") or "") != Path(record.source_path.name) or not isinstance(values, dict)
+                    or record.metadata.get(metadata_key) != values):
+                raise ValueError("Importer settings disagree with the registered asset")
+        else:
+            _, document = self._authored_payload(asset_id)
+            if document.get("type_id") != record.asset_type:
+                raise ValueError("Saved document type differs from the registry")
+            values = document["properties"]
+            if record.asset_type == "tc.skeletal_mesh":
+                self._check_saved_links(asset_id, [(values[field], kind) for field, kind in (
+                    ("skin_binding_id", "skin_binding"), ("optimization_profile_id", "optimization_profile"))
+                    if values.get(field)])
+        return {"type_id": record.asset_type, "asset_id": record.asset_id, "properties": values}
+
+    def inspect_authored_asset(self, type_id: str, name: str, folder: str) -> dict[str, Any]:
+        """Reopen one authored asset by its reviewed destination, even without a creation receipt."""
+        from .asset_operations_service import _safe_asset_name
+        descriptor = self.registry.require(type_id)
+        safe_name = _safe_asset_name(name)
+        extension = descriptor.extensions[0] if descriptor.extensions else ".tcasset"
+        path = self.assets._project_destination(folder, safe_name + extension)
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(self.project_root):
+            raise ValueError("Missing or redirected authored asset")
+        record = self.database.asset_for_path(path)
+        if record is None or record.asset_type != type_id:
+            raise ValueError("No matching registered asset at the reviewed destination")
+        self._check_saved_source(record)
+        current, document = self._authored_payload(record.asset_id)
+        if (current.source_path.resolve() != path.resolve() or current.asset_type != type_id
+                or document.get("type_id") != type_id or document.get("name") != safe_name):
+            raise ValueError("Authored identity differs from the reviewed destination")
+        links = {"tc.control_rig": {"skeleton_id": "skeleton"},
+                 "tc.ik_rig": {"skeleton_id": "skeleton"},
+                 "tc.skin_binding": {"skeleton_id": "skeleton"},
+                 "tc.skeletal_mesh": {"skeleton_id": "skeleton", "skin_binding_id": "skin_binding"},
+                 "tc.cloth": {"source_mesh_id": "source_mesh", "skin_binding_id": "skin_binding",
+                              "fabric_material_id": "fabric_material"},
+                 "tc.groom": {"physics_asset_id": "physics_asset"},
+                 "tc.ik_retargeter": {"source_ik_rig_id": "source_ik_rig", "target_ik_rig_id": "target_ik_rig"},
+                 "tc.dcc_reference": {"target_source_asset_id": "source_reference"},
+                 "tc.asset_variant_set": {"source_asset_id": "variant_source"},
+                 "tc.dcc_publish_package": {"validation_rule_set_asset_id": "validation_rules"},
+                 "tc.physics_asset": {"skeleton_id": "skeleton", "skeletal_mesh_id": "skeletal_mesh"},
+                 "tc.groom_binding": {"groom_id": "groom", "target_skeletal_mesh_id": "target_skeletal_mesh",
+                                      "source_skeletal_mesh_id": "source_skeletal_mesh"}}.get(type_id, {})
+        props = document["properties"]
+        if type_id == "tc.data" and "pose_schema" in props:
+            links = {"skeleton_id": "skeleton"}
+        if type_id == "tc.physics_asset":
+            joints = self._skeleton_joints(props["skeleton_id"])
+            bound = {body.get("bone") for body in props.get("bodies", ())}
+            if bound != set(joints) or any(issue.severity == "error"
+                                          for issue in validate_physics_asset_properties(props)):
+                raise ValueError("Physics bodies do not match the authored skeleton")
+        required = [(props[key], kind) for key, kind in links.items() if props.get(key)
+                    and not (key == "source_skeletal_mesh_id" and props[key] == props.get("target_skeletal_mesh_id"))]
+        if type_id == "tc.asset_variant_set":
+            # The registry stores one edge per dependency. An option pointing to
+            # the source itself is covered by the source edge above.
+            required.extend((row["asset_id"], "variant_option") for row in props["variants"]
+                            if row.get("asset_id") and row["asset_id"] != props["source_asset_id"])
+            if props["selection"] not in {row["name"] for row in props["variants"]}:
+                raise ValueError("Active asset variant is missing")
+        if type_id in {"tc.dependency_manifest", "tc.dcc_publish_package"}:
+            link = "manifest_root" if type_id == "tc.dependency_manifest" else "publish_root"
+            required.extend((root, link) for root in props["root_asset_ids"])
+        if required:
+            self._check_saved_links(current.asset_id, required)
+        from .saved_edit_readback import factory_evidence
+        projection = factory_evidence(self, current, props)
+        if type_id == "tc.component_archetype":
+            # Resolve by stable identity, independently of component order.
+            stamina = [row for row in props.get("components", ()) if row.get("id") == "stamina"]
+            if len(stamina) == 1 and stamina[0].get("type") == "stamina" and stamina[0].get("enabled"):
+                projection["stamina"] = stamina[0]["properties"]
+        return {"asset_id": current.asset_id, "type_id": document["type_id"],
+                "name": document["name"], "properties": props, **projection}
+
     def inspect_asset_reflection(self, asset_id: str) -> dict[str, Any]:
         """Inspect typed property metadata and current values for one native asset."""
         record = self.database.asset(asset_id)
         if record is None:
             raise KeyError(f"Unknown asset: {asset_id}")
+        # The registry normalizes path case and compound extensions. The
+        # authored document retains the original display name.
+        asset_name = record.source_path.stem
+        if record.source_path.suffix.lower() == ".tcasset":
+            _, document = self._authored_payload(asset_id)
+            asset_name = document.get("name")
         values = deepcopy(self.properties(asset_id))
         descriptors = [
             {
@@ -4238,7 +4750,7 @@ class TCEditorAPI:
         return {
             "asset_id": record.asset_id,
             "type_id": record.asset_type,
-            "name": record.source_path.stem,
+            "name": asset_name,
             "source_path": str(record.source_path),
             "revision": int(record.revision),
             "status": record.status,
@@ -4421,6 +4933,47 @@ class TCEditorAPI:
         self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata)
         return properties
 
+    def inspect_saved_edit(self, asset_id: str, operation: str) -> dict[str, Any]:
+        """Measure persisted properties and fingerprint the rest of the document."""
+        from .saved_edit_readback import inspect_saved_edit
+        return inspect_saved_edit(self, asset_id, operation)
+
+    def inspect_saved_assignment(self, asset_id: str, field: str, key: str = "") -> dict[str, Any]:
+        """Read the actual assignment and corroborate the linked resource."""
+        from .collection_readback import inspect_assignment
+        return inspect_assignment(self, asset_id, field, key)
+
+    def inspect_collection_entry(self, asset_id: str, collection: str, key: str, parent: str = "",
+                                 secondary: str = "") -> dict[str, Any]:
+        """Look up a stable collection key in a saved document and check related references."""
+        from .collection_readback import inspect_entry
+        return inspect_entry(self, asset_id, collection, key, parent, secondary)
+
+    def inspect_saved_member(self, asset_id: str, member: str, field: str,
+                             primary: str = "", secondary: str = "") -> dict[str, Any]:
+        """Resolve exact named members in a freshly read document without reapplying edits."""
+        from .member_readback import read_member
+        return read_member(self, asset_id, member, field, primary, secondary)
+
+    def inspect_array_reference(self, asset_id: str, property_name: str, referenced_asset_id: str) -> dict[str, Any]:
+        """Compare the saved reference array to its independently indexed dependency edges."""
+        owner, payload = self._authored_payload(asset_id)
+        current = payload["properties"].get(property_name)
+        if not isinstance(current, list) or any(not isinstance(x,str) or not x for x in current):
+            raise ValueError("A saved array of asset IDs is required")
+        if not referenced_asset_id or len(current) != len(set(current)):
+            raise ValueError("Empty target or duplicate reference")
+        edges = {dep for dep, relation in self.database.dependency_edges(owner.asset_id)
+                 if relation == "property:" + property_name}
+        if edges != set(current):
+            raise ValueError("Saved array and registered dependency edges disagree")
+        for dep in edges:
+            record = self.database.asset(dep)
+            if not record or record.status != "ready" or not record.source_path.is_file():
+                raise ValueError("Referenced asset is unavailable")
+        return {"asset_id":owner.asset_id, "property_name":property_name,
+                "present":referenced_asset_id in edges,"values":current}
+
     def add_asset_array_reference(
         self, asset_id: str, property_name: str, referenced_asset_id: str,
     ) -> dict[str, Any]:
@@ -4528,14 +5081,11 @@ class TCEditorAPI:
         self, name: str, *, skeleton_id: str, graph: Mapping[str, Any] | None = None,
         folder: str | Path = "Assets/Animation/Rigs",
     ):
-        authored_graph = dict(graph or {"nodes": [
-            {"id": "OutputPose", "title": "Output Pose", "opcode": "output_pose", "position": [560, 160], "inputs": ["pose:pose"], "outputs": []},
-        ], "connections": []})
-        receipt = self.assets.create_asset("tc.control_rig", name, folder=folder, properties={
-            "skeleton_id": str(skeleton_id), "graph": authored_graph,
-        })
-        self.database.set_dependencies(receipt.asset_id, [(str(skeleton_id), "skeleton")])
-        return receipt
+        authored_graph = dict(graph or {"nodes": [_output_pose_node()], "connections": []})
+        return self.assets._create_document(
+            "tc.control_rig", name, folder, {"skeleton_id": str(skeleton_id), "graph": authored_graph},
+            [(str(skeleton_id), "skeleton")],
+        )
 
     def create_control_rig_from_asset(
         self, source_asset_id: str, *, name: str = "",
@@ -4554,33 +5104,47 @@ class TCEditorAPI:
         folder: str | Path = "Assets/Animation/Rigs",
     ) -> dict[str, Any]:
         """Create a Control Rig with one hierarchical FK control for each source bone."""
-        receipt = self.create_control_rig_from_asset(source_asset_id, name=name, folder=folder)
+        source = self.database.asset(source_asset_id)
+        if source is None or source.asset_type not in {"tc.skeleton", "tc.skeletal_mesh"}:
+            raise ValueError("Choose a Skeleton or Skeletal Mesh for the Control Rig.")
         skeleton_id = self._resolve_skeleton_asset_id(source_asset_id)
-        bones = [deepcopy(dict(row)) for row in self.properties(skeleton_id).get("bones") or ()]
-        created = []
-        control_by_bone: dict[str, str] = {}
-        for bone in bones:
-            bone_name = str(bone.get("name") or bone.get("id") or "")
-            if not bone_name or (not include_root and not str(bone.get("parent") or bone.get("parent_id") or "")):
+        self._require_asset_type(skeleton_id, "tc.skeleton")
+        bones = ordered_rig_bones(self.properties(skeleton_id).get("bones") or ())
+        controls = []
+        nodes = [_output_pose_node()]
+        identifiers = {}
+        for bone_name, parent, bone in bones:
+            if not include_root and not parent:
                 continue
-            parent_bone = str(bone.get("parent") or bone.get("parent_id") or "")
-            control_id = f"FK_{bone_name}"
-            created.append(self.add_control_rig_element(
-                receipt.asset_id, control_id, element_type="control",
-                parent_id=control_by_bone.get(parent_bone, ""),
-                default_value={
+            label = f"FK_{bone_name}"
+            stable_id = label.strip().replace(" ", "_")
+            identifiers[bone_name] = stable_id
+            controls.append({
+                "id": stable_id, "name": label, "type": "control", "parent_id": identifiers.get(parent, ""),
+                "default_value": {
                     "translation": deepcopy(bone.get("reference_translation") or [0.0, 0.0, 0.0]),
                     "rotation": deepcopy(bone.get("reference_rotation") or [0.0, 0.0, 0.0, 1.0]),
                     "scale": deepcopy(bone.get("reference_scale") or [1.0, 1.0, 1.0]),
-                }, shape="circle",
-            ))
-            control_by_bone[bone_name] = control_id
+                },
+                "shape": "circle", "color": [0.8, 0.3, 0.1],
+            })
+            nodes.append(_control_node(stable_id, label))
+        if not controls:
+            raise ValueError("The selected skeleton has no eligible FK bones.")
+        values = {"skeleton_id": skeleton_id, "graph": {"nodes": nodes, "connections": []},
+                  "controls": controls, "hierarchy": []}
+        errors = [issue.message for issue in validate_control_rig_properties(values) if issue.severity == "error"]
+        if errors:
+            raise ValueError("Invalid FK controls: " + "; ".join(errors))
+        receipt = self.assets._create_document(
+            "tc.control_rig", name or f"{source.source_path.stem}_ControlRig", folder, values,
+            [(skeleton_id, "skeleton")],
+        )
+        saved = self.properties(receipt.asset_id)
         return {
             "asset_id": receipt.asset_id, "source_asset_id": str(source_asset_id),
-            "skeleton_asset_id": skeleton_id, "controls": created,
-            "control_count": len(created), "verified": len(created) == len([
-                row for row in bones if include_root or str(row.get("parent") or row.get("parent_id") or "")
-            ]),
+            "skeleton_asset_id": skeleton_id, "controls": controls, "control_count": len(controls),
+            "verified": all(saved.get(key) == value for key, value in values.items()),
         }
 
     def control_rig_controls(self, asset_id: str) -> tuple[dict[str, Any], ...]:
@@ -4615,10 +5179,7 @@ class TCEditorAPI:
         graph = deepcopy(dict(values.get("graph") or {}))
         nodes = [deepcopy(dict(row)) for row in graph.get("nodes") or ()]
         if resolved_type == "control":
-            nodes.append({
-                "id": stable_id, "title": str(name), "opcode": "control", "position": [0, 0],
-                "inputs": [], "outputs": ["value:any"], "control_id": stable_id,
-            })
+            nodes.append(_control_node(stable_id, str(name)))
         graph["nodes"] = nodes; graph.setdefault("connections", [])
         values.update({"controls": controls, "hierarchy": hierarchy, "graph": graph})
         self._save_valid_control_rig(asset_id, values)
@@ -4720,15 +5281,14 @@ class TCEditorAPI:
             materialized_bones = [
                 deepcopy(dict(row)) for row in self.properties(skeleton_id).get("bones") or ()
             ]
-        receipt = self.create_ik_rig(
-            name, skeleton_id=skeleton_id, bones=materialized_bones,
-            retarget_root=retarget_root, folder=folder,
-        )
+        self._require_asset_type(skeleton_id, "tc.skeleton")
         explicit_chains = [deepcopy(dict(row)) for row in chains]
-        if explicit_chains:
-            values = self.properties(receipt.asset_id)
-            values["chains"] = explicit_chains
-            self._save_valid_specialized_rig(receipt.asset_id, values, validate_ik_rig_properties)
+        values = {"skeleton_id": str(skeleton_id), "skeleton_bones": materialized_bones,
+                  "retarget_root": str(retarget_root), "chains": explicit_chains or automatic_ik_chains(materialized_bones)}
+        errors = [issue.message for issue in validate_ik_rig_properties(values) if issue.severity == "error"]
+        if errors:
+            raise ValueError("Invalid rig edit: " + "; ".join(errors))
+        receipt = self.assets._create_document("tc.ik_rig", name, folder, values, [(str(skeleton_id), "skeleton")])
         report = self.inspect_ik_rig(receipt.asset_id)
         report["created"] = True
         return report
@@ -4761,23 +5321,22 @@ class TCEditorAPI:
             raise ValueError(f"Template is not an IK Retargeter: {template_asset_id}")
         if str(mapping_mode).casefold() not in {"exact", "fuzzy", "clear"}:
             raise ValueError(f"Unsupported mapping mode: {mapping_mode}")
-        receipt = self.create_ik_retargeter(
-            name, source_ik_rig_id=source_ik_rig_id,
-            target_ik_rig_id=target_ik_rig_id, folder=folder,
-        )
-        template_values = deepcopy(self.properties(template_asset_id))
-        values = self.properties(receipt.asset_id)
+        edges = sorted([(str(source_ik_rig_id), "source_ik_rig"), (str(target_ik_rig_id), "target_ik_rig")])
+        for rig, _ in edges:
+            self._require_asset_type(rig, "tc.ik_rig")
+        template_values = self.properties(template_asset_id)
+        values = {"source_ik_rig_id": str(source_ik_rig_id), "target_ik_rig_id": str(target_ik_rig_id)}
         for key in ("source_retarget_pose", "target_retarget_pose", "root_settings", "profiles"):
             if key in template_values:
                 values[key] = deepcopy(template_values[key])
-        if str(mapping_mode).casefold() == "clear":
-            values["chain_mapping"] = []
-        elif str(mapping_mode).casefold() == "fuzzy":
-            values["chain_mapping"] = automatic_chain_mapping(
-                self.properties(source_ik_rig_id).get("chains") or (),
-                self.properties(target_ik_rig_id).get("chains") or (),
-            )
-        self._save_valid_specialized_rig(receipt.asset_id, values, validate_ik_retargeter_properties)
+        values["chain_mapping"] = [] if str(mapping_mode).casefold() == "clear" else automatic_chain_mapping(
+            self.properties(source_ik_rig_id).get("chains") or (),
+            self.properties(target_ik_rig_id).get("chains") or (),
+        )
+        errors = [issue.message for issue in validate_ik_retargeter_properties(values) if issue.severity == "error"]
+        if errors:
+            raise ValueError("Invalid rig edit: " + "; ".join(errors))
+        receipt = self.assets._create_document("tc.ik_retargeter", name, folder, values, edges)
         report = self.inspect_ik_retargeter(receipt.asset_id)
         report.update({"created": True, "template_asset_id": str(template_asset_id), "mapping_mode": str(mapping_mode).casefold()})
         return report
@@ -4929,6 +5488,16 @@ class TCEditorAPI:
             compile_rig_asset_payload(record.asset_type, self.properties(asset_id), platform=platform, quality=quality),
             metadata={"platform": platform, "quality": quality}, extension=".tcrigbin",
         )
+
+    def preview_pose_reader(
+        self, rig_graph: Mapping[str, Any], driver: str, *, axis: str = "x",
+        rotation_mode: str = "local_twist", angle_range: tuple[float, float] = (-90.0, 90.0),
+        name: str = "",
+    ) -> dict[str, Any]:
+        """Build and evaluate a pose reader on a detached editable rig graph, returning the graph without saving."""
+        from tech_connector.game_engine.authoring.tc_rigging_host_adapter import preview_pose_reader
+        return preview_pose_reader(rig_graph, driver, axis=axis, rotation_mode=rotation_mode,
+                                   angle_range=angle_range, name=name)
 
     def execute_rig_asset(
         self, asset_id: str, *, context: Mapping[str, Any] | None = None,
@@ -5388,6 +5957,37 @@ class TCEditorAPI:
         self.set_properties(asset_id, {"lods": lods, "bone_lods": bone_lods})
         return {"lods": lods, "bone_lods": bone_lods}
 
+    def inspect_character_distance_lods(self, asset_id: str) -> dict[str, Any]:
+        """Read distance thresholds and verify generated mesh files separately from profile metadata."""
+        record = self.database.asset(asset_id)
+        if record is None or record.asset_type != "tc.skeletal_mesh":
+            raise ValueError("Asset is not a Skeletal Mesh: " + asset_id)
+        values = self.properties(asset_id)
+        from .mesh_lod_readback import inspect_files
+        rows, geometry_verified = inspect_files(self.project_root, values)
+        issues = self.validate_character_asset(asset_id)
+        profile_valid = bool(rows) and not any(row.get("severity") == "error" for row in issues)
+        independent = False
+        if geometry_verified and all(row["observed_joints"] for row in rows):
+            skeleton = self.database.asset(str(values.get("skeleton_id") or ""))
+            if skeleton and skeleton.asset_type == "tc.skeleton":
+                bones = self.properties(skeleton.asset_id).get("bones") or []
+                names = sorted(str(bone.get("name") or "") for bone in bones if isinstance(bone, dict))
+                independent = len(names) == len(bones) and all(row["observed_joints"] == names for row in rows)
+        return {"ok": profile_valid, "asset_id": asset_id, "lod_count": len(rows), "lods": rows,
+                "geometry_verified": geometry_verified, "independent_geometry_verified": independent, "status": "generated_geometry" if geometry_verified else "profile_only",
+                "issues": issues}
+
+    def configure_character_distance_lods(self, asset_id: str, source_path: str | Path, *, lod_count: int = 4,
+            triangle_ratios: Sequence[float] | None = None, screen_sizes: Sequence[float] | None = None,
+            timeout: float = 300.0) -> dict[str, Any]:
+        from .mesh_lod_publication import save
+
+        params = dict(asset_id=asset_id, source_path=source_path, timeout=timeout,
+                      lod_count=lod_count, triangle_ratios=triangle_ratios, screen_sizes=screen_sizes)
+        save(self, "configure_character_distance_lods", params, generate_character_mesh_lods)
+        return self.inspect_character_distance_lods(asset_id)
+
     def generate_mesh_lod_geometry(
         self,
         asset_id: str,
@@ -5398,33 +5998,11 @@ class TCEditorAPI:
         include_animation: bool = False,
         timeout: float = 300.0,
     ) -> dict[str, Any]:
-        record = self.database.asset(asset_id)
-        if record is None or record.asset_type != "tc.skeletal_mesh":
-            raise ValueError(f"Asset is not a Skeletal Mesh: {asset_id}")
-        properties = self.properties(asset_id)
-        lods = list(properties.get("lods") or recommended_mesh_lods())
-        custom = {int(key): str(Path(value).expanduser().resolve()) for key, value in dict(custom_lod_sources or {}).items()}
-        levels = tuple(
-            CharacterMeshLodLevel(
-                f"LOD{index}", float(lod.get("triangle_percent", 100.0)) / 100.0,
-                max(0.0, float(lod.get("max_deviation", 0.0))), custom.get(index, ""),
-            ) for index, lod in enumerate(lods)
-        )
-        output = self.project_root / Path(output_folder)
-        receipt = generate_character_mesh_lods(
-            CharacterMeshLodRequest(str(source_path), str(output), levels=levels,
-                                    include_animation=include_animation, preserve_skinning=True), timeout=timeout,
-        )
-        artifacts = []
-        for level in receipt.get("levels") or ():
-            path = Path(str(level.get("output_path") or "")).resolve()
-            try: rendered_path = path.relative_to(self.project_root).as_posix()
-            except ValueError: rendered_path = path.as_posix()
-            artifacts.append({"level": str(level.get("name") or ""), "path": rendered_path,
-                              "source_kind": str(level.get("source_kind") or "generated"),
-                              "triangles": int(level.get("output_triangles", 0)),
-                              "skinning_preserved": bool(level.get("skinning_preserved", False))})
-        self.set_properties(asset_id, {"lod_artifacts": artifacts, "lod_generation_receipt": receipt})
+        from .mesh_lod_publication import save
+
+        params = dict(asset_id=asset_id, source_path=source_path, timeout=timeout,
+                      custom_lod_sources=custom_lod_sources, output_folder=output_folder, include_animation=include_animation)
+        receipt = save(self, "generate_mesh_lod_geometry", params, generate_character_mesh_lods)
         return receipt
 
     def validate_character_asset(self, asset_id: str) -> list[dict[str, Any]]:
@@ -5557,6 +6135,26 @@ class TCEditorAPI:
             extension=".tcclothbin",
         )
 
+    def _skeleton_joints(self, skeleton_id: str) -> dict[str, dict[str, Any]]:
+        skeleton = self.database.asset(skeleton_id)
+        if not skeleton or skeleton.asset_type != "tc.skeleton":
+            raise ValueError("A registered skeleton is required")
+        joints = {}
+        for bone in self.properties(skeleton_id).get("bones", []):
+            name = str(bone.get("name") or bone.get("id") or "")
+            if not name or name in joints:
+                raise ValueError("A physics skeleton needs distinct named bones")
+            joint = dict(bone, parent_id=bone.get("parent_id") or bone.get("parent") or "")
+            translation = bone.get("translation")
+            if translation is not None and not joint.get("local_matrix"):
+                if len(translation) != 3:
+                    raise ValueError("Expected three local bone translation coordinates")
+                joint["local_matrix"] = [1,0,0,0, 0,1,0,0, 0,0,1,0, *translation,1]
+            joints[name] = joint
+        if not joints or any(j["parent_id"] and j["parent_id"] not in joints for j in joints.values()):
+            raise ValueError("Missing physics skeleton or parent bone")
+        return joints
+
     def create_physics_asset(
         self,
         name: str,
@@ -5583,12 +6181,16 @@ class TCEditorAPI:
         root_joint: str = "",
         preset: str | None = None,
         include_leaf_joints: bool = False,
+        joint_selection: str = "auto",
+        include_joints: Iterable[str] = (),
+        exclude_joints: Iterable[str] = (),
     ) -> dict[str, Any]:
         properties = self.properties(asset_id)
         receipt = automatic_physics_asset(
             joints, root_joint=root_joint,
             preset=str(preset or properties.get("preset") or "balanced"),
             include_leaf_joints=include_leaf_joints,
+            joint_selection=joint_selection, include_joints=include_joints, exclude_joints=exclude_joints,
         )
         self.set_properties(asset_id, {
             "bodies": receipt.bodies,
@@ -5797,10 +6399,14 @@ class TCEditorAPI:
 
     def generate_runtime_ragdoll(
         self, rig_graph: Any, runtime_world: dict[str, Any], *, root_joint: str = "",
-        density: float = 985.0, include_leaf_joints: bool = False,
+        density: float = 985.0, include_leaf_joints: bool = False, actor: str = "",
+        joint_selection: str = "auto", include_joints: Iterable[str] = (), exclude_joints: Iterable[str] = (),
     ) -> dict[str, Any]:
-        return generate_ragdoll(rig_graph, runtime_world, root_joint=root_joint, density=density,
-                                include_leaf_joints=include_leaf_joints)
+        return generate_ragdoll(
+            rig_graph, runtime_world, root_joint=root_joint, density=density,
+            include_leaf_joints=include_leaf_joints, actor=actor, joint_selection=joint_selection,
+            include_joints=include_joints, exclude_joints=exclude_joints,
+        )
 
     def build_physics_stress_scene(self, scenario: str, *, count: int = 1000) -> dict[str, Any]:
         world = build_physics_stress_scene(scenario, count)
@@ -5950,66 +6556,16 @@ class TCEditorAPI:
 
     def find_project_references(self, target_name: str) -> tuple[dict[str, Any], ...]:
         """Find exact symbol/property values and asset IDs across native authored JSON."""
-        target = str(target_name)
-        matches = []
-        for record in self.database.list_assets(status="ready"):
-            if not record.source_path.is_file(): continue
-            try: payload = json.loads(record.source_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError): continue
-            paths = _json_exact_reference_paths(payload, target)
-            dependency_match = target in {value for value, _kind in self.database.dependency_edges(record.asset_id)}
-            if paths or dependency_match:
-                matches.append({
-                    "asset_id": record.asset_id, "asset_type": record.asset_type,
-                    "source_path": str(record.source_path), "paths": paths,
-                    "dependency_match": dependency_match,
-                })
-        return tuple(matches)
+        return find_asset_references(self.database, target_name)
 
     def rename_project_symbol(
         self, old_name: str, new_name: str, *, asset_ids: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Rename an exact authored symbol across JSON assets with all-file rollback."""
-        old = str(old_name); new = str(new_name)
-        if not old or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new):
-            raise ValueError("Project symbol renames require a non-empty source and identifier-safe destination.")
-        selected = set(str(value) for value in asset_ids)
-        checkpoints: list[tuple[Any, bytes, tuple[tuple[str, str], ...]]] = []
-        changed = []
-        try:
-            for record in self.database.list_assets(status="ready"):
-                if selected and record.asset_id not in selected: continue
-                if not record.source_path.is_file(): continue
-                try: payload = json.loads(record.source_path.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError): continue
-                rewritten, replacements = _replace_exact_json_symbol(payload, old, new)
-                if not replacements: continue
-                checkpoints.append((record, record.source_path.read_bytes(), self.database.dependency_edges(record.asset_id)))
-                self._write_payload(record.source_path, rewritten)
-                self.database.register_asset(
-                    record.source_path, record.asset_type, asset_id=record.asset_id,
-                    metadata=record.metadata, dependencies=checkpoints[-1][2],
-                )
-                changed.append({"asset_id": record.asset_id, "source_path": str(record.source_path),
-                                "replacement_count": replacements})
-            validation_errors = []
-            for row in changed:
-                validation = self.assets.validate_asset(row["asset_id"])
-                validation_errors.extend(
-                    f"{row['asset_id']}: {item.message}" for item in validation.issues if item.severity == "error"
-                )
-            if validation_errors:
-                raise ValueError("Renamed project symbols failed validation: " + "; ".join(validation_errors))
-        except Exception:
-            for record, payload, edges in reversed(checkpoints):
-                record.source_path.write_bytes(payload)
-                self.database.register_asset(
-                    record.source_path, record.asset_type, asset_id=record.asset_id,
-                    metadata=record.metadata, dependencies=edges,
-                )
-            raise
-        return {"old_name": old, "new_name": new, "changed_assets": changed,
-                "replacement_count": sum(row["replacement_count"] for row in changed), "rolled_back": False}
+        return rename_asset_references(
+            self.database, old_name, new_name, asset_ids=asset_ids,
+            write_payload=self._write_payload, validate_asset=self.assets.validate_asset,
+        )
 
     def read_project_log_errors(
         self, *, maximum_files: int = 10, maximum_lines: int = 500,
@@ -6131,67 +6687,81 @@ class TCEditorAPI:
             session_id, participant_id, name,
         )
 
-    def capability_contract(self) -> dict[str, Any]:
+    @staticmethod
+    def capability_contract() -> dict[str, Any]:
         return {
             "schema": "tech_connector.editor_python_api.v1",
+            # Raw byte buffers have no JSON transport. Publish their names
+            # separately so callers never send them to a remote editor.
+            "in_process_methods": ["character_glb_bytes", "figure_glb_bytes"],
             "platform_operations": ["build_runtime_player", "build_android_debug_apk", "build_android_debug_app_bundle", "qualify_android_runtime", "qualify_android_apk", "qualify_android_app_bundle", "qualify_web_runtime", "qualify_web_browser_matrix", "assess_runtime_platform_matrix"],
             "asset_operations": ["create_asset", "import_asset", "reimport_asset", "properties", "set_properties", "add_asset_array_reference", "remove_asset_array_reference", "cook", "export_assets", "asset_conversion_coverage", "asset_dependency_graph", "plan_asset_reference_replacement", "replace_asset_references", "plan_bulk_asset_operation", "execute_bulk_asset_operation"],
             "source_operations": ["ingest_source_asset", "create_source_reference", "create_source_dependency_manifest", "create_source_variant_set", "create_dcc_publish_package", "validate_source_asset", "cook_source_asset"],
             "pipeline_operations": ["create_pipeline_asset", "get_pipeline_asset", "update_pipeline_asset", "validate_pipeline_asset", "cook_pipeline_asset", "execute_pipeline_asset"],
             "rendering_operations": ["create_rendering_asset", "get_rendering_asset", "update_rendering_asset", "validate_rendering_asset", "cook_rendering_asset", "execute_rendering_asset"],
             "animation_production_operations": ["create_animation_production_asset", "get_animation_production_asset", "update_animation_production_asset", "validate_animation_production_asset", "execute_animation_production_asset", "cook_animation_production_asset", "create_motion_matching_schema", "add_motion_matching_schema_channel", "create_motion_matching_database", "inspect_motion_matching_database", "add_motion_matching_animation", "remove_motion_matching_animation", "add_motion_matching_state_animations", "set_motion_matching_database_property"],
+            "scientific_simulation_operations": [
+                "available_scientific_simulations", "create_scientific_simulation", "inspect_scientific_simulation",
+                "update_scientific_simulation", "evaluate_scientific_simulation",
+                "scientific_volume_from_mesh", "bake_scientific_volume", "set_volume_appearance",
+                "set_wave_surface", "sample_wave_surface", "place_mesh_effect",
+            ],
             "simulation_asset_operations": ["create_simulation_asset", "ingest_simulation_products", "get_simulation_asset", "update_simulation_asset", "validate_simulation_asset", "cook_simulation_asset", "execute_simulation_asset", "gpu_compute_capabilities"],
             "physics_product_operations": ["create_physics_product", "get_physics_product", "update_physics_product", "validate_physics_product", "cook_physics_product", "execute_physics_product"],
             "gameplay_system_operations": ["create_gameplay_system_asset", "create_combat_damage_profile", "configure_combat_body_zone", "generate_combat_hit_volumes", "preview_combat_hit_volumes", "configure_combat_hit_reaction", "set_combat_gore_mode", "preview_combat_hit", "create_item_definition", "create_inventory_definition", "assign_inventory_slot", "clear_inventory_slot", "swap_inventory_slots", "get_gameplay_system_asset", "update_gameplay_system_asset", "validate_gameplay_system_asset", "author_behavior_wait_graph", "author_behavior_task_graph", "preview_gameplay_system_asset", "execute_gameplay_system_asset", "cook_gameplay_system_asset"],
+            "inventory_operations": ["create_item_definition", "create_inventory_definition", "assign_inventory_slot", "clear_inventory_slot", "swap_inventory_slots", "get_gameplay_system_asset", "update_gameplay_system_asset", "validate_gameplay_system_asset", "preview_gameplay_system_asset", "execute_gameplay_system_asset", "cook_gameplay_system_asset"],
             "ui_2d_asset_operations": ["create_ui_2d_asset", "get_ui_2d_asset", "update_ui_2d_asset", "validate_ui_2d_asset", "preview_ui_2d_asset", "cook_ui_2d_asset", "execute_ui_2d_asset"],
             "audio_production_operations": ["create_audio_production_asset", "get_audio_production_asset", "update_audio_production_asset", "validate_audio_production_asset", "preview_audio_production_asset", "cook_audio_production_asset", "execute_audio_production_asset"],
             "media_production_operations": ["create_media_production_asset", "get_media_production_asset", "update_media_production_asset", "validate_media_production_asset", "preview_media_production_asset", "cook_media_production_asset", "execute_media_production_asset"],
             "canonical_geometry_operations": ["create_canonical_geometry", "get_canonical_geometry", "update_canonical_geometry", "validate_canonical_geometry", "cook_canonical_geometry", "execute_canonical_geometry"],
             "static_mesh_runtime_operations": ["inspect_static_mesh_runtime", "cook_static_mesh_runtime", "execute_static_mesh_runtime"],
+            "figure_operations": ["preview_character_rig", "evaluate_character_pose", "match_character_limb",
+                                  "build_figure", "inspect_figure", "preview_figure_rig", "inspect_character_template", "inspect_3d_generation_options"],
             "video_runtime_operations": ["inspect_video_runtime", "cook_video_runtime", "execute_video_runtime"],
             "font_runtime_operations": ["inspect_font_runtime", "cook_font_runtime", "execute_font_runtime"],
             "game_project_discovery_operations": ["available_game_project_name", "game_project_name_availability", "get_device_template_target_contract", "qualify_device_template_matrix", "list_native_maps"],
             "input_authoring_operations": ["create_input_action", "add_input_mapping"],
-            "gameplay_reflection_operations": ["add_gameplay_custom_events", "add_gameplay_import_variables", "inspect_asset_reflection", "inspect_data_table"],
-            "rigging_facial_operations": ["build_facial_dcc_application_plan", "build_facial_dcc_transfer_package", "build_modular_fk_control_rig", "calibrate_facial_corrective_joint_rig", "character_surface_material_profile", "compile_character_surface_bindings", "compile_facial_evaluation_plan", "create_character_surface_materials", "create_control_rig_from_asset", "create_facs_facial_rig", "create_ik_retargeter_from_template", "create_pose_space_deformer", "create_verified_ik_rig", "create_viseme_curves", "evaluate_character_surface_material_profile", "evaluate_eye_gaze_controls", "evaluate_eye_pupil_adaptation", "evaluate_facial_corrective_joint_rig", "evaluate_facial_performance", "evaluate_facial_wrinkles", "evaluate_facs_facial_rig", "evaluate_pose_space_deformer", "evaluate_viseme_curves", "facial_corrective_joint_catalog", "facial_expression_controls", "facs_control_catalog", "facs_transfer_contract", "inspect_bone_hierarchy", "inspect_ik_retargeter", "inspect_ik_rig", "inspect_retarget_asset", "inspect_skeletal_bones", "inspect_skeletal_sockets", "list_skeletal_import_targets", "plan_character_surface_bindings", "qualify_action_motion_facial", "resolve_character_surface_material_lod", "resolve_facial_control_interactions", "solve_eye_gaze", "solve_tongue", "solve_tongue_oral_contact", "validate_character_surface_bindings", "validate_character_surface_material_profile", "validate_facial_dcc_transfer_package", "verify_facial_dcc_readback"],
+            "gameplay_reflection_operations": ["add_gameplay_custom_events", "add_gameplay_import_variables", "inspect_asset_reflection", "inspect_saved_assignment", "inspect_saved_edit", "inspect_persisted_properties", "inspect_authored_asset", "inspect_cooked_product", "inspect_array_reference", "inspect_saved_member", "inspect_collection_entry", "inspect_data_table"],
+            "rigging_facial_operations": ["preview_pose_reader", "build_facial_dcc_application_plan", "build_facial_dcc_transfer_package", "build_modular_fk_control_rig", "calibrate_facial_corrective_joint_rig", "character_surface_material_profile", "compile_character_surface_bindings", "compile_facial_evaluation_plan", "create_character_surface_materials", "create_control_rig_from_asset", "create_facs_facial_rig", "create_ik_retargeter_from_template", "create_pose_space_deformer", "create_verified_ik_rig", "create_viseme_curves", "evaluate_character_surface_material_profile", "evaluate_eye_gaze_controls", "evaluate_eye_pupil_adaptation", "evaluate_facial_corrective_joint_rig", "evaluate_facial_performance", "evaluate_facial_wrinkles", "evaluate_facs_facial_rig", "evaluate_pose_space_deformer", "evaluate_viseme_curves", "facial_corrective_joint_catalog", "facial_expression_controls", "facs_control_catalog", "facs_transfer_contract", "inspect_bone_hierarchy", "inspect_ik_retargeter", "inspect_ik_rig", "inspect_retarget_asset", "inspect_skeletal_bones", "inspect_skeletal_sockets", "list_skeletal_import_targets", "plan_character_surface_bindings", "qualify_action_motion_facial", "resolve_character_surface_material_lod", "resolve_facial_control_interactions", "solve_eye_gaze", "solve_tongue", "solve_tongue_oral_contact", "validate_character_surface_bindings", "validate_character_surface_material_profile", "validate_facial_dcc_transfer_package", "verify_facial_dcc_readback"],
             "advanced_material_operations": ["create_material_from_spec", "create_parameterized_pbr_material"],
             "sound_inspection_operations": ["inspect_sound_cue"],
             "physics_profile_operations": ["list_physics_profiles"],
             "distributed_network_operations": ["create_distributed_network_host_receipt", "create_distributed_network_plan", "execute_distributed_network_host_plan", "qualify_distributed_network_receipts"],
-            "production_shipping_operations": ["qualify_production_shipping_parity", "sign_windows_shipping_package"],
+            "production_shipping_operations": ["qualify_production_shipping_parity", "sign_windows_shipping_package", "preflight_game_distribution"],
             "animation_review_operations": ["create_animation_fx_human_review", "complete_animation_fx_human_review", "evaluate_animation_fx_human_reviews"],
             "ui_operations": ["create_ui_document", "update_ui_document", "validate_ui_document", "preview_ui_document", "ui_focus_order", "cook_ui_document", "execute_ui_document"],
             "content_browser_operations": ["content_browser_assets", "content_browser_search_help", "content_browser_collections", "save_content_browser_collection", "delete_content_browser_collection", "queue_asset_imports", "process_asset_import_queue", "cancel_asset_import", "asset_revision_history", "asset_source_control_status", "asset_source_control_history", "perforce_changelists", "perforce_asset_action", "content_browser_reference_health", "repair_content_browser_references", "qualify_content_browser"],
             "launch_operations": ["capability_report", "competitive_readiness_report", "industry_readiness_report", "audit_launch_readiness", "assess_unreal_parity", "qualify_animation_gameplay_ai", "preview_cloud_model_parity", "qualify_cloud_model_parity", "assess_runtime_platform_matrix", "qualify_playable_project", "qualify_template_runtime_contracts", "qualify_combat_templates", "create_template_playtest_campaign", "create_combat_playtest_campaign", "create_template_playtest_session", "evaluate_template_playtests", "evaluate_combat_playtests", "qualify_template_task_parity", "qualify_template_visual_performance", "qualify_production_soak_golden", "qualify_realtime_fx", "qualify_fx_authoring", "qualify_character_production", "qualify_world_production", "qualify_production_large_world_parity", "qualify_world_physics_runtime", "qualify_networked_runtime", "qualify_fighting_rollback_runtime", "qualify_multiplayer_session_continuity", "qualify_combat_replication_runtime", "qualify_temporal_debug_runtime", "capture_local_crash_report", "create_symbol_manifest", "qualify_crash_reporting_runtime", "create_release_channel_manifest", "release_update_decision", "qualify_release_channel_runtime", "qualify_packaged_multi_client_transport", "qualify_packaged_network_scale", "qualify_packaged_client_reconnect", "qualify_packaged_impaired_transport", "qualify_packaged_session_travel", "create_shipping_package_manifest", "verify_shipping_package", "stage_shipping_package_update", "apply_staged_shipping_update", "rollback_shipping_update", "qualify_renderer_visibility_runtime", "qualify_cpu_skinning_runtime", "qualify_gpu_morph_runtime", "qualify_native_asset_runtime", "qualify_maya_unreal_runtime", "qualify_content_production", "qualify_capability_evidence", "qualify_release_regression", "qualify_maya_versions", "qualify_dcc_release"],
             "prefab_operations": ["create_prefab", "create_prefab_variant", "resolve_prefab", "instantiate_prefab", "apply_prefab_overrides", "revert_prefab_overrides", "validate_prefab", "cook_prefab"],
-            "material_operations": ["material_presets", "create_material", "apply_material_preset", "create_material_instance", "resolve_material", "set_material_instance_overrides", "revert_material_instance_overrides", "assign_material_texture", "material_graph_statistics", "validate_material", "cook_material"],
+            "material_operations": ["check_material_shader", "verify_material_mask_gpu", "set_material_layers", "set_material_animation", "sample_material_animation", "import_material_bundle", "render_material_preview", "describe_material_surfaces", "apply_material_to_level_actors", "bake_material_textures", "material_presets", "material_finish", "create_material", "apply_material_preset", "create_material_instance", "resolve_material", "set_material_instance_overrides", "revert_material_instance_overrides", "assign_material_texture", "material_graph_statistics", "validate_material", "cook_material"],
             "shader_operations": ["create_shader_graph", "validate_shader_graph", "compile_shader_graph", "shader_backend_capabilities"],
             "texture_operations": ["texture_import_settings", "set_texture_import_settings", "assign_material_texture"],
             "input_operations": ["properties", "update_input_map", "input_map_audit"],
-            "project_template_operations": ["available_game_templates", "available_game_quality_profiles", "audit_game_template_parity", "create_game_project_from_template", "validate_playable_project"],
+            "project_template_operations": ["available_game_templates", "preview_game_template", "available_game_quality_profiles", "audit_game_template_parity", "create_game_project_from_template", "validate_playable_project", "apply_playable_world_part", "inspect_playable_world", "inspect_level_runtime_replay", "create_spatial_game", "inspect_spatial_game"],
             "project_context_operations": ["project_snapshot", "debug_project", "find_project_references", "rename_project_symbol", "read_project_log_errors"],
             "editor_navigation_operations": ["open_native_asset", "load_native_level", "open_native_content_browser", "open_native_window", "open_native_graph", "open_native_function"],
             "editor_undo_operations": ["undo_last_editor_operation", "redo_last_editor_operation"],
             "world_collaboration_operations": ["create_world_collaboration_session", "join_world_collaboration_session", "world_collaboration_snapshot", "acquire_world_collaboration_lock", "release_world_collaboration_lock", "submit_world_collaboration_transaction", "undo_world_collaboration_transaction", "checkpoint_world_collaboration"],
-            "level_actor_operations": ["level_actors", "resolve_level_actor", "selected_level_actors", "set_selected_level_actors", "create_level_actor", "create_validation_world", "set_level_actor_render_mesh", "transform_level_actors", "set_level_actor_visibility", "isolate_level_actors", "show_all_level_actors", "set_level_actor_lock", "duplicate_level_actors", "delete_level_actors", "move_level_actors_to_folder", "parent_level_actors", "reorder_level_actor_component", "set_level_actor_collision_profile", "add_effect_to_level", "attach_effect_to_level_actors", "add_level_navigation_bounds", "save_level_camera_bookmark"],
+            "level_actor_operations": ["inspect_level_change", "level_actors", "resolve_level_actor", "selected_level_actors", "set_selected_level_actors", "create_level_actor", "create_validation_world", "set_level_actor_render_mesh", "transform_level_actors", "set_level_actor_visibility", "isolate_level_actors", "show_all_level_actors", "set_level_actor_lock", "duplicate_level_actors", "delete_level_actors", "move_level_actors_to_folder", "parent_level_actors", "reorder_level_actor_component", "set_level_actor_collision_profile", "get_ground_response_presets", "set_level_ground_response", "add_effect_to_level", "attach_effect_to_level_actors", "add_level_navigation_bounds", "save_level_camera_bookmark"],
             "locomotion_operations": ["create_locomotion_controller", "validate_locomotion_controller", "cook_locomotion_controller"],
             "pose_operations": ["create_pose_asset", "preview_skeleton_pose_update", "update_skeleton_pose_from_asset"],
             "engine_conversion_operations": ["engine_conversion_coverage", "convert_engine_asset_batch"],
             "animation_operations": ["preview_animation_assist", "apply_animation_assist", "undo_animation_assist", "train_animation_assistant_model", "preview_learned_animation_pose", "generate_animation_inbetweens", "apply_animation_inbetweens", "train_temporal_animation_assistant", "bundled_temporal_animation_model", "predict_temporal_animation_pose", "generate_temporal_animation_frames", "apply_temporal_animation_frames", "solve_animation_environment_collisions", "solve_animation_interactions", "build_animation_environment_mesh", "solve_animation_geometry_contacts", "solve_animation_prop_constraints", "synthesize_multi_actor_animation", "evaluate_generated_animation", "audit_animation_training_library", "create_animation_clip", "create_blend_space", "create_animation_mask", "create_animation_controller", "animation_properties", "set_animation_properties", "get_animation_state_machine", "add_animation_state_machine", "add_animation_state", "rename_animation_state", "delete_animation_state", "add_animation_transition", "set_animation_transition", "delete_animation_transition", "set_animation_state_motion", "add_animation_event", "set_animation_slot", "find_compatible_animation_assets", "resolve_animation_target", "inspect_imported_animation_pipeline", "retarget_imported_animations_if_needed", "report_animation_pipeline_assets", "validate_animation_asset", "evaluate_blend_space", "evaluate_animation_controller", "cook_animation_asset", "convert_unreal_animation", "convert_unity_animation", "convert_animation_export_file", "convert_live_unity_animation", "convert_live_unreal_animation", "export_animation_interchange", "import_animation_interchange"],
             "sequence_operations": ["create_level_sequence", "get_level_sequence", "update_level_sequence", "validate_level_sequence", "evaluate_level_sequence", "level_sequence_render_jobs", "render_level_sequence", "cook_level_sequence", "sequence_binding", "sequence_folder", "sequence_track", "sequence_section", "sequence_level_blend", "sequence_key", "add_sequence_binding", "add_sequence_folder", "add_sequence_track", "add_sequence_section", "author_sequence_camera_cuts", "add_sequence_key", "add_sequence_keys", "transform_sequence_keys", "duplicate_sequence_section", "split_sequence_section", "trim_sequence_section", "ripple_sequence_sections", "apply_sequence_render_preset", "preflight_level_sequence_interchange", "import_level_sequence_interchange", "retry_failed_level_sequence_interchange", "remove_sequence_track", "remove_sequence_section", "sequence_from_unreal", "sequence_from_unity", "sequence_to_unreal", "sequence_to_unity"],
-            "effect_operations": ["effect_presets", "effect_module_library", "create_effect_system", "create_ai_effect", "preview_ai_effect", "apply_ai_effect", "undo_ai_effect", "preview_ai_effect_media", "generate_ai_effect_media", "undo_ai_effect_media", "apply_effect_preset", "effect_properties", "set_effect_properties", "effect_emitters", "add_effect_emitter", "delete_effect_emitter", "set_effect_emitter_property", "effect_module_inputs", "set_effect_module_input", "set_effect_renderer_property", "set_effect_user_parameter", "validate_effect_system", "estimate_effect_cost", "effect_debugger_capabilities", "debug_effect_system", "inspect_effect_particles", "cook_effect_system", "convert_unreal_effects", "convert_unity_effects"],
+            "effect_operations": ["effect_presets", "effect_module_library", "create_effect_system", "create_ai_effect", "preview_ai_effect", "apply_ai_effect", "undo_ai_effect", "preview_ai_effect_media", "generate_ai_effect_media", "undo_ai_effect_media", "apply_effect_preset", "effect_properties", "set_effect_properties", "effect_emitters", "add_effect_emitter", "delete_effect_emitter", "set_effect_emitter_property", "effect_module_inputs", "set_effect_module_input", "set_effect_renderer_property", "set_effect_user_parameter", "validate_effect_system", "estimate_effect_cost", "effect_debugger_capabilities", "inspect_effect_execution", "debug_effect_system", "inspect_effect_particles", "cook_effect_system", "convert_unreal_effects", "convert_unity_effects"],
             "audio_operations": ["audio_clip_settings", "set_audio_clip_settings", "create_sound_cue", "create_sine_tone_source", "create_sound_source_from_spec", "create_audio_mixer", "create_audio_attenuation", "create_audio_reverb", "validate_audio_asset", "preview_audio_mix", "preview_spatial_audio", "cook_audio_asset", "convert_unreal_audio", "convert_unity_audio"],
             "gameplay_foundation_operations": ["create_project_settings", "create_data_schema", "create_struct", "create_enum", "create_typed_data_asset", "create_data_table", "create_component_archetype", "create_character_definition", "resolve_data_schema", "validate_gameplay_foundation_asset", "cook_gameplay_foundation_asset", "convert_unreal_data_assets", "convert_unity_scriptable_objects"],
-            "gameplay_class_operations": ["create_gameplay_class", "resolve_gameplay_class", "add_gameplay_component", "apply_gameplay_graph_spec", "configure_gameplay_replication", "gameplay_compile_errors", "gameplay_graph_operation_catalog", "describe_gameplay_graph_operation", "probe_gameplay_graph_operation", "create_gameplay_ability", "create_stamina_component", "integrate_stamina_character", "prototype_gameplay_from_template", "validate_stamina_feature", "validate_gameplay_class", "compile_gameplay_class", "debug_gameplay_class", "begin_gameplay_class_debug_session", "gameplay_class_debug_command", "list_gameplay_class_debug_sessions", "end_gameplay_class_debug_session", "temporal_debug_capture", "temporal_debug_query", "temporal_debug_rewind", "temporal_debug_why", "temporal_debug_frame", "inspect_network_replication", "temporal_debug_memory", "export_temporal_debug_capture", "clear_temporal_debug_capture", "begin_native_play_session", "native_play_status", "inject_native_play_input", "inspect_native_play_character", "validate_native_play_session", "inspect_native_authority_flow", "validate_native_multiplayer_play", "validate_native_character_montages", "end_native_play_session"],
+            "gameplay_class_operations": ["create_gameplay_class", "resolve_gameplay_class", "inspect_gameplay_development_context", "add_gameplay_component", "apply_gameplay_graph_spec", "set_gameplay_boolean_expression", "evaluate_gameplay_boolean_gate", "configure_gameplay_replication", "gameplay_compile_errors", "gameplay_graph_operation_catalog", "describe_gameplay_graph_operation", "probe_gameplay_graph_operation", "create_gameplay_ability", "create_stamina_component", "integrate_stamina_character", "prototype_gameplay_from_template", "validate_stamina_feature", "validate_gameplay_class", "compile_gameplay_class", "debug_gameplay_class", "begin_gameplay_class_debug_session", "gameplay_class_debug_command", "list_gameplay_class_debug_sessions", "end_gameplay_class_debug_session", "temporal_debug_capture", "temporal_debug_query", "temporal_debug_rewind", "temporal_debug_why", "temporal_debug_frame", "inspect_network_replication", "temporal_debug_memory", "export_temporal_debug_capture", "clear_temporal_debug_capture", "begin_native_play_session", "native_play_status", "inject_native_play_input", "inspect_native_play_character", "validate_native_play_session", "inspect_native_authority_flow", "validate_native_multiplayer_play", "validate_native_character_montages", "end_native_play_session"],
             "behavior_graph_operations": ["create_behavior", "create_gameplay_graph", "validate_behavior_graph", "cook_behavior_graph", "execute_behavior_graph"],
             "image_project_operations": ["create_image_project", "validate_image_project", "flatten_image_project", "cook_image_project"],
-            "world_operations": ["create_world_asset", "get_world_asset", "update_world_asset", "validate_world_asset", "preview_world_asset", "compile_world_asset", "execute_world_asset", "sculpt_terrain", "paint_terrain_layer", "paint_foliage", "world_asset_visualization", "query_navigation_path", "preview_crowd_steering", "plan_navigation_rebuild", "build_world_backend", "open_world_streaming_runtime"],
+            "vehicle_operations": ["vehicle_reference_rig", "vehicle_tire_footprint", "get_vehicle_rig", "bind_level_vehicle_rig", "capture_vehicle_motion"],
+            "world_operations": ["preview_chunk_persistence", "preview_sideview_water", "preview_room_layout", "preview_dungeon_corridors", "preview_waypoint_progress", "preview_projected_grid_route", "preview_grid_path", "preview_dynamic_grid_obstacles", "preview_grid_meeting_point", "preview_grid_pursuit", "preview_portal_navigation", "preview_cooperative_navigation", "preview_rpg_pacing", "preview_streamed_rivers", "preview_continuous_reach", "create_world_asset", "get_world_asset", "update_world_asset", "validate_world_asset", "preview_world_asset", "compile_world_asset", "execute_world_asset", "sculpt_terrain", "paint_terrain_layer", "paint_foliage", "world_asset_visualization", "query_navigation_path", "preview_crowd_steering", "add_navigating_characters", "plan_navigation_rebuild", "build_world_backend", "open_world_streaming_runtime"],
             "procedural_geometry_operations": ["create_procedural_graph", "get_procedural_graph", "set_procedural_graph", "validate_procedural_graph", "cook_procedural_graph", "procedural_operation_catalog", "procedural_execution_plan", "procedural_native_document", "import_procedural_native_document", "procedural_diagnostics", "cook_procedural_tasks", "step_procedural_simulation", "reset_procedural_simulation"],
             "starter_character_operations": ["create_starter_character"],
             "cloth_operations": ["create_cloth", "create_fabric_material", "auto_setup_cloth", "set_cloth_map", "validate_cloth", "cook_cloth"],
             "physics_operations": ["create_physics_asset", "auto_setup_physics_asset", "physics_bodies", "physics_constraints", "add_physics_body", "add_physics_asset_constraint", "set_physics_body_property", "set_physics_constraint_property", "add_physics_profile", "set_physics_profile_property", "remove_physics_profile", "create_physics_constraint", "validate_physics", "cook_physics", "create_runtime_physics_joint", "edit_runtime_physics_joints", "remove_runtime_physics_joint", "generate_runtime_ragdoll", "build_physics_stress_scene"],
             "simulation_authoring_operations": ["create_runtime_soft_body", "create_ocean_surface", "sample_ocean_surface", "generate_ocean_patch", "add_ocean_wake"],
-            "character_operations": ["create_skeleton", "create_skin_binding", "create_skeletal_mesh_asset", "assign_skin_binding", "generate_character_lods", "generate_mesh_lod_geometry", "update_character_asset", "validate_character_asset", "cook_character_asset", "qualify_default_character", "build_default_character_native_cache"],
+            "character_operations": ["create_skeleton", "create_skin_binding", "create_skeletal_mesh_asset", "assign_skin_binding", "generate_character_lods", "generate_mesh_lod_geometry", "inspect_character_distance_lods", "configure_character_distance_lods", "update_character_asset", "validate_character_asset", "cook_character_asset", "qualify_default_character", "build_default_character_native_cache"],
             "rig_operations": ["create_first_class_rig_asset", "ingest_dcc_rig", "capture_live_maya_rig", "first_class_rig_properties", "update_first_class_rig_asset", "export_rig_document", "build_corrective_transfer_package", "build_facial_asset_transfer_package", "create_control_rig", "control_rig_controls", "add_control_rig_element", "connect_control_rig_nodes", "rename_control_rig_control", "set_control_rig_default", "set_control_rig_property", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "add_ik_chain", "set_ik_chain_mapping", "set_retarget_profile_property", "set_retarget_root_settings", "validate_rig_asset", "cook_rig_asset", "execute_rig_asset"],
             "geometry_optimization_operations": ["create_geometry_optimization_profile", "assign_geometry_optimization_profile", "plan_geometry_optimization", "validate_geometry_optimization", "cook_geometry_optimization", "generate_mesh_lod_geometry"],
             "groom_operations": ["create_groom", "create_groom_binding", "create_hair_material", "generate_groom_lods", "configure_groom_simulation", "project_groom_binding", "validate_groom", "qualify_groom_runtime_geometry", "create_runtime_groom_descriptor", "cook_groom"],
@@ -6285,7 +6855,7 @@ class TCEditorAPI:
         )
 
         output = Path(workspace).expanduser() if workspace else (
-            self.project_root / ".tech_connector" / "qualification" / "dcc" / str(host)
+            _qualification_directory(self, "dcc", str(host))
         )
         return qualify_dcc_release_host(
             host,
@@ -6304,7 +6874,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.playable_project_qualification_service import qualify_playable_project
 
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "playable_project"
+        output = _qualification_directory(self, "playable_project")
         return qualify_playable_project(
             source_root, output, player_executable, frames=frames, budgets_ms=budgets_ms,
         )
@@ -6317,7 +6887,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.fx_qualification_service import DEFAULT_PRESETS, qualify_realtime_fx
 
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "realtime_fx"
+        output = _qualification_directory(self, "realtime_fx")
         return qualify_realtime_fx(
             source_root, output, presets=tuple(presets or DEFAULT_PRESETS),
             frames=frames, frame_budget_ms=frame_budget_ms, maximum_particles=maximum_particles,
@@ -6334,7 +6904,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.world_production_qualification_service import qualify_world_production
 
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "world_production"
+        output = _qualification_directory(self, "world_production")
         return qualify_world_production(source_root, output, maximum_total_seconds=maximum_total_seconds)
 
     def qualify_production_large_world_parity(
@@ -6346,7 +6916,7 @@ class TCEditorAPI:
             qualify_production_large_world_parity,
         )
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "production_large_world"
+        output = _qualification_directory(self, "production_large_world")
         return qualify_production_large_world_parity(
             source_root, output, cell_count=cell_count, participant_count=participant_count,
             collaboration_operations=collaboration_operations,
@@ -6362,7 +6932,7 @@ class TCEditorAPI:
             qualify_template_task_parity,
         )
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "template_task_parity"
+        output = _qualification_directory(self, "template_task_parity")
         return qualify_template_task_parity(
             source_root, output, playable_project_qualification,
             frames=frames, timeout_per_run=timeout_per_run,
@@ -6374,7 +6944,7 @@ class TCEditorAPI:
             qualify_template_runtime_contracts,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "template_runtime_contracts"
+        output = _qualification_directory(self, "template_runtime_contracts")
         return qualify_template_runtime_contracts(output, unreal_reference=unreal_reference)
 
     def qualify_combat_templates(self, *, unreal_reference: str = "5.8") -> dict[str, Any]:
@@ -6382,7 +6952,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.combat_template_qualification_service import (
             qualify_combat_templates,
         )
-        output = self.project_root / ".tech_connector" / "qualification" / "combat_templates"
+        output = _qualification_directory(self, "combat_templates")
         return qualify_combat_templates(output, unreal_reference=unreal_reference)
 
     def create_template_playtest_campaign(self, *, sessions_per_template: int = 5) -> dict[str, Any]:
@@ -6427,10 +6997,7 @@ class TCEditorAPI:
 
     def get_device_template_target_contract(self) -> dict[str, Any]:
         """Describe the physical OpenXR and handheld-AR qualification contract."""
-        from tech_connector.game_engine.integration.device_template_matrix_qualification_service import (
-            device_template_target_contract,
-        )
-        return device_template_target_contract()
+        return _EditorCatalog.get_device_template_target_contract()
 
     def qualify_device_template_matrix(
         self, openxr_qualification: str | Path,
@@ -6441,9 +7008,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.device_template_matrix_qualification_service import (
             qualify_device_template_matrix,
         )
-        output = Path(output_directory).expanduser().resolve() if output_directory is not None else (
-            self.project_root / ".tech_connector" / "qualification" / "device_template_matrix"
-        )
+        output = _qualification_directory(self, "device_template_matrix", output_directory=output_directory)
         return qualify_device_template_matrix(
             openxr_qualification, handheld_ar_qualification, output,
         )
@@ -6459,7 +7024,7 @@ class TCEditorAPI:
             qualify_template_visual_performance,
         )
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "template_visual_performance"
+        output = _qualification_directory(self, "template_visual_performance")
         return qualify_template_visual_performance(
             source_root, output, playable_project_qualification, template_task_parity_receipt,
             unreal_editor=unreal_editor, timeout_seconds=timeout_seconds,
@@ -6476,7 +7041,7 @@ class TCEditorAPI:
             qualify_production_soak_golden,
         )
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "production_soak_golden"
+        output = _qualification_directory(self, "production_soak_golden")
         return qualify_production_soak_golden(
             source_root, output, playable_project_qualification, template_task_parity_receipt,
             template_visual_performance_receipt, seconds_per_template=seconds_per_template,
@@ -6487,7 +7052,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.world_physics_runtime_qualification_service import qualify_world_physics_runtime
 
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "world_physics_runtime"
+        output = _qualification_directory(self, "world_physics_runtime")
         return qualify_world_physics_runtime(
             source_root, output, maximum_total_seconds=maximum_total_seconds,
             include_native_player=include_native_player,
@@ -6502,7 +7067,7 @@ class TCEditorAPI:
             preview_cloud_model_prompt_parity,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "cloud_model_preview"
+        output = _qualification_directory(self, "cloud_model_preview")
         return preview_cloud_model_prompt_parity(
             output, project_root=self.project_root, provider_id=provider_id,
             model=model, cases_path=cases_path,
@@ -6518,7 +7083,7 @@ class TCEditorAPI:
             qualify_cloud_model_prompt_parity,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "cloud_model"
+        output = _qualification_directory(self, "cloud_model")
         return qualify_cloud_model_prompt_parity(
             output, project_root=self.project_root, provider_id=provider_id,
             model=model, cases_path=cases_path,
@@ -6533,7 +7098,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.runtime.tc_player_build_service import build_player_for_target
 
         output = Path(output_directory).expanduser().resolve() if output_directory else (
-            self.project_root / ".tech_connector" / "qualification" / "runtime_platforms"
+            _qualification_directory(self, "runtime_platforms")
             / f"{str(target).strip().casefold().replace('-', '_')}_package"
         )
         receipt = build_player_for_target(scene_path, output, target=target)
@@ -6553,7 +7118,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.android_apk_build_service import (
             build_android_debug_apk_from_bundle,
         )
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_apk"
+        output = _qualification_directory(self, "runtime_platforms", "android_apk")
         return build_android_debug_apk_from_bundle(
             bundle_directory, output, package_name=package_name, target_sdk=target_sdk,
         )
@@ -6565,7 +7130,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.android_apk_build_service import (
             build_android_debug_app_bundle,
         )
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_aab"
+        output = _qualification_directory(self, "runtime_platforms", "android_aab")
         return build_android_debug_app_bundle(apk_build_report, output, bundletool_jar=bundletool_jar)
 
     def qualify_android_runtime(
@@ -6576,7 +7141,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.android_runtime_qualification_service import (
             qualify_android_headless_runtime,
         )
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_runtime"
+        output = _qualification_directory(self, "runtime_platforms", "android_runtime")
         return qualify_android_headless_runtime(
             package_directory, output, adb_executable=adb_executable, serial=serial,
             frames=frames, timeout_seconds=timeout_seconds,
@@ -6590,7 +7155,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.android_runtime_qualification_service import (
             qualify_android_apk_lifecycle,
         )
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_apk_runtime"
+        output = _qualification_directory(self, "runtime_platforms", "android_apk_runtime")
         return qualify_android_apk_lifecycle(
             apk_build_report, output, adb_executable=adb_executable,
             serial=serial, timeout_seconds=timeout_seconds,
@@ -6605,7 +7170,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.android_runtime_qualification_service import (
             qualify_android_app_bundle,
         )
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_aab_runtime"
+        output = _qualification_directory(self, "runtime_platforms", "android_aab_runtime")
         return qualify_android_app_bundle(
             aab_build_report, output, bundletool_jar=bundletool_jar,
             adb_executable=adb_executable, serial=serial, timeout_seconds=timeout_seconds,
@@ -6618,7 +7183,7 @@ class TCEditorAPI:
         """Execute and qualify a WebAssembly/WebGL player in a real browser."""
         from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_runtime
         browser_name = Path(browser_executable).stem.casefold() if browser_executable else "browser"
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / f"web_{browser_name}"
+        output = _qualification_directory(self, "runtime_platforms", f"web_{browser_name}")
         return qualify_web_runtime(
             package_directory, output, browser_executable=browser_executable,
             renderer_mode=renderer_mode, timeout_seconds=timeout_seconds,
@@ -6629,7 +7194,7 @@ class TCEditorAPI:
     ) -> dict[str, Any]:
         """Combine browser receipts without overstating cross-engine coverage."""
         from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_browser_matrix
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "web_matrix"
+        output = _qualification_directory(self, "runtime_platforms", "web_matrix")
         return qualify_web_browser_matrix(tuple(qualification_reports), output)
 
     def assess_runtime_platform_matrix(
@@ -6645,7 +7210,7 @@ class TCEditorAPI:
             assess_runtime_platform_matrix,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms"
+        output = _qualification_directory(self, "runtime_platforms")
         return assess_runtime_platform_matrix(
             output, package_directory=package_directory,
             android_runtime_qualification=android_runtime_qualification,
@@ -6663,7 +7228,7 @@ class TCEditorAPI:
             qualify_networked_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "network_runtime"
+        output = _qualification_directory(self, "network_runtime")
         return qualify_networked_runtime(
             seed=seed, frames=frames, snapshot_interval=snapshot_interval,
             output_dir=output,
@@ -6675,7 +7240,7 @@ class TCEditorAPI:
             qualify_fighting_rollback_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "fighting_rollback"
+        output = _qualification_directory(self, "fighting_rollback")
         return qualify_fighting_rollback_runtime(frames=frames, output_dir=output)
 
     def qualify_multiplayer_session_continuity(self) -> dict[str, Any]:
@@ -6684,7 +7249,7 @@ class TCEditorAPI:
             qualify_multiplayer_session_continuity,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "session_continuity"
+        output = _qualification_directory(self, "session_continuity")
         return qualify_multiplayer_session_continuity(output_dir=output)
 
     def qualify_combat_replication_runtime(self, *, seed: int = 24051984) -> dict[str, Any]:
@@ -6693,7 +7258,7 @@ class TCEditorAPI:
             qualify_combat_replication_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "combat_replication"
+        output = _qualification_directory(self, "combat_replication")
         return qualify_combat_replication_runtime(seed=seed, output_dir=output)
 
     def qualify_temporal_debug_runtime(self, *, maximum_record_p95_ms: float = 1.0) -> dict[str, Any]:
@@ -6702,7 +7267,7 @@ class TCEditorAPI:
             qualify_temporal_debug_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "temporal_debug"
+        output = _qualification_directory(self, "temporal_debug")
         return qualify_temporal_debug_runtime(
             output_dir=output, maximum_record_p95_ms=maximum_record_p95_ms,
         )
@@ -6744,7 +7309,7 @@ class TCEditorAPI:
         """Qualify redaction, temporal breadcrumbs, and content-bound symbol inventory."""
         from tech_connector.game_engine.integration.crash_reporting_service import qualify_crash_reporting_runtime
 
-        output = self.project_root / ".tech_connector" / "qualification" / "crash_reporting"
+        output = _qualification_directory(self, "crash_reporting")
         return qualify_crash_reporting_runtime(output)
 
     def create_release_channel_manifest(
@@ -6782,7 +7347,7 @@ class TCEditorAPI:
         """Qualify deterministic release-channel and rollout selection."""
         from tech_connector.game_engine.integration.release_channel_service import qualify_release_channel_runtime
 
-        output = self.project_root / ".tech_connector" / "qualification" / "release_channels"
+        output = _qualification_directory(self, "release_channels")
         return qualify_release_channel_runtime(output)
 
     def qualify_packaged_multi_client_transport(
@@ -6800,11 +7365,7 @@ class TCEditorAPI:
             qualify_packaged_multi_client_transport,
         )
 
-        output = (
-            Path(output_directory).expanduser().resolve()
-            if output_directory is not None
-            else self.project_root / ".tech_connector" / "qualification" / "packaged_multi_client"
-        )
+        output = _qualification_directory(self, "packaged_multi_client", output_directory=output_directory)
         return qualify_packaged_multi_client_transport(
             package_directory, frames=frames, soak_seconds=soak_seconds, pacing_ms=pacing_ms,
             client_owned_entities=client_owned_entities,
@@ -6828,9 +7389,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.distributed_network_qualification_service import (
             create_distributed_network_plan,
         )
-        output = Path(output_directory).expanduser().resolve() if output_directory is not None else (
-            self.project_root / ".tech_connector" / "qualification" / "distributed_network"
-        )
+        output = _qualification_directory(self, "distributed_network", output_directory=output_directory)
         return create_distributed_network_plan(
             package_directory, output, network_session_token_file=network_session_token_file,
             server_host_id=server_host_id, server_address=server_address, clients=clients,
@@ -6872,9 +7431,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.distributed_network_qualification_service import (
             execute_distributed_network_host_plan,
         )
-        output = Path(output_directory).expanduser().resolve() if output_directory is not None else (
-            self.project_root / ".tech_connector" / "qualification" / "distributed_network" / "host"
-        )
+        output = _qualification_directory(self, "distributed_network", "host", output_directory=output_directory)
         return execute_distributed_network_host_plan(
             plan_path, package_directory, output,
             network_session_token_file=network_session_token_file,
@@ -6897,9 +7454,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.distributed_network_qualification_service import (
             qualify_distributed_network_receipts,
         )
-        output = Path(output_directory).expanduser().resolve() if output_directory is not None else (
-            self.project_root / ".tech_connector" / "qualification" / "distributed_network"
-        )
+        output = _qualification_directory(self, "distributed_network", output_directory=output_directory)
         return qualify_distributed_network_receipts(
             plan_path, host_receipt_paths, output,
             network_session_token_file=network_session_token_file,
@@ -6922,11 +7477,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
             qualify_packaged_network_scale,
         )
-        output = (
-            Path(output_directory).expanduser().resolve()
-            if output_directory is not None
-            else self.project_root / ".tech_connector" / "qualification" / "packaged_network_scale"
-        )
+        output = _qualification_directory(self, "packaged_network_scale", output_directory=output_directory)
         return qualify_packaged_network_scale(
             package_directory,
             network_session_token_file=network_session_token_file,
@@ -6951,11 +7502,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
             qualify_packaged_client_reconnect,
         )
-        output = (
-            Path(output_directory).expanduser().resolve()
-            if output_directory is not None
-            else self.project_root / ".tech_connector" / "qualification" / "packaged_client_reconnect"
-        )
+        output = _qualification_directory(self, "packaged_client_reconnect", output_directory=output_directory)
         return qualify_packaged_client_reconnect(
             package_directory,
             network_session_token_file=network_session_token_file,
@@ -6980,11 +7527,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
             qualify_packaged_impaired_transport,
         )
-        output = (
-            Path(output_directory).expanduser().resolve()
-            if output_directory is not None
-            else self.project_root / ".tech_connector" / "qualification" / "packaged_impaired_transport"
-        )
+        output = _qualification_directory(self, "packaged_impaired_transport", output_directory=output_directory)
         return qualify_packaged_impaired_transport(
             package_directory,
             network_session_token_file=network_session_token_file,
@@ -7009,11 +7552,7 @@ class TCEditorAPI:
         from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
             qualify_packaged_session_travel,
         )
-        output = (
-            Path(output_directory).expanduser().resolve()
-            if output_directory is not None
-            else self.project_root / ".tech_connector" / "qualification" / "packaged_session_travel"
-        )
+        output = _qualification_directory(self, "packaged_session_travel", output_directory=output_directory)
         return qualify_packaged_session_travel(
             package_directory,
             travel_scene=travel_scene,
@@ -7025,6 +7564,13 @@ class TCEditorAPI:
             replicated_variable=replicated_variable,
             output_directory=output,
         )
+
+    def preflight_game_distribution(
+        self, package_directory: str | Path, *, target: str, policy: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Check packaged files, rights evidence and notices locally before distributing a game."""
+        from tech_connector.game_engine.integration.game_distribution_preflight import preflight_game_distribution
+        return preflight_game_distribution(self.project_root, package_directory, target=target, policy=policy)
 
     def create_shipping_package_manifest(
         self, package_directory: str | Path, *, product_id: str, version: str,
@@ -7127,11 +7673,7 @@ class TCEditorAPI:
             qualify_production_shipping_parity,
         )
 
-        output = (
-            Path(output_directory).expanduser().resolve()
-            if output_directory is not None
-            else self.project_root / ".tech_connector" / "qualification" / "production_shipping"
-        )
+        output = _qualification_directory(self, "production_shipping", output_directory=output_directory)
         return qualify_production_shipping_parity(
             self.project_root, output, installed_package, candidate_package,
             product_id=product_id, installed_version=installed_version,
@@ -7152,7 +7694,7 @@ class TCEditorAPI:
             qualify_renderer_visibility_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "renderer_visibility"
+        output = _qualification_directory(self, "renderer_visibility")
         return qualify_renderer_visibility_runtime(
             package_directory, output_directory=output, frames=frames,
             visible_count=visible_count, culled_count=culled_count,
@@ -7166,7 +7708,7 @@ class TCEditorAPI:
             qualify_fx_authoring,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "fx_authoring"
+        output = _qualification_directory(self, "fx_authoring")
         return qualify_fx_authoring(self.project_root, output)
 
     def qualify_character_production(self) -> dict[str, Any]:
@@ -7175,7 +7717,7 @@ class TCEditorAPI:
             qualify_character_production,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "character_production"
+        output = _qualification_directory(self, "character_production")
         return qualify_character_production(self.project_root, output)
 
     def qualify_cpu_skinning_runtime(
@@ -7188,7 +7730,7 @@ class TCEditorAPI:
             qualify_cpu_skinning_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "cpu_skinning"
+        output = _qualification_directory(self, "cpu_skinning")
         return qualify_cpu_skinning_runtime(
             package_directory, scene=scene, output_directory=output, frames=frames,
             warmup_frames=warmup_frames,
@@ -7207,7 +7749,7 @@ class TCEditorAPI:
             qualify_gpu_morph_runtime,
         )
 
-        output = self.project_root / ".tech_connector" / "qualification" / "gpu_morph"
+        output = _qualification_directory(self, "gpu_morph")
         return qualify_gpu_morph_runtime(
             package_directory, scene=scene, output_directory=output,
             frames=frames, warmup_frames=warmup_frames,
@@ -7232,7 +7774,7 @@ class TCEditorAPI:
         )
 
         output = Path(output_dir).expanduser() if output_dir else (
-            self.project_root / ".tech_connector" / "qualification" / "native_assets"
+            _qualification_directory(self, "native_assets")
         )
         return qualify_native_asset_runtime(output)
 
@@ -7251,7 +7793,7 @@ class TCEditorAPI:
         )
 
         output = Path(output_dir).expanduser() if output_dir else (
-            self.project_root / ".tech_connector" / "qualification" / "maya_unreal"
+            _qualification_directory(self, "maya_unreal")
         )
         return qualify_maya_unreal_runtime(
             output,
@@ -7263,27 +7805,27 @@ class TCEditorAPI:
     def qualify_content_production(self, *, maximum_total_seconds: float = 30.0) -> dict[str, Any]:
         from tech_connector.game_engine.integration.content_production_qualification_service import qualify_content_production
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "content_production"
+        output = _qualification_directory(self, "content_production")
         return qualify_content_production(source_root, output, maximum_total_seconds=maximum_total_seconds)
 
     def qualify_capability_evidence(self, *, timeout_seconds: float = 300.0) -> dict[str, Any]:
         from tech_connector.game_engine.integration.capability_qualification_service import qualify_capability_evidence
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "capabilities"
+        output = _qualification_directory(self, "capabilities")
         return qualify_capability_evidence(source_root, output, timeout_seconds=timeout_seconds)
 
     def qualify_release_regression(self, *, timeout_seconds: float = 900.0) -> dict[str, Any]:
         """Run the complete source-bound release suite with a supported project interpreter."""
         from tech_connector.game_engine.integration.release_regression_qualification_service import qualify_release_regression
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "release_regression"
+        output = _qualification_directory(self, "release_regression")
         return qualify_release_regression(source_root, output, timeout_seconds=timeout_seconds)
 
     def qualify_maya_versions(self, *, autodesk_root: str | Path | None = None, timeout_seconds: float = 120.0) -> dict[str, Any]:
         """Run source-contract and installed-mayapy qualification for the supported Maya matrix."""
         from tech_connector.game_engine.integration.maya_version_qualification_service import qualify_maya_versions
         source_root = Path(__file__).resolve().parents[3]
-        output = self.project_root / ".tech_connector" / "qualification" / "maya_versions"
+        output = _qualification_directory(self, "maya_versions")
         return qualify_maya_versions(source_root, output, autodesk_root=autodesk_root, timeout_seconds=timeout_seconds)
 
     def _authored_payload(self, asset_id: str) -> tuple[Any, dict[str, Any]]:
@@ -7300,75 +7842,7 @@ class TCEditorAPI:
 
     @staticmethod
     def _write_payload(path: Path, payload: Mapping[str, Any]) -> None:
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(dict(payload), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, path)
-
-
-def _json_exact_reference_paths(value: Any, target: str, path: str = "$") -> list[str]:
-    paths: list[str] = []
-    if isinstance(value, Mapping):
-        for key, nested in value.items():
-            child = f"{path}.{key}"
-            if str(key) == target: paths.append(child + "#key")
-            paths.extend(_json_exact_reference_paths(nested, target, child))
-    elif isinstance(value, list):
-        for index, nested in enumerate(value): paths.extend(_json_exact_reference_paths(nested, target, f"{path}[{index}]"))
-    elif isinstance(value, str) and value == target:
-        paths.append(path)
-    return paths
-
-
-def _replace_exact_json_symbol(value: Any, old: str, new: str) -> tuple[Any, int]:
-    if isinstance(value, Mapping):
-        result = {}; replacements = 0
-        for key, nested in value.items():
-            rewritten, count = _replace_exact_json_symbol(nested, old, new)
-            output_key = new if str(key) == old else str(key)
-            replacements += count + int(output_key != str(key)); result[output_key] = rewritten
-        return result, replacements
-    if isinstance(value, list):
-        result = []; replacements = 0
-        for nested in value:
-            rewritten, count = _replace_exact_json_symbol(nested, old, new)
-            result.append(rewritten); replacements += count
-        return result, replacements
-    if isinstance(value, str) and value == old:
-        return new, 1
-    return deepcopy(value), 0
-
-
-def _set_unambiguous_property(target: MutableMapping[str, Any], property_name: str, value: Any) -> None:
-    path = [segment for segment in str(property_name).split(".") if segment]
-    if not path:
-        raise ValueError("Property name is required.")
-    if len(path) > 1:
-        current: MutableMapping[str, Any] = target
-        for segment in path[:-1]:
-            child = current.get(segment)
-            if not isinstance(child, MutableMapping):
-                raise KeyError(f"Unknown nested property path: {property_name}")
-            current = child
-        if path[-1] not in current:
-            raise KeyError(f"Unknown property: {property_name}")
-        current[path[-1]] = deepcopy(value)
-        return
-    name = path[0]
-    matches: list[MutableMapping[str, Any]] = []
-
-    def visit(node: MutableMapping[str, Any]) -> None:
-        if name in node:
-            matches.append(node)
-        for child in node.values():
-            if isinstance(child, MutableMapping):
-                visit(child)
-
-    visit(target)
-    if not matches:
-        raise KeyError(f"Unknown property: {property_name}")
-    if len(matches) > 1:
-        raise ValueError(f"Property '{property_name}' is ambiguous; provide its dotted path.")
-    matches[0][name] = deepcopy(value)
+        _write_asset_json(path, payload)
 
 
 def open_editor_api(project_root: str | Path, **options: Any) -> TCEditorAPI:

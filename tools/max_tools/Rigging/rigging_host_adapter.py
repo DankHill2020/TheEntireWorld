@@ -26,9 +26,6 @@ RIG_BEHAVIOR_REVISION = 8
 
 def reload_dependencies() -> int:
     """Refresh the shared portable contract used by this live Max host."""
-    global CharacterDefinition, FINGER_SLOTS, RiggingOperationResult
-    global auto_map_character, create_rig_mapping_marker, mirror_character_slots, thumb_rig_contract, twist_driver_contract
-    global validate_character_definition
     contract = importlib.reload(importlib.import_module(
         "tech_connector.services.dcc.rigging_workspace_service"
     ))
@@ -1286,34 +1283,6 @@ def _op_rig_create_face_module(payload: dict[str, Any]) -> dict[str, Any]:
     return _op_rig_build_module(payload)
 
 
-def _op_retarget_create_definition(payload: dict[str, Any]) -> dict[str, Any]:
-    definition = _definition(payload["mapping"])
-    return _result(True, "retarget.create_definition", f"Created {definition.name} retarget definition.",
-                   data={"definition": definition.to_dict()})
-
-
-def _op_retarget_validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
-    validation = validate_character_definition(_definition(payload["definition"]), scene_joints()["data"]["joints"])
-    return _result(validation.ok, "retarget.validate_definition",
-                   "Retarget definition is valid." if validation.ok else "Retarget definition needs attention.",
-                   data={"validation": validation.to_dict()}, warnings=validation.warnings)
-
-
-def _op_retarget_solve_pose(payload: dict[str, Any]) -> dict[str, Any]:
-    definition = _definition(payload["target"])
-    changed = []
-    for slot, values in dict(payload["source"]).items():
-        target_name = definition.slots.get(slot)
-        if target_name and isinstance(values, (list, tuple)) and len(values) == 16:
-            target = _node(target_name)
-            target.transform = _matrix_from_values(values)
-            changed.append(str(target.name))
-    return _result(True, "retarget.solve_pose", f"Solved {len(changed)} 3ds Max joints.", changed_ids=changed)
-
-
-_op_retarget_preview = _op_retarget_solve_pose
-
-
 def _op_rig_edit_control_shape(payload: dict[str, Any]) -> dict[str, Any]:
     control = _node(payload["control"])
     shape = str(payload.get("shape") or "")
@@ -1485,6 +1454,31 @@ def _op_rig_restore_connections(payload: dict[str, Any]) -> dict[str, Any]:
         changed.append(str(node.name))
     return _result(True, "rig.restore_connections", f"Restored {len(changed)} 3ds Max module connections.",
                    changed_ids=changed, data={"connections": rows})
+
+
+def _op_retarget_create_definition(payload: dict[str, Any]) -> dict[str, Any]:
+    definition = _definition(payload["mapping"])
+    return _result(True, "retarget.create_definition", f"Created {definition.name} retarget definition.",
+                   data={"definition": definition.to_dict()})
+
+
+def _op_retarget_validate_definition(payload: dict[str, Any]) -> dict[str, Any]:
+    validation = validate_character_definition(_definition(payload["definition"]), scene_joints()["data"]["joints"])
+    return _result(validation.ok, "retarget.validate_definition",
+                   "Retarget definition is valid." if validation.ok else "Retarget definition needs attention.",
+                   data={"validation": validation.to_dict()}, warnings=validation.warnings)
+
+
+def _op_retarget_solve_pose(payload: dict[str, Any]) -> dict[str, Any]:
+    definition = _definition(payload["target"])
+    changed = []
+    for slot, values in dict(payload["source"]).items():
+        target_name = definition.slots.get(slot)
+        if target_name and isinstance(values, (list, tuple)) and len(values) == 16:
+            target = _node(target_name)
+            target.transform = _matrix_from_values(values)
+            changed.append(str(target.name))
+    return _result(True, "retarget.solve_pose", f"Solved {len(changed)} 3ds Max joints.", changed_ids=changed)
 
 
 def _op_retarget_preview(payload: dict[str, Any]) -> dict[str, Any]:

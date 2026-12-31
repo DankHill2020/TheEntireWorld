@@ -13,6 +13,9 @@ Documentation or callability alone never becomes a production-readiness claim.
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import lru_cache
+import json
+from pathlib import Path
 from typing import Any
 
 from tech_connector.game_engine.integration.dcc_host_qualification_service import (
@@ -37,6 +40,37 @@ from tech_connector.services.official_api_reference_service import (
 
 
 CAPABILITY_MANIFEST_SCHEMA = "tech_connector.dcc_capability_manifest.v1"
+
+
+@lru_cache(maxsize=1)
+def _community_requirements_file(path: str, revision: int) -> dict[str, Any]:
+    payload=json.loads(Path(path).read_text(encoding='utf-8'))
+    if (not isinstance(payload,dict) or not isinstance(payload.get('sources'),dict)
+            or not isinstance(payload.get('workflows'),list)
+            or any(not isinstance(row,dict) for row in payload['workflows'])
+            or any(not isinstance(payload.get(key),str) for key in ('schema','method','qualification_policy'))):
+        raise ValueError('Malformed optional community requirements catalog')
+    return payload
+
+
+def community_workflow_requirements(host: str = '') -> dict[str, Any]:
+    """Expose researched user needs separately from executable/qualified tools.
+
+    Optional documentation data never gates normal host discovery or execution.
+    It supplies acceptance ideas, not trusted scripts or extra user authority.
+    """
+    path=Path(__file__).resolve().parents[2]/'docs/COMMUNITY_WORKFLOW_REQUIREMENTS.json'
+    try:
+        payload=_community_requirements_file(str(path),path.stat().st_mtime_ns)
+    except (OSError,ValueError):
+        return {'available':False,'qualification':'requirements_only','workflows':[],'sources':{}}
+    rows=[row for row in payload.get('workflows',[]) if not host or row.get('host')==host]
+    source_ids={key for row in rows for key in row.get('sources',[])}
+    # Return independent values so a caller cannot mutate shared discovery data.
+    return json.loads(json.dumps({'available':True,'schema':payload['schema'],
+        'qualification':'requirements_only','not_execution_authority':True,
+        'method':payload['method'],'qualification_policy':payload['qualification_policy'],
+        'workflows':rows,'sources':{key:value for key,value in payload['sources'].items() if key in source_ids}}))
 
 _NATIVE_PYTHON_HOSTS = frozenset({
     "maya", "unreal", "blender", "houdini", "motionbuilder",

@@ -12,8 +12,20 @@ def create_rigged_proxy(
     travel_distance: float = 100.0,
 ) -> dict[str, Any]:
     import maya.cmds as cmds
+    import math
+
+    start, end = int(start_frame), int(end_frame)
+    travel = float(travel_distance)
+    if end < start or not math.isfinite(travel):
+        raise ValueError("Choose an ordered frame range and a finite travel distance before creating content.")
 
     prefix = str(name_prefix or "AIStudio_Proxy")
+    import re
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_:]*", prefix):
+        raise ValueError("Choose a valid Maya node-name prefix before building the proxy.")
+    existing = cmds.ls(prefix + "_*") or []
+    if existing:
+        raise RuntimeError("Proxy prefix is already in use; choose a new prefix before creating content: " + prefix)
     mesh = cmds.polyCube(name=f"{prefix}_Mesh", width=10.0, height=20.0, depth=10.0)[0]
     cmds.select(clear=True)
     root = cmds.joint(name=f"{prefix}_Root", position=(0.0, -10.0, 0.0))
@@ -52,9 +64,8 @@ def create_rigged_proxy(
     cmds.connectAttr(material + ".outColor", shading_group + ".surfaceShader", force=True)
     cmds.setAttr(material + ".color", 0.2, 0.5, 0.8, type="double3")
     cmds.sets(mesh, edit=True, forceElement=shading_group)
-    start, end = int(start_frame), max(int(start_frame), int(end_frame))
     cmds.setKeyframe(root, attribute="translateX", time=start, value=0.0)
-    cmds.setKeyframe(root, attribute="translateX", time=end, value=float(travel_distance))
+    cmds.setKeyframe(root, attribute="translateX", time=end, value=travel)
     cmds.setKeyframe(tip, attribute="rotateZ", time=start, value=-20.0)
     cmds.setKeyframe(tip, attribute="rotateZ", time=end, value=20.0)
     cmds.playbackOptions(minTime=start, maxTime=end, animationStartTime=start, animationEndTime=end)
@@ -122,6 +133,9 @@ def inspect_rigged_proxy(
         "maximum_influences": maximum,
         "normalized_vertex_count": vertex_count if normalized else 0,
         "key_times": keys,
+        "animation_start_frame": keys[0] if keys else None,
+        "animation_end_frame": keys[-1] if keys else None,
+        "root_motion_end": float(cmds.getAttr(root + ".translateX", time=end)) if existing[root] else None,
         "shading_groups": shading_groups,
         "parity_checks": {
             "joint hierarchy": hierarchy_ok,

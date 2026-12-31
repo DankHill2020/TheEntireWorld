@@ -89,8 +89,9 @@ class GraphDebugSession:
         self.selected_entity_id = str(selected_entity_id)
         self.last_hot_reload: dict[str, Any] = {}
         self.temporal_recorder = temporal_recorder or default_temporal_debug_recorder()
+        self.timeline_id = TemporalDebugRecorder.new_timeline()
         self._lock = RLock()
-        self.temporal_recorder.checkpoint(0, self._temporal_state())
+        self.temporal_recorder.checkpoint(0, self._temporal_state(), timeline_id=self.timeline_id)
 
     @property
     def program_id(self) -> str:
@@ -151,7 +152,9 @@ class GraphDebugSession:
         with self._lock:
             self.context = self._initial_context.staged_copy(); self.outputs.clear(); self.traces.clear(); self.index = 0
             self.status = "idle"; self.pause_reason = ""; self.error = None; self.revision += 1
+            self.timeline_id = TemporalDebugRecorder.new_timeline()
             self.temporal_recorder.record(
+                timeline_id=self.timeline_id,
                 frame=0,
                 subsystem="gameplay_graph",
                 event_type="session_restarted",
@@ -159,7 +162,7 @@ class GraphDebugSession:
                 entity_id=self.selected_entity_id,
                 correlation_id=self.session_id,
             )
-            self.temporal_recorder.checkpoint(0, self._temporal_state())
+            self.temporal_recorder.checkpoint(0, self._temporal_state(), timeline_id=self.timeline_id)
             self._publish_external_context()
             return self.snapshot()
 
@@ -186,6 +189,8 @@ class GraphDebugSession:
                 self.breakpoints.intersection_update(order)
                 self.status = "paused" if self.index < len(order) else "complete"
                 self.pause_reason = "hot_swap"; self.error = None; self.revision += 1
+                self.timeline_id = TemporalDebugRecorder.new_timeline()
+                self.temporal_recorder.checkpoint(self.index, self._temporal_state(), timeline_id=self.timeline_id)
                 self.last_hot_reload = {"applied": True, "rolled_back": False, "message": "Compatible graph applied.", "revision": self.revision}
             except Exception as exc:
                 self.manifest, self.index, self.status, self.pause_reason, self.error, self.revision, self.breakpoints = checkpoint
@@ -223,6 +228,7 @@ class GraphDebugSession:
             self.context.events.append({"type": "input", "action": action, "value": deepcopy(value)})
             self.context.metadata["last_input_action"] = action
             self.temporal_recorder.record(
+                timeline_id=self.timeline_id,
                 frame=self.index,
                 subsystem="input",
                 event_type="action",
@@ -280,6 +286,7 @@ class GraphDebugSession:
             duration_ms = (time.perf_counter() - started) * 1000.0
             self.traces.append(GraphNodeTrace(node_id, operation, duration_ms, tuple(sorted(inputs)), _summarize(result)))
             self.temporal_recorder.record(
+                timeline_id=self.timeline_id,
                 frame=self.index + 1,
                 subsystem="gameplay_graph",
                 event_type="node_executed",
@@ -295,7 +302,7 @@ class GraphDebugSession:
                 changes={f"outputs.{node_id}": {"after": deepcopy(result)}},
             )
             self.index += 1; self.revision += 1
-            self.temporal_recorder.checkpoint(self.index, self._temporal_state())
+            self.temporal_recorder.checkpoint(self.index, self._temporal_state(), timeline_id=self.timeline_id)
         except GraphExecutionError as exc:
             self._fail(exc)
         except Exception as exc:
@@ -304,6 +311,7 @@ class GraphDebugSession:
     def _fail(self, error: GraphExecutionError) -> None:
         self.status = "failed"; self.pause_reason = "error"; self.error = error.to_dict(); self.revision += 1
         self.temporal_recorder.record(
+            timeline_id=self.timeline_id,
             frame=self.index,
             subsystem="gameplay_graph",
             event_type="execution_failed",
@@ -327,6 +335,9 @@ class GraphDebugSession:
     def _temporal_state(self) -> dict[str, Any]:
         return {
             "session_id": self.session_id,
+            "instance_id": self.instance_id,
+            "execution_mode": self.execution_mode,
+            "timeline_id": self.timeline_id,
             "program_id": self.program_id,
             "instruction_index": self.index,
             "actors": deepcopy(self.context.actors),

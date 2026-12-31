@@ -260,9 +260,16 @@ def create_emitter(asset_path, template="empty", parameters=None):
     applied, rejected = _set_requested_properties(asset, parameters)
     saved = bool(unreal.EditorAssetLibrary.save_loaded_asset(asset, False))
     readback = _readback_asset(unreal, normalized_path)
+    complete = bool(saved and readback.get("exists") and not rejected)
+    if complete:
+        status = "created"
+    elif rejected and saved and readback.get("exists"):
+        status = "created_with_rejected_parameters"
+    else:
+        status = "created_but_save_or_readback_failed"
     return _result(
-        ok=bool(saved and readback.get("exists")),
-        status="created" if saved and readback.get("exists") else "created_but_save_or_readback_failed",
+        ok=complete,
+        status=status,
         asset_path=normalized_path,
         template=template,
         template_asset=template_asset.get_path_name() if template_asset else "",

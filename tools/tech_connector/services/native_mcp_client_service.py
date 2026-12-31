@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import hashlib
+import json
 import os
 import re
 import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
 from tech_connector.services.mcp_config_service import McpConfigError, load_mcp_servers
+from tech_connector.services.tool_retrieval_service import explicit_tool_names, rank_inventory
 
 
 _ENV_PATTERNS = (
@@ -156,6 +161,47 @@ def _serialize(value: Any) -> Any:
     return value
 
 
+async def _listed_tools(session):
+    tools = {}
+    seen = set()
+    page = await session.list_tools()
+    while True:
+        for item in page.tools or []:
+            if item.name in tools:
+                raise ValueError(f"Ambiguous MCP tool name: {item.name}")
+            tools[item.name] = item
+        cursor = getattr(page, "nextCursor", None)
+        if not cursor:
+            return tools
+        if cursor in seen:
+            raise ValueError("MCP tool discovery returned a repeated page cursor.")
+        seen.add(cursor)
+        from mcp.types import PaginatedRequestParams
+        page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+
+
+def _schema_finding(schema, value, direction):
+    from jsonschema import Draft202012Validator, SchemaError
+    from referencing import Registry
+    from referencing.exceptions import Unresolvable
+
+    try:
+        Draft202012Validator.check_schema(schema)
+        finding = next(Draft202012Validator(schema, registry=Registry()).iter_errors(value), None)
+    except (SchemaError, Unresolvable, TypeError, ValueError) as exc:
+        return "invalid_tool_contract", f"Cannot validate the tool's {direction} schema ({type(exc).__name__})."
+    if finding:
+        status = "invalid_arguments" if direction == "input" else "invalid_result"
+        detail = f"violates {finding.validator}"
+        if finding.validator == "required" and isinstance(finding.instance, dict):
+            missing = [name for name in finding.validator_value if name not in finding.instance]
+            detail = "requires " + ", ".join(missing)
+        elif finding.validator == "type":
+            detail = f"expects type {finding.validator_value}"
+        return status, f"Tool {direction} at {finding.json_path} {detail}."
+    return None
+
+
 def _redact_sensitive(value: Any) -> Any:
     if isinstance(value, dict):
         redacted = {}
@@ -199,6 +245,11 @@ def _run_async(coro):
     return result[0]
 
 
+@dataclass
+class _DispatchState:
+    mutation_sent: bool = False
+
+
 class NativeMcpClientService:
     """Connect to configured MCP servers without routing the model through MCPHost."""
 
@@ -225,19 +276,6 @@ class NativeMcpClientService:
             with _INVENTORY_CACHE_LOCK:
                 _INVENTORY_CACHE[self._connection_key(server)] = (time.monotonic(), dict(result))
 
-    def _cached_descriptor(self, server: str, tool: str) -> dict[str, Any] | None:
-        with _INVENTORY_CACHE_LOCK:
-            cached = _INVENTORY_CACHE.get(self._connection_key(server))
-        if not cached or time.monotonic() - cached[0] > 300.0:
-            return None
-        return next(
-            (
-                dict(item)
-                for item in cached[1].get("tools") or []
-                if str(item.get("name") or "") == str(tool or "")
-            ),
-            None,
-        )
 
     def _cached_inventory(self, server: str) -> dict[str, Any] | None:
         with _INVENTORY_CACHE_LOCK:
@@ -280,12 +318,17 @@ class NativeMcpClientService:
         timeout: float = 4.0,
         cache_ttl: float = 300.0,
         max_tools: int = 128,
+        selected_server: str | None = None,
+        query: str | None = None,
+        offset: int = 0,
+        include_explicit: bool = False,
     ) -> dict[str, Any]:
         """Return a credential-free capability packet for prompt planning.
 
-        Server names are always cheap to report. Live tool discovery is limited
-        to a server explicitly named by the prompt, or the sole configured
-        server when the prompt explicitly asks for MCP.
+        The original prompt selects the provider. Follow-ups pin its exact ID
+        and search the full inventory locally. Query text never selects a server.
+        Planner pages retain exact IDs beyond the fuzzy recommendation budget.
+        Explicit pagination clients retain the requested page size by default.
         """
         servers = self.configured_servers()
         packet: dict[str, Any] = {
@@ -298,8 +341,68 @@ class NativeMcpClientService:
         }
         normalized = str(prompt or "").casefold()
         explicit_mcp = bool(re.search(r"\bmcp\b", normalized))
-        named = [item for item in servers if str(item["name"]).casefold() in normalized]
-        selected = named[0] if len(named) == 1 else (servers[0] if explicit_mcp and len(servers) == 1 else None)
+        named = [item for item in servers if re.search(
+            r"(?<![\w.-])" + re.escape(str(item["name"]).casefold()) + r"(?![\w-]|\.\w)", normalized)]
+
+        def requires_opt_in(item):
+            return "ludus" in re.sub(r"[^a-z0-9]+", "", str(item["name"]).casefold())
+
+        if not named and re.search(r"(?<![a-z0-9])ludus(?![a-z0-9])", normalized):
+            # Ludus is a paid, explicitly opt-in provider. It may be used when
+            # named by the user (or selected elsewhere in transport settings),
+            # but an ordinary Unreal prompt must not silently choose it.
+            ludus_servers = [item for item in servers if requires_opt_in(item)]
+            if len(ludus_servers) == 1:
+                named = ludus_servers
+        if not named:
+            # DCC prompts normally name the application, not the configured
+            # server id (for example "Unreal" vs ``third_party_unreal``).
+            # Match well-known host tokens to server ids so capable vendor MCPs
+            # are available to the planner without requiring the user to say MCP.
+            host_aliases = {
+                "unreal": ("unreal", "ue5", "enginewire"),
+                "blender": ("blender",),
+                "maya": ("maya",),
+                "houdini": ("houdini",),
+                "motionbuilder": ("motionbuilder", "mobu"),
+                "3dsmax": ("3ds max", "3dsmax", "maxscript"),
+                "substance": ("substance painter", "substance"),
+                "photoshop": ("photoshop",),
+                "gimp": ("gimp",),
+                "unity": ("unity",),
+                "godot": ("godot",),
+            }
+            mentioned = {
+                key
+                for key, aliases in host_aliases.items()
+                if any(re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", normalized) for alias in aliases)
+            }
+            if len(mentioned) == 1:
+                host_key = next(iter(mentioned))
+                candidates = [
+                    item
+                    for item in servers
+                    if not requires_opt_in(item) and any(
+                        alias.replace(" ", "") in re.sub(r"[^a-z0-9]+", "", str(item["name"]).casefold())
+                        for alias in host_aliases[host_key]
+                    )
+                ]
+                if len(candidates) == 1:
+                    named = candidates
+        sole_server = servers[0] if len(servers) == 1 else None
+        sole_is_paid_opt_in = bool(sole_server and requires_opt_in(sole_server))
+        selected = (
+            named[0]
+            if len(named) == 1
+            else (
+                sole_server
+                if explicit_mcp and sole_server is not None and not sole_is_paid_opt_in
+                else None
+            )
+        )
+        if selected_server is not None and (selected is None or selected["name"] != selected_server):
+            packet["discovery_status"] = "selection_changed"
+            return packet
         if selected is None or (not explicit_mcp and not named):
             return packet
 
@@ -334,25 +437,43 @@ class NativeMcpClientService:
         if not listing.get("ok"):
             packet["discovery_error"] = str(listing.get("error") or "Tool discovery failed.")
             return packet
+        if listing.get("server", server) != server:
+            packet.update(discovery_status="selection_changed", selected_server="")
+            return packet
+        tools = list(listing.get("tools") or [])
+        # Don't mix contracts across pages if the connection or inventory
+        # was replaced while a model was planning.
+        packet["inventory_revision"] = hashlib.sha256(json.dumps(
+            (cache_key, tools), sort_keys=True, default=str, separators=(",", ":")
+        ).encode()).hexdigest()
+        start, size = max(0, int(offset)), max(0, int(max_tools))
+        search = str(query or prompt or "")
+        if include_explicit and size and not start:
+            named_tools = explicit_tool_names(search, (r.get("name") for r in tools), provider=server)
+            size = max(size, len(set(named_tools)))
+        if size and (query or start or len(tools) > size):
+            tools = rank_inventory(tools, search, provider=server)
         compact_tools = []
-        for item in list(listing.get("tools") or [])[: max(0, int(max_tools))]:
+        for item in tools[start:start + size]:
             annotations = dict(item.get("annotations") or {})
+            output = item.get("outputSchema", item.get("output_schema"))
             compact_tools.append(
                 {
                     "name": str(item.get("name") or ""),
                     "description": str(item.get("description") or "")[:240],
-                    "input_schema": dict(item.get("inputSchema") or item.get("input_schema") or {}),
-                    "read_only": bool(
-                        annotations.get("readOnlyHint") or annotations.get("read_only_hint")
-                    ),
+                    "input_schema": deepcopy(item.get("inputSchema") or item.get("input_schema") or {}),
+                    **({"output_schema": deepcopy(output)} if isinstance(output, dict) else {}),
+                    "read_only": annotations.get("readOnlyHint", annotations.get("read_only_hint")) is True,
                     "destructive": bool(
                         annotations.get("destructiveHint") or annotations.get("destructive_hint")
                     ),
                 }
             )
         packet["tools"] = compact_tools
-        packet["tool_count"] = int(listing.get("tool_count") or len(compact_tools))
+        packet["tool_count"] = max(len(tools), int(listing.get("tool_count") or 0))
         packet["truncated"] = packet["tool_count"] > len(compact_tools)
+        packet["offset"] = start
+        packet["next_offset"] = start + size if size and start + size < len(tools) else None
         return packet
 
     def call_tool(
@@ -365,16 +486,19 @@ class NativeMcpClientService:
         require_read_only: bool = False,
     ) -> dict[str, Any]:
         if self._persistent:
-            return _PERSISTENT_SESSION_POOL.run(
-                self._call_tool_persistent(
-                    server,
-                    tool,
-                    dict(arguments or {}),
+            request_id = str(uuid.uuid4())
+            try:
+                return _PERSISTENT_SESSION_POOL.run(
+                    self._call_tool_persistent(
+                        server, tool, dict(arguments or {}), timeout=float(timeout),
+                        require_read_only=bool(require_read_only), request_id=request_id,
+                    ),
                     timeout=float(timeout),
-                    require_read_only=bool(require_read_only),
-                ),
-                timeout=float(timeout),
-            )
+                )
+            except TimeoutError:
+                # Cancellation of a local waiter cannot retract an in-flight RPC.
+                return self._communication_failure(server, tool, request_id, require_read_only,
+                                                   "MCP request deadline expired.")
         return _run_async(
             self._call_tool(
                 server,
@@ -408,8 +532,8 @@ class NativeMcpClientService:
             try:
                 reused = key in _PERSISTENT_SESSION_POOL._entries
                 session = await self._persistent_session(name, spec)
-                response = await asyncio.wait_for(session.list_tools(), timeout=timeout)
-                tools = [_serialize(item) for item in list(response.tools or [])]
+                listing = await asyncio.wait_for(_listed_tools(session), timeout=timeout)
+                tools = [_serialize(item) for item in listing.values()]
                 return {
                     "schema": "tech_connector.native_mcp_tools.v1",
                     "ok": True,
@@ -436,6 +560,17 @@ class NativeMcpClientService:
             "error": last_error or "MCP tool discovery failed.",
         }
 
+    @staticmethod
+    def _communication_failure(server, tool, request_id, read_only, message):
+        return {
+            "schema": "tech_connector.native_mcp_receipt.v1",
+            "ok": False, "status": "failed" if read_only else "outcome_unknown",
+            "failure_category": "communication_failure", "request_id": request_id,
+            "server": server, "tool": tool, "retryable": read_only,
+            "requires_reconciliation": not read_only,
+            "error": message or "MCP connection closed without a result.",
+        }
+
     async def _call_tool_persistent(
         self,
         server: str,
@@ -444,18 +579,19 @@ class NativeMcpClientService:
         *,
         timeout: float,
         require_read_only: bool,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         name, spec = self._server_spec(server)
         key = self._connection_key(name)
         requested_tool = str(tool or "").strip()
-        request_id = str(uuid.uuid4())
+        request_id = request_id or str(uuid.uuid4())
         started = time.perf_counter()
+        dispatch = _DispatchState()
         for attempt in range(2):
             try:
                 reused = key in _PERSISTENT_SESSION_POOL._entries
                 session = await self._persistent_session(name, spec)
-                cached_descriptor = self._cached_descriptor(name, requested_tool)
-                return await self._call_tool_on_session(
+                receipt = await self._call_tool_on_session(
                     session,
                     name,
                     requested_tool,
@@ -465,10 +601,17 @@ class NativeMcpClientService:
                     request_id=request_id,
                     started=started,
                     connection_reused=reused,
-                    descriptor=cached_descriptor,
+                    dispatch=dispatch,
                 )
+                if receipt.get("requires_reconciliation"):
+                    await _PERSISTENT_SESSION_POOL.invalidate(key)
+                receipt["attempts"] = attempt + 1
+                return receipt
             except Exception as exc:
                 await _PERSISTENT_SESSION_POOL.invalidate(key)
+                if dispatch.mutation_sent:
+                    return {**self._communication_failure(name, requested_tool, request_id, False, str(exc)),
+                            "attempts": attempt + 1, "elapsed_ms": round((time.perf_counter() - started) * 1000, 3)}
                 if attempt == 0:
                     await asyncio.sleep(0.05)
                     continue
@@ -490,8 +633,8 @@ class NativeMcpClientService:
         for attempt in range(2):
             try:
                 async with self._connector(spec) as session:
-                    response = await asyncio.wait_for(session.list_tools(), timeout=timeout)
-                    tools = [_serialize(item) for item in list(response.tools or [])]
+                    listing = await asyncio.wait_for(_listed_tools(session), timeout=timeout)
+                    tools = [_serialize(item) for item in listing.values()]
                     return {
                         "schema": "tech_connector.native_mcp_tools.v1",
                         "ok": True,
@@ -529,9 +672,11 @@ class NativeMcpClientService:
         requested_tool = str(tool or "").strip()
         request_id = str(uuid.uuid4())
         started = time.perf_counter()
+        receipt = None
+        dispatch = _DispatchState()
         try:
             async with self._connector(spec) as session:
-                return await self._call_tool_on_session(
+                receipt = await self._call_tool_on_session(
                     session,
                     name,
                     requested_tool,
@@ -541,8 +686,15 @@ class NativeMcpClientService:
                     request_id=request_id,
                     started=started,
                     connection_reused=False,
+                    dispatch=dispatch,
                 )
+            return receipt
         except Exception as exc:
+            if receipt is not None:
+                # Teardown failed after receiving a definitive response.
+                return {**receipt, "disconnect_warning": str(exc)}
+            if dispatch.mutation_sent:
+                return self._communication_failure(name, requested_tool, request_id, False, str(exc))
             return {
                 "schema": "tech_connector.native_mcp_receipt.v1",
                 "ok": False,
@@ -566,11 +718,10 @@ class NativeMcpClientService:
         request_id: str,
         started: float,
         connection_reused: bool,
-        descriptor: Any | None = None,
+        dispatch: _DispatchState,
     ) -> dict[str, Any]:
-        if descriptor is None:
-            listing = await asyncio.wait_for(session.list_tools(), timeout=min(timeout, 15.0))
-            descriptor = next((item for item in listing.tools or [] if item.name == requested_tool), None)
+        listing = await asyncio.wait_for(_listed_tools(session), timeout=min(timeout, 15.0))
+        descriptor = listing.get(requested_tool)
         if descriptor is None:
             return {
                 "ok": False,
@@ -585,7 +736,7 @@ class NativeMcpClientService:
             if isinstance(descriptor, dict)
             else getattr(descriptor, "annotations", None) or {}
         )
-        read_only = bool(annotations.get("readOnlyHint") or annotations.get("read_only_hint"))
+        read_only = annotations.get("readOnlyHint", annotations.get("read_only_hint")) is True
         if require_read_only and not read_only:
             return {
                 "ok": False,
@@ -595,25 +746,61 @@ class NativeMcpClientService:
                 "tool": requested_tool,
                 "error": "The MCP server did not declare this tool read-only. Use the approved MCP call path.",
             }
-        response = await asyncio.wait_for(
-            session.call_tool(requested_tool, arguments),
-            timeout=timeout,
-        )
-        is_error = bool(getattr(response, "isError", False) or getattr(response, "is_error", False))
+        descriptor_data = _serialize(descriptor)
+        schema = (descriptor_data.get("inputSchema", descriptor_data.get("input_schema"))
+                  if isinstance(descriptor_data, dict) else getattr(descriptor, "inputSchema", None))
+        finding = (_schema_finding(schema, arguments, "input") if schema is not None else
+                   ("invalid_tool_contract", "The tool did not declare an input schema."))
+        if finding:
+            return {"ok": False, "status": finding[0], "request_id": request_id,
+                    "server": name, "tool": requested_tool, "retryable": False, "error": finding[1]}
+        dispatch.mutation_sent = not read_only
+        try:
+            response = await asyncio.wait_for(session.call_tool(requested_tool, arguments), timeout=timeout)
+            if response is None or not hasattr(response, "isError") and not hasattr(response, "is_error"):
+                raise ValueError("The MCP server returned no recognizable tool result.")
+            is_error = bool(getattr(response, "isError", False) or getattr(response, "is_error", False))
+            content = _serialize(getattr(response, "content", []) or [])
+            structured = _serialize(getattr(response, "structuredContent", None))
+            if structured is None:
+                structured = _serialize(getattr(response, "structured_content", None))
+        except Exception as exc:
+            if read_only and require_read_only:
+                raise
+            receipt = self._communication_failure(name, requested_tool, request_id, read_only, str(exc))
+            receipt["elapsed_ms"] = round((time.perf_counter() - started) * 1000.0, 3)
+            return receipt
+        logical = structured
+        if logical is None and len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text":
+            logical = content[0].get("text")
+        if logical is not None:
+            from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+            host_ok, _ = HostMcpFacade._normalize_response((True, logical), mutating=not read_only)
+            is_error = is_error or not host_ok
+        elif not read_only and not content:
+            is_error = True
+        output_schema = (descriptor_data.get("outputSchema", descriptor_data.get("output_schema"))
+                         if isinstance(descriptor_data, dict) else getattr(descriptor, "outputSchema", None))
+        if not is_error and output_schema is not None:
+            finding = _schema_finding(output_schema, structured, "output")
+            if finding:
+                return {"ok": False, "status": finding[0], "error": finding[1], "retryable": False,
+                        "request_id": request_id, "server": name, "tool": requested_tool,
+                        "requires_reconciliation": not read_only}
         return {
             "schema": "tech_connector.native_mcp_receipt.v1",
             "ok": not is_error,
             "status": "completed" if not is_error else "failed",
+            "verification": "reported_by_host" if not is_error else "unverified",
             "request_id": request_id,
             "server": name,
             "tool": requested_tool,
             "read_only": read_only,
             "arguments": _redact_sensitive(arguments),
-            "content": _serialize(getattr(response, "content", []) or []),
-            "structured_content": _serialize(
-                getattr(response, "structuredContent", None)
-                or getattr(response, "structured_content", None)
-            ),
+            "content": content,
+            "structured_content": structured,
+            "retryable": False,
+            "requires_reconciliation": is_error and not read_only,
             "connection_reused": connection_reused,
             "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
         }

@@ -393,6 +393,33 @@ def _capability_catalog_records(
     return [*authoritative, *candidates]
 
 
+def _identifier_terms(value: str) -> set[str]:
+    terms: set[str] = set()
+    for identifier in re.findall(
+        r"[A-Za-z_][A-Za-z0-9_]+",
+        str(value or ""),
+    ):
+        for token in identifier.replace("_", " ").split():
+            normalized = token.casefold()
+            if len(normalized) >= 3 and normalized not in _STOP_WORDS:
+                terms.add(normalized)
+    return terms
+
+
+def _terms_are_related(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    minimum_length = min(len(left), len(right))
+    if minimum_length < 5:
+        return False
+    common_length = 0
+    for left_character, right_character in zip(left, right):
+        if left_character != right_character:
+            break
+        common_length += 1
+    return common_length >= min(6, minimum_length)
+
+
 def _host_adapter_capability_records(
     text: str,
     *,
@@ -402,32 +429,7 @@ def _host_adapter_capability_records(
 ) -> list[dict[str, Any]]:
     """Return verified adapter members ranked by requested capability terms."""
 
-    def normalized_identifier_terms(value: str) -> set[str]:
-        terms: set[str] = set()
-        for identifier in re.findall(
-            r"[A-Za-z_][A-Za-z0-9_]+",
-            str(value or ""),
-        ):
-            for token in identifier.replace("_", " ").split():
-                normalized = token.casefold()
-                if len(normalized) >= 3 and normalized not in _STOP_WORDS:
-                    terms.add(normalized)
-        return terms
-
-    def terms_are_semantically_related(left: str, right: str) -> bool:
-        if left == right:
-            return True
-        minimum_length = min(len(left), len(right))
-        if minimum_length < 5:
-            return False
-        common_length = 0
-        for left_character, right_character in zip(left, right):
-            if left_character != right_character:
-                break
-            common_length += 1
-        return common_length >= min(6, minimum_length)
-
-    request_terms = normalized_identifier_terms(str(text or ""))
+    request_terms = _identifier_terms(str(text or ""))
     weak_terms = {
         "check",
         "create",
@@ -499,12 +501,12 @@ def _host_adapter_capability_records(
             if not member_qualname:
                 continue
             member_name = member_qualname.rsplit(".", 1)[-1]
-            member_terms = normalized_identifier_terms(member_name)
+            member_terms = _identifier_terms(member_name)
             matched_member_terms = {
                 member_term
                 for member_term in member_terms
                 if any(
-                    terms_are_semantically_related(
+                    _terms_are_related(
                         member_term,
                         request_term,
                     )
@@ -1021,6 +1023,24 @@ def _installed_records(
     return records
 
 
+def _symbol_search_terms(value: str) -> set[str]:
+    normalized_value = re.sub(
+        r"^Q(?=[A-Z])",
+        "",
+        str(value or ""),
+    )
+    separated = re.sub(
+        r"([a-z0-9])([A-Z])",
+        r"\1 \2",
+        normalized_value,
+    )
+    return {
+        token.casefold()
+        for token in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,}", separated)
+        if token.casefold() not in {"abstract", "gui", "qt"}
+    }
+
+
 def _installed_qt_capability_records(
     text: str,
     *,
@@ -1073,23 +1093,6 @@ def _installed_qt_capability_records(
     expanded_terms = set(source_terms)
     for term in source_terms:
         expanded_terms.update(capability_expansions.get(term, set()))
-
-    def symbol_terms(value: str) -> set[str]:
-        normalized_value = re.sub(
-            r"^Q(?=[A-Z])",
-            "",
-            str(value or ""),
-        )
-        separated = re.sub(
-            r"([a-z0-9])([A-Z])",
-            r"\1 \2",
-            normalized_value,
-        )
-        return {
-            token.casefold()
-            for token in re.findall(r"[A-Za-z][A-Za-z0-9_]{1,}", separated)
-            if token.casefold() not in {"abstract", "gui", "qt"}
-        }
 
     ranked: list[tuple[int, dict[str, Any]]] = []
     requires_worker_bundle = bool(re.search(
@@ -1205,13 +1208,13 @@ def _installed_qt_capability_records(
                     class_value = getattr(module, class_name)
                 except (AttributeError, RuntimeError):
                     continue
-                class_overlap = symbol_terms(class_name) & expanded_terms
-                class_terms = symbol_terms(class_name)
+                class_overlap = _symbol_search_terms(class_name) & expanded_terms
+                class_terms = _symbol_search_terms(class_name)
                 if not class_overlap or class_terms - expanded_terms:
                     continue
                 class_original_overlap = class_overlap & source_terms
                 class_unmatched_terms = (
-                    symbol_terms(class_name) - expanded_terms
+                    _symbol_search_terms(class_name) - expanded_terms
                 )
                 class_relevance = max(
                     1,
@@ -1260,13 +1263,13 @@ def _installed_qt_capability_records(
                         member_value = getattr(class_value, member_name)
                     except (AttributeError, RuntimeError):
                         continue
-                    member_overlap = symbol_terms(member_name) & expanded_terms
+                    member_overlap = _symbol_search_terms(member_name) & expanded_terms
                     if not member_overlap:
                         continue
                     if not callable(member_value):
                         continue
                     unmatched_member_terms = (
-                        symbol_terms(member_name) - expanded_terms
+                        _symbol_search_terms(member_name) - expanded_terms
                     )
                     member_original_overlap = member_overlap & source_terms
                     relevance_score = max(
@@ -1899,53 +1902,55 @@ def _catalog_records(
     return records
 
 
+def _official_domains_for_query(query: str) -> list[str]:
+    lowered = query.casefold()
+    if lowered.startswith("unreal."):
+        return ["dev.epicgames.com"]
+    if lowered.startswith(("maya.", "cmds.", "pyfbsdk.")):
+        return ["help.autodesk.com"]
+    if lowered.startswith("bpy."):
+        return ["docs.blender.org"]
+    if lowered.startswith(("pyside", "pyqt", "qt.")):
+        return ["doc.qt.io"]
+    if lowered.startswith(
+        ("pathlib.", "typing.", "json.", "tempfile.", "threading.")
+    ):
+        return ["docs.python.org"]
+    return []
+
+
+def _signature_from_verified_claims(
+    query: str,
+    claims: Iterable[dict[str, Any]],
+) -> tuple[str, str, str]:
+    terminal = query.rsplit(".", 1)[-1]
+    pattern = re.compile(
+        rf"\b(?:{re.escape(query)}|{re.escape(terminal)})"
+        r"\s*\([^()\n]{0,800}\)",
+        flags=re.IGNORECASE,
+    )
+    for claim in claims:
+        source_text = " ".join(
+            str(claim.get(field) or "")
+            for field in ("claim", "supporting_quote")
+        )
+        match = pattern.search(source_text)
+        if match:
+            source = dict(claim.get("source") or {})
+            return (
+                match.group(0),
+                str(claim.get("supporting_quote") or ""),
+                str(source.get("url") or claim.get("url") or ""),
+            )
+    return "", "", ""
+
+
 def _official_api_records(
     queries: Iterable[str],
     *,
     limit: int,
 ) -> list[dict[str, Any]]:
     """Research explicit unresolved APIs without promoting search results."""
-
-    def official_domains(query: str) -> list[str]:
-        lowered = query.casefold()
-        if lowered.startswith("unreal."):
-            return ["dev.epicgames.com"]
-        if lowered.startswith(("maya.", "cmds.", "pyfbsdk.")):
-            return ["help.autodesk.com"]
-        if lowered.startswith("bpy."):
-            return ["docs.blender.org"]
-        if lowered.startswith(("pyside", "pyqt", "qt.")):
-            return ["doc.qt.io"]
-        if lowered.startswith(
-            ("pathlib.", "typing.", "json.", "tempfile.", "threading.")
-        ):
-            return ["docs.python.org"]
-        return []
-
-    def verified_signature(
-        query: str,
-        claims: Iterable[dict[str, Any]],
-    ) -> tuple[str, str, str]:
-        terminal = query.rsplit(".", 1)[-1]
-        pattern = re.compile(
-            rf"\b(?:{re.escape(query)}|{re.escape(terminal)})"
-            r"\s*\([^()\n]{0,800}\)",
-            flags=re.IGNORECASE,
-        )
-        for claim in claims:
-            source_text = " ".join(
-                str(claim.get(field) or "")
-                for field in ("claim", "supporting_quote")
-            )
-            match = pattern.search(source_text)
-            if match:
-                source = dict(claim.get("source") or {})
-                return (
-                    match.group(0),
-                    str(claim.get("supporting_quote") or ""),
-                    str(source.get("url") or claim.get("url") or ""),
-                )
-        return "", "", ""
 
     records: list[dict[str, Any]] = []
     for query in list(queries)[:2]:
@@ -1987,7 +1992,7 @@ def _official_api_records(
                     search_public_sources,
                 )
 
-                domains = official_domains(query)
+                domains = _official_domains_for_query(query)
                 search_result = search_public_sources(
                     f"{query} Python API exact owner signature arguments",
                     official_only=False,
@@ -2015,7 +2020,7 @@ def _official_api_records(
         cached = _OFFICIAL_API_CACHE[query]
         if not cached.get("ok"):
             continue
-        signature, supporting_quote, source_url = verified_signature(
+        signature, supporting_quote, source_url = _signature_from_verified_claims(
             query,
             cached.get("claims") or [],
         )
@@ -2668,6 +2673,20 @@ def resolve_runtime_api_evidence(
     return None
 
 
+def _is_authoritative_source(row: Mapping[str, Any]) -> bool:
+    provider = str(row.get("provider") or "")
+    return bool(
+        row.get("authoritative_signature")
+        and row.get("signature")
+        and (
+            row.get("confidence") == "exact"
+            or provider == "official_public_api_research"
+            or provider.startswith("unreal_capability_graph:")
+            or provider == "installed_package_inspection"
+        )
+    )
+
+
 def resolve_runtime_api_record(
     api_path: str,
     *,
@@ -2695,23 +2714,10 @@ def resolve_runtime_api_record(
         limit=16,
     )
 
-    def is_authoritative(row: Mapping[str, Any]) -> bool:
-        provider = str(row.get("provider") or "")
-        return bool(
-            row.get("authoritative_signature")
-            and row.get("signature")
-            and (
-                row.get("confidence") == "exact"
-                or provider == "official_public_api_research"
-                or provider.startswith("unreal_capability_graph:")
-                or provider == "installed_package_inspection"
-            )
-        )
-
     authoritative_rows = [
         dict(row)
         for row in packet.get("evidence") or []
-        if isinstance(row, Mapping) and is_authoritative(row)
+        if isinstance(row, Mapping) and _is_authoritative_source(row)
     ]
     for row in authoritative_rows:
         if str(row.get("qualified_name") or "").strip().casefold() == target:

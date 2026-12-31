@@ -90,6 +90,25 @@ def author_task_graph(
     """
     import unreal
 
+    blackboard = unreal.EditorAssetLibrary.load_asset(blackboard_path)
+    if blackboard is None or not isinstance(blackboard, unreal.BlackboardData):
+        raise ValueError("Mixed task graphs require a valid Blackboard Data asset")
+    entries = {str(entry.get_editor_property("entry_name")).casefold(): entry
+               for entry in blackboard.get_editor_property("keys")}
+    for task in list(tasks or []):
+        if str(task.get("type") or "").casefold() not in {"move_to", "moveto"}:
+            continue
+        key = str(task.get("blackboard_key") or "")
+        entry = entries.get(key.casefold())
+        if entry is None:
+            raise ValueError("Move To Blackboard key was not found: " + key)
+        key_type = entry.get_editor_property("key_type")
+        key_class_path = str(key_type.get_class().get_path_name()) if key_type else ""
+        if key_class_path == "/Script/AIModule.BlackboardKeyType_Vector":
+            continue
+        base_class = key_type.get_editor_property("BaseClass") if key_class_path == "/Script/AIModule.BlackboardKeyType_Object" else None
+        if base_class is None or not unreal.MathLibrary.class_is_child_of(base_class, unreal.Actor.static_class()):
+            raise ValueError("Move To key " + key + " requires Vector or Object with base_class=/Script/Engine.Actor (or an Actor subclass)")
     bridge = getattr(unreal, "AIStudioBridgeLibrary", None)
     if bridge is None or not hasattr(bridge, "author_behavior_tree_task_graph"):
         return json.dumps({

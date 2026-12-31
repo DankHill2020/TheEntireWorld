@@ -21,6 +21,7 @@ from tech_connector.bridges.session_authorization import validate_bridge_session
 request_queue = queue.Queue()
 PORT = int(os.environ.get("UNREAL_HTTP_PORT", "12347"))
 MAX_REQUEST_WAIT_SECONDS = float(os.environ.get("UNREAL_HTTP_MAX_WAIT_SECONDS", "120"))
+PUBLISH_DISCOVERY = os.environ.get("TECH_CONNECTOR_BRIDGE_PUBLISH_DISCOVERY", "1") != "0"
 _server_lock = threading.Lock()
 _server_thread = None
 _http_server = None
@@ -39,7 +40,7 @@ def _write_bridge_status(status):
     except Exception:
         pass
     local_appdata = os.environ.get("LOCALAPPDATA", "")
-    if local_appdata:
+    if local_appdata and PUBLISH_DISCOVERY:
         paths.append(
             os.path.join(
                 local_appdata,
@@ -89,6 +90,10 @@ def verify_ai_studio_bridge():
 
 
 def _write_port_files(port):
+    # Explicitly bound background qualification sessions must not replace the
+    # user's normal editor in global discovery. Request authorization is unchanged.
+    if not PUBLISH_DISCOVERY:
+        return
     paths = [
         os.path.join(
             tools_dir,

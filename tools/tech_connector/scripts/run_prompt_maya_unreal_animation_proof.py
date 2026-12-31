@@ -17,6 +17,13 @@ import subprocess
 import sys
 from typing import Any
 
+# Direct launches may start outside the depot with an empty PYTHONPATH.
+if __package__ in {None, ""}:
+    _tools_root = str(Path(__file__).resolve().parents[2])
+    if _tools_root not in sys.path:
+        sys.path.insert(0, _tools_root)
+    del _tools_root
+
 from tech_connector.game_engine.integration.dynamic_pipeline_compiler_service import (
     compile_dynamic_pipeline,
 )

@@ -322,27 +322,34 @@ class DetachableTabWidget(QTabWidget):
         tab_id = source.tabBar().tabData(source_index)
         prepare = getattr(widget, "prepare_for_tab_reparent", None)
         finish = getattr(widget, "finish_tab_reparent", None)
-        if callable(prepare):
-            prepare()
-        widget.setUpdatesEnabled(False)
-        widget.hide()
-        source.removeTab(source_index)
-        if source.count() == 0:
-            source.containerEmptied.emit(source)
-        insert_at = self.count() if drop_index < 0 else max(0, min(drop_index, self.count()))
-        new_index = super().insertTab(insert_at, widget, title)
-        self.setTabToolTip(new_index, tooltip)
-        self.tabBar().setTabData(new_index, tab_id or self._tab_id_for_widget(widget, title))
-        self.setCurrentIndex(new_index)
-        self._mark_record_location(title, self.detached_window)
-        if source.detached_window is not None:
-            source.detached_window.close_if_empty()
-        self._emit_current_activated(new_index)
-        if callable(finish):
-            QTimer.singleShot(0, finish)
-        else:
-            widget.setUpdatesEnabled(True)
-            widget.update()
+        # Reparenting finishes inside insertTab. Restore CPU painting here,
+        # even if an activation hook raises. A second event-loop hop left a
+        # mounted but frozen editor when expensive layout events ran first.
+        # The outer detach still leaves the mouse event before moving the
+        # widget, and Garden defers Quick 3D recreation separately.
+        try:
+            if callable(prepare):
+                prepare()
+            widget.setUpdatesEnabled(False)
+            widget.hide()
+            source.removeTab(source_index)
+            if source.count() == 0:
+                source.containerEmptied.emit(source)
+            insert_at = self.count() if drop_index < 0 else max(0, min(drop_index, self.count()))
+            new_index = super().insertTab(insert_at, widget, title)
+            self.setTabToolTip(new_index, tooltip)
+            self.tabBar().setTabData(new_index, tab_id or self._tab_id_for_widget(widget, title))
+            self.setCurrentIndex(new_index)
+            self._mark_record_location(title, self.detached_window)
+            if source.detached_window is not None:
+                source.detached_window.close_if_empty()
+            self._emit_current_activated(new_index)
+        finally:
+            if callable(finish):
+                finish()
+            else:
+                widget.setUpdatesEnabled(True)
+                widget.update()
 
     def _mark_record_location(self, title: str, window: _DetachedTabWindow | None) -> None:
         record = self.root_container._records.get(title)

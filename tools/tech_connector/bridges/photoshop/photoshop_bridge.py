@@ -166,9 +166,12 @@ async function dispatchCommand(cmd) {
             };
         }
         if (command === "batch_play") {
-            if (!params || !params.descriptor) return { ok: false, error: "batch_play requires params.descriptor" };
+            const descriptors = params && Array.isArray(params.descriptors)
+                ? params.descriptors
+                : (params && params.descriptor ? [params.descriptor] : []);
+            if (!descriptors.length) return { ok: false, error: "batch_play requires descriptor or descriptors" };
             const result = await core.executeAsModal(
-                async () => await action.batchPlay([params.descriptor], params.options || {}),
+                async () => await action.batchPlay(descriptors, params.options || {}),
                 { commandName: params.commandName || "Tech Connector BatchPlay" }
             );
             return { ok: true, result: JSON.stringify(result) };

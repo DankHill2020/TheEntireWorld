@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService, AssetOperationReceipt, AssetValidationIssue
 
@@ -232,12 +232,7 @@ class UIDocumentAssetService:
         self._dependency_edges(asset_id, properties)
         payload = json.loads(record.source_path.read_text(encoding="utf-8"))
         payload["properties"] = properties
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        try:
-            temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            os.replace(temporary, record.source_path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        _write_asset_json(record.source_path, payload)
         self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata)
         self._set_dependencies(asset_id, properties)
         return properties

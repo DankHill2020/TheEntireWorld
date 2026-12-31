@@ -57,6 +57,10 @@ namespace TechConnector
             public string prefab_path;
             public string instance_name;
             public float[] position;
+            public float[] rotation;
+            public float[] scale;
+            public int expected_process_id;
+            public int expected_scene_handle;
             public bool instantiate;
             public bool selected_only;
             public bool include_geometry = true;
@@ -169,6 +173,7 @@ namespace TechConnector
             public string project;
             public string project_path;
             public string scene;
+            public int scene_handle;
             public int process_id;
             public string unity_version;
             public int active_port;
@@ -543,12 +548,15 @@ namespace TechConnector
                         project = Path.GetFileName(Directory.GetParent(Application.dataPath).FullName),
                         project_path = Directory.GetParent(Application.dataPath).FullName,
                         scene = SceneManager.GetActiveScene().path,
+                        scene_handle = SceneManager.GetActiveScene().handle,
                         process_id = System.Diagnostics.Process.GetCurrentProcess().Id,
                         unity_version = Application.unityVersion,
                         active_port = activePort,
                     }));
                 case "scene.snapshot":
                     return Success(BuildSceneSnapshot(request));
+                case "scene.live_link_transform":
+                    return Success(ApplyLiveLinkTransform(request));
                 case "scene.apply_round_trip_patch":
                     return Success(ApplyRoundTripPatch(request));
                 case "scene.reconstruct_procedural_feature":
@@ -563,6 +571,16 @@ namespace TechConnector
                     return Success(CreatePrefab(request));
                 case "scene.add_prefab":
                     return Success(AddPrefab(request));
+                case "assets.inspect_import":
+                    return Success(InspectImport(request));
+                case "material.inspect":
+                    return Success(InspectMaterial(request));
+                case "material.inspect_assignment":
+                    return Success(InspectAssignment(request));
+                case "prefab.inspect_source":
+                    return Success(InspectPrefabSource(request));
+                case "scene.inspect_instance":
+                    return Success(InspectInstance(request));
                 case "workflow.inspect_prefab_asset":
                     return Success(InspectPrefabWorkflow(request));
                 case "animation.export_controller":
@@ -580,6 +598,8 @@ namespace TechConnector
             string destination = string.IsNullOrWhiteSpace(request.destination_path)
                 ? NormalizeAssetFolder(request.destination_folder, "Assets/Models") + "/" + Path.GetFileName(source)
                 : NormalizeAssetPath(request.destination_path);
+            if (request.instantiate && !string.IsNullOrWhiteSpace(request.gameobject_name))
+                UniqueTarget(request.gameobject_name, true);
             if (!string.Equals(Path.GetExtension(destination), ".fbx", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Unity FBX destination_path must end with .fbx.");
             string folder = destination.Substring(0, destination.LastIndexOf('/'));
@@ -598,9 +618,7 @@ namespace TechConnector
                 if (model == null)
                     throw new InvalidOperationException("Imported FBX does not contain a GameObject root: " + destination);
                 string objectName = string.IsNullOrWhiteSpace(request.gameobject_name) ? model.name : request.gameobject_name.Trim();
-                GameObject previous = GameObject.Find(objectName);
-                if (previous != null)
-                    UnityEngine.Object.DestroyImmediate(previous);
+                UniqueTarget(objectName, true);
                 GameObject instance = PrefabUtility.InstantiatePrefab(model) as GameObject;
                 if (instance == null)
                     throw new InvalidOperationException("Unity failed to instantiate imported FBX: " + destination);
@@ -651,7 +669,7 @@ namespace TechConnector
         {
             string name = RequireText(request.gameobject_name, "gameobject_name");
             string path = NormalizeAssetPath(RequireText(request.material_path, "material_path"));
-            GameObject root = GameObject.Find(name);
+            GameObject root = UniqueTarget(name);
             if (root == null)
                 throw new InvalidOperationException("Scene GameObject was not found: " + name);
             Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -669,7 +687,7 @@ namespace TechConnector
         private static string CreatePrefab(Request request)
         {
             string name = RequireText(request.gameobject_name, "gameobject_name");
-            GameObject source = GameObject.Find(name);
+            GameObject source = UniqueTarget(name);
             if (source == null)
                 throw new InvalidOperationException("Scene GameObject was not found: " + name);
             string path = string.IsNullOrWhiteSpace(request.destination_path)
@@ -697,9 +715,7 @@ namespace TechConnector
             if (prefab == null)
                 throw new InvalidOperationException("Prefab asset was not found: " + path);
             string instanceName = string.IsNullOrWhiteSpace(request.instance_name) ? prefab.name : request.instance_name.Trim();
-            GameObject previous = GameObject.Find(instanceName);
-            if (previous != null)
-                UnityEngine.Object.DestroyImmediate(previous);
+            UniqueTarget(instanceName, true);
             GameObject instance = PrefabUtility.InstantiatePrefab(prefab) as GameObject;
             if (instance == null)
                 throw new InvalidOperationException("Unity failed to instantiate prefab: " + path);
@@ -708,6 +724,158 @@ namespace TechConnector
                 instance.transform.position = new Vector3(request.position[0], request.position[1], request.position[2]);
             EditorSceneManager.MarkSceneDirty(instance.scene);
             return JsonUtility.ToJson(new SceneResult { object_id = GlobalObjectId.GetGlobalObjectIdSlow(instance).ToString(), name = instance.name });
+        }
+
+        // Resolve the active scene including disabled objects. A name collision must never
+        // implicitly replace an unrelated object or be mistaken for the reviewed target.
+        private static GameObject UniqueTarget(string name, bool creating = false)
+        {
+            name = RequireText(name, "scene object");
+            if (creating && name.Contains("/"))
+                throw new ArgumentException("Creating an object requires a single unused name.");
+            GameObject match = null;
+            foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
+            {
+                foreach (Transform item in root.GetComponentsInChildren<Transform>(true))
+                {
+                    string candidate = item.name;
+                    if (name.Contains("/"))
+                        for (Transform parent = item.parent; parent != null; parent = parent.parent)
+                            candidate = parent.name + "/" + candidate;
+                    if (candidate != name.TrimStart('/')) continue;
+                    if (creating || match != null)
+                        throw new InvalidOperationException("Scene target is occupied or ambiguous: " + name);
+                    match = item.gameObject;
+                }
+            }
+            if (match == null && !creating)
+                throw new InvalidOperationException("Scene target is missing: " + name);
+            return match;
+        }
+
+        [Serializable]
+        private sealed class Inspection
+        {
+            public bool matches;
+            public int count;
+        }
+
+        private static string InspectImport(Request request)
+        {
+            string source = RequireFile(request.filepath, ".fbx");
+            string path = NormalizeAssetPath(RequireText(request.destination_path, "destination_path"));
+            string target = AbsoluteAssetPath(path);
+            GameObject model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            bool matches = model != null && AssetImporter.GetAtPath(path) is ModelImporter;
+            if (request.instantiate)
+            {
+                GameObject instance = UniqueTarget(request.gameobject_name);
+                matches &= PrefabUtility.GetCorrespondingObjectFromSource(instance) == model;
+            }
+            using (SHA256 digest = SHA256.Create())
+            using (FileStream original = File.OpenRead(source))
+            using (FileStream saved = File.OpenRead(target))
+                matches &= BitConverter.ToString(digest.ComputeHash(original)) == BitConverter.ToString(digest.ComputeHash(saved));
+            return JsonUtility.ToJson(new Inspection { matches = matches });
+        }
+
+        private static string InspectMaterial(Request request)
+        {
+            string name = RequireText(request.material_name, "material_name");
+            string path = NormalizeAssetPath(RequireText(request.destination_path, "destination_path"));
+            if (!string.Equals(Path.GetExtension(path), ".mat", StringComparison.OrdinalIgnoreCase))
+                path = path.TrimEnd('/') + "/" + SafeFileName(name) + ".mat";
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            bool matches = material != null && material.name == name && material.shader != null
+                && material.shader.name == request.shader_name && !EditorUtility.IsDirty(material)
+                && AssetDatabase.GetAssetPath(material) == path && File.Exists(AbsoluteAssetPath(path));
+            return JsonUtility.ToJson(new Inspection { matches = matches });
+        }
+
+        private static string InspectAssignment(Request request)
+        {
+            GameObject root = UniqueTarget(request.gameobject_name);
+            string path = NormalizeAssetPath(RequireText(request.material_path, "material_path"));
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bool matches = material != null && renderers.Length > 0 && AssetDatabase.GetAssetPath(material) == path;
+            foreach (Renderer renderer in renderers)
+                matches &= renderer.sharedMaterial == material;
+            return JsonUtility.ToJson(new Inspection { matches = matches, count = renderers.Length });
+        }
+
+        private static string InspectPrefabSource(Request request)
+        {
+#if UNITY_2022_3_OR_NEWER
+            GameObject source = UniqueTarget(request.gameobject_name);
+            string path = NormalizeAssetPath(RequireText(request.destination_path, "destination_path"));
+            if (!string.Equals(Path.GetExtension(path), ".prefab", StringComparison.OrdinalIgnoreCase))
+                path = path.TrimEnd('/') + "/" + SafeFileName(request.gameobject_name) + ".prefab";
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            bool matches = prefab != null && AssetDatabase.GetAssetPath(prefab) == path
+                && File.Exists(AbsoluteAssetPath(path)) && !EditorUtility.IsDirty(prefab)
+                && MatchesPrefabContents(source.transform, prefab.transform, true);
+            return JsonUtility.ToJson(new Inspection { matches = matches });
+#else
+            throw new NotSupportedException("Prefab source comparison requires Unity 2022.3 or later.");
+#endif
+        }
+
+#if UNITY_2022_3_OR_NEWER
+        // The save operation names the root after the asset. Compare every child by sibling order
+        // and every serialized component value except Unity's source/owner bookkeeping.
+        private static bool MatchesPrefabContents(Transform source, Transform saved, bool root)
+        {
+            if ((!root && source.name != saved.name) || source.childCount != saved.childCount
+                || source.gameObject.activeSelf != saved.gameObject.activeSelf
+                || source.gameObject.layer != saved.gameObject.layer
+                || source.gameObject.tag != saved.gameObject.tag
+                || GameObjectUtility.GetStaticEditorFlags(source.gameObject)
+                    != GameObjectUtility.GetStaticEditorFlags(saved.gameObject)) return false;
+            Component[] before = source.GetComponents<Component>();
+            Component[] after = saved.GetComponents<Component>();
+            if (before.Length != after.Length) return false;
+            for (int i = 0; i < before.Length; ++i)
+            {
+                if (before[i] == null || after[i] == null || before[i].GetType() != after[i].GetType()
+                    || EditorUtility.IsDirty(after[i])) return false;
+                using (var original = new SerializedObject(before[i]))
+                using (var copy = new SerializedObject(after[i]))
+                {
+                    SerializedProperty field = original.GetIterator();
+                    bool more = field.Next(true);
+                    while (more)
+                    {
+                        string key = field.propertyPath;
+                        bool owner = key == "m_GameObject" || key == "m_CorrespondingSourceObject"
+                            || key == "m_PrefabInstance" || key == "m_PrefabAsset";
+                        bool hierarchy = before[i] is Transform
+                            && (key == "m_Children" || key == "m_Father" || key == "m_RootOrder");
+                        if (!owner && !hierarchy)
+                        {
+                            SerializedProperty item = copy.FindProperty(key);
+                            if (item == null || !SerializedProperty.DataEquals(field, item)) return false;
+                        }
+                        more = field.Next(false);
+                    }
+                }
+            }
+            for (int child = 0; child < source.childCount; ++child)
+                if (!MatchesPrefabContents(source.GetChild(child), saved.GetChild(child), false)) return false;
+            return true;
+        }
+#endif
+
+        private static string InspectInstance(Request request)
+        {
+            GameObject instance = UniqueTarget(request.instance_name);
+            string path = NormalizeAssetPath(RequireText(request.prefab_path, "prefab_path"));
+            GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            bool matches = asset != null && PrefabUtility.GetCorrespondingObjectFromSource(instance) == asset
+                && request.position != null && request.position.Length == 3
+                && Vector3.Distance(instance.transform.position,
+                    new Vector3(request.position[0], request.position[1], request.position[2])) < 0.0001f;
+            return JsonUtility.ToJson(new Inspection { matches = matches });
         }
 
         private static string InspectPrefabWorkflow(Request request)
@@ -844,6 +1012,64 @@ namespace TechConnector
                 throw;
             }
             return "{\"feature\":\"" + feature.Replace("\"", "") + "\",\"reconstructed\":true}";
+        }
+
+        private static Vector3 LiveLinkVector(float[] values, string field)
+        {
+            if (values == null || values.Length != 3)
+                throw new ArgumentException(field + " needs three numbers.");
+            foreach (float value in values)
+                if (float.IsNaN(value) || float.IsInfinity(value))
+                    throw new ArgumentException(field + " must be finite.");
+            return new Vector3(values[0], values[1], values[2]);
+        }
+
+        private static string ApplyLiveLinkTransform(Request request)
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            if (!scene.IsValid() || !scene.isLoaded || EditorApplication.isPlayingOrWillChangePlaymode
+                || request.expected_process_id != System.Diagnostics.Process.GetCurrentProcess().Id
+                || request.expected_scene_handle != scene.handle
+                || !string.Equals(request.source_path, scene.path, StringComparison.Ordinal))
+                throw new InvalidOperationException("The active Unity editor or scene changed. Reconnect Live Link.");
+
+            string name = request.gameobject_name;
+            RequireText(name, "gameobject_name");
+            Vector3 position = LiveLinkVector(request.position, "position");
+            Quaternion rotation = Quaternion.Euler(LiveLinkVector(request.rotation, "rotation"));
+            Vector3 scale = LiveLinkVector(request.scale, "scale");
+            GameObject target = null;
+            foreach (GameObject candidate in UnityEngine.Object.FindObjectsOfType<GameObject>())
+            {
+                if (candidate.scene != scene || !string.Equals(candidate.name, name, StringComparison.Ordinal))
+                    continue;
+                if (target != null)
+                    throw new InvalidOperationException("More than one active GameObject has that name.");
+                target = candidate;
+            }
+            if (target == null)
+                throw new InvalidOperationException("The requested GameObject is absent from the active scene.");
+
+            // Live Link updates a single transform, never saves the scene or changes the selection.
+            Transform node = target.transform;
+            Undo.RecordObject(node, "Tech Connector Live Link");
+            node.SetPositionAndRotation(position, rotation);
+            node.localScale = scale;
+            if (PrefabUtility.IsPartOfPrefabInstance(node))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(node);
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (Vector3.Distance(node.position, position) > 0.0001f || Quaternion.Angle(node.rotation, rotation) > 0.1f
+                || Vector3.Distance(node.localScale, scale) > 0.0001f)
+                throw new InvalidOperationException("The Unity transform did not match the requested values.");
+            return JsonUtility.ToJson(new LiveLinkResult { name = target.name, scene_handle = scene.handle, verified = true });
+        }
+
+        [Serializable]
+        private sealed class LiveLinkResult
+        {
+            public string name;
+            public int scene_handle;
+            public bool verified;
         }
 
         private static string ApplyRoundTripPatch(Request request)
@@ -1362,7 +1588,7 @@ namespace TechConnector
         private static string NormalizeAssetPath(string value)
         {
             string path = value.Replace('\\', '/').Trim();
-            if (!path.StartsWith("Assets", StringComparison.Ordinal))
+            if (path != "Assets" && !path.StartsWith("Assets/", StringComparison.Ordinal))
                 throw new ArgumentException("Unity asset paths must begin with Assets: " + path);
             if (path.Contains(".."))
                 throw new ArgumentException("Unity asset paths cannot contain '..'.");

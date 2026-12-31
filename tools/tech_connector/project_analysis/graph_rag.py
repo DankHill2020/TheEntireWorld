@@ -50,10 +50,7 @@ class KnowledgeGraph:
 
     def add_edge(self, src: str, rel: str, dst: str, **attrs):
         attrs = {"relation": rel, **attrs}
-        if nx:
-            self.g.add_edge(src, dst, **attrs)
-        else:
-            self.g.add_edge(src, dst, **attrs)
+        self.g.add_edge(src, dst, **attrs)
 
     def add_symbol(self, symbol: dict[str, Any]):
         file_path = str(symbol.get("file", ""))

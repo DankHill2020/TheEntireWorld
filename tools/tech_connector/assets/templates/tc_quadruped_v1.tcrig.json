@@ -1,0 +1,1589 @@
+{
+  "schema": "tech_connector.rig_template.v1",
+  "id": "tc_quadruped_v1",
+  "name": "TC Quadruped",
+  "coordinate_system": {
+    "up_axis": "y",
+    "forward_axis": "z",
+    "handedness": "right",
+    "linear_unit": "centimeters"
+  },
+  "joints": [
+    {
+      "id": "origin",
+      "parent": "",
+      "t": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "origin"
+    },
+    {
+      "id": "root",
+      "parent": "origin",
+      "t": [
+        0.0,
+        45.5000832,
+        -22.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "root"
+    },
+    {
+      "id": "front_L_heel_RFL",
+      "parent": "root",
+      "t": [
+        10.0,
+        -45.5000832,
+        51.7
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_L_heel_RFL"
+    },
+    {
+      "id": "front_L_outerBank_RFL",
+      "parent": "front_L_heel_RFL",
+      "t": [
+        2.5,
+        0.0,
+        1.5
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_L_outerBank_RFL"
+    },
+    {
+      "id": "front_L_innerBank_RFL",
+      "parent": "front_L_outerBank_RFL",
+      "t": [
+        -5.0,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_L_innerBank_RFL"
+    },
+    {
+      "id": "front_L_toeTip_RFL",
+      "parent": "front_L_innerBank_RFL",
+      "t": [
+        2.5,
+        1.0,
+        2.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_L_toeTip_RFL"
+    },
+    {
+      "id": "front_L_toe_RFL",
+      "parent": "front_L_toeTip_RFL",
+      "t": [
+        0.0,
+        1.0,
+        -2.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_L_toe_RFL"
+    },
+    {
+      "id": "front_L_ankle_RFL",
+      "parent": "front_L_toe_RFL",
+      "t": [
+        0.0,
+        8.0,
+        -4.2
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_L_ankle_RFL"
+    },
+    {
+      "id": "front_R_heel_RFL",
+      "parent": "root",
+      "t": [
+        -10.0,
+        -45.5000832,
+        51.7
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_R_heel_RFL"
+    },
+    {
+      "id": "front_R_outerBank_RFL",
+      "parent": "front_R_heel_RFL",
+      "t": [
+        -2.5,
+        0.0,
+        1.5
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_R_outerBank_RFL"
+    },
+    {
+      "id": "front_R_innerBank_RFL",
+      "parent": "front_R_outerBank_RFL",
+      "t": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_R_innerBank_RFL"
+    },
+    {
+      "id": "front_R_toeTip_RFL",
+      "parent": "front_R_innerBank_RFL",
+      "t": [
+        -2.5,
+        1.0,
+        2.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_R_toeTip_RFL"
+    },
+    {
+      "id": "front_R_toe_RFL",
+      "parent": "front_R_toeTip_RFL",
+      "t": [
+        0.0,
+        1.0,
+        -2.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_R_toe_RFL"
+    },
+    {
+      "id": "front_R_ankle_RFL",
+      "parent": "front_R_toe_RFL",
+      "t": [
+        0.0,
+        8.0,
+        -4.2
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "front_R_ankle_RFL"
+    },
+    {
+      "id": "hind_L_heel_RFL",
+      "parent": "root",
+      "t": [
+        11.0,
+        -45.5000832,
+        -21.5
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_L_heel_RFL"
+    },
+    {
+      "id": "hind_L_outerBank_RFL",
+      "parent": "hind_L_heel_RFL",
+      "t": [
+        2.5,
+        0.0,
+        1.5
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_L_outerBank_RFL"
+    },
+    {
+      "id": "hind_L_innerBank_RFL",
+      "parent": "hind_L_outerBank_RFL",
+      "t": [
+        -5.0,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_L_innerBank_RFL"
+    },
+    {
+      "id": "hind_L_toeTip_RFL",
+      "parent": "hind_L_innerBank_RFL",
+      "t": [
+        2.5,
+        1.0,
+        3.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_L_toeTip_RFL"
+    },
+    {
+      "id": "hind_L_toe_RFL",
+      "parent": "hind_L_toeTip_RFL",
+      "t": [
+        0.0,
+        1.0,
+        -3.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_L_toe_RFL"
+    },
+    {
+      "id": "hind_L_ankle_RFL",
+      "parent": "hind_L_toe_RFL",
+      "t": [
+        0.0,
+        11.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_L_ankle_RFL"
+    },
+    {
+      "id": "hind_R_heel_RFL",
+      "parent": "root",
+      "t": [
+        -11.0,
+        -45.5000832,
+        -21.5
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_R_heel_RFL"
+    },
+    {
+      "id": "hind_R_outerBank_RFL",
+      "parent": "hind_R_heel_RFL",
+      "t": [
+        -2.5,
+        0.0,
+        1.5
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_R_outerBank_RFL"
+    },
+    {
+      "id": "hind_R_innerBank_RFL",
+      "parent": "hind_R_outerBank_RFL",
+      "t": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_R_innerBank_RFL"
+    },
+    {
+      "id": "hind_R_toeTip_RFL",
+      "parent": "hind_R_innerBank_RFL",
+      "t": [
+        -2.5,
+        1.0,
+        3.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_R_toeTip_RFL"
+    },
+    {
+      "id": "hind_R_toe_RFL",
+      "parent": "hind_R_toeTip_RFL",
+      "t": [
+        0.0,
+        1.0,
+        -3.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_R_toe_RFL"
+    },
+    {
+      "id": "hind_R_ankle_RFL",
+      "parent": "hind_R_toe_RFL",
+      "t": [
+        0.0,
+        11.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "category": "helper",
+      "slot": "hind_R_ankle_RFL"
+    },
+    {
+      "id": "spine_01",
+      "parent": "root",
+      "t": [
+        0.0,
+        6.49991679,
+        12.0
+      ],
+      "r": [
+        -85.6012946,
+        -85.6012946,
+        90.0
+      ],
+      "radius": 1.25,
+      "slot": "spine_01"
+    },
+    {
+      "id": "spine_02",
+      "parent": "spine_01",
+      "t": [
+        13.0384048,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0129058242,
+        -0.337035941,
+        -4.38579953
+      ],
+      "radius": 1.25,
+      "slot": "spine_02"
+    },
+    {
+      "id": "spine_03",
+      "parent": "spine_02",
+      "t": [
+        12.0,
+        -1.42108547e-14,
+        8.8817842e-16
+      ],
+      "r": [
+        1.28529381,
+        3.10882513,
+        44.9154928
+      ],
+      "radius": 1.25,
+      "slot": "spine_03"
+    },
+    {
+      "id": "neck_01",
+      "parent": "spine_03",
+      "t": [
+        4.24264069,
+        -7.10542736e-15,
+        0.0
+      ],
+      "r": [
+        0.0850943003,
+        -0.861842438,
+        -11.2774739
+      ],
+      "radius": 1.35,
+      "slot": "neck_01"
+    },
+    {
+      "id": "neck_02",
+      "parent": "neck_01",
+      "t": [
+        14.4222051,
+        -7.10542736e-15,
+        8.8817842e-16
+      ],
+      "r": [
+        0.987626083,
+        2.778898,
+        39.1244426
+      ],
+      "radius": 1.25,
+      "slot": "neck_02"
+    },
+    {
+      "id": "head",
+      "parent": "neck_02",
+      "t": [
+        13.6014705,
+        -3.55271368e-15,
+        2.22044605e-16
+      ],
+      "r": [
+        4.16293578,
+        -4.39239461,
+        -86.9244728
+      ],
+      "radius": 1.25,
+      "slot": "head"
+    },
+    {
+      "id": "jaw",
+      "parent": "head",
+      "t": [
+        4.12310563,
+        1.42108547e-14,
+        -8.8817842e-16
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "jaw"
+    },
+    {
+      "id": "tongue1",
+      "parent": "jaw",
+      "t": [
+        0.75,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "slot": "tongue_01"
+    },
+    {
+      "id": "tongue2",
+      "parent": "tongue1",
+      "t": [
+        1.25,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.45,
+      "slot": "tongue_02"
+    },
+    {
+      "id": "tongue3",
+      "parent": "tongue2",
+      "t": [
+        1.25,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.4,
+      "slot": "tongue_03"
+    },
+    {
+      "id": "tongue4",
+      "parent": "tongue3",
+      "t": [
+        1.25,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.35,
+      "slot": "tongue_04"
+    },
+    {
+      "id": "eye_L",
+      "parent": "head",
+      "t": [
+        11.59822795,
+        7.14785211,
+        -5.4868191
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "slot": "L_eye"
+    },
+    {
+      "id": "eye_R",
+      "parent": "head",
+      "t": [
+        11.58028722,
+        7.85240899,
+        4.08499315
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "slot": "R_eye"
+    },
+    {
+      "id": "ear_L",
+      "parent": "head",
+      "t": [
+        -1.4082395,
+        7.23316696,
+        -8.19181148
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "slot": "L_ear"
+    },
+    {
+      "id": "ear_R",
+      "parent": "head",
+      "t": [
+        -1.43615133,
+        8.3293028,
+        6.6998273
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 0.5,
+      "slot": "R_ear"
+    },
+    {
+      "id": "front_R_shoulder",
+      "parent": "spine_03",
+      "t": [
+        3.53553391,
+        -9.80839483,
+        10.7840341
+      ],
+      "r": [
+        7.83615113,
+        -2.74620234,
+        -141.422611
+      ],
+      "radius": 1.25,
+      "slot": "R_front_shoulder"
+    },
+    {
+      "id": "front_R_elbow",
+      "parent": "front_R_shoulder",
+      "t": [
+        18.1107703,
+        -1.42108547e-14,
+        1.77635684e-15
+      ],
+      "r": [
+        0.2063092,
+        1.33251393,
+        17.6013495
+      ],
+      "radius": 1.25,
+      "slot": "R_front_elbow"
+    },
+    {
+      "id": "front_R_carpus",
+      "parent": "front_R_elbow",
+      "t": [
+        20.3960781,
+        1.0658141e-14,
+        0.0
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "R_front_carpus"
+    },
+    {
+      "id": "front_R_paw",
+      "parent": "front_R_carpus",
+      "t": [
+        8.06225775,
+        0.0,
+        0.0
+      ],
+      "r": [
+        0.154416905,
+        1.15631785,
+        15.2122695
+      ],
+      "radius": 1.25,
+      "slot": "R_front_paw"
+    },
+    {
+      "id": "front_R_toe_01",
+      "parent": "front_R_paw",
+      "t": [
+        2.48689958e-14,
+        -1.10326198,
+        4.09668317
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_01"
+    },
+    {
+      "id": "front_R_toe_01_tip",
+      "parent": "front_R_toe_01",
+      "t": [
+        2.23606798,
+        7.10542736e-15,
+        1.77635684e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_tip_01"
+    },
+    {
+      "id": "front_R_toe_02",
+      "parent": "front_R_paw",
+      "t": [
+        0.707106781,
+        -0.55163099,
+        2.04834159
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_02"
+    },
+    {
+      "id": "front_R_toe_02_tip",
+      "parent": "front_R_toe_02",
+      "t": [
+        2.23606798,
+        3.55271368e-15,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_tip_02"
+    },
+    {
+      "id": "front_R_toe_03",
+      "parent": "front_R_paw",
+      "t": [
+        1.41421356,
+        -3.55271368e-15,
+        -1.77635684e-15
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_03"
+    },
+    {
+      "id": "front_R_toe_03_tip",
+      "parent": "front_R_toe_03",
+      "t": [
+        2.23606798,
+        7.10542736e-15,
+        -1.77635684e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_tip_03"
+    },
+    {
+      "id": "front_R_toe_04",
+      "parent": "front_R_paw",
+      "t": [
+        1.41421356,
+        -0.153392998,
+        -1.99410897
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_04"
+    },
+    {
+      "id": "front_R_toe_04_tip",
+      "parent": "front_R_toe_04",
+      "t": [
+        2.23606798,
+        3.55271368e-15,
+        -8.8817842e-16
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_tip_04"
+    },
+    {
+      "id": "front_R_toe_05",
+      "parent": "front_R_paw",
+      "t": [
+        0.707106781,
+        -1.01180998,
+        -3.93398533
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_05"
+    },
+    {
+      "id": "front_R_toe_05_tip",
+      "parent": "front_R_toe_05",
+      "t": [
+        2.23606798,
+        3.55271368e-15,
+        -8.8817842e-16
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_front_toe_tip_05"
+    },
+    {
+      "id": "front_L_shoulder",
+      "parent": "spine_03",
+      "t": [
+        3.53553391,
+        -11.3423248,
+        -9.15705564
+      ],
+      "r": [
+        7.83615113,
+        -2.74620234,
+        -141.422611
+      ],
+      "radius": 1.25,
+      "slot": "L_front_shoulder"
+    },
+    {
+      "id": "front_L_elbow",
+      "parent": "front_L_shoulder",
+      "t": [
+        18.1107703,
+        -1.77635684e-14,
+        0.0
+      ],
+      "r": [
+        0.2063092,
+        1.33251393,
+        17.6013495
+      ],
+      "radius": 1.25,
+      "slot": "L_front_elbow"
+    },
+    {
+      "id": "front_L_carpus",
+      "parent": "front_L_elbow",
+      "t": [
+        20.3960781,
+        7.10542736e-15,
+        0.0
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "L_front_carpus"
+    },
+    {
+      "id": "front_L_paw",
+      "parent": "front_L_carpus",
+      "t": [
+        8.06225775,
+        -3.55271368e-15,
+        3.55271368e-15
+      ],
+      "r": [
+        0.154416905,
+        1.15631785,
+        15.2122695
+      ],
+      "radius": 1.25,
+      "slot": "L_front_paw"
+    },
+    {
+      "id": "front_L_toe_01",
+      "parent": "front_L_paw",
+      "t": [
+        0.707106781,
+        -0.398237992,
+        4.04245056
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_01"
+    },
+    {
+      "id": "front_L_toe_01_tip",
+      "parent": "front_L_toe_01",
+      "t": [
+        2.23606798,
+        7.10542736e-15,
+        8.8817842e-16
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_tip_01"
+    },
+    {
+      "id": "front_L_toe_02",
+      "parent": "front_L_paw",
+      "t": [
+        1.41421356,
+        0.153392998,
+        1.99410897
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_02"
+    },
+    {
+      "id": "front_L_toe_02_tip",
+      "parent": "front_L_toe_02",
+      "t": [
+        2.23606798,
+        1.77635684e-15,
+        -3.55271368e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_tip_02"
+    },
+    {
+      "id": "front_L_toe_03",
+      "parent": "front_L_paw",
+      "t": [
+        1.41421356,
+        -1.42108547e-14,
+        0.0
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_03"
+    },
+    {
+      "id": "front_L_toe_03_tip",
+      "parent": "front_L_toe_03",
+      "t": [
+        2.23606798,
+        7.10542736e-15,
+        1.77635684e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_tip_03"
+    },
+    {
+      "id": "front_L_toe_04",
+      "parent": "front_L_paw",
+      "t": [
+        0.707106781,
+        -0.858416986,
+        -1.93987636
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_04"
+    },
+    {
+      "id": "front_L_toe_04_tip",
+      "parent": "front_L_toe_04",
+      "t": [
+        2.23606798,
+        3.55271368e-15,
+        0.0
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_tip_04"
+    },
+    {
+      "id": "front_L_toe_05",
+      "parent": "front_L_paw",
+      "t": [
+        -2.13162821e-14,
+        -1.71683397,
+        -3.87975271
+      ],
+      "r": [
+        0.224907888,
+        1.38976304,
+        18.3843043
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_05"
+    },
+    {
+      "id": "front_L_toe_05_tip",
+      "parent": "front_L_toe_05",
+      "t": [
+        2.23606798,
+        1.77635684e-15,
+        1.77635684e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_front_toe_tip_05"
+    },
+    {
+      "id": "tail_01",
+      "parent": "root",
+      "t": [
+        -0.134299885,
+        7.66318291,
+        -6.5529762
+      ],
+      "r": [
+        3.87373366e-14,
+        90.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "tail_01"
+    },
+    {
+      "id": "tail_02",
+      "parent": "tail_01",
+      "t": [
+        10.5095248,
+        -7.10542736e-15,
+        -5.5788707e-15
+      ],
+      "r": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "tail_02"
+    },
+    {
+      "id": "tail_03",
+      "parent": "tail_02",
+      "t": [
+        9.46793022,
+        -2.13162821e-14,
+        -9.04831765e-15
+      ],
+      "r": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "tail_tip_01"
+    },
+    {
+      "id": "tail_04",
+      "parent": "tail_03",
+      "t": [
+        9.84902003,
+        0.0,
+        -7.66053887e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "tail_tip_02"
+    },
+    {
+      "id": "hind_R_hip",
+      "parent": "root",
+      "t": [
+        -8.0,
+        -2.50008321,
+        1.0
+      ],
+      "r": [
+        -23.5444101,
+        21.1320326,
+        -96.3401917
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_hip"
+    },
+    {
+      "id": "hind_R_stifle",
+      "parent": "hind_R_hip",
+      "t": [
+        19.4164878,
+        1.33226763e-15,
+        0.0
+      ],
+      "r": [
+        2.93913573,
+        25.1940073,
+        13.097716
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_stifle"
+    },
+    {
+      "id": "hind_R_hock",
+      "parent": "hind_R_stifle",
+      "t": [
+        18.4661853,
+        4.4408921e-16,
+        7.10542736e-15
+      ],
+      "r": [
+        5.58457998,
+        -41.7495155,
+        -14.5763984
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_hock"
+    },
+    {
+      "id": "hind_R_paw",
+      "parent": "hind_R_hock",
+      "t": [
+        10.0498756,
+        -1.77635684e-15,
+        0.0
+      ],
+      "r": [
+        -16.0755158,
+        -52.431967,
+        32.003724
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_paw"
+    },
+    {
+      "id": "hind_R_toe_01",
+      "parent": "hind_R_paw",
+      "t": [
+        -0.577350269,
+        -3.26118852,
+        -0.176963558
+      ],
+      "r": [
+        8.26803163,
+        -24.7447318,
+        -36.473616
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_01"
+    },
+    {
+      "id": "hind_R_toe_01_tip",
+      "parent": "hind_R_toe_01",
+      "t": [
+        3.16227766,
+        0.0,
+        3.55271368e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_tip_01"
+    },
+    {
+      "id": "hind_R_toe_02",
+      "parent": "hind_R_paw",
+      "t": [
+        0.577350269,
+        -1.63059426,
+        -0.0884817788
+      ],
+      "r": [
+        8.26803163,
+        -24.7447318,
+        -36.473616
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_02"
+    },
+    {
+      "id": "hind_R_toe_02_tip",
+      "parent": "hind_R_toe_02",
+      "t": [
+        3.16227766,
+        0.0,
+        -5.32907052e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_tip_02"
+    },
+    {
+      "id": "hind_R_toe_03",
+      "parent": "hind_R_paw",
+      "t": [
+        1.73205081,
+        1.77635684e-15,
+        0.0
+      ],
+      "r": [
+        8.26803163,
+        -24.7447318,
+        -36.473616
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_03"
+    },
+    {
+      "id": "hind_R_toe_03_tip",
+      "parent": "hind_R_toe_03",
+      "t": [
+        3.16227766,
+        -1.77635684e-15,
+        -1.77635684e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_tip_03"
+    },
+    {
+      "id": "hind_R_toe_04",
+      "parent": "hind_R_paw",
+      "t": [
+        2.88675135,
+        1.63059426,
+        0.0884817788
+      ],
+      "r": [
+        8.26803163,
+        -24.7447318,
+        -36.473616
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_04"
+    },
+    {
+      "id": "hind_R_toe_04_tip",
+      "parent": "hind_R_toe_04",
+      "t": [
+        3.16227766,
+        -3.55271368e-15,
+        -3.55271368e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "R_hind_toe_tip_04"
+    },
+    {
+      "id": "hind_L_hip",
+      "parent": "root",
+      "t": [
+        8.0,
+        -2.50008321,
+        1.0
+      ],
+      "r": [
+        -18.9566009,
+        21.1320326,
+        -83.6598083
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_hip"
+    },
+    {
+      "id": "hind_L_stifle",
+      "parent": "hind_L_hip",
+      "t": [
+        19.4164878,
+        0.0,
+        -7.10542736e-15
+      ],
+      "r": [
+        2.10782959,
+        26.89639,
+        8.798509
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_stifle"
+    },
+    {
+      "id": "hind_L_hock",
+      "parent": "hind_L_stifle",
+      "t": [
+        18.4661853,
+        3.55271368e-15,
+        -3.55271368e-15
+      ],
+      "r": [
+        8.16838695,
+        -38.1541716,
+        -23.3316764
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_hock"
+    },
+    {
+      "id": "hind_L_paw",
+      "parent": "hind_L_hock",
+      "t": [
+        10.0498756,
+        0.0,
+        -7.10542736e-15
+      ],
+      "r": [
+        -15.2136711,
+        -53.4720831,
+        29.6971799
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_paw"
+    },
+    {
+      "id": "hind_L_toe_01",
+      "parent": "hind_L_paw",
+      "t": [
+        -0.577350269,
+        -3.25288482,
+        -0.29224478
+      ],
+      "r": [
+        8.018634,
+        -23.5289036,
+        -37.2009017
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_01"
+    },
+    {
+      "id": "hind_L_toe_01_tip",
+      "parent": "hind_L_toe_01",
+      "t": [
+        3.16227766,
+        -3.55271368e-15,
+        -8.8817842e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_tip_01"
+    },
+    {
+      "id": "hind_L_toe_02",
+      "parent": "hind_L_paw",
+      "t": [
+        0.577350269,
+        -1.62644241,
+        -0.14612239
+      ],
+      "r": [
+        8.018634,
+        -23.5289036,
+        -37.2009017
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_02"
+    },
+    {
+      "id": "hind_L_toe_02_tip",
+      "parent": "hind_L_toe_02",
+      "t": [
+        3.16227766,
+        0.0,
+        -3.55271368e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_tip_02"
+    },
+    {
+      "id": "hind_L_toe_03",
+      "parent": "hind_L_paw",
+      "t": [
+        1.73205081,
+        -3.55271368e-15,
+        1.0658141e-14
+      ],
+      "r": [
+        8.018634,
+        -23.5289036,
+        -37.2009017
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_03"
+    },
+    {
+      "id": "hind_L_toe_03_tip",
+      "parent": "hind_L_toe_03",
+      "t": [
+        3.16227766,
+        -1.77635684e-15,
+        -5.32907052e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_tip_03"
+    },
+    {
+      "id": "hind_L_toe_04",
+      "parent": "hind_L_paw",
+      "t": [
+        2.88675135,
+        1.62644241,
+        0.14612239
+      ],
+      "r": [
+        8.018634,
+        -23.5289036,
+        -37.2009017
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_04"
+    },
+    {
+      "id": "hind_L_toe_04_tip",
+      "parent": "hind_L_toe_04",
+      "t": [
+        3.16227766,
+        -1.77635684e-15,
+        -5.32907052e-15
+      ],
+      "r": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "radius": 1.25,
+      "slot": "L_hind_toe_tip_04"
+    }
+  ]
+}

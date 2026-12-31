@@ -2190,6 +2190,20 @@ def preflight_character_feature_cleanup(plan: dict[str, Any] | None = None) -> d
     return report
 
 
+def _record_trace_wiring(unreal, node, report, trace):
+    """Track trace count even when the editor cannot inspect one of its pins."""
+    report[trace + "_nodes"] += 1
+    try:
+        start_pin = _pin(unreal, node, "Start")
+        end_pin = _pin(unreal, node, "End")
+        start_wired = bool(start_pin and unreal.BlueprintGraphPinLibrary.list_connected_pins(start_pin))
+        end_wired = bool(end_pin and unreal.BlueprintGraphPinLibrary.list_connected_pins(end_pin))
+        report[trace + "_start_end_wired"] = start_wired and end_wired
+    except Exception:
+        # Keep the last successful readback if this node cannot be inspected.
+        return
+
+
 def validate_character_feature_plan(plan: dict[str, Any] | None = None, _preloaded_character: Any = None) -> dict[str, Any]:
     """Validate graph postconditions for a spec-driven character feature plan."""
 
@@ -2253,25 +2267,9 @@ def validate_character_feature_plan(plan: dict[str, Any] | None = None, _preload
             if compact == "launchcharacter":
                 report["launch_character_nodes"] += 1
             if compact == "capsuletracebychannel":
-                report["capsule_trace_nodes"] += 1
-                try:
-                    start_pin = _pin(unreal, node, "Start")
-                    end_pin = _pin(unreal, node, "End")
-                    start_wired = bool(start_pin and unreal.BlueprintGraphPinLibrary.list_connected_pins(start_pin))
-                    end_wired = bool(end_pin and unreal.BlueprintGraphPinLibrary.list_connected_pins(end_pin))
-                    report["capsule_trace_start_end_wired"] = bool(start_wired and end_wired)
-                except Exception:
-                    pass
+                _record_trace_wiring(unreal, node, report, "capsule_trace")
             if compact == "linetracebychannel":
-                report["line_trace_nodes"] += 1
-                try:
-                    start_pin = _pin(unreal, node, "Start")
-                    end_pin = _pin(unreal, node, "End")
-                    start_wired = bool(start_pin and unreal.BlueprintGraphPinLibrary.list_connected_pins(start_pin))
-                    end_wired = bool(end_pin and unreal.BlueprintGraphPinLibrary.list_connected_pins(end_pin))
-                    report["line_trace_start_end_wired"] = bool(start_wired and end_wired)
-                except Exception:
-                    pass
+                _record_trace_wiring(unreal, node, report, "line_trace")
             if compact == "printstring":
                 report["print_nodes"] += 1
             if compact == "playanimmontage":
@@ -2320,23 +2318,13 @@ def validate_character_feature_plan(plan: dict[str, Any] | None = None, _preload
                 "exists": bool(asset),
                 "class": asset.get_class().get_name() if asset else None,
             }
-        action_types = {
+        action_types = [
             str(action.get("type") or "")
             for feature in plan.get("features") or []
             for action in dict(feature).get("actions") or []
-        }
-        min_launch_nodes = sum(
-            1
-            for feature in plan.get("features") or []
-            for action in dict(feature).get("actions") or []
-            if str(action.get("type") or "") == "launch_character"
-        )
-        min_montage_nodes = sum(
-            1
-            for feature in plan.get("features") or []
-            for action in dict(feature).get("actions") or []
-            if str(action.get("type") or "") == "play_montage"
-        )
+        ]
+        min_launch_nodes = action_types.count("launch_character")
+        min_montage_nodes = action_types.count("play_montage")
         required_slots = _required_animation_slots(plan)
         report["functional_requirements"] = {
             "character_blueprint_compiles": bool(report["compile"].get(character_path, {}).get("compiled")),
@@ -2347,9 +2335,7 @@ def validate_character_feature_plan(plan: dict[str, Any] | None = None, _preload
             "has_required_montage_play_nodes": report["play_montage_nodes"] >= min_montage_nodes,
             "has_bound_montage_play_assets": (
                 min_montage_nodes == 0
-                or (
-                    len([value for value in report["play_montage_asset_pins"] if value]) >= min_montage_nodes
-                )
+                or sum(1 for value in report["play_montage_asset_pins"] if value) >= min_montage_nodes
             ),
             "has_required_capsule_trace_nodes": (
                 "capsule_trace" not in action_types or report["capsule_trace_nodes"] >= 1

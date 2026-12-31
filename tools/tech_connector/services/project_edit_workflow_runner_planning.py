@@ -424,6 +424,16 @@ class _ProjectEditPlanningPhase:
         :return: None.
         """
         "Run the shared one-or-many-file stages used by every project editor."
+        self._prepare_project_edit_request()
+        self._generate_and_review_integration_contract()
+        self._resolve_manifest_and_file_scope()
+        self._build_manifest_and_collect_symbols()
+        self._resolve_declaration_owners()
+        self._build_work_units_from_manifest()
+        self._resolve_outstanding_requirement_assignments()
+        self._normalize_plan_scope_and_rank_evidence()
+
+    def _prepare_project_edit_request(self) -> None:
         self.settings = dict(self.settings or {})
         if self.status_callback:
             target_label = (
@@ -611,6 +621,8 @@ class _ProjectEditPlanningPhase:
             self.status_callback(
                 "Skipping package-contract inference; explicit targets and the deterministic requirement ledger are complete."
             )
+
+    def _generate_and_review_integration_contract(self) -> None:
         for self.attempt in (
             () if self.skip_contract_generation else _deps.itertools.count(1)
         ):
@@ -710,6 +722,8 @@ class _ProjectEditPlanningPhase:
                 self.plan, approved_plan=self.contract_response
             )
         )
+
+    def _resolve_manifest_and_file_scope(self) -> None:
         if self.manifest_stage is None and (not self.deterministic_manifest_available):
             raise _WorkflowReturn(
                 _deps.ProjectEditWorkflowResult(
@@ -828,6 +842,8 @@ class _ProjectEditPlanningPhase:
                         timings=self.timings,
                     )
                 )
+
+    def _build_manifest_and_collect_symbols(self) -> None:
         self.single_file_scope = bool(
             _deps.re.search(
                 "\\b(?:exactly|only)\\s+(?:one|1)\\s+(?:new\\s+)?(?:[A-Za-z0-9_+-]+\\s+){0,3}files?\\b|\\bno\\s+(?:other|extra|additional)\\s+files?\\b|\\bdo\\s+not\\s+(?:add|create|generate|write)\\s+(?:any\\s+)?(?:other|extra|additional)\\s+files?\\b",
@@ -1048,6 +1064,8 @@ class _ProjectEditPlanningPhase:
         _deps._enrich_manifest_with_explicit_declarations(
             self.manifest, self.requirement_ledger
         )
+
+    def _resolve_declaration_owners(self) -> None:
         from tech_connector.services.manifest_import_ownership_service import verified_local_manifest_symbols
         self.manifest, ownership_notes=verified_local_manifest_symbols(self.manifest,self.user_prompt)
         for ownership_note in ownership_notes:
@@ -1074,7 +1092,7 @@ class _ProjectEditPlanningPhase:
             ]
             self.public_symbols = list(self.manifest_item.get("public_symbols") or [])
             if os.environ.get('TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE', '1') == '1':
-                from tech_connector.services.project_edit_agent_part_04 import _reconcile_existing_explicit_symbols
+                from tech_connector.services.project_edit.planning.manifest import _reconcile_existing_explicit_symbols
                 evidence_item = dict(self.manifest_item)
                 evidence_path = _deps.Path(str(evidence_item.get('absolute_path') or evidence_item.get('path') or ''))
                 if not evidence_path.is_absolute(): evidence_path = _deps.Path(self.root) / evidence_path
@@ -2180,6 +2198,8 @@ class _ProjectEditPlanningPhase:
                         self.symbol["inferred_private_callable_proposals"] = (
                             self.private_proposals
                         )
+
+    def _build_work_units_from_manifest(self) -> None:
         self.artifact_file_stages = list(
             _deps.build_project_edit_artifact_file_stages(self.plan, self.manifest)
         )
@@ -2405,6 +2425,8 @@ class _ProjectEditPlanningPhase:
                 )
             )
         self.unresolved_plan_failures: list[str] = []
+
+    def _resolve_outstanding_requirement_assignments(self) -> None:
         (
             self.cloud_batch_assignments,
             self.cloud_batch_timings,
@@ -2741,6 +2763,8 @@ class _ProjectEditPlanningPhase:
                 plan=self.plan,
                 grounding_packet=self.preplan_grounding,
             )
+
+    def _normalize_plan_scope_and_rank_evidence(self) -> None:
         from .plan_requirement_role_normalization_service import normalize_plan_requirement_roles
         self.implementation_plan=normalize_plan_requirement_roles(self.implementation_plan)
         self.evidence_started = _deps.time.perf_counter()

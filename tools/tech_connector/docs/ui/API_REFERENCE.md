@@ -37,6 +37,78 @@ points or bridge-callable operations. Host pages separately show registered
 planner and bridge operations; a registered operation is not proof of a live
 connection or successful asset edit.
 
+## Garden development reference
+
+This guide tracks the development source. Downloaded builds can have fewer methods.
+Use `api.surface()` for the installed namespaces, `api.garden.capabilities()` for the
+combined workspace and `api.garden.editor_capabilities()` for the project's callable
+editor commands. A direct Python method may require a project, an active host or a
+newer build. Inspect the operation before sending changes to a connected editor.
+
+### From an idea to a project
+
+Use `api.project_context` to retrieve the active project context. `api.plan_development_project`
+and `api.plan_development_part` support staged planning. Review proposed work with
+`api.preview_development_edit` before calling `api.build_development_project`.
+For a playable project, inspect `api.plan_playable_game` and `api.build_playable_game`.
+Use `api.capability_inventory`, `api.operation_coverage` and `api.describe_operation_contract`
+to check the target and its requirements. A submitted operation still needs application
+readback. Inspect `api.prepare_recoverable_submission` and `api.reconcile_submission`
+before retrying an interrupted write.
+
+### Direct editor workflows
+
+The following names are methods of `TCEditorAPI`. Use the Python methods page for
+arguments, return annotations and individual method descriptions.
+
+| Goal | Start here | Verify |
+|---|---|---|
+| Layer and animate materials | `describe_material_surfaces`, `check_material_shader`, `set_material_layers`, `set_material_animation` | Sample with `sample_material_animation` and review both the viewport and player. |
+| Set up waves and buoyancy | `set_wave_surface`, `sample_wave_surface` | Inspect support height over time, then play with a dynamic body and check displacement. |
+| Bake and display a simulation | `scientific_volume_from_mesh`, `bake_scientific_volume`, `set_volume_appearance` | Inspect the baked frames and compare camera views. |
+| Configure a vehicle | `vehicle_reference_rig`, `bind_level_vehicle_rig`, `vehicle_tire_footprint` | Read the rig with `get_vehicle_rig` and measure travel with `capture_vehicle_motion`. |
+| Work with cloth and characters | `auto_setup_cloth`, `set_cloth_map`, `create_pose_space_deformer` | Inspect the painted region and evaluate poses with `evaluate_pose_space_deformer`. |
+| Diagnose a running game | `begin_native_play_session`, `inject_native_play_input`, `validate_native_play_session` | Capture the game state and call `end_native_play_session` when finished. |
+
+### Water example
+
+Use a disposable level with an upright static cube. The identifiers below must come
+from your project. The first call changes the saved actor.
+
+```python
+from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+editor = TCEditorAPI(project_root)
+editor.set_wave_surface(
+    level_asset_id, actor_id, amplitude=0.12, wavelength=3.0, period=2.0,
+    water={"density": 1000.0, "depth": 2.0, "flow": [0.5, 0.0]},
+)
+sample = editor.sample_wave_surface(level_asset_id, actor_id, time_seconds=0.5)
+```
+
+Flow is world X and Z velocity in metres per second. Omit `water` to preserve the
+existing settings. Pass `water=False` to return to solid waves. Pass `enabled=False`
+to disable the surface.
+
+### Debugging multiple runs
+
+In builds supporting scoped timelines, `editor.temporal_debug_capture()` returns
+`timeline_ids`. Select the intended run by checking its events and correlation ID.
+A restart creates a separate timeline. Graph checkpoints use the instruction index.
+Other producers can use simulation frames.
+
+```python
+events = editor.temporal_debug_query(timeline_id=chosen_timeline)
+result = editor.temporal_debug_rewind(frame, timeline_id=chosen_timeline)
+```
+
+When several runs are available, an unscoped rewind returns
+`restorable=False` and `reason="select_timeline"`. The result describes a recorded
+checkpoint and events. It does not modify the running world. In Play in Editor
+performance history, missing timings produce insufficient evidence. Inspect
+the update and frame interval separately. An adapter's capacity does not
+measure memory currently used by a game.
+
 ## Project Intelligence API
 
 Project Intelligence is the shared context and outcome layer used by prompts,

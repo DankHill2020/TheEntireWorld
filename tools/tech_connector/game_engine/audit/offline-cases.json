@@ -1,0 +1,867 @@
+{
+  "method": "Pytest -x, offscreen Qt and provider/network guard. Existing test suites, no product code overlay. First failure ended collection of results.",
+  "failure": "tests/test_fx_workflow_service.py:101 expected reference_cpu, got gpu_compute at compilation.",
+  "selection": [
+    "tech_connector/tests/test_presentation_profile_service.py",
+    "tech_connector/tests/test_world_streaming_runtime.py",
+    "tech_connector/tests/test_world_product_runtime.py",
+    "tech_connector/tests/test_world_collaboration_service.py",
+    "tech_connector/tests/test_world_intelligence_runtime_service.py",
+    "tech_connector/tests/test_gameplay_system_runtime.py",
+    "tech_connector/tests/test_audio_production_runtime.py",
+    "tech_connector/tests/test_audio_ui_runtime_tools.py",
+    "tech_connector/tests/test_cinematic_production_runtime.py",
+    "tech_connector/tests/test_level_sequence_render_service.py",
+    "tech_connector/tests/test_ui_document_runtime.py",
+    "tech_connector/tests/test_ui_2d_asset_runtime.py",
+    "tech_connector/tests/test_asset_database_service.py",
+    "tech_connector/tests/test_asset_json_persistence.py",
+    "tech_connector/tests/test_asset_link_recovery.py",
+    "tech_connector/tests/test_sequence_edit_recovery.py",
+    "tech_connector/tests/test_physics_product_runtime.py",
+    "tech_connector/tests/test_simulation_product_runtime.py",
+    "tech_connector/tests/test_physics_joint_authoring_service.py",
+    "tech_connector/tests/test_ragdoll_network_service.py",
+    "tech_connector/tests/test_animation_production_runtime.py",
+    "tech_connector/tests/test_character_rendering_shader.py",
+    "tech_connector/tests/test_material_contract.py",
+    "tech_connector/tests/test_fx_emitter_interaction.py",
+    "tech_connector/tests/test_fx_data_channels.py",
+    "tech_connector/tests/test_fx_debugger_service.py",
+    "tech_connector/tests/test_fx_workflow_service.py",
+    "tech_connector/tests/test_native_editor_accessibility_qualification.py",
+    "tech_connector/tests/test_native_editor_operation_surface.py",
+    "tech_connector/tests/test_runtime_platform_matrix.py",
+    "tech_connector/tests/test_playable_world_recovery.py",
+    "tech_connector/benchmarks/tests/test_garden_viewport_and_asset_structure.py",
+    "tech_connector/benchmarks/tests/test_game_template_dialog.py",
+    "tech_connector/benchmarks/tests/test_audio_production_foundation_assets.py",
+    "tech_connector/benchmarks/tests/test_ragdoll_runtime_contracts.py",
+    "tech_connector/benchmarks/tests/test_sequence_editor_layout.py",
+    "tech_connector/benchmarks/tests/test_asset_editor_workflow_ux.py"
+  ],
+  "results": [
+    {
+      "suite": "test_presentation_profile_service",
+      "case": "test_8bit_presentation_does_not_reduce_realistic_simulation",
+      "s": 0.004,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_presentation_profile_service",
+      "case": "test_friendly_controls_are_plain_described_and_update_the_profile",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_presentation_profile_service",
+      "case": "test_hyperreal_and_retro_are_both_first_class_and_profiles_round_trip",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_streaming_runtime",
+      "case": "test_editor_world_streaming_matches_native_data_layer_and_hlod_states",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_streaming_runtime",
+      "case": "test_editor_world_streaming_preserves_source_priority_and_motion_prediction",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_streaming_runtime",
+      "case": "test_hysteresis_never_spends_the_incoming_cell_budget",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_product_runtime",
+      "case": "test_level_template_spline_and_landscape_products_execute",
+      "s": 0.369,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_product_runtime",
+      "case": "test_water_sky_navigation_and_streaming_products_execute",
+      "s": 0.243,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_product_runtime",
+      "case": "test_spawn_registry_and_procedural_rules_are_deterministic",
+      "s": 0.235,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_product_runtime",
+      "case": "test_world_runtime_is_prompt_and_api_accessible",
+      "s": 0.081,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_collaboration_service",
+      "case": "test_world_collaboration_merges_disjoint_edits_and_rejects_conflicts",
+      "s": 0.008,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_collaboration_service",
+      "case": "test_world_collaboration_locks_undo_and_checkpoint_are_safe",
+      "s": 0.01,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_collaboration_service",
+      "case": "test_world_collaboration_serializes_concurrent_editors",
+      "s": 1.023,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_collaboration_service",
+      "case": "test_world_collaboration_is_available_to_editor_prompts",
+      "s": 0.041,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_intelligence_runtime_service",
+      "case": "test_perception_respects_fov_occlusion_and_creates_expiring_beliefs",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_intelligence_runtime_service",
+      "case": "test_navigation_is_deterministic_and_honors_traversal_requirements",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_intelligence_runtime_service",
+      "case": "test_smart_object_reservations_enforce_capacity_tags_expiry_and_ownership",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_intelligence_runtime_service",
+      "case": "test_behavior_dialogue_group_and_authority_remain_authored_and_explainable",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_world_intelligence_runtime_service",
+      "case": "test_crowd_steering_and_world_intelligence_round_trip_deterministically",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_item_and_inventory_convenience_api_authors_runtime_ready_equipment",
+      "s": 0.235,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_inventory_loadout_assigns_and_swaps_items_and_abilities",
+      "s": 0.305,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_inventory_loadout_rejects_incompatible_slot_assignment",
+      "s": 0.116,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_behavior_tree_executes_decorators_blackboard_and_selector_trace",
+      "s": 0.076,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_state_tree_takes_highest_priority_valid_transition_deterministically",
+      "s": 0.08,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_eqs_scores_filters_and_breaks_ties_stably",
+      "s": 0.087,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_perception_filters_affiliation_range_angle_and_age",
+      "s": 0.078,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_ability_resolves_cost_cooldown_and_effects_through_asset_dependencies",
+      "s": 0.228,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_ability_fails_with_explicit_activation_reason",
+      "s": 0.085,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_invalid_ai_graphs_fail_validation_before_cook",
+      "s": 0.083,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_gameplay_runtime_is_prompt_accessible_as_one_shared_operation",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_utility_behavior_selects_highest_scoring_existing_action_kind",
+      "s": 0.078,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_dialogue_quest_and_localization_execute_as_runtime_assets",
+      "s": 0.19,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_loot_save_difficulty_and_interaction_are_deterministic",
+      "s": 0.195,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_gameplay_system_runtime",
+      "case": "test_item_camera_and_damage_type_execute_without_editor_only_paths",
+      "s": 0.152,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_production_runtime",
+      "case": "test_audio_production_catalog_executes_and_routes",
+      "s": 0.715,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_audio_mix_applies_hierarchy_snapshot_solo_and_limiter",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_spatial_audio_tracks_distance_side_reverb_and_occlusion",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_accessible_focus_order_hides_nonresponsive_controls",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_audio_ui_prompts_resolve_to_the_user_facing_tools[Preview this audio mix with the combat snapshot-native.preview_audio_mix]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_audio_ui_prompts_resolve_to_the_user_facing_tools[Show the spatial sound falloff and occlusion here-native.preview_spatial_audio]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_audio_ui_prompts_resolve_to_the_user_facing_tools[What is the gamepad focus order for this menu?-native.ui_focus_order]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_audio_ui_runtime_tools",
+      "case": "test_audio_ui_prompts_resolve_to_the_user_facing_tools[Preview this UI at a responsive mobile viewport-native.preview_ui_document]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_cinematic_production_runtime",
+      "case": "test_cinematic_products_execute_and_remain_deterministic",
+      "s": 0.275,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_level_sequence_render_service",
+      "case": "test_native_level_sequence_render_executes_renderer_and_commits_validated_frames",
+      "s": 0.078,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ui_document_runtime",
+      "case": "test_ui_document_executes_bindings_and_focus_activation",
+      "s": 0.077,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ui_document_runtime",
+      "case": "test_ui_document_executes_pointer_activation",
+      "s": 0.064,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ui_document_runtime",
+      "case": "test_ui_document_runtime_is_public_and_prompt_routed",
+      "s": 0.033,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ui_2d_asset_runtime",
+      "case": "test_ui_component_theme_and_animation_have_semantic_runtime_previews",
+      "s": 0.355,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ui_2d_asset_runtime",
+      "case": "test_localization_tiles_accessibility_and_glyphs_resolve_runtime_state",
+      "s": 0.412,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_database_service",
+      "case": "test_asset_database_invalidates_dependency_closed_derived_data",
+      "s": 0.115,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_database_service",
+      "case": "test_asset_database_rejects_dependency_cycles",
+      "s": 0.062,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_database_service",
+      "case": "test_asset_watch_service_emits_changes_off_thread",
+      "s": 0.422,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_database_service",
+      "case": "test_prompt_context_finds_assets_beyond_first_page_and_keeps_dependencies",
+      "s": 2.618,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_json_persistence",
+      "case": "test_overlapping_saves_do_not_share_staging_files",
+      "s": 0.004,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_json_persistence",
+      "case": "test_failed_replace_keeps_original_and_removes_only_own_staging[_atomic_json]",
+      "s": 0.003,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_json_persistence",
+      "case": "test_failed_replace_keeps_original_and_removes_only_own_staging[_atomic_json_write0]",
+      "s": 0.003,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_json_persistence",
+      "case": "test_failed_replace_keeps_original_and_removes_only_own_staging[_atomic_json_write1]",
+      "s": 0.003,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_json_persistence",
+      "case": "test_metadata_still_syncs_and_recovers_from_transient_lock",
+      "s": 0.014,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_link_recovery",
+      "case": "test_dependency_mismatch[True]",
+      "s": 0.694,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_link_recovery",
+      "case": "test_dependency_mismatch[False]",
+      "s": 0.372,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_link_recovery",
+      "case": "test_unreal_contract[asset.delete]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_link_recovery",
+      "case": "test_unreal_contract[asset.array_add_object_reference]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_link_recovery",
+      "case": "test_unreal_contract[asset.array_remove_object_reference]",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_asset_link_recovery",
+      "case": "test_unreal_observed_membership",
+      "s": 0.009,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[False-duplicate_sequence_section]",
+      "s": 0.46,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[False-split_sequence_section]",
+      "s": 0.505,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[False-add_sequence_binding]",
+      "s": 0.926,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[False-author_sequence_camera_cuts]",
+      "s": 0.561,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[True-duplicate_sequence_section]",
+      "s": 0.452,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[True-split_sequence_section]",
+      "s": 0.436,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[True-add_sequence_binding]",
+      "s": 0.443,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_sequence_edits_need_the_exact_reserved_rows[True-author_sequence_camera_cuts]",
+      "s": 0.524,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_competing_or_incomplete_edit_never_clobbers_the_source[noop]",
+      "s": 0.334,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_competing_or_incomplete_edit_never_clobbers_the_source[wrong_offset]",
+      "s": 0.371,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_competing_or_incomplete_edit_never_clobbers_the_source[extra_id]",
+      "s": 0.343,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_competing_or_incomplete_edit_never_clobbers_the_source[protected]",
+      "s": 0.38,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_competing_or_incomplete_edit_never_clobbers_the_source[source]",
+      "s": 0.373,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_competing_or_incomplete_edit_never_clobbers_the_source[sidecar]",
+      "s": 0.361,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_registration_failure_never_undoes_a_competing_edit[interrupt]",
+      "s": 0.367,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_registration_failure_never_undoes_a_competing_edit[substitute]",
+      "s": 0.645,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_concurrent_camera_revision_invalidates_saved_cut_evidence",
+      "s": 0.624,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_sequence_edit_recovery",
+      "case": "test_reviewed_camera_removed_before_write_preserves_timeline",
+      "s": 0.378,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_physics_product_runtime",
+      "case": "test_all_physics_products_execute_through_api_and_prompts",
+      "s": 0.575,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_simulation_product_runtime",
+      "case": "test_particle_modules_parameters_and_caches_execute",
+      "s": 0.428,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_simulation_product_runtime",
+      "case": "test_physics_fluids_destruction_crowds_and_fields_execute",
+      "s": 0.581,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_simulation_product_runtime",
+      "case": "test_baked_fx_procedural_graph_and_prompt_surface_execute",
+      "s": 0.226,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_physics_joint_authoring_service",
+      "case": "test_joint_presets_are_editable_and_replace_by_stable_id",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_physics_joint_authoring_service",
+      "case": "test_joint_authoring_rejects_invalid_contracts",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_physics_joint_authoring_service",
+      "case": "test_joint_authoring_normalizes_axes_and_limit_order",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ragdoll_network_service",
+      "case": "test_server_owns_ragdoll_and_client_applies_ordered_state",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ragdoll_network_service",
+      "case": "test_client_cannot_author_or_accept_tampered_ragdoll_state",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_ragdoll_network_service",
+      "case": "test_recovery_replication_includes_clip_alignment_and_unlock",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_montage_evaluates_resolved_clip_timeline_and_local_time",
+      "s": 0.123,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_animation_notifies_emit_begin_active_and_end_phases",
+      "s": 0.1,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_curve_and_trajectory_sampling_interpolate_authored_values",
+      "s": 0.116,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_root_motion_profile_masks_axes_and_pose_asset_blends",
+      "s": 0.135,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_motion_matching_search_honors_state_tag_and_stable_lowest_cost",
+      "s": 0.176,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_motion_matching_rejects_feature_cardinality_mismatch",
+      "s": 0.125,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_animation_runtime_documents_fail_validation_before_cook",
+      "s": 0.124,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_animation_runtime_is_prompt_accessible",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_animation_take_layers_and_additive_channels_execute",
+      "s": 0.26,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_animation_production_runtime",
+      "case": "test_sync_markers_resolve_neighboring_markers_and_phase",
+      "s": 0.075,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_character_rendering_shader",
+      "case": "test_skin_and_hair_presets_expose_runtime_character_controls",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_character_rendering_shader",
+      "case": "test_runtime_manifest_preserves_character_surface_contract",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_character_rendering_shader",
+      "case": "test_garden_material_descriptor_recognizes_character_surfaces",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_character_rendering_shader",
+      "case": "test_native_character_shader_has_distinct_surface_paths",
+      "s": 0.003,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_normalizes_openpbr_parameters_and_legacy_aliases",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_texture_roles_get_explicit_color_spaces_and_canonical_channels",
+      "s": 0.002,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_source_graph_and_unsupported_nodes_survive_viewer_approximation",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_optional_sdk_absence_never_disables_portable_contract",
+      "s": 0.003,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_provider_capture_profiles_distinguish_dcc_roles_and_fidelity",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_maya_snapshot_records_honest_object_level_lookdev_and_texture_evidence",
+      "s": 0.004,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_blender_face_assignments_and_uv_sets_survive_normalization",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_unity_texture_binding_lists_normalize_without_host_specific_routing",
+      "s": 0.004,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_max_houdini_unreal_and_painter_fixtures_share_one_lookdev_contract",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_texture_embedding_is_bounded_and_archive_round_trips_lookdev",
+      "s": 0.013,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_material_contract",
+      "case": "test_scene_snapshot_viewer_keeps_multi_material_face_colors",
+      "s": 0.002,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_emitter_interaction",
+      "case": "test_screen_space_emitter_drag_updates_live_and_reset_worlds",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_data_channels",
+      "case": "test_typed_channel_validates_payload_and_uses_bounded_overflow",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_data_channels",
+      "case": "test_effect_events_publish_into_shared_impact_channel",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_data_channels",
+      "case": "test_subgraph_validation_catches_types_and_cycles",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_data_channels",
+      "case": "test_compiler_declares_channel_resources_and_subgraphs",
+      "s": 0.003,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_data_channels",
+      "case": "test_runtime_channel_commands_are_tick_deterministic_and_profiled",
+      "s": 0.01,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_data_channels",
+      "case": "test_shared_channel_consumer_spawns_one_listener_system_for_many_impacts",
+      "s": 0.005,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_debugger_service",
+      "case": "test_fx_debug_session_uses_runtime_particles_events_and_profile_overlay",
+      "s": 0.117,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_debugger_service",
+      "case": "test_fx_debug_breakpoint_stops_on_exact_runtime_metric",
+      "s": 0.023,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_debugger_service",
+      "case": "test_fx_particle_inspection_filters_emitter_and_attributes",
+      "s": 0.004,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_debugger_service",
+      "case": "test_fx_debugger_rejects_unbounded_or_unknown_breakpoint_contracts",
+      "s": 0.002,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_debugger_service",
+      "case": "test_public_and_editor_apis_expose_same_fx_debugger_contract",
+      "s": 0.138,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_debugger_service",
+      "case": "test_fx_properties_debug_tab_emits_bounded_capture_and_displays_result",
+      "s": 0.085,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_all_major_fx_domains_have_authoring_controls_and_stages",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_realflow_style_liquid_pipeline_separates_secondary_and_meshing",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_specialist_presets_receive_sensible_solver_profiles",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_effect_workflow_and_performance_contract_are_live_editable",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_viscous_controls_reach_runtime_material_and_spawned_particles",
+      "s": 0.001,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_performance_contract_normalizes_unsafe_values",
+      "s": 0.0,
+      "outcome": "passed"
+    },
+    {
+      "suite": "test_fx_workflow_service",
+      "case": "test_compiled_ir_contains_secondary_surface_cache_and_truthful_fallback",
+      "s": 0.001,
+      "outcome": "failed"
+    }
+  ]
+}

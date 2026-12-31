@@ -169,4 +169,41 @@ def _object_path(value: Any) -> str:
     return str(callback() if callable(callback) else value)
 
 
-__all__ = ["export_animation_assets", "export_selected_animation_assets"]
+def export_selected_animation_fbx(
+    output_dir: str, namespace: str, start_frame: int, end_frame: int,
+) -> bool:
+    """Export one selected Unreal animation clip without trimming or overwriting it."""
+    import unreal
+
+    selected = unreal.EditorUtilityLibrary.get_selected_assets()
+    if len(selected) != 1 or not isinstance(selected[0], unreal.AnimSequence):
+        raise ValueError("Select exactly one animation sequence to export.")
+    clip = selected[0]
+    # AssetExportTask exports the entire asset. Never silently ignore a requested trim.
+    keys = int(_property(clip, "number_of_sampled_keys", 0) or 0)
+    if not keys:
+        intervals = int(_property(clip, "number_of_sampled_frames", 0) or 0)
+        keys = intervals + 1 if intervals else 0
+    if not keys or start_frame not in (0, 1) or end_frame - start_frame + 1 != keys:
+        raise ValueError("Unreal FBX export requires the complete sampled frame range.")
+    if not output_dir or not namespace or any(char in namespace for char in '/\\:*?"<>|'):
+        raise ValueError("Choose an output folder and a filename without path separators.")
+    folder = Path(output_dir).expanduser().resolve()
+    target = folder / f"{namespace}_anim.fbx"
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(target)
+    folder.mkdir(parents=True, exist_ok=True)
+    task = unreal.AssetExportTask()
+    task.set_editor_property("object", clip)
+    task.set_editor_property("filename", target.as_posix())
+    task.set_editor_property("automated", True)
+    task.set_editor_property("prompt", False)
+    task.set_editor_property("replace_identical", False)
+    if not unreal.Exporter.run_asset_export_task(task):
+        raise RuntimeError("Unreal rejected the animation export.")
+    if not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError("Unreal returned success without writing the animation file.")
+    return True
+
+
+__all__ = ["export_animation_assets", "export_selected_animation_assets", "export_selected_animation_fbx"]

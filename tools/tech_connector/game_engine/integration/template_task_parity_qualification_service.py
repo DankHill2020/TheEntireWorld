@@ -126,6 +126,99 @@ def _state_changed(baseline: Mapping[str, Any], scripted: Mapping[str, Any]) -> 
     )
 
 
+_RIG_OPERATIONS = {"vehicle.drive", "vehicle.suspension"}
+
+
+def _vehicle_rig_evidence(package: Path, output: Path, state: Mapping[str, Any]) -> dict[str, Any]:
+    """Verify work delegated to native wheel physics, without synthesizing graph traces."""
+    from tech_connector.game_engine.authoring.playable_level_service import encode_replay_inputs, run_native_replay
+    from tech_connector.game_engine.integration.vehicle_motion_review import review_vehicle_motion
+    from tech_connector.game_engine.runtime.player_record_values import _decode
+    from tech_connector.game_engine.runtime.player_vehicle_records import prepare_vehicle_rigs
+    from tech_connector.game_engine.runtime.tc_player_build_service import _runtime_graphs
+    from tech_connector.game_engine.scene.federated_scene_service import load_federated_scene
+
+    manifest = package / "Content" / "main.tcruntime"
+    rigs: list[str] = []
+    operations: dict[str, list[str]] = {}
+    with manifest.open(encoding="utf-8") as stream:
+        for line in stream:
+            fields = line.rstrip("\r\n").split("\t")
+            if fields[0] == "VEHICLERIG":
+                rigs.append(_decode(fields[1]))
+            if len(fields) >= 13 and fields[:2] == ["GRAPH", "tick"] and fields[3] in _RIG_OPERATIONS:
+                operations.setdefault(_decode(fields[6]), []).append(fields[3])
+    if not rigs:
+        return {}  # Unrigged vehicles must have normal graph execution counts.
+    if len(rigs) != 1 or sorted(operations.get(rigs[0], ())) != sorted(_RIG_OPERATIONS):
+        raise ValueError("Expected one physical chassis with both vehicle tick bindings.")
+    chassis = rigs[0]
+    build = json.loads((package / "TC_PLAYER_BUILD.json").read_text(encoding="utf-8"))
+    scene = Path(build["source_scene"]).resolve(strict=True)
+    scene.relative_to((package.parents[1] / "workspaces" / package.name).resolve())
+    document, _ = load_federated_scene(scene)
+    world = document.metadata["runtime_world"]
+    prepare_vehicle_rigs(scene, world, world["entities"], _runtime_graphs(document.metadata, world))
+    definition, = (actor["vehicle_rig"] for actor in world["entities"] if actor["name"] == chassis)
+
+    # The windowed input sequence resets the vehicle before its final snapshot.
+    # Capture a second, deterministic take of the same packaged player and scene.
+    segments = [
+        {"frames": 18}, {"frames": 30, "y": 1.0, "headlights": True},
+        {"frames": 18, "x": 0.35, "y": 1.0}, {"frames": 12, "handbrake": True},
+        {"frames": 4, "reset_vehicle": True},
+    ]
+    lines, ticks = encode_replay_inputs(segments)
+    trace = output / "vehicle.jsonl"
+    replay = run_native_replay(
+        package / "TCPlayer.exe", manifest, output, lines, ticks, trace_events=True,
+        level_asset_id="", qualification=True, vehicle_trace=trace,
+    )
+    with trace.open(encoding="utf-8") as stream:
+        frames = [json.loads(line) for line in stream]
+    if [row["frame"] for row in frames] != list(range(1, ticks + 1)):
+        raise ValueError("Missing or out-of-order vehicle telemetry.")
+    review = review_vehicle_motion(
+        definition, frames, require_motion=True, require_steering=True, require_meshes=True,
+    )
+    windows = []
+    offset = 0
+    for segment in segments:
+        end = offset + segment["frames"]
+        windows.append([wheel for frame in frames[offset:end] for wheel in frame["wheels"]])
+        offset = end
+    idle, driving, turning, braking, reset = windows
+    checks = {
+        "windowed_rig_active": state["variables"].get(f"{chassis}.physical_vehicle") == 1,
+        "matching_chassis": all(row["chassis"] == chassis for row in frames),
+        "wheel_motion_and_geometry": review["verified"],
+        "drive_force": all(abs(w["drive_force"]) < 1e-6 for w in idle)
+        and any(w["grounded"] and w["drive_force"] > 0 for w in driving),
+        "steering": any(abs(w["steering_angle"]) > 1e-6 for w in turning),
+        "suspension_load": any(
+            w["grounded"] and w["suspension_force"] > 0 and w["compression"] > 0 for w in driving
+        ),
+        "handbrake": any(abs(w["brake_force"]) > 1e-6 for w in braking),
+        "headlights": f"VehicleHeadlights:{chassis}" in replay["events"],
+        "reset": f"VehicleReset:{chassis}" in replay["events"]
+        and all(abs(w["angular_velocity"]) < 1e-6 for w in reset[-len(definition["wheels"]):]),
+    }
+    return {"verified": all(checks.values()), "checks": checks, "review": review,
+            "trace": str(trace), "segments": segments, "chassis": chassis}
+
+
+def _operations_executed(
+    required: set[str], counts: Mapping[str, int], rig: Mapping[str, Any],
+) -> bool:
+    # A rig handles the drive controls before the graph trace and replaces
+    # the legacy suspension op with per-wheel substeps. Other ops still need traces.
+    if rig:
+        if rig.get("verified") is not True:
+            return False
+        required = required - _RIG_OPERATIONS
+    return all(counts.get(name, 0) > 0 for name in required)
+
+
 def qualify_template_task_parity(
     source_root: str | Path, output_directory: str | Path,
     playable_project_qualification: str | Path, *, frames: int = 100,
@@ -154,12 +247,18 @@ def qualify_template_task_parity(
             scripted = _run(package, row_root / "scripted.json", frames=frames, scripted=True, timeout=timeout_per_run)
             operations = {str(key): int(value) for key, value in dict(scripted["state"].get("operation_counts") or {}).items()}
             required_actions = set(contract["actions"]); required_operations = set(contract["operations"])
+            rig: dict[str, Any] = {}
+            if _RIG_OPERATIONS.issubset(required_operations):
+                try:
+                    rig = _vehicle_rig_evidence(package, row_root, scripted["state"])
+                except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                    rig = {"verified": False, "error": str(exc)}
             checks = {
                 "package_exists": (package / "TCPlayer.exe").is_file() and (package / "Content" / "main.tcruntime").is_file(),
                 "baseline_completed": baseline["returncode"] == 0 and bool(baseline["state"]),
                 "scripted_completed": scripted["returncode"] == 0 and bool(scripted["state"]),
                 "required_actions_dispatched": required_actions.issubset(scripted["actions"]),
-                "required_operations_executed": all(operations.get(name, 0) > 0 for name in required_operations),
+                "required_operations_executed": _operations_executed(required_operations, operations, rig),
                 "observable_state_changed": qualified_id == "blank/none" or _state_changed(baseline["state"], scripted["state"]),
                 "clean_diagnostics": not baseline["stderr_tail"].strip() and not scripted["stderr_tail"].strip(),
             }
@@ -174,6 +273,7 @@ def qualify_template_task_parity(
                 "qualified_id": qualified_id, "status": "passed" if all(checks.values()) else "failed",
                 "checks": checks, "required_actions": sorted(required_actions),
                 "dispatched_actions": scripted["actions"], "required_operations": sorted(required_operations),
+                **({"vehicle_rig_evidence": rig} if rig else {}),
                 "operation_counts": operations, "baseline": baseline, "scripted": scripted,
             })
     checks = {

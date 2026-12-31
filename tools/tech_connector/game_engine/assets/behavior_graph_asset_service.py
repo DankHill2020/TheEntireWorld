@@ -5,7 +5,6 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -14,6 +13,7 @@ from tech_connector.game_engine.authoring.engine_graph_program_service import (
 )
 from tech_connector.game_engine.runtime.graph_execution_service import GraphExecutionContext, execute_graph_manifest
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
@@ -63,9 +63,7 @@ class BehaviorGraphAssetService:
         record, payload = self._load(asset_id)
         graph = program if isinstance(program, EngineGraphProgram) else EngineGraphProgram.from_dict(dict(program))
         payload["properties"] = {"program": graph.to_dict()}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         dependencies = tuple((value, "graph_reference") for value in _asset_references(graph.to_dict()) if self.database.asset(value) is not None and value != asset_id)
         self.database.register_asset(record.source_path, record.asset_type, asset_id=asset_id, metadata=record.metadata, dependencies=dependencies)
         return self.properties(asset_id)

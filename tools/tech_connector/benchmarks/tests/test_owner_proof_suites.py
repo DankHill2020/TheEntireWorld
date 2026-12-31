@@ -33,7 +33,7 @@ class OwnerProofSuiteTests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
         from tech_connector.services.project_edit_agent_service import ProjectEditPromptStage
-        from tech_connector.services import project_edit_workflow_part_06 as proofs
+        from tech_connector.services.project_edit.proof import authoring as proofs
         with tempfile.TemporaryDirectory() as temp:
             path=str(Path(temp)/'task.py')
             source='def apply(value):\n    return value\n'
@@ -54,7 +54,7 @@ class OwnerProofSuiteTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from tech_connector.services import project_edit_workflow_part_06 as proofs
+        from tech_connector.services.project_edit.proof import authoring as proofs
         with tempfile.TemporaryDirectory() as temp:
             path=str(Path(temp)/'task.py');source='def apply(value):\n    return value\n'
             rows=owner_proof_suites([self.row('uncached','Return value',path),self.row('boundary','Reject negative values',path)])

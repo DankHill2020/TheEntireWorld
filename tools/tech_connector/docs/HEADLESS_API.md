@@ -69,7 +69,808 @@ preserved. Cloud failure never silently changes the model during a run;
 Use `api.reasoning` when you need project context, planning, tools, progress
 events, or the full Tech Connector orchestration pipeline.
 
+## Garden level lighting and display looks
+
+Choose a lighting environment independently of the display look. The Python API
+below returns a new settings dictionary. Assign it on a working document,
+review it, then use the usual level save or preview path. Both Play in Editor
+and the packaged Windows player compile the level's runtime rendering settings.
+
+```python
+from tech_connector.game_engine.rendering.lighting_profile_service import (
+    RENDER_LOOK_LABELS, apply_render_look, resolve_lighting_settings,
+)
+
+world = document.metadata["runtime_world"]
+settings = apply_render_look(world.get("rendering"), "pixel_8bit")
+settings.update(dithering="none", toon_bands=4)
+resolve_lighting_settings(settings)  # Validate prior to applying.
+world["rendering"] = settings
+```
+
+Use `apply_render_look` to switch an existing level. Changing only the
+`render_look` string leaves explicit overrides in force. Presets are
+`classic`, `filmic`, `graphic`, `pixel_8bit` and `pixel_16bit`.
+The helper records the fields it replaced in `look_base_settings` so switching
+away from a pixel look can recover the original resolution and upscaler.
+Retain that field on save. A switch leaves actor content and materials intact.
+
+Use `tone_mapper` (classic, filmic or linear), `contact_occlusion` (0–1),
+`color_saturation` (0–2), `color_contrast` (0.25–2), `bloom_intensity` (0–2)
+and `vignette_intensity` (0–1) for finishing. Use `palette_limit` (0, 32 or 256),
+`dithering` (none or ordered), `texture_filter` (linear or nearest) and
+`pixel_sky` (boolean) to tune retro output. The scene receives palette mapping
+before the HUD. The 8-bit and 16-bit names describe artistic presets.
+[Rendering scope and validation](../game_engine/audit/render-review.md)
+
+### Author the sky, light and weather
+
+The same rendering dictionary is used for editor previews, Play and packaging.
+Existing fields such as `exposure`, `indirect_intensity`, `global_illumination`
+and the cloud controls continue to work. Cloud coverage increases from empty
+to overcast. Rain, snow and clouds advance with simulation time.
+
+```python
+from tech_connector.game_engine.rendering.lighting_profile_service import (
+    apply_render_look, lighting_at_hour, resolve_lighting_settings,
+)
+
+world = document.metadata["runtime_world"]
+colors, light = lighting_at_hour(17.0)
+settings = apply_render_look(world.get("rendering"), "filmic")
+settings.update(colors, weather="rain", weather_intensity=0.65, wind_speed=-2.0)
+resolve_lighting_settings(settings)
+sun = next(actor for actor in world["entities"] if actor.get("role") == "directional_light")
+sun["light"] = {**sun["light"], **light}
+world["rendering"] = settings
+```
+
+This example assumes an existing directional light. `lighting_at_hour` accepts
+0–24 hours and returns sky colors and key light parameters for an art-directed
+time of day. Call it when authoring an edit. It leaves the game clock alone.
+
+| Rendering key | Meaning |
+| --- | --- |
+| `sky_lighting` | Boolean. Filmic enables sky fill and a reflection fallback for lit surfaces in probe mode. |
+| `reflection_strength` | Specular environment and screen reflection gain from 0 to 4. Set 0 to skip screen reflection tracing. |
+| `screen_space_reflections` | Boolean, defaults to false. Trace visible opaque geometry on smooth surfaces and use the existing environment on a miss. |
+| `screen_space_bounce` | Boolean, defaults to false. Sample nearby lit surfaces in place of the older per-object estimate. Uses the level's dynamic GI intensity, distance and source count (up to eight samples). |
+| `weather_shelter` | Boolean, defaults to false. Use a cached overhead depth map to shelter nearby surfaces and precipitation. |
+| `initial_snow_cover` | Fraction from 0 to 1 on exposed upward surfaces, defaults to 0. |
+| `snow_accumulation_seconds` | 0 to 86400. Set a positive time for gradual accumulation that remains during play after snowfall. Zero follows instantaneous weather. |
+| `distance_fog` | Air extinction from 0 to 0.25 per metre, with a near fade. Filmic starts at 0.0075. |
+| `environment_texture` | Path to a panoramic color image. A registered tc.texture ID can also resolve through the level project's asset database. |
+| `skybox_visible` | Show the assigned panorama as background. False keeps the image for lighting only. |
+| `skybox_rotation` | Rotation in degrees from −360 to 360, also applied to global reflections. |
+| `environment_intensity` | Global environment multiplier from 0 to 16. |
+| `weather` | `clear`, `mist`, `rain` or `snow`. |
+| `weather_intensity` | 0–1, defaults to 0.7. Zero disables weather effects. |
+| `wind_speed` | −12 to 12 metres per second along world X for precipitation. |
+| `surface_wetness` | 0–1 minimum wetness, independent of rain strength. |
+
+Use **View → Viewport Shading → Use Play Renderer in Lit View** to inspect
+these settings on a saved level with unsaved edits. On Windows the live
+renderer uses one private shared frame, submits at most one camera at a
+time and stops for Play. Lighting-only changes use the same compiled
+settings and light records as a full build. Saved project files remain
+unchanged until the user saves. The two screen-space effects are optional
+for lit PBR or stylized shading with indirect light and a non-integer grid.
+Older manifests omit the extension flags. Retro looks retain their palette.
+
+The Windows player accepts these optional fields after the original look
+columns. Recompile a level with the updated compiler and player to use them.
+See [rendering scope](../game_engine/audit/render-review.md) for limitations.
+
+### Render a game camera still on Windows
+
+Use the compiled level manifest and a new BMP path in a writable directory.
+The following command matches Garden's **Preview Game Camera** settings.
+
+```powershell
+.\tc_player.exe --scene .\Content\main.tcruntime --preview-frame .\look.bmp --renderer d3d11 --screenshot-frame 12
+```
+
+The player uses a hidden graphics target, the game camera and fixed 60 Hz
+steps. It suppresses the HUD, input and audio. Omit `--headless` and `--pie`.
+The default output is 1280 × 720. Use `--window-width` and `--window-height`
+for other sizes. Check for exit code zero, `TC_PREVIEW_FRAME_OK` and a
+readable BMP with the requested dimensions. Older binaries can be detected
+by checking whether `--help` lists `--preview-frame`.
+
+## Discover and build gameplay in Unreal and Garden
+
+Use `HostMcpFacade("unreal").resolve_api_request(prompt)` to inspect how a request
+matches registered operations, indexed project wrappers and native references.
+The offline lookup does not require a running editor. Check `coverage` for
+`typed_operation_count`, `indexed_tool_count`, `official_reference_count`,
+`ranked_limit_per_stage` and `suggested_operation_count`. The last two describe
+the ranked page size and distinct suggestions across the workflow. A progressive
+lookup can defer the index, in which case `indexed_tool_count` is null.
+
+For Unreal MCP, use `unreal_action_search` with `limit` and `offset`. Its
+`total` counts matches across the selected layers. A native search includes
+documented symbols and names from the project's last Unreal reflection scan.
+Use the returned `canonical_key` with `unreal_action_schema`. A reflected
+signature may be stale. Confirm it against the connected editor and check
+the owning object before executing. The catalogs overlap and include properties
+and classes. The legacy `total_callable_surface` is an aggregate inventory
+count and cannot establish the number of executable tools. Filtering by
+`mutates_project` only includes operations with declared write semantics.
+
+For authoring, call `plan_development(prompt, host="unreal")` against the selected
+bridge or use `host="tech_connector"` with the open Garden project. Review the plan
+and approve the desired changes before running it. Examples for new assets follow.
+
+- Unreal — Create an Actor Blueprint at /Game/Prototype/Rules with a gameplay function named CanEnter that returns true when HasKey and not IsLocked.
+- Garden — Create a gameplay class named GateRules with a gameplay function named CanEnter that returns true when HasKey and not IsLocked.
+
+A fully specified Boolean function can use the registered operations directly.
+Its members start false. The verifier compares each input combination against
+the requested expression and checks the saved changes. The direct route accepts
+up to six unambiguous Boolean members. Existing asset edits, extra effects and
+ambiguous requirements stay in contextual planning. Passing a function test
+alone does not show that gameplay calls it or that a whole level works.
+
+## Review a development draft
+
+`TechConnectorHeadlessAPI.preview_development_edit` uses the configured development
+provider. Pass project-relative paths. Every target must change. A reference
+can be read but cannot be edited. The model can inspect only the listed files.
+The controller keeps proposed edits off the source tree.
+
+```python
+draft = api.preview_development_edit(
+    "Read the existing material settings and let the exporter choose a color space.",
+    targets=["tools/exporter.py", "config/export.json"],
+    references=["tools/materials.py", "tests/test_exporter.py"],
+)
+print(draft["status"], draft["verified_behavior"])
+for change in draft["changes"]:
+    print(change["path"], change["action"])
+```
+
+The provider can list the scope, search, request lines, inspect registered
+host contracts and stage exact replacements. Registry evidence describes the
+integration. It does not establish a live session or grant execution authority.
+To require an observation, pass `host`, the selected `session_port` and an
+`inspections` dictionary keyed by a descriptive name. Each entry supplies
+`operation` and literal `params` for a registered read-only inspector. Garden
+uses the selected project without a port. Tech Connector rechecks the
+observations before returning the draft. A changed source, reference or host
+invalidates the review.
+
+Syntax checks cover Python, JSON, TOML, JavaScript, YAML, XML, Go, Unreal
+project and plugin descriptors and Unity assembly definitions and references.
+Pass `compiler=True` to check standalone C17 and C++17 units with a trusted
+system Clang frontend. Units requiring headers, directives, external modules
+or a project build stay unchecked. A missing validator returns
+`validation_required`. The
+`draft_ready` status means every target changed and the configured checks
+passed. The project is still unchanged. Review the changes and use the normal
+approval workflow. Neither status certifies full behavioral coverage.
+
+To run Python unittest or JavaScript node:test suites, include test files in
+`references`, pass the
+same test paths in `test_files`, and provide a trusted local
+`approve_test_run` callback. It receives the staged sources, file hashes and
+command description for each revision. Only a literal Boolean True authorizes
+that snapshot. Python accepts distinct `test_*.py` names. JavaScript accepts
+`*.test.*`, `*.spec.*` and `test_*` names ending in .js, .cjs or .mjs.
+Each runtime needs its own approval and uses a disposable directory and a
+minimal environment. Node requires permission support and checks named test
+events for every requested file. Printed totals cannot satisfy this check.
+Review all staged code before approving. Tests run under your OS account and
+can have network access. Neither temporary directory is an OS sandbox.
+
+The result's `trace` records tool names, status, elapsed time and hashes.
+`validation` and `checks` describe the draft. Treat `model_summary` as
+unverified text. Tool results may include source content or host data and are
+visible to the selected provider. Normal chat does not grant the tool scope.
+
+## Build the same top-down challenge in Garden and Unreal
+
+Use a fresh Garden workspace and an isolated Unreal project with the
+[TCSpatialGame runtime](../../plugins/TCSpatialGame/README.md) and the authoring
+bridge enabled. Select the exact Unreal session. Save existing work first.
+Planning uses the selected model. Each approved build uses the saved design
+without another model call. Neither target needs a model during play.
+
+```python
+suggestion = api.plan_development_project(brief, host="tech_connector")
+if not suggestion.get("ok"):
+    raise RuntimeError(suggestion)
+project_id = suggestion["project"]["id"]
+plan = api.plan_playable_game(project_id)
+if not plan["ok"]:
+    raise RuntimeError(plan)
+print(plan["design"], plan["digest"])
+```
+
+Review the objective, rules, timer, contact actions and layout before writing.
+A saved development plan from chat can supply the same project ID. Choose a
+single-host plan whose parts are still pending. This is an alternative way to
+build from its brief. It does not mark the general development stages complete.
+
+```python
+# Only after the user approves both destinations and the reviewed digest.
+for target, port in [("tech_connector", None), ("unreal", selected_port)]:
+    receipt = api.build_playable_game(project_id, host=target, session_port=port,
+                                      digest=plan["digest"], approved=True)
+    if not receipt.get("ok"):
+        raise RuntimeError(receipt)
+    print(receipt["level_asset_id"], receipt["operations"])
+```
+
+The Unreal facade also requires its normal approved-mutation policy. Garden
+writes a level plus geometry and character dependencies. Unreal writes a map
+containing editable actors. Both refuse to replace an existing level. Repeating
+a successful request rechecks the existing level. If a write was interrupted
+before a level ID was confirmed, inspect the destination first. Never assume
+a failed connection means nothing was written.
+
+**Verification has two parts.** `saved_verified` compares a separately inspected
+level to the reviewed design. `playtested` remains false until separate evidence
+is collected. For Garden drive the compiled player with
+`editor.inspect_level_runtime_replay` and inspect the event sequence, positions,
+HUD and game variables. In Unreal use `runtime.pie_begin`, wait for
+`runtime.pie_status`, send press and release pairs via `runtime.inject_key`, read
+`runtime.inspect_spatial_game`, then end PIE with `runtime.pie_end`. Verify the
+objectives, disallowed transitions, timeout and fresh state after replay.
+
+This mode supports single-player top-down arenas, one-point contacts, goals
+with optional prerequisites, hazards, timed survival or deadlines and restart.
+Planning estimates travel around touch hazards with a steering margin. Only
+runtime playtests establish that the route works. The optional `environment`
+settings control the floor palette and non-colliding perimeter. The planner
+reviews each request clause against the design before offering a build.
+Requests outside these mechanics should use the development stages instead.
+
+## Build a complete project snapshot
+
+Use `api.build_development_project` to run a local build without calling a
+provider. For development turns, pass the same `build`, `build_inputs` and
+`approve_build_run` to `api.preview_development_edit`. The registered check
+is named `project_build`. All providers get the same check and can use its
+failure diagnostics to revise the draft. The editor accepts these bindings
+in trusted request services under `project_build`, `build_inputs` and
+`approve_build_run`. The existing multi-file workflow must also pass its
+own review. A failed build prevents a ready preview.
+
+```python
+# cmake_path and ninja_path are trusted absolute executable paths.
+# review_locally is the controller's approval callback.
+recipe = {
+    "commands": [
+        [cmake_path, "-S", ".", "-B", "out", "-G", "Ninja",
+         "-DCMAKE_MAKE_PROGRAM=" + ninja_path],
+        [ninja_path, "-C", "out"],
+    ],
+    "artifacts": ["out/example.exe"],
+    "timeout": 180,
+}
+receipt = api.build_development_project(
+    build=recipe,
+    build_inputs=["CMakeLists.txt", "src", "include", "resources"],
+    approve_build_run=review_locally,
+)
+print(receipt["status"], receipt.get("artifacts", {}))
+```
+
+Choose paths and output names for the specific toolchain. Commands are
+fixed argument lists. `cwd` defaults to the staged root. Input and artifact
+paths are project-relative even with a different working directory.
+The build receives a minimal environment and a search path containing the
+selected tools' directories. A toolchain needing an SDK, package cache,
+credentials or other environment setup can fail. Verify any additional
+toolchain dependencies locally.
+
+Select every required source tree, manifest, script, header and resource.
+Directories include all descendants. Use `["."]` only for a clean source
+tree. The controller rejects unsafe inputs, including links, private files,
+hidden directories such as `.git` and generated folders. Select explicit
+non-overlapping roots when the project also contains excluded entries.
+An omitted dependency is outside the snapshot. In a draft the target and
+reference snapshots are always overlaid. Extra build inputs never expand
+the provider's file-reading scope. Compiler diagnostics can reach the
+provider, so review the code and tools for appropriate disclosure.
+
+Before each run the callback receives the project root, commands, working
+directory, deadline, expected outputs, file digests, text, binary sizes and
+digests, and executable hashes. Only literal `True` allows this revision.
+The build runs under the current OS account and may access the network or
+other files. The temporary directory is not a security sandbox. Use trusted
+projects and build tools. A cancellation event or timeout stops the build.
+Windows uses a Job Object and POSIX uses a process group.
+
+The build process uses temporary home, preferences and cache directories.
+Its search path contains the approved executable directories. On Windows
+the controller also supplies SystemRoot, WINDIR and SystemDrive from the
+same Windows installation. Supply any SDK or scene plug-in requirements
+through the reviewed build recipe. Check a native artifact independently
+by reopening it and measuring the requested behavior.
+
+A pass requires successful command exits, unchanged inputs and fresh,
+nonempty, regular artifacts. Receipts contain stage results and artifact
+hashes. Build products are discarded. A receipt is scoped to that preview.
+Rebuild after editing the diff, changing dependencies or selecting a subset.
+A successful build cannot prove every file was compiled, override an
+unavailable syntax check, authorize application, or establish runtime
+behavior. `verified_behavior` remains false.
+
+## Model editable Blender assets from a prompt
+
+Pass the original design brief to `plan_development` with `host="blender"` and
+the intended `session_port`. Local and cloud routes share the tool registry,
+canonical arguments, approval and readback. The planning model can design a
+box-based object with details anchored to six faces. A detail may sit on a
+single panel or repeat across a row or column. The controller resolves
+support dependencies, spacing, rotation, dimensions and linear colors. The
+approved graph contains the resulting mesh and shader parameters. Ask for
+the broader tools when a design needs other geometry or existing scene edits.
+
+- `modeling.build_asset(name, materials, parts)` creates a new named hierarchy.
+  Each part has a unique name, shape, material, full XYZ size and center.
+  Optional fields include XYZ rotation in degrees, bevel width, and a repeat
+  count paired with a nonzero XYZ step. The shape choices are box, cylinder,
+  cone, sphere and torus. Positive Z points up and the front faces negative Y.
+- Materials are named Principled shaders with linear RGB color, metallic
+  and roughness. Positive bump adds a noise-driven normal input. Positive
+  emission uses the base color. Up to 64 materials, 128 part definitions,
+  64 copies per part and 512 mesh objects are supported. No overwrites.
+- `modeling.inspect_asset(name)` reads back the hierarchy, base topology,
+  transforms, spacing, evaluated geometry, material assignments and live
+  shader links. This checks a fresh assembly against its approved plan.
+  Review a render separately for appearance, overlap and proportions.
+
+Use a writable local scene in Object Mode. The bridge must be able to
+import `blender_tools.asset_assembly`. A saved file requires a separate
+approved save. These tools do not sculpt organic forms or unwrap UVs.
+
+### Local Blender drafts with render feedback
+
+For a single new hard-surface assembly, character or creature, choose a local Ollama or llama.cpp model
+and select a connected Blender session. Supply an existing writable directory.
+Enable bridge mutations only in a trusted authoring session. Preview approval
+covers disposable scenes and new PNGs. Applying the returned action graph is
+a separate decision.
+
+```python
+draft = api.plan_blender_asset(
+    prompt, session_port=port, preview_directory=preview_folder,
+    approve_previews=True, progress_callback=print,
+)
+if draft["ok"]:
+    for entry in draft["visual_review"]["history"]:
+        if entry["stage"] == "render":
+            print(entry["filepath"], entry["report"]["metrics"])
+    # Run only after reviewing the proposed changes and approving the graph.
+    if approved:
+        execution = api.execute_action_graph(
+            draft["graph"], approved=True,
+            policy={"original_prompt": prompt, "require_recoverable_writes": True},
+        )
+        print(execution["acceptance"])
+```
+
+The local designer first identifies components and support surfaces. It then
+classifies their physical function. It can leave the form plain or use fitted
+sockets, turned or fluted controls, framed panels, graduated scales and
+service covers. The editable geometry and every repeated member are present
+in the proposed build. On direct calls to `modeling.build_asset`, turned,
+fluted and collar profiles face local +Z. Surround, graduations and louvers
+face local -Y. These meshes define their own edges. Only primitive parts
+accept an additional bevel.
+
+The layout compiler places members in support-local coordinates on boxes,
+cylinder caps, cylindrical walls and spheres. Hollow details on curved supports
+need a solid backing. The visual designer currently plans front-mounted
+assemblies and can add rear construction details.
+
+Principled materials expose linear RGB, roughness and metallic controls.
+The shader builder generates directional grain for metal, clear coat on
+low-roughness dielectrics, optional noise relief and radial emissive falloff.
+The inspector checks the connected graph in addition to the named properties.
+Legacy assemblies retain their original material reader.
+
+`render.preview_asset_draft(name, materials, parts, filepath)` renders a
+temporary scene. Reserve three fresh paths. With `test.png` as the primary,
+the other files are `test_left.png` and `test_rear.png`. The original top-level
+measurements describe the front view. The `views` array holds all three, in
+front, elevated-left and rear order. Each includes the filepath, camera, pixel
+bounds, visibility, mean RGB, highlight fractions and findings per mesh.
+
+The controller requires a matching set of member identities in every view
+and visible pixels for each member in at least one view. It compares repeat
+spacing and the worst measured highlight or color loss across usable angles.
+It records accepted and rejected attempts in `visual_review.history`. Final
+acceptance still requires independent inspection. The local process uses
+Blender geometry and image measurements. It does not require a vision model
+or certify artistic quality, hidden interiors, or mechanical operation.
+Remove obsolete previews from the chosen directory when finished.
+
+## Editable characters and creatures
+
+By default `api.plan_figure` uses Ollama or llama.cpp to plan a static
+stylized biped or four-legged creature. With a cloud provider selected,
+`allow_cloud_design=True` authorizes that text planner to receive the brief
+and project context for this design. It does not authorize image transfer.
+Rendered Blender previews still require a local route. `host` can be `blender`, `maya`,
+`3dsmax` or `tech_connector` (Garden). Use a specific bridge port for a DCC.
+For Garden, create the API with the destination project root and omit the
+port. Use a fresh name starting with a letter, up to 28 ASCII letters,
+digits or underscores. The builder refuses to replace existing work.
+
+```python
+prompt = "Model a stout four-legged companion named Rowan with long ears and a plume tail."
+plan = api.plan_figure(prompt, host="maya", session_port=maya_port,
+                       style={"preset": "vinyl", "palette": "woodland"})
+if plan["ok"]:
+    design = plan["visual_review"]["design"]
+    # Keep the approved anatomy for the next copy. Save this dictionary as JSON for later.
+    variant = api.plan_figure(
+        "Create RowanDusk with a matte clay finish in Garden and inspect it.",
+        host="tech_connector", figure_design={**design, "name": "RowanDusk"},
+        style={"preset": "clay", "palette": "twilight",
+               "eye_scale": 1.08, "colors": {"Body": "#385477"}},
+    )
+```
+
+Use `api.figure_styles()` for the supported controls. Finishes are `clay`,
+`vinyl`, `plush` and `low_poly`. Palettes are `woodland`, `coastal`, `berry`,
+`twilight` and `meadow`. Hex colors on named materials override palette
+defaults. A new palette preserves previous explicit color overrides. Use
+`head_scale` from 0.85 to 1.20 and `eye_scale` from 0.85 to 1.25. Reusing a
+design locks its form, so set a new name and pass changes via `style`.
+
+To review the design from three angles before applying, supply
+`preview_directory` and `approve_previews=True`. A non-Blender destination
+also needs a separate `preview_session_port` for Blender. Without these
+options the native workflow needs no running Blender and reports
+`visual_review.rendered=False`. Rendered previews are Blender measurements.
+Native lighting, shader features and final pixels vary by renderer. Plush is
+a textured surface finish. Each part is an editable mesh. These operations
+do not generate groom strands, a skeleton, skin weights or animation.
+
+Review and apply each returned graph separately as in the Blender example.
+The writer and independent reader are `modeling.build_asset` and
+`modeling.inspect_asset` in Blender, `modeling.build_figure` and
+`modeling.inspect_figure` in Maya and 3ds Max, and `editor.build_figure` and
+`editor.inspect_figure` in Garden. Garden saves an editable level with linked
+meshes under `Assets/Figures/<name>/`. Keep the linked assets with the level.
+The shared design uses metres, Z up and a negative Y facing direction.
+
+### Fit a character rig and check it in another application
+
+Choose **Rig and pose a saved figure** in the Garden character designer.
+The first preview fits a skeleton without changing the saved level. Select
+a piece to see which joint it follows. Set a pivot in world metres or change
+the joint assignment. Rotations are in degrees in the preview bind frame.
+Other pieces sharing a joint move with it, as do its descendants.
+Use **Test pose** and compare rest, posed and side views. **Save separate rig**
+publishes the approved result in a single undoable edit.
+
+For a recognized biped the default is the local studio `ArtSource/Rigs/rig_template.ma`.
+When that file is absent the portable `tc_biped_v1` is used. A recognized
+quadruped uses the packaged skeleton derived from the studio quadruped template.
+An invalid studio file requires attention. The tool does not substitute a different
+skeleton when reopening an approved fit. Legacy rigs keep their original part hierarchy.
+
+```python
+from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+editor = TCEditorAPI(project_root)
+draft = editor.preview_figure_rig(figure_name)
+print(draft["document"]["capture_metadata"].get("template_id", "assembly"))
+print([(p["name"], p.get("joint", p["parent"])) for p in draft["parts"]])
+
+# Choose a part or actual joint from the preview. Inspect the new result before saving.
+posed = editor.preview_figure_rig(figure_name, pose=[{"part": selected_name, "rotate": [0, 0, 20]}])
+if artist_approved:
+    receipt = editor.ingest_dcc_rig(posed["source_asset_id"], posed["document"])
+    data = editor.figure_glb_bytes(receipt["rig_definition_asset_id"])
+    with open(new_glb_path, "xb") as output:
+        output.write(data)
+```
+
+For saved characters, `links` rows contain `part` and optionally `joint`,
+`pivot` or `detachable`. For generic assemblies use `parent` in place of
+`joint`. Do not give one joint conflicting rotations or pivots. The
+`editor.preview_figure_rig` reader reports actual moved vertices separately
+from an independent deformation probe on each stationary piece. The GLB
+contains skin bindings, material factors, normals, UVs and an optional
+one-second rest-to-pose-to-rest clip. FK handles, constraints, shader networks
+and gameplay stay in the source workflow. Marking a piece detachable does
+not implement physics or damage.
+
+For custom meshes, call `editor.inspect_character_template` with `family`
+set to `biped` or `quadruped`. This read-only operation returns the selected
+template ID, slots, roots and `bones` in metres, including the authored
+parent-relative rotation where present. Pass the bones to `editor.create_skeleton`
+after review, or load the reference in Garden's HIK panel under a fresh namespace.
+Fit to the mesh and check skinning separately. A set of bone names cannot
+establish a match to an arbitrary mesh. Maya bridge operations
+`rigging.load_biped_template` and `rigging.load_quadruped_template` use their
+respective Maya files and require a separate approved import or reference.
+
+Use `editor.inspect_3d_generation_options` to inspect available hardware,
+installation state, memory estimates and alternatives before requesting
+external generation. It does not install a model or upload assets.
+
+## Fit an imported body and test the skin
+
+In **Garden → Create → Character or Creature… → Rig an imported mesh…**, choose
+the registered body and its biped or quadruped template. Set the source's up
+and forward axes and metres per source unit (0.01 for centimetres). Choose
+**Fit and test poses**. Compare the neutral mesh to the front and side views.
+Change a pivot or pose and retest before saving. Save creates a separate rig
+and companion assets. Undo removes that set together. The original mesh stays
+in place.
+
+Use a biped or quadruped with distinct limbs. Each mesh can be an OBJ,
+binary glTF body with embedded triangles, or Garden Editable Mesh under
+`Assets`. Coordinates are mesh-local. The reader ignores scene transforms,
+source skeleton, weights and animation. Convert FBX first and separate body
+geometry from independent costumes, props and other characters. Keep the
+same origin, orientation and units on every garment. A separate
+UV Layout needs to be baked first. Exact position matches share skin weights,
+so separate unrelated touching shells before import. UV seams expand again
+on GLB export. No model or live DCC connection is required.
+
+The preview reports redundant triangle and unused point counts in `cleanup`.
+It removes them on the rig copy and leaves the original asset unchanged.
+Review `placement.review_joints`, `placement.wrist_only` and
+`placement.coupled_fingers` before accepting the rig. For an open hand,
+the fitter measures the three valleys between the fingers and samples
+palm thickness to estimate the knuckle row. A wrist-only bind can pass
+the body motion tests without any articulated finger checks.
+
+```python
+from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+editor = TCEditorAPI(project_root)
+draft = editor.preview_character_rig(source_asset_id, "biped", forward_axis="-Z")
+print(draft["fit"]["template_id"], draft["warnings"], draft["repairs"])
+print(draft["before"], draft["after_skin"], draft["after"])
+if draft["ok"] and approved:
+    receipt = editor.ingest_dcc_rig(draft["source_asset_id"], draft["document"])
+    rig = receipt["rig_definition_asset_id"]
+    pose = draft["test_poses"]["left_arm_bend"]
+    matched = editor.match_character_limb(rig, pose, "left_arm", "ik")
+    result = editor.evaluate_character_pose(rig, matched)
+    print(result["metrics"], result["limbs"], result["corrective_weights"])
+    with open(new_glb_path, "xb") as output:
+        output.write(editor.character_glb_bytes(rig))
+```
+
+The three read-only operations use the same names with the `editor.` prefix
+in Tech Connector. Keep the preview document intact when using the reviewed
+`editor.ingest_dcc_rig` operation. This rechecks the source revision, template,
+ordered geometry, skin and pose tests. `character_glb_bytes` is a Python export
+helper. GLB contains the skeleton, UV0 where present, smooth skin, morphs and
+a baked 24 fps rest-to-pose-to-rest take. Each pose lasts one second and peaks
+at frame 12 of its interval. Live drivers, editable controls and source materials
+stay outside the GLB.
+
+* Override `landmarks` with a joint or slot mapped to XYZ metres, Y up and
+  Z forward. Pin the returned `template_id` when repeating a fit.
+* Inspect `vertices` before passing custom `weights`. Each welded vertex
+  requires a normalized mapping of one to four joint IDs to weights.
+  `locked_joints` protects painted weights during automatic repair.
+  Use `repair=False` to inspect weights without repairing them and
+  `correctives=False` to disable generation of corrective shapes.
+* Add `pose` to the standard tests with optional `translation`, `fk` and `ik`
+  keys. FK maps joint IDs or slots to XYZ degrees. IK maps limb names to
+  a required world `target`, optional `pole`, endpoint `rotation` in degrees,
+  quadruped `hock` hint and `blend` between 0 (FK) and 1 (IK).
+  Use left/right with arm or leg on bipeds, front or hind on quadrupeds,
+  such as `right_hind`. Inspect `clamped` and `target_error` for reach.
+* The nine body tests exercise each limb's bend and lift plus spine flexion.
+  Isolated tests measure unwanted movement across the torso and neighboring
+  limbs. Each measured five-finger hand adds two alternating curl tests.
+  Select one in **Inspect** to compare the fingers at rest and in motion.
+  Clear **Hand close-up** to see the whole body. If the fingers cannot be
+  separated, the hand keeps wrist weights and the preview explains why.
+* On crouched or asymmetric bodies, check knee and elbow depth and each
+  foot contact. If limbs merge in the silhouette, provide interior landmarks
+  down the whole ambiguous chain. Templates still require the same limb count.
+* Select **Garment → Add** from the closest layer outward. Reorder with
+  **Inward** and **Outward**. In Python pass the ordered registered IDs as
+  `layer_asset_ids=[inner_id, outer_id]` to `preview_character_rig`. Each
+  surface receives its own skin, and pose corrections if needed. Inspect
+  `layer_checks` for failed poses, stretch and lost clearance. The saved
+  pose returns `posed_layers` in input order and garment reports under
+  `metrics["layers"]`. Changing any source invalidates that saved binding.
+* Each test compares deformed geometry at its peak and checks triangle
+  collapse and edge stretch at the intervening 24 fps samples. Inspect
+  `after["poses"][name]["transition"]` for failing frames on the outward
+  half of the take. The return retraces the same motion. Clearance uses
+  signed gaps at tracked surface sites at the peak. This does not simulate
+  cloth, certify that surfaces never intersect, or guarantee other motions.
+  Inspect your intended poses and review the accepted and rejected repairs.
+
+## Preview, create and replay a Garden starter
+
+In **The Garden → Game Home → Make Game Template**, choose a starter. The layout shows the starting area, with positions derived from the authored entities. The symbols distinguish pickups, items, enemies and destinations. It is a schematic. Shading and character surfaces appear in the editor. Choose **Open level in editor**, **Play in Editor**, or **Return to Game Home**. The advanced section exposes build target and quality settings. Preview status in the catalog describes maturity.
+
+The public editor and native operation catalogs expose `preview_game_template`. The detached planner operation `editor.preview_game_template` reads a template by its catalog ID without opening a project database. Use `editor.available_game_templates` for the current list of qualified IDs and maturity. Preview IDs, meshes and placements describe the starter. Read actual asset IDs and inventory again after creation. A preview cannot prove runtime behavior.
+
+```python
+from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+editor = TCEditorAPI(project_root)
+plan = editor.preview_game_template("third_person/none")
+print(plan["player_experience"]["objective"], plan["input_bindings"])
+
+# Run only after choosing a new project name and approving creation.
+game = editor.create_game_project_from_template(
+    template_id="third_person", variant_id="none", project_name="Ridgeline",
+)
+if not game["ready_to_play"]:
+    raise RuntimeError(game["validation"]["issues"])
+level = game["level_asset_id"]
+before = editor.inspect_level_change(level, "actor_inventory")
+replay = editor.inspect_level_runtime_replay(
+    level,
+    [{"frames": 30}, {"frames": 30, "y": 1.0, "sprint": True}],
+    trace_events=True,
+)
+print(replay["state"]["frame"], replay["events"])
+```
+
+Each call starts from the saved level and recompiles it for the local native player. A segment holds the specified controls for that many 60 Hz ticks. Omitted controls return to neutral on the next segment. Include a release segment before repeating a button press. To inspect a later checkpoint, send the complete input history up to it. An event or a zero process exit alone cannot prove that the player reached an objective.
+
+### Replay controls
+
+Use the current Garden player build. The same input contract applies to the Python editor and the registered `editor.inspect_level_runtime_replay` operation. The level's gameplay graph determines which inputs have an effect.
+
+| Input | Meaning |
+|---|---|
+| `frames` | Required positive integer per segment. The total is at most 21,600 frames, or six minutes. |
+| `x`, `y` | Right and forward movement. In vehicles these supply steering and signed throttle or brake. |
+| `aim_x`, `aim_y` | Cursor or aim direction. All four axes take finite numbers from −1 through 1 and default to 0. |
+| `group`, `assign`, `secondary` | Recall a strategy group with an integer from 1 through 9, hold `assign` to store it or use `secondary` to issue a command. Group 0 selects no group. |
+| `jump`, `interact`, `walk`, `sprint`, `dash`, `drop_through`, `flashlight` | Traversal and interaction. |
+| `attack`, `aim`, `melee`, `guard`, `throw`, `target_lock`, `dodge`, `reload` | Combat controls. `restart` aliases `reload`. Send only one of those two buttons at a time. The graph determines whether the action reloads, restarts or resets the origin. |
+| `handbrake`, `headlights`, `reset_vehicle` | Vehicle controls. |
+| `teleport`, `grab`, `place_object`, `reset_ar_session` | Desktop VR and AR simulation. Hold `grab` across the teleport segment to carry an item. |
+
+All buttons take booleans and default to false. Supply 1–512 segments within the 64 KiB recording limit. Combine consecutive identical inputs. Unknown fields, direct state edits, nonfinite axes and numeric button values are rejected. Use the structured controls above instead of supplying coordinates or health as state changes.
+
+```python
+# A saved vehicle level with the default driving graph.
+drive = editor.inspect_level_runtime_replay(vehicle_level_id, [
+    {"frames": 30, "y": 0.6, "headlights": True},
+    {"frames": 30, "y": 0.6, "handbrake": True},
+    {"frames": 1, "reset_vehicle": True},
+    {"frames": 10},
+], trace_events=True)
+if drive["events_truncated"]:
+    raise RuntimeError("Trace incomplete. Inspect a shorter input history.")
+vehicle = next(row for row in drive["state"]["entities"] if row["name"] == "PlayerVehicle")
+print(vehicle["position"], drive["state"]["variables"]["PlayerVehicle.speed"])
+```
+
+Check the requested frame count, ordered events, final actor positions, HUD widgets and gameplay variables. The editor returns `state`, `frames`, `level_asset_id` and a `profile` with frame, graph and physics timings. With `trace_events=True`, inspect `events` and `events_truncated`. The editor stops collecting at the first event line over 512 bytes or after 256 events if another follows. A partial list cannot establish that later events never occurred. A short run, incomplete frame profile or graph diagnostic fails the replay.
+
+### Run native starter gameplay checks
+
+From the tools root, set `$player` to a current Windows player executable and choose a fresh output directory. Supply qualified template IDs to test a subset. Omit the IDs to run the full catalog.
+
+```powershell
+$player = "tech_connector/game_engine/native/.tech_connector/cmake/GameplayAuthoring/Release/tc_player.exe"
+python -m tech_connector.game_engine.integration.template_loop_qualification_service --player $player --output .tech_connector/qualification/starter-check vehicle/time_trial virtual_reality/standard
+```
+
+The runner creates temporary projects and stops at the first error or failed behavioral check. In each template folder, inspect `result.json` for the player and manifest hashes, desktop fallback flag and passed checkpoints. Each checkpoint saves the cumulative input recording as `.txt` and, when an observation is available, the player state and ordered events as `.json.gz`. A failed assertion retains both files. An earlier setup failure can occur before any report is written. Reusing a folder can leave stale evidence from an earlier run.
+
+Qualification reads the full event stream and requires complete tracking data. Blank also requires a D3D11 device to compare hidden player captures before and after saving a new actor, then checks that the edit survives reopening. The VR and AR checks use desktop controls and collision surfaces. They do not qualify headset tracking, mobile camera input or device deployment. Headless playthroughs establish the checked behaviors and leave human playability, rendering performance and alternative routes for separate review.
+
+For changes to a saved level, `editor.apply_playable_world_part` supports a reviewed patch. Inspect actor inventory first. Locked actors and conflicting saves require resolution. Reconcile an interrupted submission against the recorded before and after evidence before considering a retry. Re-read the scene after a successful change. A complete multi-asset creation can still require reconciliation beyond the tracked files and sources.
+
+
+## Resume a reviewed conditional action
+
+A controller can review a concrete branch without asking the model to
+regenerate the workflow. The guarded action must directly depend on a
+registered, read-only `query_dcc` or `mcp_read_tool` action. Keep the
+original goal, project, session, arguments and target. Each approved branch
+requires a fresh Boolean field. Do not use an operation's success flag.
+For example, a graph can have a read named `probe` and an edit named
+`edit` with `conditional_on="probe"` and `depends_on=["probe"]`.
+
+```python
+from tech_connector.services.execution_conditions import review_conditions
+
+# In this example the approved query reads the target asset by asset_path.
+review = review_conditions(
+    graph,
+    {"edit": "result.exists"},
+    project_root=api.project_root,
+    identities={"probe": {"asset_path": "asset_path"}},
+)
+report = api.execute_action_graph(
+    graph, approved=user_approved, condition_review=review, submission_id=submission_id,
+)
+```
+
+For DCC reads, `identities` maps each observed target field to a parameter
+of that query. A registered result identity remains mandatory when present.
+For MCP reads, select a field under `structured_content`. The server, tool
+and arguments must match. The controller checks the read in this run and
+repeats it before dispatch. A missing target, changed answer or rejected
+condition prevents the edit. An `unless` or `else` branch requires a literal
+false. A review never authorizes another branch, a replacement write, or
+automatic replay of an interrupted submission.
+
+Supply the review separately to `reconcile_submission` when inspecting an
+existing submission. A reviewed UI action graph takes the same controller
+object in its services. It cannot be reconstructed from the model's JSON.
+If a branch still needs runtime argument bindings or a choice between
+multiple alternatives, resolve it into a concrete reviewed graph first.
+
+## Continue on a different reviewed branch
+
+Retain the actual submitted graph, policy with its submission ID, and
+controller review for each recoverable submission. For a changed choice,
+provide the complete alternate graph with the verified prefix intact.
+Prepare its own state and readback contracts, refresh reviewed revisions
+and review its condition against the original query and target. The
+opposite branch may have a different number of guarded writes and matching
+readers. It must retain the original request, independent work, prerequisites,
+protected fields and session. An interrupted child may also resume its exact
+reviewed graph with a new submission ID and approval.
+
+```python
+from tech_connector.services.branch_recovery import BranchRecovery
+
+previous = BranchRecovery(old_graph, old_policy, old_review)
+result = api.execute_action_graph(
+    next_graph, policy=next_policy, approved=approved_for_this_revision,
+    condition_review=next_review, branch_recovery=previous,
+)
+print(result.get("branch_recovery"), result["acceptance"])
+```
+
+Use a distinct, stable `next_policy["submission_id"]` for this child.
+A reviewed action in the request engine takes `branch_recovery` and
+`condition_review` as controller services. Neither belongs in model JSON.
+An MCP condition in a pinned session must also return that `session_id`
+in `structured_content`.
+
+For a native bridge with a known port, use
+`HostMcpFacade(host).session_at(port)` to inspect only that endpoint.
+Require a positive identity match before editing. Keep the same reviewed
+session snapshot and port in both graphs. Restarting the controller can
+preserve the journal. Changing the host process, project or scene requires
+a new review. A successful script receipt alone does not prove an edit.
+The controller still needs an independent read of the affected target.
+
+The executor inspects prior writes under the project or host lock. It
+requires acknowledgement and independent confirmation. It carries the
+original preservation baseline and proven identities forward atomically,
+reserves one successor per parent and prevents a superseded worker from
+updating the parent. The report identifies retained actions. Their writes
+do not run again. The executor checks the choice before claiming the
+continuation and repeats the read immediately before guarded dispatch.
+The new graph must still pass its final checks.
+
+If a continuation stops after claiming its receipt, inspect the child's
+submission with `reconcile_submission` using its graph, policy and review.
+Use the child as the next parent. An uncertain write, session change,
+unresolved output binding, unrelated edit, missing readback or conflicting
+revision requires inspection. Only verified Garden creation IDs can replace
+a prior writer's returned value. Re-read other outputs explicitly before
+reviewing a new plan. External edits after the last observation remain
+possible.
+
 ## Discovering operations and handling errors
+
+The development session reports `parameter_limits` for inputs whose type
+depends on a selected property or a native object. A successful literal
+preflight with `status="needs_observation"` and
+`arguments_fully_checked=False` still needs the target's actual type.
+JSON cannot supply native objects. Optional native callbacks may be omitted
+or explicitly null. No preflight result asserts a live connection.
 
 The API is self-describing, so integrations do not need to hard-code every
 feature or signature:
@@ -123,6 +924,92 @@ the modular feature registry. The checked-in
 [API_FUNCTION_CATALOG.md](API_FUNCTION_CATALOG.md) is generated from the current
 DCC packages and documents every public module-level host function, including
 functions without a friendly alias.
+
+### Preview breakable obstacles on a tile grid
+
+Call `api.kingdom.editor_call("preview_dynamic_grid_obstacles", spec=spec)` to
+preview the shortest cardinal route around off-grid solid objects. The spec
+supplies a tile grid, start and goal cells, named obstacle bounds in grid units,
+and an ordered list of obstacle IDs to destroy. The result includes the initial
+route and a new route after each destruction. A tile remains blocked while any
+intact object overlaps it. The preview does not modify the authored grid or
+simulate enemy movement.
+
+### Preview a route on a projected tilemap
+
+Call `api.kingdom.editor_call("preview_projected_grid_route", spec=spec)` with
+a tile grid, projected origin and two tile-axis vectors, plus a projected
+starting point and destination offset. The editor routes through logical
+cells and returns projected waypoints, preserving the exact endpoints
+inside their tiles. Optional travel distances sample the path and stop at
+the destination. The preview does not move an NPC or infer a camera transform.
+
+### Preview tower-defense waypoint progress
+
+Call `api.kingdom.editor_call("preview_waypoint_progress", spec=spec)` with
+ordered 2D waypoints, named agents and their distance along the path, and
+an optional circular tower range. The preview compiles the route once,
+clamps positions to its endpoints, and reports each 2D position plus the
+front and back in-range agents by progress. Adjacent duplicate waypoints
+are skipped. The preview does not move actors or execute combat.
+
+### Preview dungeon corridor pruning
+
+Call `api.kingdom.editor_call("preview_dungeon_corridors", spec=spec)` with
+room IDs, undirected corridor pairs, and an entrance room. The preview keeps
+the fewest corridors needed to reach every room, preserves the shortest
+hop count from the entrance, and reports the farthest rooms and a suggested
+goal. It rejects disconnected inputs and does not edit the dungeon.
+
+### Preview dynamic room navigation
+
+Call `api.kingdom.editor_call("preview_portal_navigation", spec=spec)` to
+rehearse navigation through authored room portals without editing the project.
+The spec contains room IDs, the exterior ID, weighted portal links, actor
+start and goal rooms, protected squad IDs, and ordered change proposals.
+Each proposal declares the observed rooms and its intended portal changes.
+The result gives shortest paths, occupancy, squad exits, decisions, and route
+revisions. Rejected proposals preserve the previous state. Observation is
+supplied by the caller, and this does not run viewport visibility or a 3D navmesh.
+
+### Preview cooperative grid navigation
+
+Call `api.kingdom.editor_call("preview_cooperative_navigation", spec=spec)` to
+rehearse eight-way unit routes on one millisecond clock. Each agent has a
+walk speed. The player and allies can also run. The spec supplies timed
+destination and speed updates, independent wander targets and follower
+distance thresholds. A speed change between cells keeps the current
+position and carries the remaining edge forward. If a new schedule cannot
+fit, the preview reports the rejection and keeps the previous routes.
+
+This is a bounded read-only rehearsal. Priority order can reject a route
+even if a different joint schedule exists. It does not drive live actors,
+generate wander targets or simulate input or 3D collision.
+
+### Preview an RPG encounter and progression schedule
+
+Call `api.kingdom.editor_call("preview_rpg_pacing", spec=spec)` for a read-only
+timeline from level 1 to the specified cap. Supply an XP multiplier per
+previous level, starting and final fight counts, turns per fight, party size,
+equipment thresholds and a seed. The result includes rising cycle baselines,
+seeded peaks and valleys, exact level XP totals, per-turn reinforcement
+budgets and level-up milestones. Changing the seed changes the pacing
+without changing the required XP, turn totals or tier milestones.
+
+These are authored targets, not a combat simulator. The preview does not
+spawn enemies, change equipment, write assets or predict player enjoyment.
+
+### Preview streamed river patches
+
+Call `api.kingdom.editor_call("preview_streamed_rivers", spec=spec)` with a
+seed, coarse world dimensions, river-head count, world-space radius in
+thousandths of a coarse cell, and named windows. Windows use inclusive
+`[x0, y0, x1, y1]` bounds and 1, 2, 4, or 8 samples per coarse cell.
+The preview solves routes on one bounded coarse height field and generates
+only the requested fine samples. It returns raw and carved heights, river
+masks and route metadata. Shared coordinates match across query order
+and supported sampling densities. It does not run live terrain streaming,
+render water, or simulate hydraulics.
 
 ### Engine asset reimport and Level mesh binding
 
@@ -335,24 +1222,34 @@ tamper rejection, and a bounded delivery queue.
 Project-scoped callers can use
 `api.kingdom.editor_call("qualify_fighting_rollback_runtime", frames=240)`.
 
-Temporal debugging uses the same public and prompt-driven surface. Participating
-runtime systems write bounded events and checkpoints to a shared timeline, with
-entity and correlation identifiers so input, gameplay graphs, animation, AI,
-physics, networking, and logs can be inspected together:
+Temporal debugging records bounded events and checkpoints. Graph play, restart,
+network and rollback runs have separate timeline IDs. Choose the ID of the run
+you want to inspect from the capture. This example works on the module API
+and the corresponding editor methods.
 
 ```python
-timeline = api.temporal_debug_capture()
-physics = api.temporal_debug_query(
-    start_frame=120, end_frame=180, subsystems=("physics",),
-    entity_id="PlayerOne",
-)
-cause = api.temporal_debug_why("actors.PlayerOne.health", frame=180)
-rewind = api.temporal_debug_rewind(180)  # checkpoint plus replayable event range
-frame = api.temporal_debug_frame(180)  # subsystem cost and thread-event summary
-replication = api.inspect_network_replication(correlation_id="match-42")
-memory = api.temporal_debug_memory(correlation_id="play-session-42")
-receipt = api.qualify_temporal_debug_runtime(".tech_connector/qualification/temporal_debug")
+from tech_connector import api
+
+def inspect_run(run_id, frame):
+    if run_id not in api.temporal_debug_capture()["timeline_ids"]:
+        raise ValueError("Choose a recorded timeline")
+    rows = api.temporal_debug_query(end_frame=frame, timeline_id=run_id)
+    cause = api.temporal_debug_why("actors.PlayerOne.health", frame=frame, timeline_id=run_id)
+    replay = api.temporal_debug_rewind(frame, timeline_id=run_id)
+    if not replay["restorable"]:
+        print(replay["reason"])
+    cost = api.temporal_debug_frame(frame, timeline_id=run_id)
+    net = api.inspect_network_replication(timeline_id=run_id)
+    memory = api.temporal_debug_memory(timeline_id=run_id)
+    return rows, cause, replay, cost, net, memory
 ```
+
+An unscoped query can include multiple runs. Rewind returns `select_timeline`
+when the frame is ambiguous. Check `restorable` before using reconstruction
+data. Clipped checkpoints, missing records and evicted events can prevent
+reconstruction. Apply only events newer than `checkpoint_sequence` to the
+checkpoint. The recorder reports the retained data and never edits a running
+scene. Use `api.qualify_temporal_debug_runtime(output_dir)` for a local check.
 
 The editor operations `temporal_debug_capture`, `temporal_debug_query`,
 `temporal_debug_rewind`, `temporal_debug_why`,
@@ -880,7 +1777,7 @@ api = TechConnectorHeadlessAPI(
 # 2. Preview what the prompt means.
 graph = api.plan_prompt(
     "Find function create_rig_mapping()",
-    project_roots=["C:/depot/tools/maya_tools/Rigging"],
+    project_roots=["C:/project/maya_tools/Rigging"],
 )
 
 # 3. Preflight the graph without mutating files or DCC state.
@@ -899,7 +1796,7 @@ planned = api.plan_prompt_chain(
         "Find function create_rig_mapping()",
         "Find function create_rig_from_mapping()",
     ],
-    project_roots=["C:/depot/tools/maya_tools/Rigging"],
+    project_roots=["C:/project/maya_tools/Rigging"],
 )
 chain_prompts = [step["prompt"] for step in planned["steps"]]
 
@@ -907,14 +1804,14 @@ chain_prompts = [step["prompt"] for step in planned["steps"]]
 preview = api.execute_prompt_chain(
     chain_prompts,
     dry_run=True,
-    project_roots=["C:/depot/tools/maya_tools/Rigging"],
+    project_roots=["C:/project/maya_tools/Rigging"],
 )
 
 # 3. Run the same chain after approval.
 result = api.execute_prompt_chain(
     chain_prompts,
     approved=True,
-    project_roots=["C:/depot/tools/maya_tools/Rigging"],
+    project_roots=["C:/project/maya_tools/Rigging"],
 )
 ```
 
@@ -1029,6 +1926,8 @@ Offline community/source-view mode does not unlock programmable API access.
   Connector loads saved settings and the OS-protected entitlement cache.
 - `project_root`: Optional project directory used for prompt planning,
   provenance markers, and Python import roots.
+- `license_secret` is a compatibility parameter for source tests using legacy
+  tokens. Leave it unset for signed production entitlements.
 - `licensing_context`: Optional licensing adapter override for embedded hosts and
   tests. Production clients verify cached entitlements using the public keys in
   `config/licensing.json`; no shared verification secret belongs in a client.
@@ -1509,6 +2408,419 @@ writing the runtime binding. Procedural eye/cornea projection and generated
 tearline UVs remain intentionally separate. Qualification metadata reports the
 number of source meshes and runtime vertices using authored UVs.
 
+## Garden simulation and staged game checks
+
+The same saved effect can use different solvers on different machines. To inspect the intended solver without advancing time, call the editor API on an existing effect asset.
+
+```python
+order = ("gpu_compute", "native_cpu", "reference_cpu")
+preview = editor.inspect_effect_execution(asset_id, backend_order=order)
+print(preview["metrics"]["effective_preview_backend"], preview["diagnostics"])
+
+trace = editor.debug_effect_system(asset_id, frame_count=3, backend_order=order)
+for frame in trace["frames"]:
+    print(frame["execution"])
+```
+
+`native.inspect_effect_execution` and `native.preflight_game_distribution` are read-only editor operations. The debugger works on a separate world. `tech_connector.api.debug_effect_properties` accepts the same optional order. Pass an ordered list in JSON. Omit the order to use the effect preference. Automatic preview tries native CPU first. Target-specific setup can recommend its own default. An explicit runtime provider takes precedence over the effect. Combine an order only with Auto. Unknown or repeated IDs in an explicit order are errors. The reference solver is always last.
+
+In `simulation_ir.v1` metadata, `planned_backend` is a prediction. `actual_backend` is empty until a tick completes. The legacy `execution_backend` field retains its pre-tick projection. Prefer `execution_state` and `actual_backend`. A GPU allocation can coexist with CPU readback. Check the per-frame `resident_output` and `readback_free` flags separately. The native D3D11 provider reports tick dispatches and workgroups separately. No simulation receipt establishes pixels on a display.
+
+The viewport commands `simulation.start_cache_capture` and `simulation.stop_cache_capture` bracket `simulation.step`. Start includes the current frame. Stop retains the frames in this session. Then use `simulation.build_transfer_manifest` to inspect the proposed handoff.
+
+For a staged game inside the project, run `editor.preflight_game_distribution("Builds/Windows", target="windows")`. Review `artifacts`, `findings` and `suggested_notices`. Supply a reviewed `policy` on the second call. Keep the policy outside the staged payload so it does not change its own digest. A clean inventory always leaves `release_authorized` false. See the [review fields and release boundaries](../game_engine/audit/foundation.md).
+
+## Physics and Simulation
+
+Choose **Tools → Physics and Simulation** in Garden or open it from the Physics menu. Pick a template,
+edit the inputs in Setup or Advanced and select Run. The graph saves **initial conditions**. Use
+Export data to keep the trajectory, checkpoints and measurements. The history of marked points and
+the XY view are analytical graphics. Marker diameter and false color have no physical effect.
+
+The shared editor registry exposes these methods as `editor.<method>` and native editor operations
+as `native.<method>`. They take the same inputs for local and cloud providers. Launching a solver
+does not require a model, DCC session or plugin. The physics run executes inside Tech Connector.
+
+```python
+from tech_connector.game_engine.assets.editor_python_api import open_editor_api
+from tech_connector.game_engine.runtime.scientific_simulation import export_data
+
+api = open_editor_api(project_root)
+spec = api.available_scientific_simulations("heat_exchange")["spec"]
+spec["bodies"][0]["temperature"] = "410 K"
+spec["thermal_links"][0]["conductance"] = "8 W/K"
+saved = api.create_scientific_simulation("ThermalPair", spec)
+asset_id = saved["asset_id"]
+start = api.evaluate_scientific_simulation(asset_id=asset_id, until_step=40)["experiment"]
+assert start["status"] == "paused" and not start["verified"]
+end = api.evaluate_scientific_simulation(
+    asset_id=asset_id, checkpoint=start["checkpoint"], include_frames=True,
+)["experiment"]
+assert end["complete"] and end["verified"]
+whole = api.execute_simulation_asset(asset_id)["experiment"]
+assert whole["checkpoint"] == end["checkpoint"]
+export_data(whole, project_root / "ThermalPair.json")
+```
+
+- Call `available_scientific_simulations()` for template IDs, material presets and modes.
+  Supply a preset ID for a complete editable definition. With `inspect_scientific_simulation(asset_id)`
+  read the stored definition, solver revision, memory estimate and experiment identity. Pass the identity
+  in `update_scientific_simulation(asset_id, spec, expected_experiment=identity)` to catch a changed source.
+  Native editor writes use the existing approval and undo path. Preserve existing revision checks when
+  integrating from a script. The editor check is not an exclusive write lock.
+- A saved experiment is a `tc.procedural_simulation_graph` using `tc.science.v1` with one physical domain,
+  physical body nodes and thermal contacts, a gas column or a 3D volume grid. Contacts identify bodies by unique name.
+  Keep units compatible. Numerical scalars are SI. For example, use `"1 AU"`, `"0.5 kg"`, `"1e3 m/s"`
+  or `"20 degC"`. Origin and body positions are separate. Supply offsets relative to the origin so
+  resolving a tiny separation never depends on subtracting two rounded astronomical coordinates.
+- The read-only `evaluate_scientific_simulation` accepts exactly one asset ID or definition. By default
+  the response includes the current checkpoint, definition, diagnostics and sample count. Request
+  `include_frames=True` only for analysis that needs the full series. Check the inner experiment's
+  status, verification scope, limitations and diagnostics. The editor receipt describes command delivery.
+  `tolerance_exceeded` means inspect the errors and revise the physical or numerical inputs.
+  A checkpoint can only resume its original definition and solver revision.
+- Import `simulate`, `checkpoint_at`, `initial_frame` or `inspect_spec` from
+  `tech_connector.game_engine.runtime.scientific_simulation` for scripting. The solver accepts
+  `progress(step, total)`, `on_sample(frame)` and a callable `cancelled()`. Use the
+  `PhysicalSolver` protocol and `run_experiment` in `runtime.experiment_runner` for trusted
+  Python extensions. Keep executable objects out of saved scene data.
+- JSON is the lossless experiment exchange format. CSV records sampled motion and scalar channels.
+  VTK writes the final sample as a point set or cell-centered structured grid. The two latter formats do not preserve a resumable solver.
+  See the [solver audit and evidence](../game_engine/audit/scientific-simulation.md) for limits.
+
+### Link an editable material to the Garden viewport and player
+
+In the material or instance editor, choose **Apply to level…** and select unlocked actors. The operation saves the level. In **Lit view**, enable **View → Viewport Shading → Use Play Renderer in Lit View** on Windows. Saving that material or its parent refreshes the linked surface. The next **Play in Editor** session uses the saved edit. A running game retains its initial snapshot. Use **More → Compare samples…** for optional lighting comparisons and **More → Bake maps…** for texture export. Neither step is required for gameplay.
+
+```python
+# api is TCEditorAPI for the open project. Pass an existing saved level and selection.
+catalog = api.describe_material_surfaces()
+cloth = api.create_material("Coat", preset="denim")
+variant = api.create_material_instance(
+    "PrintedCoat", cloth.asset_id,
+    overrides={"surface_detail.toon": 0.65, "surface_detail.bands": 3},
+)
+receipt = api.apply_material_to_level_actors(
+    level_asset_id, actor_ids, variant.asset_id,
+    preserve_maps=True, tint_existing_color=False,
+)
+bundle = api.bake_material_textures(variant.asset_id, width=512, height=512)
+restored = api.import_material_bundle(bundle["source"], "PrintedCoatCopy")
+```
+
+The same methods are discoverable as `native.*` and `editor.*` operations. IDs are catalog keys, and actor IDs come from `level_actors`. Registration supports human and agent workflows without requiring a model. Check the saved fields in the assignment receipt separately from a frame capture. Use the native editor operation wrapper for a journal checkpoint. Direct Python and the material dialog save to disk outside viewport undo.
+
+The player resolves one copy per linked material during compilation and checks the inherited source and map revisions. An unresolved link blocks compilation instead of showing an obsolete surface. Imported colors in hex use sRGB. Numeric RGB(A) components and scalar controls are linear. The saved material's maps take priority. Preserved, previously painted albedo stays untinted by default. Set `tint_existing_color=True` to multiply a retained albedo by the new base color. The supported assignment path requires UV0, linear wrap and separate raster image channels. Clearing maps leaves animation, skin bindings and wrinkle sources intact.
+
+Use `describe_material_surfaces()` to discover ranges and `material_finish(asset_id)` for the resolved inline controls. Parameter, constant and supported arithmetic graph outputs can drive base color, roughness, metalness and scalar `surface_detail.*` channels. A saved graph is independently marked `uniform_surface_supported`. If its cooked `source_scope` is `portable_ir_only`, inspect `shader_diagnostic` before applying. The native player uses compiled shading code. It does not execute arbitrary graph source.
+
+`bake_material_textures` exports the procedural contribution, recipe and packed occlusion/roughness/metalness under `Exports/Materials`. OpenGL normals include a glTF sample card. A bundle cannot reproduce view-dependent scattering, pile geometry or lighting. The v1 importer verifies regenerated maps and the original project source chain, then creates an independent editable material. Keep the original source. The importer rejects external map bindings and edited exports. `render_material_preview(asset_ids, lighting="studio", mesh="sphere")` captures one to three saved materials for comparison with the Windows player. The native capture and map paths are project-local.
+
+### Mix surfaces on a single mesh
+
+Open a Garden material. In **Preview → Layers → Examples**, choose **Shoreline**. The base sand, wet sand, shallows, deep water and foam share one mesh. Scrub the time slider. Change the shared `waterline`, `wave_height`, `current` or `sediment` input. Select **Mask** to inspect coverage or **Solo** to check one surface. In **Edit surface** change its colors, shape and lighting response. Reorder layers with **Earlier** and **Later**. Dragging a saved material into Layers copies its editable settings. Changes to the copy leave the original alone.
+
+For a new design choose a base, add a surface, then choose a mask or enter an expression. For example, `smoothstep(0.35,0.7,noise(6*u,9*v+time))` reveals the upper layer gradually. **Paint mask** accepts a painted field or an imported image. **Animate** edits layer weight and named inputs independently of the surface’s own timeline. Save and use **Apply to level…** on a mesh with UVs. Turn off keeping existing maps when replacing the original finish. **Lit view** and the next **Play in Editor** run use the same native player. The small swatch approximates the surface and the instantaneous source of a field. Observe accumulated history in Lit or Play. Save changes and restart an already running game to pick up its new material.
+
+The Python editor and native operations use the same saved properties. Query `api.describe_material_surfaces()["layers"]` for example IDs, mask functions and inputs. Use `api.create_material("Tide", preset="shoreline")` for the editable shoreline or build your own composition.
+
+```python
+metal = api.create_material("Enamel study", preset="brushed_aluminum").asset_id
+paint = api.create_material("Enamel", preset="car_paint").asset_id
+coating = api.resolve_material(paint)["properties"]
+coating["base_color"] = "#078687"
+receipt = api.set_material_layers(metal, [{
+    "name": "Lacquer", "surface": coating,
+    "mask": "smoothstep(edge-.05, edge+.05, marble)",
+    "animation": {
+        "duration": 1., "interpolation": "smooth", "ping_pong": True,
+        "tracks": {"weight": [[0, 0], [1, 1]], "parameters.edge": [[0, 1], [1, .14]]},
+    },
+}], parameters={"edge": .4}, functions={"marble": "noise(4*u+v, 9*v-u)"})
+work = api.material_graph_statistics(metal)["statistics"]
+api.set_material_animation(metal, {"roughness": [[0, .12], [2, .58]]},
+                           duration=2, offset=.25, playback_rate=-1., ping_pong=True)
+sample = api.sample_material_animation(metal, .5)
+```
+
+- `set_material_layers` replaces the ordered layer list. Passing `[]` clears it. Local `parameters` and `functions` override shared values. A function is a named expression referenced by its name. Nested groups multiply coverage per child. Put field history and weight keys on leaf layers. Texture bindings currently belong to the base. Use a painted mask for per-layer images.
+- `set_material_animation` replaces a material or instance clip. Passing `{}` clears it. Use strictly increasing times in seconds and step, linear or smooth interpolation. Color keys use sRGB hex and interpolate in linear light. Looping, ping-pong, start offset and signed playback rates apply to keyframes. The separate procedural speed controls flow. Zero freezes it. Water, lava, fire and laser have continuous motion. Rock and crystal accept keys. Fire and laser use flat UV cards. The beam runs along U.
+- A layer with `"mask":"field(u,v)"` can include `"state":{"resolution":64,"source":"smoothstep(0.35,0.45,v+0.2*sin(time))","decay":0.6,"flow":[0.01,0.0]}`. The field updates at 30 Hz. Each texel takes the maximum of the new source and the previous coverage sampled upstream and attenuated by exponential decay. Flow is UV units per second. Optional `initial` holds row-major values between zero and one. Resolution is 2–256 texels per side. History belongs to the actor and restarts with the scene.
+- Coverage runs in the Windows D3D11 player. Each enabled layer adds a shaded draw and supports 64 scalar instructions after sharing repeated expressions. Masks accept UV, world position, slope, facing, viewing distance, elapsed time, noise, arithmetic and a stored field. Sources use UV, time and inputs. These expressions execute a restricted instruction set. They cannot run Python or arbitrary shader code.
+- `sample_material_animation` inspects keyed values. Rendered pixels and field history require the player. `bake_material_textures` generates static UV maps at zero seconds and keeps the full source in `material.json`. Keep the source for editing and interchange. Lighting, angle-dependent inputs and field history cannot be recovered from a single texture.
+
+### Connect materials to 3D fields, waves and custom pixel shaders
+
+Use **Physics → Physics and Simulation** to run a 3D experiment, then **Bake to level**. Choose a scalar field for density. A dye, speed or pressure field can stand in for physical density. Heat always samples temperature. Choosing temperature for both gives the same signal when the ranges match. Placement, field ranges and time samples belong to the level.
+
+Use **Physics → Volume Layers** to blend up to 16 active layers at each ray sample. Earlier entries form the background. Layers accept `name`, `enabled`, `channel` (density or heat), `low`, `high`, `tint` (sRGB hex), `opacity` and `emission`. Signal thresholds and opacity are 0–1 and emission is 0–16. Swap the thresholds to reverse a fade, match them for a step. An empty stack restores the built-in palette. Turning off every authored layer hides the volume. Clearing **Render the volume in the level** keeps the fields available to surfaces.
+
+```python
+# The experiment and level are saved assets in the current project.
+api.bake_scientific_volume(
+    level_id, simulation_id, channel="speed", playback_seconds=3.,
+    center=(0, 1, 0), size=(4, 3, 4),
+    transfer_layers=[
+        dict(name="Haze", channel="density", low=.05, high=.6, tint="#2388dd", opacity=.35),
+        dict(name="Core", channel="heat", low=.3, high=.9, tint="#ff6622", emission=2.),
+    ],
+)
+api.set_volume_appearance(level_id, visible=False)  # Leaves the grid and layer list intact.
+api.set_material_layers(material_id, [
+    dict(name="Heated surface", surface={"base_color": "#ed5a19", "roughness": .3},
+         mask="smoothstep(.15, .7, volume_heat) * (1 - .4 * volume_density)"),
+])
+api.apply_material_to_level_actors(level_id, [actor_id], material_id)
+```
+
+- `set_volume_appearance` validates and saves an existing placement without resimulating. Supplying `transfer_layers=[]` resets the palette. An explicit `replace_existing=True` is required to replace the simulation itself.
+- In **Preview → Layers**, use **Volume density** or **Volume heat** in the mask selector. The two inputs use the level's normalized world-space grid, interpolate over the recording and read zero outside its box. They require a real surface position. The flat swatch and baked UV maps cannot evaluate these signals or apply HLSL.
+- **Preview in level** streams current samples from the matching simulation asset to the open Lit level. Run again or scrub the experiment. This reuses the saved dimensions and ranges. Uncheck or close the experiment to restore recorded playback. The preview never overwrites the saved samples. In native code, call `World::set_live_volume(density, heat)` between ticks on the world thread with normalized, finite float spans in X-fastest order. Use `World::restore_baked_volume()` to return to the recording. A packaged game needs a producer to drive these updates.
+- **Physics → Wave Surface** replaces the selected upright, stationary Garden block's geometry and collider with a traveling triangular sheet. Assign any material and drive foam with height or slope. Width, depth, amplitude and wavelength are world distances, period is seconds, phase is degrees and direction follows local X/Z. The grid needs at least four samples per wavelength in each direction. A solid sheet supports walking. Water mode adds buoyancy, drag, current, angular damping and wakes.
+
+```python
+api.set_wave_surface(level_id, actor_id, size=(6., 4.), divisions=64,
+                     amplitude=.08, wavelength=1.4, period=2., direction=(.2, 1.))
+contact = api.sample_wave_surface(level_id, actor_id, u=.25, v=.5, time_seconds=.5)
+# Restore the block and its original collision with enabled=False.
+```
+
+### Float objects, steer a current and inspect actual gameplay
+
+Choose **Physics → Wave Surface → Interaction → Water, floats rigid bodies**. Existing solid sheets still support walking. Choose the water mode only on a stationary upright block with positive scale. The top is a free surface, so add separate solid banks and a bed if needed. Give floating actors a dynamic rigid body with a box, sphere or capsule, a matching collision mask, mass and inertia. The [water guide](../game_engine/audit/water-interaction.md) includes a complete project example.
+
+```python
+api.set_wave_surface(
+    level_id, actor_id, amplitude=.08, period=2., wavelength=1.4, divisions=64,
+    water=dict(depth=2., density=1000., drag=1., angular_damping=2.,
+               flow=[.15, 0.], wake_strength=.35),
+)
+observed = api.inspect_level_runtime_replay(
+    level_id, [{"frames": 240}], renderer="d3d12", capture_every=30,
+)
+timing = observed["render_review"]["timing"]
+contacts = timing.get("water_contacts", {})
+```
+
+Use `water=True` for defaults on a new sheet, `water=False` to restore solid interaction or omit it to retain an existing configuration. Depth is in metres, density in kg/m³ and flow is world X/Z in m/s. Fluid drag uses the body's velocity relative to that flow. Wakes affect the next wave meshes. The CPU wave sampler returns the authored wave only. It cannot predict impacts.
+
+The contact report counts wet ticks and gives mean displacement and lift over those ticks only. It also gives peak relative speed, peak submersion and active surface rings. No contact record means no observed contact. Compare against a dry control and the mass divided by density after settling. Use the retained replay profile for a specific time interval. `simulation_plus_render_ms` measures the simulation and renderer on the host thread after ten startup frames, excluding screenshot reads. GPU timestamps are separate. These measurements do not certify monitor presentation or stutter-free gameplay.
+
+### Select and qualify a Windows gameplay renderer
+
+Use **View → Viewport Shading → Player Renderer** for Lit, Game Camera and the next Play session. The same `renderer` argument on `inspect_level_runtime_replay` and `render_material_preview` selects `d3d11` (default), `d3d12` (D3D11On12) or `vulkan` (optional DXVK). The Windows player executes one scene renderer across these paths. These are translations of the Garden D3D11 stream. Each explicit request requires the selected hardware path. A missing Vulkan runtime fails with setup guidance. Standalone compute checks do not qualify a game.
+
+For Windows x64 MSVC builds, obtain the [official DXVK 3.2.1 archive](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1). From the native directory, run `cmake "-DARCHIVE=<absolute-path-to-dxvk-3.2.1.tar.gz>" "-DPLAYER=<absolute-path-to-tc_player.exe>" -P stage_vulkan.cmake`. This checks the published SHA-256 and places two optional libraries in `backends/vulkan` beside that player. Only explicit Vulkan launches select them. The player checks the actual DXVK device interface. Keep the stock DLL search path and the system installation unchanged. This is a local development setup. The installer does not bundle the optional runtime. Check redistribution terms and include required notices before shipping.
+
+During a Windows cook Garden can turn a material mask graph into a single pixel program. Only graph structure and the surface family are fixed. The authored values, clock, sampled fields and animation curves stay live. Unsupported or small graphs and older tools use the interpreter. The compiler caches up to 64 entries per process and a bounded per-user disk cache. Cook for the player you intend to ship. Rebuild a cooked manifest before opening it with an older player. Cold compilation and driver initialization are separate costs from frame rendering.
+
+**Preview → Layers → Add shader** opens an HLSL function body editor. Return float4 RGBA from local calculations or branches. Inputs include `shaded` (lit RGBA), `uv`, `positionWS`, `normalWS`, `toEye`, `seconds` and `volume` (density, heat). Garden keeps control of coverage, motion and render targets. Clearing the body removes the override. The editor rejects preprocessor directives, new entry points, loops and explicit discard. Compile only trusted project shaders. This is an extension point for the D3D11 pixel pass, with no host scripting or renderer reload required.
+
+```python
+body = "float p = .75 + .25 * sin(seconds * 3.); return float4(shaded.rgb * p, shaded.a);"
+receipt = api.check_material_shader(body)
+api.set_material_layers(material_id, [
+    dict(name="Pulse", mask="smoothstep(.12,.56,v)", surface={"base_color": "#1e98aa"}, shader=body)
+])
+```
+
+A successful compile verifies the pixel program for `ps_5_0`. Inspect the Lit viewport or Play to verify the look. The editor tool compiles an authored body once per source and tool revision in a bounded process cache. Repeated instances share one cooked program per manifest. The player loads its compiled bytecode. A Windows source checkout needs the `tc_bake_shaders` target built alongside the player.
+
+Use **Preview → Layers → Mask → Compare on GPU** to compare an instantaneous mask on a physical adapter with CPU coverage. For a direct call, use `api.verify_material_mask_gpu({"mask": "volume_heat * u"}, backend="vulkan", inputs={"volume_heat": .8})` from the application thread with GPU-capable Qt. D3D11, D3D12 and Vulkan comparisons exercise the compute shader only. They exclude field history, custom HLSL, lighting and whole-scene playback. The editor runs this check in a separate worker.
+
+### Shape an effect with a mesh
+
+For a saved level, open **Physics → Mesh Effects**. **Melt and reform** makes a tinted copy of the
+imported OBJ, centers it on its bounds and animates both visible triangles and collision.
+**Gather particles on mesh** attaches an effect to one actor and assigns another actor's surface
+as its destination. The destination can be an imported static OBJ or a live skinned character.
+These actions change the saved level after confirmation. The original mesh stays unchanged.
+
+```python
+ring = api.place_mesh_effect(
+    level_id, mesh_id, "Soft metal",
+    [{"kind": "melt", "axis": "y", "amount": .8, "duration": 1.,
+      "threshold": .05, "spread": 1.2, "hold": .5, "return_duration": 1.}],
+    position=(-1., 1., 2.), scale=1., color=(.7, .32, .1),
+)
+api.attach_effect_to_level_actors(
+    level_id, [source_actor_id], effect_id,
+    parameters={"formation": {"target": target_actor_name, "start": .1, "finish": .65}},
+)
+```
+
+- The ordered stack also accepts bend, twist and taper. Melt uses local gravity toward the negative
+  axis. Amount and threshold are fractions in [0, 1). Spread is nonnegative. Times are seconds.
+  With zero duration the melt starts settled. Omit hold and return_duration to leave it melted.
+  This is a directed deformation, with no mass, volume or thermal conservation guarantee.
+- Formation start and finish are fractions of each particle's lifetime. Keep emission, size and
+  alpha high enough to reveal the form. Each seed chooses a stable position by rest triangle area.
+  Particle draws follow the target's live transform, skin and attached character sections.
+  The underlying simulation continues independently. Screen-space flashes and vignettes have
+  no spatial positions. The target mesh remains visible and retains its own collision.
+
+### Bake 3D gas, dye and heat to a level
+
+1. In **Physics and Simulation**, select a volume preset. Optionally choose **Use mesh as source**.
+   Solid fill needs a closed manifold. Surface works with open geometry. Padding is a fraction
+   of the longest mesh dimension. The fitted initial size uses the imported coordinates in metres.
+2. Select **Run simulation** and inspect slices, samples and the verification result. Save the graph.
+3. Select **Bake to level**. Choose one channel for opacity, and a sample or playback duration.
+   For reassembly, choose a destination mesh and positive formation time. An animation clip
+   or a pose can define a skinned destination. Play the saved level with Garden's D3D11 player.
+
+```python
+spec = api.available_scientific_simulations("gas_cloud")["spec"]
+spec["volume"]["shape"] = [32, 32, 22]  # x, y, z
+spec["step"] = "6e-6 s"
+spec["backend"] = "auto"
+# Optional. Omit this line to start with the procedural source instead.
+spec = api.scientific_volume_from_mesh(source_mesh_id, spec, mode="surface", padding=.2)["spec"]
+saved = api.create_scientific_simulation("Shaped gas", spec)
+result = api.evaluate_scientific_simulation(asset_id=saved["asset_id"])["experiment"]
+if result["verified"]:
+    receipt = api.bake_scientific_volume(
+        level_id, saved["asset_id"], channel="temperature", playback_seconds=.5,
+        target_mesh_asset_id=target_mesh_id, form_seconds=2., center=(0., 1., 2.),
+        size=(2., 2., 1.375), extinction=8.,
+    )
+```
+
+- `gas_cloud` uses ideal gas pressure, conservative mass, momentum and energy fluxes, and heat
+  conduction. `heated_liquid` carries dye and heat in a periodic liquid with buoyancy, viscosity
+  and a pressure projection. There is no free surface. `thermal_diffusion` conducts heat in a solid.
+  Set both `volume.melting_point` in K and `volume.latent_heat` in J/kg for fixed-cell phase change.
+  A cold mesh in a hot bath uses a negative `temperature_delta` in K. Inspect `solid_fraction` and
+  `liquid_fraction`. The cells change phase in place. Molten material does not drain.
+- Use `backend="gpu"` for D3D11 hardware gas calculation and `"cpu"` for double precision.
+  Auto selects CPU for scientific mode and small grids. Other modes may use GPU at 32,768 cells
+  and above when available. Inspect `backend_reason`, `precision`, `execution` and `verification_scope`.
+  Scientific mode compares against CPU half steps. Check spatial convergence separately.
+- Fields are contiguous ZYX, X fastest, sampled at cell centers. Use `value_range` and
+  `temperature_range` for explicit transfer limits. The default ranges cover the full run.
+  Playback time is independent of physical time. Target capture takes `target_clip` as a
+  registered animation or pose ID and `target_time_s` as clip time. The transfer is an artistic
+  transport to a fitted mesh surface, outside solver diagnostics. It ends on the captured pose.
+- A level holds one baked field or sequence. Playback stops on the final sample. Total storage
+  is limited to 16,777,216 cell samples across frames. Confirm overwrites with
+  `replace_existing=True`. Remove with `api.bake_scientific_volume(level_id, "", replace_existing=True)`.
+  Re-bake after changing the source. The level embeds a snapshot and the build materializes a
+  hashed .tcvol asset. Only two sampled grids are resident on the rendering device during playback.
+  A headless build alone does not establish visual support on another backend.
+
+## Gameplay effects, breakable objects and mesh deformation
+
+### Play effects at the actual contact point
+
+The editor, headless operations and Windows player accept the same saved level. Use
+`create_effect_system` and pass the returned project asset ID to
+`attach_effect_to_level_actors`, `add_effect_to_level` or an event binding.
+The first two options create a component. An event binding creates instances on demand.
+Avoid attaching a second always-on copy unless that is intentional.
+
+```python
+from tech_connector.game_engine.assets.editor_python_api import open_editor_api
+
+api = open_editor_api(project_root)
+world = api.inspect_playable_world(level_id)
+assert "Player" in world["actors"]
+effect = api.create_effect_system("LandingDust", preset="dust", quality="realtime", seed=42)
+receipt = api.apply_playable_world_part(level_id, {
+    "tick": [{
+        "node_id": "show_landings", "operation": "presentation.event_fx",
+        "arguments": ["Landing:", "", effect.asset_id, "Player", 1., 1., 1., .6, .18],
+    }],
+    "begin_play": [{
+        "node_id": "example_contact", "operation": "event.impact",
+        "arguments": ["Landing:1", "Player", "LandingPad", "soil", "clay",
+                      0., .05, 2., 0., 1., 0., 8.],
+    }],
+})
+print(receipt["effects"])
+review = api.inspect_level_runtime_replay(
+    level_id, [{"frames": 90}], trace_events=True, review_render=True, capture_every=15,
+)
+```
+
+This example adds two graph nodes to a saved level. Start on a copy and author them
+once. Production graphs can emit their own events. Use `HitscanImpact:` or
+`FractureBreak:` to observe the native contact and break paths. Each binding sees
+every matching event once. The safe playable patch accepts only a project effect
+ID and an empty audio field. The full graph editor can also bind a packaged WAV file.
+
+- `event.impact` takes an event name, source, target, surface, material, world XYZ,
+  world normal XYZ and nonnegative impulse. Use a distinct event name for each
+  impact you want to identify independently in the capture.
+- `presentation.event_fx` takes a prefix, audio, effect, fallback actor, three
+  tint multipliers, a looping emission window in seconds and width. White tint
+  and width 0.18 preserve the authored values. A plain `event.emit` has no
+  contact point, so the binding uses the actor position.
+- Actor components accept `intensity`, a three-channel `tint` and `size_scale`.
+  A socket must resolve to a named joint on the owner's skin or an attached
+  descendant. Local-space particles travel with the origin. World-space
+  particles remain where emitted. Rotation inheritance for existing particles
+  is limited to emitter origin movement.
+- Runtime definitions embed a digest of the compiled payload. Recompiling a
+  changed source invalidates matching editor snapshots. The build receipt exposes
+  `validation.effects` with the simulation backend, render path, payload digests
+  and explicit approximations. Missing assets, unreachable or cyclic death
+  bindings and unsupported modules must be corrected or baked before playback.
+- Windows gameplay uses a CPU particle simulation and a D3D11 particle batch.
+  Ribbons become streaks, particle lights use glow, volume sprites are billboards,
+  and refractive sprites use alpha. These paths do not provide persistent ribbon
+  history, volumetric lighting, scene refraction or general light emission.
+
+### Inspect a replay
+
+For attached effects in the Garden live viewport, use **Pause FX** and the
+frame control to revisit a simulation tick at 60 Hz. This does not tick the
+game graph. Seeking backwards replays particles from the start.
+
+Open **Tools → Profiler** after Play in Editor. The FX view shows the cost of
+simulation, peak particles, draw count, budget misses and the most recent
+available rejection. A particle submitted for rendering can be occluded.
+Use `compare_gameplay_renders(baseline, candidate)` from
+`tech_connector.game_engine.integration.gameplay_render_review` to check matched
+capture directories. It verifies the evidence hashes, player, inputs, cadence
+and resolution. It reports changed pixel counts, bounding boxes and timings.
+A visual difference requires interpretation against the requested behavior.
+
+### Break an authored structure
+
+Pass `fracture_collections` in a playable patch with distinct existing solid
+actors. Pieces must have colliders, visible geometry and no separate rigid body.
+For example, a fixed base supports a breakable span and a cap.
+
+```python
+api.apply_playable_world_part(level_id, {"fracture_collections": [{
+    "id": "arch", "minimum_speed": .5,
+    "pieces": [
+        {"id": "base", "actor": "Base", "anchored": True, "neighbors": ["span"]},
+        {"id": "span", "actor": "Span", "mass": 3., "strain_threshold": 10., "neighbors": ["cap"]},
+        {"id": "cap", "actor": "Cap", "mass": 2., "strain_threshold": 20.},
+    ],
+}]})
+```
+
+Support follows undirected neighbor links. Once the span releases the cap loses
+its last anchor and becomes dynamic. Use a second anchored neighbor to keep the
+cap supported. Cosmetic effects may be removed without changing the physics.
+Use `navigation_obstacle` on blocking actors only in a level with navigation
+enabled. Authenticated packaged fracture snapshots support up to eight pre-cut pieces within
+a 4,095-byte packet. Above the transport budget the sender rejects the snapshot.
+Localhost reconnect was verified on six pieces. Cross-machine gameplay remains unqualified.
+
+### Deform a solid mesh
+
+Add an ordered `mesh_deformers` list to a new actor with a centered
+`triangle_mesh` collider, `collision_asset` and the native mesh display path.
+The collider and renderer share the deformed triangles. Use subdivided surfaces.
+For example, `[{"kind":"twist","axis":"y","amount":60,"period":2,"phase":0}]`
+oscillates over two seconds. Bend and twist use degrees. Taper uses a fractional
+change in end radius. Zero period gives a static result. This route excludes
+skinned meshes and simultaneous terrain waves. Unresolved external deformer
+stages in portable evaluation report partial output and block dependent stages.
+
 ## AI-assisted FX authoring (`TCEditorAPI`)
 
 AI FX uses the normal Effect System asset format and its existing emitter,
@@ -1653,3 +2965,463 @@ directory. License, dependency, executable-file, activity, size, per-incident,
 and retention checks run before any separate adoption decision. External clients
 cannot finalize asynchronous repairs; only the matching internal worker event can
 record success and train repair confidence.
+
+## Reviewing rendered Garden gameplay
+
+Use the registered `inspect_level_runtime_replay` operation with the same saved level and controls
+used for a normal playtest. Set `review_render=True` for a Windows D3D11 offscreen pass.
+The default remains simulation only. No editor window or model session is required.
+
+```python
+run = api.inspect_level_runtime_replay(
+    level_asset_id,
+    [{"frames": 60, "x": -0.25, "y": 0.9, "sprint": True}],
+    trace_events=True,
+    review_render=True,
+)
+for flag in run["render_review"]["review"]:
+    print(flag)
+```
+
+Garden draws every simulation step at 60 Hz simulation time, samples about six frames
+including the last, and discards temporary images after recording hashes and measurements.
+This is an offscreen throughput test. It does not measure display latency. The report includes
+per-track displacement, peak step, center contrast, image change and timings after ten warm-up
+ticks. Timing fields can be null on short recordings. GPU timestamps arrive asynchronously.
+Render wall samples exclude screenshot readbacks. Use optional event traces to distinguish a
+respawn or intentional camera cut from an unexpected jump. A clean review is not a visual sign-off.
+
+For retained evidence, pass a new output directory as `render_evidence` and a positive
+`capture_every` interval to the Python helper `authoring.playable_level_service.run_native_replay`
+with `qualification=True, trace_events=True`. Recheck the PNGs and compressed history with
+`integration.gameplay_render_review.inspect_gameplay_render(output_dir)` under
+`tech_connector.game_engine`. Direct player equivalents are `--headless --scene LEVEL --input-replay FILE --capture-dir DIR --capture-every N --renderer d3d11 --require-renderer --trace-graph --debug-snapshot STATE --log LOG`.
+
+`camera.follow` accepts camera, actor, X/Y/Z offsets, look height, look distance, smoothing
+and an optional mode. Omitted mode keeps the orbit boom and collision retraction.
+`first_person` mounts the view on the actor using a positive forward distance and the same
+eye origin as firing. `fixed` keeps the authored angle for side or overhead views without
+boom collision. Existing saved cameras keep their authored settings. For a level with a
+first-person controller, use equal eye offset Y and look height to align aim.
+
+### Independent character motion and contacts
+
+Give each animated actor its own animation commands. Attach skinned clothing to that actor with its original binding. In a gameplay graph the actor slot follows the existing arguments.
+
+| Operation | Positional arguments | Named actor input |
+|---|---|---|
+| `animation.play` | `["walk", "restart", "Runner"]` | `actor` |
+| `animation.set_speed` | `[0.75, "Runner"]` | `actor` |
+| `animation.stop` | `["Runner"]` | `actor` |
+| `animation.locomotion` | Keep the character as the first argument and supply compatible idle, gait and transition clips | Use the existing controller target |
+
+Use `animation.play` and `animation.set_speed` on begin-play for free-running clips. Inserting a restart every tick resets the clock each time. For travel-driven playback, put the character's movement and jump nodes before its locomotion node in tick. Locomotion owns the gait speed, including actual post-collision travel. Set step height or snap distance on `character.move` to enable terrain support. A manual clip or stop command should take control in a branch that does not also run locomotion for that actor.
+
+Omitting the actor preserves the legacy primary channel. This is the first registered player among the prebound controllers, with stable entity order as a fallback. A scene with no actor controllers retains standalone preview. An explicitly unknown playback target reports a graph error. The engine shares sampled clip data and binds writable joint poses, transition clocks and footwear state separately. This interface covers skeletal motion. Facial controls, morph tracks and physical-body ownership still require separate authoring.
+
+For an imported character, keep the thigh, knee and ankle hierarchy intact, including the import transform and the skin's original bind data. Use a unique left and right leg pair. The fit uses actual weighted vertices, including boots on directly attached sections with matching transforms. Ambiguous chains, missing weights, invalid scales or physics-owned rigs cannot certify a plant. Inspect the final gameplay mesh after changing a rig. Reopen the level to refit after replacing footwear or changing the import basis.
+
+With `review_render=True`, read `review["character_motion"]["actors"]` by entity ID. Each entry includes clip counts, markers, playback speeds and observed feet. Check `measured_steps` before interpreting `peak_drift_m`. Missing observations have no drift value. A new lock, changed support or missing frame ends the previous measurement. Moving contacts use support-local metres. The report flags peak drift above 2 cm and peak penetration above 1 cm for review. These are human-scale diagnostics. A single-frame contact cannot establish slip. Compare `sustained_contact_frames` with `grounded_frames` and the gait’s stance fraction. The reviewer flags 30 consecutive grounded ticks without a sustained plant, and reports `grounded_without_fit` separately. Jump and preview frames do not advance this warning. `review["timing"]["foot_placement_ms"]` isolates solver cost on measured ticks. The profile also records each actor's clip, time, playback rate, markers and pose ID under `character_motion`.
+
+#### Map imported legs for foot locking
+
+Open **Animation → Rigging & Retargeting → Map Feet for Gameplay…** and review the suggestions. If the names are unfamiliar, use **Clear Choices**, select the two ankle joints, then choose **Fill Missing Joints** to infer their parents. Existing picks stay in place when filling blanks. Choose **Use Mapping**, save the level and restart play. **Remove Saved Mapping** restores native name inference. Mapping edits support undo and redo and leave skin weights and bind transforms intact.
+
+For headless authoring, use the loaded scene's joint IDs. Omit the second argument to start with saved assignments and automatic suggestions.
+
+```python
+from tech_connector.game_engine.authoring.rigging_workspace_service import (
+    foot_lock_joint_ids, suggest_foot_lock_slots,
+)
+
+rig = document.rig_graph
+graph = rig.to_dict()
+slots = suggest_foot_lock_slots(graph, {"LeftFoot": left_ankle_id, "RightFoot": right_ankle_id})
+foot_lock_joint_ids(graph, slots)  # Raises ValueError on an invalid joint chain.
+rig.metadata["foot_lock_slots"] = slots
+save_federated_scene(output_path, document, blobs=blobs)
+```
+
+A saved mapping applies to actors using that skeleton. The compiler emits a `FOOTMAP` record with its skeleton ID followed by `LeftUpLeg`, `LeftLeg`, `LeftFoot`, `RightUpLeg`, `RightLeg` and `RightFoot` joint IDs. The six distinct joints must form two direct thigh → knee → ankle chains sharing a pelvis. Stale or incomplete explicit assignments block compilation. A valid mapping still needs weighted foot geometry for contact measurement.
+
+### Character motion in shared scenes
+
+Use the actor name on `animation.play`, `animation.set_speed`, `facial.set_control` and `facial.look_at` when two performers use the same rig. See [Garden's facial controls](../game_engine/README.md#animate-faces-independently-on-a-shared-rig). Start the actor's animation before setting its expression. An omitted actor keeps the legacy shared control behavior.
+
+Use `TCEditorAPI.generate_runtime_ragdoll(rig_graph, runtime_world, root_joint=joint_id, actor=actor_name)` on a copy of a world with a rigid body for the character. Start at the pelvis. The default `joint_selection="auto"` uses assigned slots, joint roles and anatomy to skip helpers, duplicate pivots and fine detail. Review `joint_selection.selected`, `joint_selection.skipped` and `bind_check` in the result. Override a decision with `include_joints` or `exclude_joints` using rig IDs. Choose `joint_selection="all"` for the original subtree policy. Leaf inclusion remains a separate option. Existing edited bodies are preserved. When changing the selection or refitting shapes, start from a clean copy without the previously generated bodies.
+
+For a playing biped, try `character.recover` with arguments `[actor, skeleton, 0.4, 0.9]`. The first interval blends out of physics. The second brings the character back to standing before releasing movement. The runtime checks the fallen character’s shoulder and spine orientation to select the face-up or face-down take. It uses the pelvis relative to the bind pose when that plane is unclear. If that take is absent, a usable two-leg rig can brace, gather its feet and rise procedurally. The procedural recovery follows the torso when the pelvis is twisted, checks support beneath each limb and carries the target with the underlying platform. During a fall, weighted skin samples help keep limbs above box surfaces while preserving joint lengths. Prefer authored takes for unusual anatomy or specific performance timing. An unmapped rig can still blend back without a procedural rise. Check `ragdoll.recoveries`, `release_ticks`, the subsequent player movement and the rendered poses. During a procedural rise, `start_ratio` and `end_ratio` measure the rendered pelvis above the support plane relative to the standing bind height. A bent-knee idle can finish below 1.0.
+
+The native graph records accept these positional arguments after the operation header.
+
+| Operation | Arguments in order |
+| --- | --- |
+| `character.ragdoll` | actor, skeleton, entry seconds, muscle strength |
+| `character.recover` | actor, skeleton, recovery seconds, get-up seconds, face-up clip, face-down clip |
+
+To check a compiled level with independent playback, keep a new manifest next to the original so relative mesh paths resolve. Use an existing looping clip compatible with the player. The helper copies only rendered skin sections. It leaves input, physics and game logic on the original player.
+
+```python
+from tech_connector.game_engine.integration.skinned_crowd_probe import (
+    add_animated_crowd, review_animated_crowd,
+)
+from tech_connector.game_engine.authoring.playable_level_service import run_native_replay
+
+crowd = manifest.with_name("crowd.tcruntime")
+actors = add_animated_crowd(manifest, crowd, 31, clip=walk_clip)
+result = run_native_replay(
+    player_exe, crowd, scratch, ["30 0 0 0 0", "60 0 1 0 0"], 90,
+    trace_events=True, level_asset_id="", qualification=True,
+    render_evidence=unused_output_directory, capture_every=15,
+)
+report = result["review"]
+playback = review_animated_crowd(report, actors, walk_clip)
+```
+
+The playback check covers the added actors, pose ownership and independent clocks. Inspect the PNGs for framing and visual defects. Characters can be occluded or off camera. The test does not model navigation or AI. In `character_motion.actors`, each actor's `face` records control ranges and LOD counts. The `ragdoll` section records phases, blend range, locked intervals and release ticks. Missing telemetry stays unverified.
+
+### Check the skin against the ground
+
+On Windows, use a saved level with skinned actors in view. Replay the same inputs in a fresh native player.
+
+```python
+result = api.inspect_level_runtime_replay(
+    level_asset_id, segments, mesh_contacts=True, capture_every=5,
+)
+review = result["render_review"]
+for actor in review["character_motion"]["actors"].values():
+    measurement = actor["mesh_contact"]
+    if measurement:
+        print(actor["name"], measurement["worst"], measurement["phases"])
+print(review["review"])
+```
+
+`mesh_contacts=True` enables rendered replay. For a persistent bundle, pass it to `run_native_replay` with `render_evidence` and a new output directory. With `mesh_contacts=True`, the measurement cadence matches the screenshots. Use `mesh_contacts="all"` for every rendered tick while saving fewer images. Continuous inspection has extra CPU cost, especially in crowds. The final tick is always captured. Normal play skips these measurements.
+
+The D3D11 diagnostic independently evaluates the vertices submitted by visible skinned draws using the active bone palettes, morphs and world transforms. It measures vertical clearance against the enabled simulation floor, oriented box tops and cooked triangle surfaces below the character's body center. A walkway overhead is excluded from the measurement. `contact_captures` counts samples with at least one vertex within 1 cm. A sample can also have a deeper penetration. Use `phases`, the worst tick, dominant influence and support ID to locate issues. The replay profile keeps per-joint minima and support positions. `planted_captures` and `recovery_captures` count measured ticks with at least one tracked foot plant or a recovery transition respectively. `unsupported_captures` flags those ticks with no measured contact or penetration. `worst_support_gap` locates the largest measured gap on those ticks. This excludes ordinary airborne strides. `timing.mesh_contact_ms` isolates measurement cost on capture frames.
+
+A missing draw, an unsupported surface or a fully airborne clip cannot establish contact. Inspect the images too. The measurement covers submitted geometry, including occluded parts. It cannot rule out edge intersections between vertices, collisions with ceilings and walls, or self-intersections. A low vertex on one hand or foot does not prove that every limb is planted.
+
+### Walk a crowd through the level
+
+To give each character an editable destination, open a level with a bounded XZ navigation grid, mark solid obstacles for navigation and choose a skinned source with compatible walk and idle clips. Use the same intents for authoring and review. Positions and destinations use world XYZ. For example, in a level with open space between −6 and +6 on both axes, run the following before saving and compiling the scene.
+
+```python
+routes = [
+    dict(character_id="VisitorA", position=[-4, 0, 1], goal=[4, 0, -1], radius=.32, preferred_speed=1.6),
+    dict(character_id="VisitorB", position=[4, 0, -1], goal=[-4, 0, 1], radius=.32, preferred_speed=1.4),
+]
+clips = dict(walk_clip="tc_walk", idle_clip="tc_idle")
+api.add_navigating_characters(runtime_world, routes, source_actor="Player", **clips)
+```
+
+Move `VisitorA_Goal` or `VisitorB_Goal` to change the route. Update the matching review intent to reflect your new goal. Use `run_native_replay` as above with enough time to finish and switch to idle. Then check the captured motion.
+
+```python
+from tech_connector.game_engine.integration.skinned_crowd_probe import review_navigating_crowd
+
+check = review_navigating_crowd(result["review"], routes, **clips)
+if not check["verified"]:
+    print(check["issues"])
+```
+
+For walkways at different heights, use solid oriented boxes or cooked triangle mesh colliders. Set each endpoint's Y to the intended surface height plus the root offset. Set `agent_height` to the vertical clearance above the floor that the character needs. Two walkers may share the same XZ coordinates when their occupied height ranges are disjoint. Use the same settings when reviewing the route.
+
+```python
+api.add_navigating_characters(
+    runtime_world, routes, source_actor="Player", **clips, follow_terrain=True,
+    step_height=.2, maximum_slope=30, ground_offset=0, agent_height=1.85,
+)
+# After compiling and replaying the saved level
+check = review_navigating_crowd(result["review"], routes, **clips, follow_terrain=True, agent_height=1.85)
+```
+
+Each intent can override the defaults. The optional trailing arguments of `ai.navigate_to` after repath distance are step height, maximum slope in degrees, root offset, agent height (default 1.8 world units) and goal platform name. Omitting all five preserves planar movement. Walkers require continuous support. The safety floor cannot bridge a hole. Use walkable connections such as stairs or ramps between layers. Crowd routes do not support traversal links.
+
+For irregular terrain, cook the same local-space vertices as the rendered mesh, with zero-based triangles. Assign both assets to one entity so they share its transform. Use the collision file's path rather than the OBJ path in the collider. For example, given an authored mesh, vertex list and triangle list, use the following before saving the scene.
+
+```python
+from pathlib import Path
+from tech_connector.game_engine.assets.tc_collision_cook_service import cook_collision_asset
+
+mesh = Path(mesh_path).resolve()
+collision = mesh.with_suffix(".tccollider")
+cook_collision_asset(collision, kind="triangle_mesh", vertices=vertices, triangles=triangles)
+runtime_world["entities"].append({
+    "name": "Hillside", "render": {"mesh": str(mesh)},
+    "collider": {"shape": "triangle_mesh", "collision_asset": str(collision)},
+})
+```
+
+#### Walk and ride a moving platform
+
+A walker on a kinematic support moves with the support. To make the destination move too, set `goal_platform` to the entity's name. Use a kinematic rigid body and a solid collider. Author both endpoints in world space at the deck's starting position. The goal stays attached in the deck's local frame as the platform moves and rotates. For example, for a deck with its top at Y = 1, spanning X = −3 to +3 and Z = −2 to +2, use the following.
+
+```python
+riders = [
+    dict(character_id="Passenger", position=[-1, 1, 0], goal=[1, 1, 0],
+         goal_platform="Ferry", radius=.3, preferred_speed=1.2),
+]
+api.add_navigating_characters(runtime_world, riders, source_actor="Player", **clips, follow_terrain=True)
+# Compile and replay with the deck moving, then use that replay's result.
+check = review_navigating_crowd(
+    result["review"], riders, **clips, follow_terrain=True, minimum_carry_m=.5,
+)
+```
+
+`minimum_carry_m` is an optional review requirement for a bound route. It measures how far the platform carried the rider between consecutive supported ticks. The platform can move while the rider walks. Motion of the support alone does not count as walking. Review does not establish scheduled boarding or disembarkation.
+
+The review checks arrival against the original destination, animation advancement, vertical clearance, continuous support, separation and idle playback. For a moving goal it reconstructs the initial world target and checks the deck frame, arrival support and local drift. When mesh capture is requested, a missed draw, excessive penetration, unsupported plant or absent skin contact on the destination deck fails the check. Inspect each actor's `navigation` record for `relative_travel_xz`, ground error, height range, slope, failed frames, stops and path searches. Its optional `platform` record reports measured carry, maximum transform error, drift and arrival contact captures. Arrival does not establish limb-to-limb clearance.
+
+#### Automatic boarding, transfers and disembarking
+
+Use a kinematic box with a shuttle schedule. A stop is the initial transform or that transform translated by `offset`. The deck waits at each stop for `dwell_seconds`, travels with smooth acceleration for `travel_seconds`, then reverses the trip. The first stop starts when play begins. Use a solid, level top. Leave `navigation_obstacle` off the deck.
+
+For two stationary piers centered at X = −6 and +6, give each pier a top height of 1, a width of 2 along X and a depth of 4 along Z. The following two moving decks meet at X = 0. Add them to a world with navigation enabled across the whole route. No boarding events or intermediate destinations are needed.
+
+```python
+for name, x, travel in [("West", -4, 3), ("East", 4, -3)]:
+    runtime_world["entities"].append({
+        "name": name,
+        "transform": {"position": [x, .9, 0], "scale": [2, .2, 4]},
+        "render": {"mesh": "cube"},
+        "collider": {"shape": "box", "half_extents": [.5, .5, .5]},
+        "rigid_body": {
+            "kinematic": True, "dynamic": False,
+            "shuttle": {"offset": [travel, 0, 0], "travel_seconds": 2, "dwell_seconds": 3},
+        },
+    })
+routes = [dict(character_id="Rider", position=[-6, 1, 0], goal=[6, 1, 0],
+               radius=.3, preferred_speed=1.8)]
+api.add_navigating_characters(runtime_world, routes, source_actor="Player",
+                               **clips, follow_terrain=True)
+```
+
+Keep both dock edges flush and allow time to cross. The planner finds connections between aligned rectangular surfaces and tests the actual crossing before committing. It uses no jump across open space. Give opposing services overlapping stops. Arbitrary scripted motion has no timetable and cannot be predicted. A continuous stream of traffic or two decks with incompatible timing can leave a rider waiting. This workflow does not reserve elevators or guarantee a departure under all traffic conditions.
+
+After compiling, record a full round trip plus time to reach the destination. For full contact checks use `mesh_contacts="all"`. Require actual movement on both decks with the following review.
+
+```python
+check = review_navigating_crowd(result["review"], routes, **clips, follow_terrain=True,
+                                 minimum_shuttle_rides=2, minimum_carry_m=5.99)
+```
+
+The navigation record includes `support_sequence`, `deck_wait_frames`, per-support `shuttle_travel_m` and `max_carriage_error_m`. A wait is distinct from arrival. Optional idle and walk clips follow `navigation_resting`. The reported carrying distance uses the moving support's translation during continuous contact.
+
+For rolling triangle surfaces, see [Walk on a deforming surface](../game_engine/README.md#walk-on-a-deforming-surface). The walker keeps its authored X/Z goal as the support height changes. `terrain_goal_frames` and `authored_goal_y` let a review check the original destination. Contact reporting removes only measured displacement of the supporting triangle from plant drift.
+
+For two-way traffic, use navigation obstacles around a passage with enough clearance for one walker and space to yield on both approaches. The controller detects single-file spans along the route. Walkers approaching from the other direction yield outside the span. Verify `crowd_separation` and each final position. Radius separation cannot establish that arms or clothing never overlap.
+
+## Footprints, tire tracks and ground grip
+
+In Garden, select a solid floor collider and open **Ground** in the actor details panel. Choose
+Mud, Dirt, Sand, Snow, Ice or Wet Paint. Apply, save and run Play in Editor. Use Dry to
+remove the response. The visible ground material stays editable separately. This lets an
+artist reuse a mesh and vary the behavior of different sections with separate colliders.
+
+```python
+presets = api.get_ground_response_presets()
+api.set_level_ground_response(level_id, ["Trail"], "mud")
+api.set_level_ground_response(level_id, ["Garage"], {
+    "kind": "wet_paint", "color": [0.06, 0.24, 0.8], "transfer_m": 3.5, "lifetime": 90.0,
+})
+saved = api.inspect_level_change(level_id, "ground_response", actor_ids=["Garage"])
+```
+
+Use unique actor names or IDs. The same settings work in a playable world patch under
+`collider.ground_response`. Optional fields are a grip multiplier, `grip` (0.01–2),
+`depth_m` (0–0.15 m), `opacity` (0–1), `lifetime` (0.1–600 seconds), `transfer_m`
+(0–50 m) and `color` (three linear RGB channels from 0 to 1). Set opacity to zero for
+grip alone. These defaults are artistic controls. They are not measured friction coefficients.
+
+The native player uses a mapped and planted sole or a loaded wheel contact. There is no
+need for a per-step graph event. Each shoe and tire tracks its own residue on dry surfaces.
+The grip setting affects character acceleration and stopping, wheel traction and rigid-body
+contact friction. The D3D11 player projects the marks onto opaque geometry and simulates
+depth with shading. The mesh and collision shape remain unchanged. Marks follow rigid
+support motion and fade with simulation time. The newest 1,024 marks are retained and a
+reload clears them.
+
+Rendered replay reviews include `timing.ground_tracks` on treated levels. This reports
+the shapes, material counts, peak active marks, transfers and prints matched to plant
+samples. Wheel samples record `force_surface` and `ground_grip`. The level vehicle capture
+checks these against the source colliders. When calling `review_vehicle_motion` directly,
+supply `ground_responses` keyed by collider name, including untreated areas as `None`.
+
+## Vehicle rigs and wheel animation
+
+In Garden, start with a saved Vehicle level. Open a Vehicle Rig asset, choose **4-wheel preset** or **6-wheel preset**, set the mount positions and save. Click **Bind to Level…**, choose the level and chassis, and confirm replacement if the chassis has a rig. **Create visible wheels for unassigned mounts** adds wheels when the level compiles. Clear it for invisible suspension probes. Save subsequent changes and restart Play in Editor. The level keeps the asset link.
+
+New Vehicle starters use a separate chassis and wheel meshes. Existing levels without a rig retain arcade driving. When converting your own car, remove any static tires from the chassis mesh first. W accelerates, S brakes, R reverses, A/D steer, Space applies the handbrake and Backspace resets the car in the starter.
+
+### Share one setup
+
+Use `tech_connector.game_engine.runtime.tc_vehicle_dynamics_service.normalize_vehicle_rig` before transfer. Version 1 is a JSON object with vehicle properties and an ordered `wheels` array. Keep each `wheel_id` stable across applications. The portable axes are +X right, +Y up and +Z forward. Positions and distances are in metres. Each suspension ray starts at `mount_position` in chassis space and extends down by rest length plus travel plus radius. With zero alignment, steering rotates about +Y and spin about +X.
+
+- Edit mass, engine force, centre of mass, steering limit, drag and anti-roll at vehicle level. Per wheel, set radius, suspension, spring, damping, axle, steering, drive, braking, mask and optional `mesh_binding`. Garden accepts `world_static`, `all` or a nonzero unsigned 32-bit decimal collision mask.
+- Garden requires one metre per world unit and a dynamic, independent, unit-scale chassis. Match the chassis pivot between applications before binding. A wheel mount measured from the axle line will sit too low on a chassis whose pivot is at road height. Use distinct, unparented render actors with wheel-centred pivots and correct dimensions for custom wheels. Remove colliders, attachments and other motion owners from wheel actors. The asset link is relative to the project's asset tree. Binding checks the scene before saving and supplies a missing `vehicle.drive` tick. An existing drive keeps its settings.
+- Use `wheel_bindings={wheel_id: actor_name, ...}` for project-specific names. An empty name permits generated geometry when `create_wheel_meshes=True`. A missing named actor fails the binding. The generated wheel's diameter tracks the rig. Custom actors keep their authored scale.
+
+### Capture a run
+
+This example creates a new rig in a disposable project with an existing Vehicle level. Use the saved level's ID as `level_id` and a `TCEditorAPI` instance as `api`. Capture needs a current native player. The ground check below assumes a flat test surface at Y = 0. Omit `ground_height` on a varied course.
+
+```python
+from tech_connector.game_engine.runtime.tc_vehicle_dynamics_service import vehicle_rig_preset
+
+rig = api.create_asset("tc.vehicle_rig", "Truck", properties=vehicle_rig_preset(axles=3))
+api.bind_level_vehicle_rig(level_id, "PlayerVehicle", rig.asset_id)
+definition = api.get_vehicle_rig(rig.asset_id)
+take = api.capture_vehicle_motion(
+    level_id, "PlayerVehicle",
+    [{"frames": 45}, {"frames": 48, "y": 0.86},
+     {"frames": 22, "x": 0.48, "y": 0.78}, {"frames": 24, "y": -1}],
+    ground_height=0.0, require_motion=True, require_steering=True, require_meshes=True,
+)
+if not take["review"]["verified"]:
+    raise RuntimeError(take["review"]["issues"])
+```
+
+The result includes the resolved definition, 60 Hz frames, review and profile. Save the definition and frames together. Review measurements check the simulated contacts and actual wheel actor transforms. They cannot tell whether the tire artwork is centred on its pivot. For offline calculations, instantiate `VehicleDynamicsRuntime.from_definition(definition)` once per vehicle and call `step_definition` with the chassis state, controls, ground query and timestep.
+
+### Bind and bake in a host
+
+Run on the host main thread with `host` set to `"maya"`, `"blender"` or `"3dsmax"`. Map every wheel ID to a unique clean transform directly beneath a unit-scale chassis. Put any visual alignment offsets on children of these transforms. Use a fresh copy without keyed or driven wheel channels. The adapters convert host axes and units.
+
+```python
+from tech_connector.game_engine.authoring.vehicle_rig_hosts import (
+    bake_vehicle_motion, bind_vehicle_rig, read_vehicle_pose, read_vehicle_rig,
+)
+
+bind_vehicle_rig(host, chassis, take["definition"], bindings=wheel_nodes)
+saved_setup = read_vehicle_rig(host, chassis)
+receipt = bake_vehicle_motion(host, chassis, take["frames"])
+pose = read_vehicle_pose(host, chassis)
+```
+
+Baking measures wheel translation, steer and spin relative to the chassis and leaves its world trajectory under the artist's control. Match the scene to 60 fps for real-time playback. Rebinding to different nodes or overwriting existing animation requires a clean target. Maya and Blender have native save/reopen evidence. 3ds Max still needs live verification.
+
+## Mechanical IK for vehicles
+
+**Vehicle Rig → Wheel Setup → Mechanical IK** enables paired control arms, tie rods on steering wheels and CV halfshafts on driven wheels. Open **Link dimensions and meshes…** to edit the joint spacing and limits. The dialog uses millimetres and degrees. New Vehicle starter levels use this suspension. Existing assets retain their original behaviour until you enable it.
+
+Use **Fit low-speed steering** for a mirrored pair of front steering wheels. It adjusts the steering arm inset so both wheel normals meet at one point on the rear axle line at two-thirds of the steering limit, at rest height. It uses the mean axle location for fixed tandem wheels. A rigid tandem still scrubs in a turn. Other layouts can use manually authored dimensions. A zero value in the dialog requests automatic calculation of safe rack travel on save. An explicit numeric `rack_travel` in JSON sets the limit in metres, including a fixed rack at zero.
+
+Save and use **Bind to Level…**. Leave the link cells blank to generate meshes alongside the wheels. For custom parts, enter the exact actor names. Each needs a separate unparented render actor with pivots at −0.5 and +0.5 on mesh-local X. The player centres the actor and sets the X scale to the current distance between pins. Model thickness on Y and Z. The bind operation validates the complete linkage before replacing the saved level.
+
+### Shared API
+
+```python
+from tech_connector.game_engine.runtime.tc_vehicle_dynamics_service import vehicle_rig_preset
+from tech_connector.game_engine.runtime.vehicle_linkage import (
+    fit_steering_linkage, solve_wheel_linkage, with_vehicle_linkage,
+)
+
+rig = with_vehicle_linkage(vehicle_rig_preset(3), arm_length=0.495)
+rig = fit_steering_linkage(rig)
+asset = api.create_asset("tc.vehicle_rig", "Tandem", properties=rig)
+api.bind_level_vehicle_rig(level_id, "PlayerVehicle", asset.asset_id)
+take = api.capture_vehicle_motion(
+    level_id, "PlayerVehicle",
+    [{"frames": 45}, {"frames": 48, "y": .86}, {"frames": 22, "x": .48, "y": .78},
+     {"frames": 24, "y": -1}],
+    require_meshes=True, require_motion=True, require_steering=True,
+)
+if not take["review"]["verified"]:
+    raise RuntimeError(take["review"]["issues"])
+wheel = take["definition"]["wheels"][0]
+sample = next(w for w in take["frames"][100]["wheels"] if w["wheel_id"] == wheel["wheel_id"])
+parts = solve_wheel_linkage(take["definition"], wheel, sample)
+```
+
+The optional `linkage` object uses `type="parallel_wishbone"` or `type="double_wishbone"` according to its dimensions. Its dimensions refer to joint centres in chassis space.
+
+| Field | Meaning |
+| --- | --- |
+| `arm_length`, `upper_arm_length`, `upright_height` | Lower and upper pivot spans and projected upright height in metres. The upper span defaults to the lower span |
+| `static_camber`, `caster` | Signed degrees at zero travel, each between −45° and +45°. Both default to zero |
+| `steering_arm`, `steering_inset` | Rearward and inward offsets of the outer tie-rod joint at straight ahead, in metres |
+| `rack_travel` | Maximum one-way rack displacement. Omit to derive from the knuckle stop and suspension stroke |
+| `shaft_length`, `max_plunge` | Rest distance between CV centres and permitted change in either direction, in metres |
+| `max_inboard_angle`, `max_outboard_angle` | Maximum articulation in degrees at each end |
+| `bindings` | Optional Garden actor names keyed by wheel ID, then role. Roles are `upper_arm`, `lower_arm`, `tie_rod` and `halfshaft` where present |
+
+`parts["center"]` is the solved wheel centre. Each entry in `parts["links"]` contains chassis-local midpoint, orthonormal axes, length and rest length. Frame data uses radians for steering and unwrapped spin. The review checks actual mesh poses and the distances between reconstructed pivots. Its metrics include `max_link_endpoint_error_m`, `max_link_length_error_m`, `max_link_rotation_error_deg`, `max_cv_plunge_m`, articulation angles, lateral shift and rack offset.
+
+### Suspension alignment and drivetrain
+
+In **Wheel Setup**, enable **Mechanical IK** and open **Link dimensions and meshes…**. Set lower and upper arm lengths separately. Equal lengths and zero alignment preserve the original linkage. Set **Camber at zero travel** negative for inward tilt at the top, or positive for outward tilt. Positive caster places the upper ball joint toward the rear. A shorter upper arm adds negative camber through travel in this layout. The steering angle measures rotation around the inclined kingpin. Its projected heading can differ from that angle. The tie rod can introduce bump steer on steering axles. Fixed wheels cannot steer.
+
+Enable **Geared drivetrain** and open **Gears, locks, ABS and traction**. Start with the defaults or enter measured ratios in descending order, positive reverse reduction, and torque points ordered by increasing RPM. Keep idle below downshift, downshift below upshift, and upshift at or below the rev limit. Set shift time in seconds, wheel inertia in kg·m² and torque in N·m. Efficiency and differential coupling range from zero to one, with efficiency strictly positive. A zero coupling splits torque evenly. Increasing coupling resists differences in wheel speed. These settings apply when the optional axle split is absent. With a custom split, the center and each axle get their own viscous coupling.
+
+`drivetrain={}` enables the same defaults in Python. Omit the key to retain the original engine-force path. Configured rigs use `forward_gears`, `reverse_ratio`, `final_drive`, `torque_curve` (RPM and N·m pairs), `idle_rpm`, `redline_rpm`, `upshift_rpm`, `downshift_rpm`, `shift_time`, `efficiency`, `wheel_inertia`, `differential_lock`, `friction`, `longitudinal_stiffness`, `cornering_stiffness` and `camber_stiffness`. Tire response uses the load after anti-roll transfer and a shared grip budget. Use a higher brake torque to reach lock sooner. Brake and reverse are separate replay inputs. The level's drive speed limit still applies. Optional per-wheel `tire_width` sets the generated tread width in metres. The default contact model uses one ray per wheel. Configure **Tires and pressure** for five-point support.
+
+```python
+from tech_connector.game_engine.runtime.vehicle_linkage import fit_turning_circle
+from tech_connector.game_engine.integration.vehicle_motion_review import measure_turning_circle
+
+# Editable reference definitions. Keep this asset separate from the starter.
+car = api.vehicle_reference_rig("mx5_2020_at")
+truck = api.vehicle_reference_rig("mtvr_mk23", fit_published_turn=True)
+asset = api.create_asset("tc.vehicle_rig", "TestCar", folder="Assets/Vehicles", properties=car)
+
+# On a custom rig, fit a measured curb diameter and outside tire width in metres.
+aligned = fit_turning_circle(car, curb_diameter=9.388, tire_width=.195)
+# After a flat right turn, select the outside tire and a sustained turning interval.
+# measurement = measure_turning_circle(take["frames"][-300:], "front_l", .195)
+```
+
+The two [reference rigs and assumptions](../game_engine/VEHICLE_RIG_AUDIT.md#road-vehicle-references) use a ground-level chassis origin, +Z forward, with dimensions at design load. Give the chassis a matching collider and inertia tensor before driving. Selecting the published turn fit uses the manufacturer's curb diameter during setup. Keep it disabled when evaluating that number independently. The fitted presets use design suspension sag and static axle loads. On custom rigs, `fit_turning_circle` accepts `ride_compression` in metres and `axle_loads` keyed by every axle ID in any consistent weight unit. Omitting those options fits at zero stroke about the nominal fixed axle group.
+
+#### Brakes, torque split and tire stiffness
+
+Start in **Vehicle Rig → Wheel Setup**. Select a calibrated reference and choose **Apply reference**. Save the rig. In **Bind to Level**, the six-wheel reference can optionally replace the modern Vehicle starter body with a cargo body. It keeps paint, trim and glass as distinct attached parts. This also sizes the box collider, inertia, and the standard follow camera. Existing levels retain their bodies unless you choose the option. Use a staging level with free space around the vehicle. The cargo body requires matching wheel spacing, an unlocked chassis and both unlocked surface actors.
+
+```python
+truck_asset = api.create_asset("tc.vehicle_rig", "Cargo", folder="Assets/Vehicles", properties=truck)
+api.bind_level_vehicle_rig(level_id, "PlayerVehicle", truck_asset.asset_id, fit_cargo_body=True)
+take = api.capture_vehicle_motion(
+    level_id, "PlayerVehicle",
+    [{"frames": 60}, {"frames": 120, "y": .6}, {"frames": 60, "x": .2, "y": -1.}],
+    require_motion=True, require_steering=True, require_meshes=True,
+)
+if not take["review"]["verified"]:
+    raise ValueError(take["review"]["issues"])
+```
+
+- `abs={}` enables independent service brake pressure on a geared rig. `slip_limit` (.18) releases pressure, `slip_restore` (.10) permits reapplication, and pressure holds between them. `min_speed` (2 m/s) allows stopping. `release_rate` (16/s) and `apply_rate` (5/s) are fractions of requested pressure per second. The handbrake bypasses the controller. Omit `abs` for unmodulated brakes.
+- `torque_split` takes a `center_lock` and an `axles` list. Each driven axle ID must appear once with `axle`, `share` and optional `lock`. Shares sum to 1 in the API. The editor uses percentages. Lock values from 0 to 1 adjust coupling strength. A value of 1 is the strongest viscous setting. For a rigid differential set `locked=True` on an axle or `center_locked=True` on the split. The former synchronizes the wheels on that axle. The latter synchronizes driven axle averages and allows open axles to differentiate. Both project the free wheel rates after the tire and brake impulses, conserving angular momentum for the rig's common wheel inertia. `tire.free_omega` is the post-brake rate before projection. `tire.lock_torque` is the signed reaction in N·m. Rigid flags are independent of the stored viscous strengths.
+- `traction_control={}` enables drive torque reduction on a geared rig. The loaded driven tires' available torque bounds the initial request. The worst driven slip reduces power at `slip_limit` (.18), holds until `slip_restore` (.10), then reapplies it. `min_speed` (2 m/s) is a denominator floor at launch. `release_rate` (8/s) and `apply_rate` (2/s) are fractions per second. Omit the field to disable it. Inspect `gearbox.raw_output_torque`, `traction_slip`, `traction_before`, `traction_multiplier` and `output_torque`. Brake pressure and engine intervention are independent.
+- Set both `pressure_kpa` and `reference_pressure_kpa` on each pressure-enabled wheel, from 1 to 3000 kPa, with positive `tire_width` and `radial_stiffness`. Set both pressures to zero or omit them for the original radial spring. `api.vehicle_tire_footprint(wheel, normal_load)` takes a full rig wheel and load in newtons. It returns `width_m`, `length_m` and `area_m2` for flat ground. Load zero gives an empty patch. In a take, `patch_hits` reports pose support. Use `force_patch_hits`, `force_load_n`, `patch_width_m`, `patch_length_m` and `patch_area_m2` for the last physics substep. An edge can support a shoulder even when the centre misses. Geometry is estimated and unsuitable for selecting inflation settings on a physical vehicle.
+- `wheels[i]["radial_stiffness"]` is the radial spring rate in N/m. Zero retains a rigid tire. Use a measured load divided by its change in radius at the intended pressure. Mount height at rest is the loaded radius plus the suspension rest length minus suspension sag. Compression is limited to a quarter of unloaded radius. Use a centred wheel mesh with its hub along local X and the tread at the specified radius.
+- `deflection` is the latest tire squash in metres. `force_radius` is the effective radius at the previous force evaluation. `abs_input_pressure` and `abs_pressure` record the pressure fractions before and after that substep. Player captures include these fields when the relevant feature is enabled. The reviewer reconstructs load balance, slip, service pressure, handbrake override, shaft speed and torque distribution from the samples.
+
+`capture_vehicle_motion` reports gear, engine RPM, shift time remaining, driven wheel rate and output torque under `gearbox`. Each wheel reports `camber` in radians relative to the chassis. The `tire` sample captures the last force substep with input and output angular velocities, tire-frame speeds, signed slip ratio, slip angle and road camber in radians, normal load and longitudinal/lateral forces in newtons, and wheel drive/brake torques. Positive tire-frame camber leans toward the tire's right. Use the tire forces for traction. The existing `drive_force` and `brake_force` fields describe equivalent applied torques divided by radius. Final mesh transforms come from the end-of-frame suspension probe, which can have a different load. `step_seconds` is the force integration interval. Independent review checks gear and RPM, differential distribution, friction, slip, impulse balance, hub orientation and link closure. Runtime variables include `<chassis>.engine_rpm` and `<chassis>.gear`.
+
+### Hard-surface finishes
+
+Choose **Car paint**, **Tinted glass**, **Brushed aluminum** or **Tire rubber** in the material editor. On the modern Vehicle starter edit `PlayerVehicle` for the paint, `PlayerVehicle.Glass` for window tint, transmission, roughness and IOR, and `PlayerVehicle.Trim` for trim and cabin. Glass uses a thin translucent layer. It approximates transmission without tracing a refracted view through thick solids. In physical lighting, adjust clear coat and its roughness for a second specular layer. Signed brushing selects the U or V highlight direction. IOR adjusts the nonmetal reflection. Use `actor["render"].update(api.material_finish(asset_id, preserve_maps=True))` to apply a snapshot of the finish while keeping existing color and texture multipliers. Use the default `False` for plain surfaces. Meshes, texture paths and material assets are unchanged. Reapply after changing a material. The shader does not add geometry, new UVs or material slots. Stylized lighting keeps its original path.
+
+### Maya, Blender and 3ds Max
+
+In the host, supply a fresh direct child transform of the chassis for each wheel and each link. Make each link mesh its rest length in host units, centred on the binding transform with the inboard end toward local −X. The host adapter uses relative length scaling. Pass explicit host names independently of the Garden actor names.
+
+```python
+from tech_connector.game_engine.authoring.vehicle_rig_hosts import (
+    bind_vehicle_rig, bake_vehicle_motion, read_vehicle_link_pose,
+)
+from tech_connector.game_engine.runtime.vehicle_linkage import link_roles
+
+# This example assumes clean transforms named like front_l_upper_arm already exist.
+link_nodes = {
+    w["wheel_id"]: {role: f'{w["wheel_id"]}_{role}' for role in link_roles(w)}
+    for w in take["definition"]["wheels"]
+}
+bind_vehicle_rig(host, chassis, take["definition"], bindings=wheel_nodes, link_bindings=link_nodes)
+receipt = bake_vehicle_motion(host, chassis, take["frames"])
+measured = read_vehicle_link_pose(host, chassis)
+```
+
+Omit `link_bindings` for a wheel-only bake. With a link mapping, include every applicable role. The host checks for repeated or driven targets, verifies evaluated poses and rolls back failed writes. Preserve the original chassis animation separately. Maya and Blender have live bake and reopen checks. 3ds Max has offline channel coverage only.
+
+See [mechanical model, research and limitations](../game_engine/VEHICLE_RIG_AUDIT.md#mechanical-ik-implementation).

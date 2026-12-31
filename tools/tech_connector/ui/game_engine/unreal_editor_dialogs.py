@@ -1,8 +1,6 @@
 
 from __future__ import annotations
 
-from __future__ import annotations
-
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
@@ -1172,6 +1170,16 @@ class WebImportDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
+        self._add_search_and_workflow_fields(layout, initial_query, workflow_goal)
+        self._add_install_folder(layout, default_install_dir)
+        self._add_search_results_and_composer(layout)
+        self._add_import_status_and_actions(layout)
+
+        self.load_function_choices()
+        if self.auto_search and initial_query:
+            QTimer.singleShot(0, self.perform_search)
+
+    def _add_search_and_workflow_fields(self, layout, initial_query, workflow_goal) -> None:
         # Search row
         search_layout = QHBoxLayout()
         search_layout.addWidget(QLabel("Search Query:"))
@@ -1209,6 +1217,7 @@ class WebImportDialog(QDialog):
         self.workflow_links.setMaximumHeight(70)
         layout.addWidget(self.workflow_links)
 
+    def _add_install_folder(self, layout, default_install_dir) -> None:
         install_layout = QHBoxLayout()
         install_layout.addWidget(QLabel("Install Folder:"))
         self.install_dir_input = QLineEdit()
@@ -1222,6 +1231,7 @@ class WebImportDialog(QDialog):
         install_layout.addWidget(install_browse_btn)
         layout.addLayout(install_layout)
 
+    def _add_search_results_and_composer(self, layout) -> None:
         # Results splitter
         splitter = QSplitter(Qt.Horizontal)
         self.results_list = QListWidget()
@@ -1259,6 +1269,7 @@ class WebImportDialog(QDialog):
 
         layout.addWidget(compose_splitter, 1)
 
+    def _add_import_status_and_actions(self, layout) -> None:
         # Progress and status info
         self.status_label = QLabel("Enter search term to list closest options.")
         self.status_label.setStyleSheet("color: #a0a0a0;")
@@ -1313,9 +1324,6 @@ class WebImportDialog(QDialog):
         buttons_layout.addWidget(self.cancel_btn)
 
         layout.addLayout(buttons_layout)
-        self.load_function_choices()
-        if self.auto_search and initial_query:
-            QTimer.singleShot(0, self.perform_search)
 
     def default_install_dir(self):
         main_win = self.parent()

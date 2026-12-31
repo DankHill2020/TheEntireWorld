@@ -6,12 +6,12 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 from typing import Any, Iterable, Mapping
 import uuid
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
@@ -486,6 +486,4 @@ def _fingerprint(value: Any) -> str:
 
 
 def _atomic_json_write(path: Path, payload: Mapping[str, Any]) -> None:
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(dict(payload), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _write_asset_json(path, payload)

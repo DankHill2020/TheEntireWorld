@@ -522,7 +522,8 @@ def _get_embedding(text: str) -> list:
     try:
         import urllib.request
         import json as _json
-        from tech_connector.services.ollama_service import OLLAMA_BASE_URL, EMBEDDING_MODEL
+        from tech_connector.services.ollama_service import OLLAMA_BASE_URL, EMBEDDING_MODEL, track_desktop_model
+        track_desktop_model(EMBEDDING_MODEL)
         payload = _json.dumps({"model": EMBEDDING_MODEL, "prompt": text}).encode()
         req = urllib.request.Request(
             f"{OLLAMA_BASE_URL}/api/embeddings",

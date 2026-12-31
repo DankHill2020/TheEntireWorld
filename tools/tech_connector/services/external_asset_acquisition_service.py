@@ -457,9 +457,9 @@ def download_asset_candidate(
         "sha256": "",
         "errors": [],
         "warnings": [],
-        "requires_approval": not approved,
+        "requires_approval": approved is not True,
     }
-    if not approved:
+    if approved is not True:
         result["errors"].append("External asset download requires approval.")
         result["elapsed_ms"] = int((time.monotonic() - started) * 1000)
         return result

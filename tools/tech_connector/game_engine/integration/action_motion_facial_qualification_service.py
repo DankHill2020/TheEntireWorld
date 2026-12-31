@@ -126,10 +126,16 @@ def qualify_action_motion_facial(
         and 'surface_role=="teeth"' in runtime_source
         and "tongue_activity" in runtime_source
     )
+    # Inspect the current per-actor path, including its standalone preview fallback.
+    # Runtime sampling is reported independently below.
+    compact_runtime = "".join(runtime_source.split())
     native_facial_lod_evaluation = (
         "lod_tier" in runtime_header and "facial_lod_level" in runtime_header
-        and "resolve_facial_lod_level" in runtime_header and "facial_camera_distance" in runtime_source
-        and "driver.lod_tier < profile_.facial_lod_level" in runtime_source
+        and "resolve_facial_lod_level" in runtime_header
+        and "resolve_facial_lod_level(nearest,std::isfinite(nearest))" in compact_runtime
+        and "profile_.facial_lod_level=lod_for(primary_character_)" in compact_runtime
+        and "lod=pose?lod_for(pose->actor):profile_.facial_lod_level" in compact_runtime
+        and "if(driver.lod_tier<lod)continue;" in compact_runtime
     )
     native_binocular_gaze = (
         '"facial.look_at"' in build_source

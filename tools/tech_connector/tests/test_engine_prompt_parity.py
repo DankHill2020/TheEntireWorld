@@ -3,7 +3,10 @@ import pytest
 from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
 from tech_connector.game_engine.assets.gameplay_class_service import GameplayClassService
 from tech_connector.game_engine.integration.engine_prompt_parity_service import (
+    NATIVE_EDITOR_PARITY_MAP,
+    NATIVE_WORKFLOW_ALTERNATIVES,
     engine_prompt_parity_report,
+    unreal_native_parity_classification,
     validate_engine_prompt_parity,
 )
 from tech_connector.game_engine.integration.gameplay_feature_assessment_service import assess_native_gameplay_features
@@ -96,6 +99,25 @@ def test_every_unreal_operation_has_truthful_native_parity_accounting():
     assert all(row["reason"] for row in report["unreal_operation_classifications"])
 
 
+def test_native_workflow_candidates_cannot_be_dispatched_as_direct_equivalents(monkeypatch):
+    report = engine_prompt_parity_report()
+    workflows = [row for row in report["unreal_operation_classifications"]
+                 if row["status"] == "requires_native_workflow"]
+    assert len(workflows) == report["native_workflow_count"] == len(NATIVE_WORKFLOW_ALTERNATIVES)
+    assert all(row["target"] == "" and row["candidate_operations"] for row in workflows)
+    assert not NATIVE_EDITOR_PARITY_MAP.keys() & NATIVE_WORKFLOW_ALTERNATIVES.keys()
+    assert unreal_native_parity_classification("missing.operation")["status"] == "native_gap"
+
+    inspection = "sequencer.inspect_actor_binding_repair"
+    monkeypatch.setitem(
+        NATIVE_WORKFLOW_ALTERNATIVES, inspection,
+        ("Invalid inspection", ("native.missing_operation", "native.update_level_sequence")),
+    )
+    issues = {issue["code"] for issue in validate_engine_prompt_parity() if issue["capability"] == inspection}
+    assert issues == {"missing_native_workflow_operation", "mutating_inspection_step"}
+    assert unreal_native_parity_classification(inspection)["status"] == "native_gap"
+
+
 def test_native_engine_feature_prompt_routes_and_dispatches_with_active_asset(tmp_path):
     database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
     service = GameplayClassService(tmp_path, database)
@@ -150,6 +172,54 @@ def test_native_asset_validation_prompt_uses_active_asset_and_dependency_graph(t
     assert result.metadata["validation"]["asset_id"] == character.asset_id
     assert result.metadata["validation"]["dependencies"] == [dependency.asset_id]
     assert result.metadata["validation"]["read_only"] is True
+
+
+@pytest.mark.parametrize("prompt", [
+    "In our engine, preview a compile of this asset",
+    "In our engine, please don’t cook this animation",
+    "In our engine, explain how to compile the selected material",
+    "In our engine, print the example 'compile my asset'",
+    "In our engine, build a new graph from scratch",
+])
+def test_native_build_mentions_do_not_request_a_compile(tmp_path, prompt):
+    decision = classify_prompt_route(prompt, project_roots=[str(tmp_path)])
+    assert decision.target_identifier not in {"asset.compile", "native.cook"}
+    assert decision.intent_category != "native_asset_compile"
+
+
+@pytest.mark.parametrize("prompt", [
+    "In our engine please cook the selected animation",
+    "In our engine, could you compile my material?",
+])
+def test_native_compile_route_and_intent_agree_before_approval(tmp_path, prompt):
+    decision = classify_prompt_route(prompt, project_roots=[str(tmp_path)])
+    assert decision.target_identifier == "asset.compile"
+    assert decision.requires_confirmation is True
+    assert decision.mutation_scope == "derived_data"
+    understanding = decision.to_dict()["request_understanding"]
+    assert understanding["mutation_requested"] is True
+    assert understanding["read_only_requested"] is False
+
+
+def test_native_compile_keeps_read_only_and_confirmation_guards(tmp_path):
+    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    character = GameplayClassService(tmp_path, database).create("GuardedHero", class_kind="character")
+    prompt = "In our engine, compile the active character"
+    decision = classify_prompt_route(prompt, project_roots=[str(tmp_path)])
+    context = RequestContext(
+        text=prompt,
+        project_roots=(str(tmp_path),),
+        extras={"asset_database": database, "active_native_asset_id": character.asset_id, "approved": True},
+    )
+    dispatcher = PromptDispatchService()
+    for approved, read_only in (("true", False), (True, True)):
+        payload = decision.to_dict()
+        payload["approved"] = approved
+        payload["request_understanding"]["read_only_requested"] = read_only
+        pending = dispatcher.dispatch(payload, context, lambda _event: None)
+        assert pending.action == "clarify"
+        assert pending.metadata["result_type"] == "native_confirmation_required"
+        assert not list(database.derived_artifacts(character.asset_id))
 
 
 def test_native_asset_compile_requires_confirmation_and_writes_only_derived_data(tmp_path):
@@ -356,3 +426,34 @@ def test_native_gameplay_graph_node_and_connection_edits_are_validated(tmp_path)
     )
     assert contextual.metadata["edit"]["verified"] is True
     assert service.properties(character.asset_id)["event_graph"]["connections"][0]["source"] == "SetHealth"
+
+
+def test_every_template_label_has_read_only_preview_and_matching_authoring_route():
+    from tech_connector.game_engine.authoring.game_template_catalog import available_game_templates
+    from tech_connector.game_engine.integration.native_editor_operation_service import native_editor_operation_from_text
+
+    for row in available_game_templates():
+        label = row["display_name"]
+        for request, method, mutates in (
+            (f"Preview the {label} game template before creating it", "preview_game_template", False),
+            (f"Create the {label} game template called 'Blank Slate'", "create_game_project_from_template", True),
+        ):
+            prompt = "In our engine, " + request
+            result = classify_prompt_route(prompt)
+            expected = "native." + method
+            assert result.target_identifier == native_editor_operation_from_text(prompt) == expected
+            assert result.requires_confirmation == mutates
+            assert result.keyword_args["template_id"] == row["template_id"]
+            assert result.keyword_args["variant_id"] == row["variant_id"]
+            assert result.keyword_args.get("project_name") == ("Blank Slate" if mutates else None)
+
+
+def test_template_context_does_not_author_another_project():
+    from tech_connector.game_engine.authoring.game_template_catalog import template_request
+
+    method, data = template_request("Show the vehicle time trial game template before I create it")
+    assert method == "preview_game_template" and data == {"template_id": "vehicle", "variant_id": "time_trial"}
+    assert template_request("Create a trigger in my third-person game template") == ("", {})
+    assert template_request("Compare the top-down game template with first-person")[0] == "available_game_templates"
+    assert template_request("Do not create the arena shooter game template")[0] == "preview_game_template"
+    assert template_request("Create a third-person game called 'Driving'")[1]["template_id"] == "third_person"

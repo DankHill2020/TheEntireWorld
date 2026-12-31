@@ -35,8 +35,20 @@ def _bounds(points):
 
 
 def _mesh(values, runtime):
-    topology = dict(values.get("topology") or {}); vertices = [_vec3(row) for row in topology.get("vertices") or ()]; faces = [list(map(int, row)) for row in topology.get("faces") or ()]
-    return {"vertices": vertices, "faces": faces, "vertex_count": len(vertices), "face_count": len(faces), "bounds": _bounds(vertices), "material_asset_ids": list(map(str, values.get("material_asset_ids") or ()))}
+    topology = dict(values.get("topology") or {})
+    extra = {}
+    if runtime.get("inspect_topology"):
+        from tech_connector.game_engine.authoring.tc_mesh_modeling_service import (
+            MeshTopology, inspect_mesh_topology,
+        )
+
+        mesh = MeshTopology.from_data(topology.get("vertices") or (), topology.get("faces") or ())
+        extra["inspection"] = inspect_mesh_topology(mesh)
+    vertices = [_vec3(row) for row in topology.get("vertices") or ()]
+    faces = [list(map(int, row)) for row in topology.get("faces") or ()]
+    return {"vertices": vertices, "faces": faces, "vertex_count": len(vertices),
+            "face_count": len(faces), "bounds": _bounds(vertices),
+            "material_asset_ids": list(map(str, values.get("material_asset_ids") or ())), **extra}
 
 
 def _curve(values, runtime):
@@ -72,8 +84,24 @@ def _attributes(values, runtime):
 
 
 def _uv(values, runtime):
-    name = str(runtime.get("set_name") or values.get("lightmap_set") or ""); sets = {str(row.get("name")): dict(row) for row in values.get("sets") or () if isinstance(row, Mapping)}; row = sets.get(name) or (next(iter(sets.values())) if sets else None); index = int(runtime.get("corner_index", 0)); coordinates = list(row.get("coordinates") or row.get("uvs") or ()) if row else []
-    return {"set_name": str(row.get("name") or "") if row else "", "uv": deepcopy(coordinates[index]) if 0 <= index < len(coordinates) else None, "set_count": len(sets)}
+    sets = {str(row.get("name")): row for row in values.get("sets") or () if isinstance(row, Mapping)}
+    name = str(runtime.get("set_name") or values.get("lightmap_set") or "")
+    if runtime.get("set_name") and name not in sets:
+        raise ValueError(f"Unknown UV set {name}.")
+    row = sets.get(name) or next(iter(sets.values()), {})
+    corner = int(runtime.get("corner_index", 0))
+    coordinates = row.get("coordinates") or row.get("uvs") or ()
+    index = corner
+    if "face_vertex_indices" in row:
+        indices = row["face_vertex_indices"]
+        if 0 <= corner < len(indices):
+            index = indices[corner]
+            if type(index) is not int or not 0 <= index < len(coordinates):
+                raise ValueError(f"Invalid UV index at polygon corner {corner}.")
+        else:
+            index = -1
+    return {"set_name": str(row.get("name") or ""), "set_count": len(sets),
+            "uv": deepcopy(coordinates[index]) if 0 <= index < len(coordinates) else None}
 
 
 def _lod(values, runtime):

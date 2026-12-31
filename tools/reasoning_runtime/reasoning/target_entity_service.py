@@ -33,6 +33,11 @@ _FILE_EXTENSIONS = (
 
 
 def extract_target_entities(prompt: str) -> list[TargetEntity]:
+    return _extract_target_entities(prompt, direct_modules=True)
+
+
+def _extract_target_entities(prompt: str, *, direct_modules: bool) -> list[TargetEntity]:
+    """Keep the older connector grammar available for existing serialized requests."""
     text = prompt or ""
     entities: list[TargetEntity] = []
     seen: set[tuple[str, str]] = set()
@@ -99,25 +104,26 @@ def extract_target_entities(prompt: str) -> list[TargetEntity]:
             qualified=True,
         )
 
-    # A write verb may directly govern a dotted module target, as in
-    # "Create scheduling.deferred_queue with a DeferredQueue class." Require
-    # an ownership clause after the module so API calls remain symbols rather
-    # than becoming file targets.
-    for match in re.finditer(
-        r"\b(?:add|build|create|generate|implement|make|write)\s+"
-        r"(?:a\s+|an\s+|the\s+|new\s+|module\s+)*"
-        r"`?([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)`?"
-        r"(?=\s+(?:with|containing|that|where|which)\b)",
-        text,
-        flags=re.I,
-    ):
-        add(
-            match.group(1),
-            "module",
-            0.995,
-            relation="explicit_target",
-            qualified=True,
-        )
+    if direct_modules:
+        # A write verb may directly govern a dotted module target, as in
+        # "Create scheduling.deferred_queue with a DeferredQueue class." Require
+        # an ownership clause after the module so API calls remain symbols rather
+        # than becoming file targets.
+        for match in re.finditer(
+            r"\b(?:add|build|create|generate|implement|make|write)\s+"
+            r"(?:a\s+|an\s+|the\s+|new\s+|module\s+)*"
+            r"`?([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)`?"
+            r"(?=\s+(?:with|containing|that|where|which)\b)",
+            text,
+            flags=re.I,
+        ):
+            add(
+                match.group(1),
+                "module",
+                0.995,
+                relation="explicit_target",
+                qualified=True,
+            )
 
     # Python-like function/class references, including foo() and Class.method.
     for match in re.finditer(r"(?<![\w])([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\(\s*\)", text):

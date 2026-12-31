@@ -22,6 +22,9 @@ HOST_ALIASES = {
     "unity": ("unity",),
     "houdini": ("houdini", "hou", "hip"),
     "godot": ("godot", "gdscript", "tscn"),
+    "3dsmax": ("3ds max", "3dsmax", "maxscript"),
+    "photoshop": ("photoshop", "adobe photoshop", "uxp"),
+    "gimp": ("gimp", "python-fu", "python fu"),
 }
 
 IMPLICIT_HOST_PATTERNS = {
@@ -34,39 +37,8 @@ IMPLICIT_HOST_PATTERNS = {
 
 def _native_game_template_prompt_args(text: str) -> dict[str, str]:
     """Resolve common template language to the same IDs used by Game Home."""
-    lower = _normalize_prompt_for_routing(str(text or "").casefold())
-    choices = (
-        (("survival horror",), "first_person", "survival_horror"),
-        (("arena shooter",), "first_person", "arena_shooter"),
-        (("8 bit", "8-bit", "pixel platformer"), "pixel_platformer", "8bit"),
-        (("twin stick",), "top_down", "twin_stick"),
-        (("time trial",), "vehicle", "time_trial"),
-        (("offroad", "off road"), "vehicle", "offroad"),
-        (("fighting", "versus fighter"), "fighting", "versus"),
-        (("third person combat",), "third_person", "combat"),
-        (("third person platform",), "third_person", "platforming"),
-        (("third person side scroller",), "third_person", "side_scroller"),
-        (("third person",), "third_person", "none"),
-        (("first person",), "first_person", "none"),
-        (("side scroller", "platformer"), "side_scroller", "platformer"),
-        (("top down strategy",), "top_down", "strategy"),
-        (("top down",), "top_down", "none"),
-        (("vehicle", "driving"), "vehicle", "none"),
-        (("blank",), "blank", "none"),
-    )
-    template_id, variant_id = "playable_sandbox", "standard"
-    for phrases, candidate_template, candidate_variant in choices:
-        if any(phrase in lower for phrase in phrases):
-            template_id, variant_id = candidate_template, candidate_variant
-            break
-    result = {"template_id": template_id, "variant_id": variant_id}
-    name_match = re.search(
-        r"\b(?:named|called|project name)\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z_][A-Za-z0-9_]*))",
-        str(text or ""), re.IGNORECASE,
-    )
-    if name_match:
-        result["project_name"] = str(name_match.group(1) or name_match.group(2) or "")
-    return result
+    from tech_connector.game_engine.authoring.game_template_catalog import template_request
+    return template_request(text)[1]
 
 
 def _fast_native_workflow_operation(text: str) -> tuple[str, str, bool] | None:
@@ -94,14 +66,11 @@ def _fast_native_workflow_operation(text: str) -> tuple[str, str, bool] | None:
         ))
     ):
         return "native.competitive_readiness_report", "competitive_readiness_report", False
-    if "game template" in normalized or any(phrase in normalized for phrase in (
-        "fighting game", "third person game", "first person game", "side scroller game",
-        "top down game", "vehicle game", "8 bit platformer",
-    )):
-        if any(term in normalized for term in ("create", "make", "start", "new", "generate")):
-            return "native.create_game_project_from_template", "create_game_project_from_template", True
-        if any(term in normalized for term in ("list", "show", "available", "which", "what")):
-            return "native.available_game_templates", "available_game_templates", False
+    if "game" in normalized or "template" in normalized or "platformer" in normalized:
+        from tech_connector.game_engine.authoring.game_template_catalog import template_request
+        method, _ = template_request(text)
+        if method:
+            return f"native.{method}", method, method == "create_game_project_from_template"
     return None
 
 from tech_connector.services.prompt.prompt_route_rules import (
@@ -113,6 +82,7 @@ from tech_connector.services.prompt.prompt_route_rules import (
     _goal_graph,
     _dcc_operation_task_graph,
     _gameplay_feature_task_graph,
+    requests_gameplay_feature,
     _dcc_tool_task_graph,
     _read_only_review_task_graph,
     _maya_create_locator_then_move_decision,
@@ -164,7 +134,701 @@ from tech_connector.services.prompt.prompt_route_rules import (
     classify_prompt_intent_from_understanding,
 )
 
+
+def _plan_maya_control_prerequisites(text: str, *, no_execute: bool) -> PromptRouteDecision | None:
+    """Resolve one control action while retaining scene scope and approval instructions."""
+    from tech_connector.game_engine.integration.dcc_operation_service import (
+        MAYA_OPERATIONS,
+        build_dcc_operation_params,
+        dcc_prompt_to_operation,
+    )
+    from .prompt_intent_service import resolve_maya_control_action
+
+    action = text
+    operation = dcc_prompt_to_operation(
+        "maya", text, problem_formulation={"action_mode": "execute", "deliverables": []},
+    )
+    if not operation:
+        operation, action = resolve_maya_control_action(text)
+    if operation not in MAYA_OPERATIONS:
+        return None
+    return _maya_rigging_prerequisite_decision(
+        host="maya",
+        operation_key=operation,
+        op_function=MAYA_OPERATIONS[operation].function,
+        text=text,
+        params=build_dcc_operation_params("maya", operation, action),
+        no_execute=no_execute,
+    )
+
+
+def prerequisite_review_actions(route_decision: dict[str, Any]) -> list[dict[str, Any]]:
+    """Preserve conditional steps and project callable evidence for the approval view."""
+    operations = [
+        dict(operation)
+        for operation in (route_decision.get("operations") or [])
+        if any(
+            dict(operation).get(key)
+            for key in ("operation", "callable", "args", "produces", "requires")
+        )
+    ]
+    actions = []
+    previous_action_id = ""
+    for index, operation in enumerate(operations, start=1):
+        operation_key = str(operation.get("operation") or "")
+        requires_confirmation = bool(operation.get("requires_confirmation"))
+        is_verify = operation_key in {"scene.find_joint", "scene.object_exists"}
+        action_type = "validate_dcc_call" if is_verify else "execute_dcc"
+        action_id = str(operation.get("id") or f"action_{index}")
+        action = {
+            "id": action_id,
+            "type": action_type,
+            "title": str(operation.get("label") or operation_key or action_type),
+            "description": str(operation.get("condition") or ""),
+            "args": {
+                "host": str(operation.get("host") or route_decision.get("host") or ""),
+                "operation": operation_key,
+                "callable": str(operation.get("callable") or ""),
+                "params": dict(operation.get("args") or {}),
+                "produces": list(operation.get("produces") or []),
+                "requires": list(operation.get("requires") or []),
+                "evidence": list(operation.get("evidence") or []),
+            },
+            "depends_on": [previous_action_id] if previous_action_id else [],
+            "requires_approval": requires_confirmation,
+            "source": "prompt_route_prerequisite_graph",
+        }
+        actions.append(action)
+        previous_action_id = action_id
+    return actions
+
+
+def bind_prerequisite_actions(graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bind a reviewed conditional recipe to registered bridge calls, never arbitrary Python.
+
+    The two moves are mutually exclusive. The Maya rig builder owns the existence checks,
+    mapping and rig creation in the host, where the maps can remain local to one request.
+    """
+    actions = graph.get("actions") or []
+    if graph.get("intent") != "maya_rigging_prerequisite_plan":
+        return actions
+    request = str(graph.get("goal") or "")
+    decision = _plan_maya_control_prerequisites(request, no_execute=_has_no_execute_guard(request.lower()))
+    if not decision:
+        raise ValueError("The requested control action cannot be resolved from the original request.")
+    review = prerequisite_review_actions(decision.to_dict())
+    if len(actions) != len(review) or any(
+        any(action.get(key) != expected[key] for key in expected)
+        for action, expected in zip(actions, review)
+    ):
+        raise ValueError("The prerequisite steps changed. Rebuild the plan before approval.")
+    targets = decision.keyword_args.get("objects") or []
+    if len(targets) != 1:
+        raise ValueError("A rig prerequisite requires one unambiguous target control.")
+    steps = {step["id"]: step for step in decision.operations}
+    params = dict(steps["create_hik_mapping_if_missing"]["args"], required_control=targets[0])
+    from .prompt_intent_service import _MAYA_SCENE_SCOPE
+
+    scene = _MAYA_SCENE_SCOPE.match(request)
+    if scene:
+        name = scene.group("name").strip("'\"")
+        if name.lower() not in {"active", "current", "open", "selected", "currently open"}:
+            params["expected_scene"] = name
+    ensure = {
+        "id": "ensure_control",
+        "title": f"Reuse {targets[0]} or build and verify it from {params['root_joint']}",
+        "type": "execute_dcc", "requires_approval": True,
+        "args": {"host": "maya", "operation": "rigging.create_rig", "params": params},
+    }
+    apply = {
+        "id": "apply_control_action", "title": decision.target_identifier,
+        "type": "execute_dcc", "requires_approval": True, "depends_on": [ensure["id"]],
+        "args": {"host": "maya", "operation": decision.target_identifier,
+                 "params": dict(decision.keyword_args)},
+    }
+    return [ensure, apply]
+
+
+def _unreal_inspection_decision(operation: dict[str, Any], fallback: str = "") -> PromptRouteDecision:
+    """Use the catalog's read-only operation with the resolved asset parameters."""
+    key = str(operation["operation_key"])
+    return PromptRouteDecision(
+        route="unreal_capability",
+        provider="unreal",
+        intent_category="dcc_unreal_capability",
+        host="unreal",
+        callable_name=str(operation.get("function") or fallback),
+        target_identifier=key,
+        keyword_args=dict(operation.get("keyword_args") or {}),
+        operation_mode="query",
+        target_type="dcc_callable",
+        mutation_scope="read_only",
+        risk_level="low",
+        confidence=0.92,
+        requires_confirmation=False,
+        required_context=["unreal_reflection_index", "capability_graph", "argument_validation"],
+        missing_info=list(operation.get("required") or []),
+        model_tier="none_deterministic",
+        reasons=["Prompt maps to a registered read-only Unreal inspection operation."],
+        rejected_routes=["project_search", "dcc_query", "navigation.open_asset"],
+    )
+
+
+def _unreal_editor_state_decision() -> PromptRouteDecision:
+    """Read editor metadata without scanning the project or navigating to assets."""
+    return PromptRouteDecision(
+        route="dcc_query",
+        provider="dcc",
+        intent_category="dcc_query",
+        host="unreal",
+        target_identifier="editor_state",
+        operation_mode="query",
+        mutation_scope="read_only",
+        risk_level="low",
+        confidence=0.96,
+        requires_confirmation=False,
+        requires_dcc_connection=True,
+        required_context=["dcc_connection"],
+        model_tier="none_deterministic",
+        reasons=["Only the current project, level or selection is needed."],
+        rejected_routes=["project.snapshot", "navigation.open_asset", "dcc_execute", "action_graph"],
+    )
+
+
+def _needs_unreal_project_inventory(text: str) -> bool:
+    """Separate requests about project contents from current editor metadata."""
+    if re.search(r"\b(?:project snapshot|snapshot of (?:the )?project)\b", text):
+        return True
+    if not re.search(r"\bproject\b", text):
+        return False
+    if re.search(r"\bproject\s+(?:for|contents?|assets?|inventory|dependencies|systems?)\b", text):
+        return True
+    if re.search(r"\bproject\s+(?:name|path|location|version|directory)\b", text):
+        return False
+    return bool(re.search(r"\b(?:scan|audit|inspect|inventory|snapshot)\b", text))
+
+
+def _route_project_review_or_tool_edit(
+    text: str,
+    lower: str,
+    host: str,
+    no_execute: bool,
+) -> PromptRouteDecision | None:
+    if no_execute and re.search(r"\b(review|inspect|analyze|analyse|explain|find)\b", lower) and re.search(
+        r"\b(planner|service|code|files?|functions?|dependencies|hotspots?|line numbers?|performance|graph mutation)\b",
+        lower,
+    ):
+        return PromptRouteDecision(
+            route="project_search",
+            provider="project_search",
+            intent_category="read_only_project_review",
+            host=host,
+            confidence=0.88,
+            operation_mode="query",
+            mutation_scope="read_only",
+            requires_confirmation=False,
+            required_context=["project_index", "symbol_index", "code_chunks", "request_goal_graph"],
+            model_tier="none_deterministic",
+            task_graph=_read_only_review_task_graph(text),
+            reasons=["Prompt asks for a read-only project/code review with evidence, not a mutation."],
+            rejected_routes=["target_discovery", "dcc_execute", "unreal_capability"],
+        )
+
+    if re.search(r"\b(create|add|build|implement|write)\b", lower) and re.search(
+        r"\b(pyside|pyqt|qt|ui|tool|panel|dialog)\b",
+        lower,
+    ) and re.search(r"\b(maya|rigging|skin|bind|influence|joints?)\b", lower):
+        return PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="dcc_tool_code_edit",
+            host=host,
+            confidence=0.9,
+            operation_mode="edit",
+            mutation_scope="file_modification" if not no_execute else "read_only",
+            requires_confirmation=not no_execute,
+            requires_plan=True,
+            required_context=["target_discovery", "symbol_index", "maya_rigging_functions", "project_ui_patterns", "tests"],
+            model_tier="local_code",
+            task_graph=_dcc_tool_task_graph(text, read_only=no_execute),
+            reasons=["Prompt asks to discover existing Maya rigging functions and create project UI/tool code."],
+            rejected_routes=["project_search", "dcc_execute", "dcc_query"],
+        )
+    return None
+
+
+def _route_status_or_repair_request(
+    lower: str,
+    host: str,
+    no_execute: bool,
+) -> PromptRouteDecision | None:
+    if _is_connection_status_question(lower):
+        return PromptRouteDecision(
+            route="connection_status",
+            provider="connection_status",
+            intent_category="connection_status",
+            host=host,
+            confidence=0.9,
+            mutation_scope="read_only",
+            model_tier="none_deterministic",
+            reasons=["Prompt asks for connection/status information; do not compile an action graph."],
+            rejected_routes=["action_graph", "pipeline_graph", "dcc_execute"],
+        )
+
+    if (
+        host
+        and no_execute
+        and not _is_scoped_project_guidance_request(lower)
+        and re.search(r"\b(show|explain|teach|preview|plan)\b", lower)
+        and re.search(r"\b(how|would|create|make|run|execute|call|export|import)\b", lower)
+    ):
+        return PromptRouteDecision(
+            route="chat",
+            provider="llm",
+            intent_category="dcc_guidance",
+            host=host,
+            confidence=0.86,
+            operation_mode="explain",
+            mutation_scope="read_only",
+            requires_confirmation=False,
+            requires_dcc_connection=False,
+            model_tier="local_fast",
+            reasons=["Prompt asks for DCC guidance and explicitly blocks execution."],
+            rejected_routes=["dcc_execute", "dcc_query", "action_graph"],
+        )
+
+    if (
+        not host
+        and re.search(r"\b(failed|error|exception|traceback|broken|doesn't work|does not work)\b", lower)
+        and re.search(r"\b(fix|repair|resolve|debug)\b", lower)
+        and re.search(r"\b(validate|test|confirm|verify)\b", lower)
+    ):
+        return PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="failure_repair",
+            confidence=0.78,
+            requires_confirmation=True,
+            required_context=["target_discovery", "symbol_index", "error_context", "code_chunks"],
+            model_tier="local_code",
+            reasons=["Prompt asks to repair a failure and validate the result; discover the failing target before responding."],
+            rejected_routes=["chat", "project_search", "dcc_execute"],
+        )
+
+    if (
+        not host
+        and re.search(r"\b(?:propose|plan|identify|find|show)\b", lower)
+        and re.search(r"\b(?:code path|implementation path|owning files?|services?|modules?)\b", lower)
+        and re.search(r"\b(?:test|tests|validation|verify|rollback|error reporting|documentation)\b", lower)
+    ):
+        return PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="read_only_code_planning",
+            confidence=0.94,
+            operation_mode="plan",
+            mutation_scope="read_only",
+            requires_confirmation=False,
+            requires_dcc_connection=False,
+            requires_plan=True,
+            required_context=["target_discovery", "symbol_index", "code_chunks", "test_index"],
+            model_tier="local_code",
+            reasons=[
+                "Prompt asks for an evidence-backed project code path and tests; discover owning files before explaining the plan.",
+            ],
+            rejected_routes=["chat", "connection_status", "dcc_execute"],
+        )
+    return None
+
+
+def _route_code_quality_request(
+    lower: str,
+    host: str,
+    external_host_scene_request: bool,
+) -> PromptRouteDecision | None:
+    if (
+        re.search(r"\b(dead|unused|unresolved|missing|broken)\b", lower)
+        and re.search(r"\b(import|imports|code|files|functions|classes|dependencies)\b", lower)
+        and not re.search(r"\b(docstring|docstrings|function docs|function documentation|param docs|parameter docs)\b", lower)
+        and (not external_host_scene_request or re.search(r'\b(?:code|source|python|scripts?|modules?|imports?)\b', lower))
+    ):
+        return PromptRouteDecision(
+            route="project_health",
+            provider="project_health",
+            intent_category="code_health",
+            host=host,
+            confidence=0.86,
+            required_context=["dependency_graph", "call_graph", "symbol_index"],
+            model_tier="none_deterministic",
+            reasons=["Prompt asks for deterministic code health/dependency facts."],
+        )
+
+    if (re.search(r"\b(circular import|circular imports|circular dependency|circular dependencies|import cycle|dependency cycle)\b", lower)
+            and (not external_host_scene_request or re.search(r'\b(?:code|source|python|scripts?|modules?|imports?)\b', lower))):
+        return PromptRouteDecision(
+            route="project_health",
+            provider="project_health",
+            intent_category="code_health",
+            host=host,
+            confidence=0.88,
+            required_context=["dependency_graph", "import_graph"],
+            model_tier="none_deterministic",
+            reasons=["Prompt asks for cycle detection, which should come from the dependency/import graph."],
+        )
+
+    if (not external_host_scene_request and re.search(r"\b(find|check|diagnose|inspect|review)\b", lower) and re.search(r"\b(problem|issue|bug|broken|error|failure)\b", lower) and re.search(r"\b(then|before|after|ask before|fix|fixing)\b", lower)):
+        return PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="guided_code_fix",
+            host=host,
+            confidence=0.77,
+            requires_confirmation=True,
+            required_context=["target_discovery", "symbol_index", "code_chunks"],
+            model_tier="local_code",
+            reasons=["Prompt asks for a staged diagnose-then-fix flow with confirmation before mutation."],
+        )
+
+    if re.search(r"\b(memory leak|memory leaks|resource leak|resource leaks|race condition|race conditions|thread safety|security issue|security issues|exception handling|error recovery)\b", lower):
+        return PromptRouteDecision(
+            route="quality_audit",
+            provider="project_search",
+            intent_category="quality_audit",
+            host=host,
+            confidence=0.76,
+            required_context=["symbol_index", "call_graph", "code_chunks"],
+            model_tier="local_code",
+            reasons=["Prompt asks for semantic quality risks; use indexed evidence first, then bounded code reasoning if needed."],
+            alternatives=[{"route": "target_discovery", "reason": "Use if the user asks to apply fixes after the audit."}],
+        )
+
+    if re.search(r"\b(unclear|bad|poor|confusing|ambiguous|inconsistent)\b", lower) and re.search(r"\b(name|names|naming|variable|variables|function|functions|api|apis)\b", lower):
+        return PromptRouteDecision(
+            route="quality_audit",
+            provider="project_search",
+            intent_category="naming_quality",
+            host=host,
+            confidence=0.74,
+            required_context=["symbol_index", "code_chunks"],
+            model_tier="local_fast",
+            reasons=["Prompt asks for naming clarity analysis grounded in indexed symbols."],
+            alternatives=[{"route": "target_discovery", "reason": "Use if the user asks to rename or change the code."}],
+        )
+
+    if re.search(r"\b(optimize|profile|performance|faster|efficient|efficiency|startup|allocations|memory usage|disk io|database queries|rendering|caching|background work|hang|freeze|freezing|ui hang|ui hangs|responsive|responsiveness)\b", lower):
+        wants_change = bool(re.search(r"\b(make|improve|reduce|change|fix|update|refactor|speed up|harden|patch|repair)\b", lower))
+        return PromptRouteDecision(
+            route="target_discovery" if wants_change else "quality_audit",
+            provider="target_discovery" if wants_change else "project_search",
+            intent_category="performance",
+            host=host,
+            confidence=0.78,
+            requires_confirmation=wants_change,
+            required_context=["symbol_index", "call_graph", "code_chunks"],
+            model_tier="local_code",
+            reasons=["Prompt asks for performance work; route to audit unless it explicitly asks for code changes."],
+        )
+    return None
+
+
+def _route_host_fallback(
+    lower: str,
+    host: str,
+    no_execute: bool,
+    execution_callable: str,
+    route_candidates: list[dict[str, Any]],
+) -> PromptRouteDecision | None:
+    if host and re.search(r"\b(run|execute|call|test|launch)\b", lower):
+        return PromptRouteDecision(
+            route="dcc_execute",
+            provider="dcc",
+            intent_category="dcc_execution",
+            host=host,
+            callable_name=execution_callable,
+            target_identifier=execution_callable,
+            confidence=0.90,
+            requires_confirmation=not no_execute,
+            required_context=["dcc_connection", "resolved_callable", "argument_validation"],
+            model_tier="none_deterministic",
+            reasons=[f"Prompt explicitly asks to run/execute in {host}."],
+            rejected_routes=["project_search", "target_discovery"],
+        )
+
+    if host and not _has_explicit_dcc_operation(lower) and re.search(r"\b(selection|selected|current file|scene path|scene name|current scene|current level|active level|selected actors|selected assets|what is selected|what's selected)\b", lower):
+        target = "selection" if re.search(r"\b(selection|selected|selected actors|selected assets|what is selected|what's selected)\b", lower) else "scene"
+        return PromptRouteDecision(
+            route="dcc_query",
+            provider="dcc",
+            intent_category="dcc_query",
+            host=host,
+            target_identifier=target,
+            confidence=0.84,
+            requires_confirmation=False,
+            required_context=["dcc_connection"],
+            model_tier="none_deterministic",
+            reasons=[f"Prompt asks for a read-only {host} host query."],
+            rejected_routes=["dcc_execute", "target_discovery"],
+        )
+
+    if (
+        not host
+        and not re.search(r"\brun\s+through\b", lower)
+        and re.search(r"\b(run|execute|call|launch)\s+[A-Za-z_][A-Za-z0-9_]*\b", lower)
+    ):
+        return PromptRouteDecision(
+            route="function_execution",
+            provider="action_graph",
+            intent_category="function_execution",
+            host=host,
+            callable_name=execution_callable,
+            target_identifier=execution_callable,
+            confidence=0.66,
+            requires_confirmation=True,
+            required_context=["symbol_index", "callable_metadata", "execution_environment"],
+            missing_info=["execution_environment"],
+            model_tier="none_deterministic",
+            reasons=["Prompt asks to execute a function but does not specify where it should run."],
+            alternatives=[
+                {"route": "dcc_execute", "reason": "Use if the user names Maya, Unreal, Blender, or another host."},
+                {"route": "project_search", "reason": "Use if the user meant explain rather than execute."},
+            ],
+        )
+
+    if host == "unreal" and re.search(r"\b(compile|spawn|duplicate|blueprint|asset|actor|refresh|inspect)\b", lower):
+        return PromptRouteDecision(
+            route="unreal_capability",
+            provider="unreal",
+            intent_category="dcc_unreal_capability",
+            host="unreal",
+            confidence=0.84,
+            requires_confirmation=bool(re.search(r"\b(compile|spawn|duplicate|create|modify|delete)\b", lower)) and not no_execute,
+            required_context=["unreal_reflection_index", "capability_graph", "argument_validation"],
+            model_tier="none_deterministic",
+            reasons=["Prompt contains Unreal host plus Unreal capability terms."],
+        )
+
+    if host and _looks_like_read_only_project_question(lower) and re.search(
+        r"\b(find|identify|locate|use|reuse)\b.*\b(function|method|class|tool)\b.*\b(create|build|add|implement|write)\b.*\b(ui|tool|window|panel|interface|code)\b",
+        lower,
+    ):
+        return PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="code_edit",
+            host=host,
+            confidence=0.84,
+            requires_confirmation=True,
+            required_context=["target_discovery", "symbol_index", "code_chunks", "ui_patterns"],
+            model_tier="local_code",
+            reasons=["Prompt asks to discover an existing host-related function, then create project UI/code around it."],
+            rejected_routes=["dcc_execute", "dcc_prototype", "project_search"],
+        )
+
+    if host and _looks_like_read_only_project_question(lower):
+        return PromptRouteDecision(
+            route="project_search",
+            provider="project_search",
+            intent_category="project_exploration",
+            host=host,
+            confidence=0.86,
+            required_context=["project_index", "symbol_index"],
+            model_tier="none_deterministic",
+            reasons=["Prompt names a DCC host but asks for indexed project/code facts, not host execution."],
+            rejected_routes=["dcc_execute", "dcc_prototype"],
+        )
+
+    if host and _has_explicit_dcc_mutation(lower) and not no_execute:
+        return PromptRouteDecision(
+            route="dcc_execute",
+            provider="dcc",
+            intent_category="dcc_execution",
+            host=host,
+            callable_name=execution_callable,
+            target_identifier=execution_callable,
+            confidence=0.78,
+            requires_confirmation=True,
+            required_context=["dcc_connection", "resolved_callable", "argument_validation"],
+            model_tier="none_deterministic",
+            reasons=[f"Prompt explicitly requests a live {host} scene mutation."],
+            rejected_routes=["project_search", "target_discovery", "action_graph"],
+            route_candidates=route_candidates,
+            selected_route_reason=f"Explicit live {host} mutation language selected DCC execution.",
+        )
+
+    is_explanation = bool(re.search(r"\b(how to|how do|how can|how would|what would i|explain how|how should|can you tell me|can you show me|is there a way to)\b", lower))
+    if host and re.search(r"\b(make|create|build|prototype|set up|setup|add)\b", lower) and not re.search(r"\b(pipeline|workflow)\b", lower) and not is_explanation:
+        return PromptRouteDecision(
+            route="dcc_prototype",
+            provider="dcc",
+            intent_category="dcc_prototype",
+            host=host,
+            confidence=0.68,
+            requires_confirmation=not no_execute,
+            required_context=["dcc_connection", "scene_context", "capability_graph"],
+            model_tier="local_code",
+            reasons=[f"Prompt asks to create/prototype inside {host}."],
+            alternatives=[{"route": "target_discovery", "reason": "Use if this is a code edit rather than an in-host operation."}],
+        )
+    return None
+
+
 def classify_prompt_route(
+    prompt: str,
+    *,
+    project_roots: list[str] | None = None,
+    active_path: str | None = None,
+    execution_context: dict[str, Any] | Any | None = None,
+    request_understanding: Any | None = None,
+    task_graph: dict[str, Any] | None = None,
+) -> PromptRouteDecision:
+    """Choose the delivery path once. Legacy classifiers fill unresolved slots only."""
+    from .request_language_contract_service import request_destination
+    from .prompt_intent_service import has_explicit_no_project_edit_guard
+    from tech_connector.services.file_scope_requirement_service import references_active_editor_file
+
+    data = (execution_context.to_dict() if hasattr(execution_context, "to_dict")
+            else dict(execution_context or {}))
+    contract = data.get("semantic_execution_contract") or data.get("semantic_contract") or {}
+    intent = contract.get("request_intent") or {}
+    understanding = data.get("request_understanding") or data.get("understanding") or {}
+    plan = data.get("planning_result") or {}
+    fallback = None if intent else request_destination(prompt, data.get("host_hint") or "")
+    kind = intent.get("kind", "") if intent else fallback.kind
+    host = intent.get("host", "") if intent else fallback.host
+    reason = intent.get("reason", "") if intent else fallback.reason
+    lower = _normalize_prompt_for_routing(prompt.lower())
+    decision = None
+
+    if ((kind == "editor_edit" or understanding.get("source") == "active_editor")
+            and not active_path and not _explicit_source_file_references(prompt)):
+        decision = PromptRouteDecision(
+            route="chat", provider="llm", intent_category="missing_active_editor_file",
+            operation_mode="clarify", mutation_scope="read_only", confidence=0.99,
+            required_context=["active_editor_snapshot"], missing_info=["active_editor_snapshot"],
+            reasons=["Select the requested source file or provide its path before editing."],
+        )
+    elif kind in {"code_reply", "guidance"}:
+        decision = PromptRouteDecision(
+            route="chat", provider="llm", host=host, confidence=0.95,
+            intent_category="code_generation_guidance" if kind == "code_reply" else "dcc_guidance",
+            operation_mode="generate" if kind == "code_reply" else "explain",
+            mutation_scope="read_only", requires_generation=kind == "code_reply",
+            reasons=[reason or "This request asks for a response only."],
+        )
+    elif kind in {"source_edit", "editor_edit", "edit_then_verify"} and not has_explicit_no_project_edit_guard(prompt):
+        paths = _explicit_source_file_references(prompt)
+        bound = kind == "editor_edit" or understanding.get("source") == "active_editor" or references_active_editor_file(prompt)
+        target = paths[0] if len(paths) == 1 else (active_path if bound and not paths else "")
+        if not bound or target or paths:
+            decision = PromptRouteDecision(
+                route="target_discovery", provider="target_discovery", host=host, confidence=0.97,
+                intent_category="context_bound_code_edit" if bound else "project_code_edit",
+                target_type="code", operation_mode="edit", target_identifier=str(target or ""),
+                mutation_scope="file_modification", requires_confirmation=True,
+                requires_project_search=not target, requires_generation=True, requires_validation=True,
+                required_context=["active_editor_snapshot"] if bound else ["project_index"],
+                reasons=[reason or "The primary deliverable is an edit to source."],
+                rejected_routes=["dcc_execute", "project_search"],
+            )
+    if decision is None:
+        decision = _route_reviewed_operations(plan, host, understanding)
+    if (decision is None and intent.get("route") == "project_search"
+            and plan.get("primary_route") == "project_search"
+            and not plan.get("mutation_requested") and not plan.get("execution_requested")
+            and not (intent.get("permissions") or {}).get("write")
+            and not understanding.get("requires_clarification")
+            and not intent.get("ambiguities") and not plan.get("planning_failure")):
+        # A requested explanation can depend on finding a real project symbol.
+        # Preserve the evidence source even when the last clause asks for prose.
+        decision = PromptRouteDecision(
+            route="project_search", provider="project_search", host=host,
+            intent_category=understanding.get("primary_intent") or "project_search",
+            confidence=understanding.get("confidence") or 0.8, operation_mode="query",
+            mutation_scope="read_only", requires_project_search=True,
+            required_context=["project_index", "symbol_index", "request_goal_graph"],
+            reasons=[reason or "The answer requires project evidence."],
+        )
+    if decision is None:
+        # An unrelated buffer cannot claim the active document of a named host.
+        candidate = _classify_route_candidate(
+            prompt, project_roots=project_roots,
+            active_path="" if kind in {"run", "host_document"} else active_path,
+            execution_context=data or None, request_understanding=request_understanding, task_graph=task_graph,
+        )
+        if candidate.route != "chat" or candidate.confidence >= 0.5:
+            return candidate
+        # Preserve unbound requests for host facts as discovery work. Missing
+        # tools or an unknown host do not turn them into general knowledge.
+        from tech_connector.services.request_frame_service import analyze_request_frame
+        from .request_language_contract_service import foreground_instruction
+        frame = analyze_request_frame(prompt, host=host)
+        _, instruction = foreground_instruction(prompt)
+        if host and (instruction == "inspect" or frame.read_only and frame.action_kind == "query"
+                     and frame.object_kind in {"selection", "host_state", "scene_items", "properties"}):
+            decision = PromptRouteDecision(
+                route="dcc_query", provider="dcc", intent_category="dcc_query", host=host,
+                confidence=0.8, operation_mode="query", mutation_scope="read_only",
+                requires_plan=True, missing_info=["verified_read_operation"],
+                required_context=["dcc_connection", "scene_context"],
+                reasons=["The answer requires host evidence. Resolve a read-only operation first."],
+            )
+        elif (not host and frame.object_kind == "scene_items" and frame.wants_mutation
+              and not _has_no_execute_guard(lower)):
+            decision = PromptRouteDecision(
+                route="dcc_execute", provider="dcc", intent_category="missing_execution_host",
+                confidence=0.8, operation_mode="clarify", requires_plan=True,
+                mutation_scope="read_only", missing_info=["execution_environment"],
+                reasons=["A host is needed before this scene change can be planned."],
+            )
+        else:
+            return candidate
+    decision = _finalize_decision(decision, lower)
+    if decision.requires_confirmation or decision.missing_info or decision.operation_mode == "clarify":
+        decision.can_execute_directly = False
+    decision.execution_context = data
+    decision.semantic_execution_contract = dict(contract)
+    decision.request_understanding = dict(understanding)
+    decision.task_graph = dict(task_graph or data.get("task_graph") or data.get("goal_graph") or {})
+    decision.primary_goal = intent.get("objective") or understanding.get("primary_goal") or prompt
+    decision.goal_type = understanding.get("goal_type", "")
+    return decision
+
+
+def _route_reviewed_operations(plan, host, understanding):
+    """A complete reviewed graph owns dispatch, including after an in-place repair."""
+    from .prompt_plan_verification_service import planning_block_reason
+
+    review = plan.get("request_plan_verification") or {}
+    calls = plan.get("function_calls") or []
+    if not (review.get("reviewed_invocations_sha256") or plan.get("model_role") == "typed_compiler"):
+        return None
+    if calls and not any(row.get("action_type") in {"query_dcc", "execute_dcc"}
+                         or str(row.get("action_type")).startswith("mcp_") for row in calls):
+        return None
+    issue = planning_block_reason(plan)
+    if not calls or review.get("matches_request") is not True or not review.get("reviewed_invocations_sha256"):
+        issue = issue or "This operation graph needs a complete review before dispatch."
+    mcp = all(str(item.get("action_type")).startswith("mcp_") for item in calls)
+    mutating = bool(plan.get("mutation_requested") or any(
+        item.get("action_type") in {"execute_dcc", "mcp_call_tool"} for item in calls))
+    if mutating and understanding.get("read_only_requested"):
+        issue = "The proposed operations conflict with the read-only request."
+    return PromptRouteDecision(
+        route="action_graph", provider="action_graph", confidence=1.0,
+        intent_category="native_mcp_execution" if mcp else "dcc_execution",
+        host=str(plan.get("host") or host), operation_mode="clarify" if issue else "execute",
+        mutation_scope=("external_mutation" if mcp else "dcc_scene_mutation") if mutating else "read_only",
+        requires_confirmation=mutating, requires_execution=not issue, can_execute_directly=not (mutating or issue),
+        required_context=["mcp_server", "mcp_tool_schema"] if mcp else ["dcc_connection", "dcc_context_snapshots"],
+        model_tier="none_deterministic", missing_info=[issue] if issue else [],
+        reasons=[issue or "Dispatch the verified, ordered calls and their bound checks as one graph."],
+        rejected_routes=["dcc_execute", "project_search", "target_discovery"],
+    )
+
+
+
+
+def _classify_route_candidate(
     prompt: str,
     *,
     project_roots: list[str] | None = None,
@@ -181,6 +845,99 @@ def classify_prompt_route(
     host = _detect_host(text)
     hosts = _detect_hosts(text)
     no_execute = _has_no_execute_guard(lower)
+    from tech_connector.services.file_scope_requirement_service import (
+        is_context_bound_code_edit_request,
+        references_active_editor_file,
+        references_live_graph_destination,
+        requested_new_source_declarations,
+        requests_source_explanation,
+    )
+
+    if references_active_editor_file(text) and requests_source_explanation(text):
+        return _finalize_decision(PromptRouteDecision(
+            route="chat", provider="llm", intent_category="editor_explanation",
+            operation_mode="query", mutation_scope="read_only", confidence=0.95,
+            target_identifier=str(active_path or ""), required_context=["active_editor_snapshot"],
+            reasons=["The requested outcome is an explanation of the current source, not a write."],
+        ), lower)
+
+    if (not active_path and not no_execute and references_active_editor_file(text)
+            and requested_new_source_declarations(raw_text)):
+        return _finalize_decision(PromptRouteDecision(
+            route="chat", provider="llm", intent_category="missing_active_editor_file",
+            operation_mode="clarify", mutation_scope="read_only", confidence=0.99,
+            required_context=["active_editor_snapshot"],
+            reasons=["The requested declaration belongs in the current editor file, but no file was supplied."],
+        ), lower)
+
+    if (
+        not no_execute
+        and ((execution_context or {}).get("semantic_execution_contract") or {}).get("request_intent", {}).get("kind")
+            not in {"run", "host_document"}
+        and is_context_bound_code_edit_request(text, active_path=active_path or "")
+    ):
+        return _finalize_decision(PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="context_bound_code_edit",
+            host=host,
+            confidence=0.97,
+            target_type="code",
+            target_identifier=str(active_path or ""),
+            operation_mode="edit",
+            mutation_scope="file_modification",
+            requires_confirmation=True,
+            requires_project_search=False,
+            requires_generation=True,
+            requires_validation=True,
+            required_context=[
+                "active_editor_snapshot",
+                "editor_selection",
+                "cursor_symbol",
+                "editor_diagnostics",
+            ],
+            model_tier="local_code",
+            reasons=[
+                "The mutation refers to the submitted editor context; keep that file and buffer snapshot authoritative."
+            ],
+            rejected_routes=["chat", "project_search", "dcc_execute"],
+        ), lower)
+
+    if host == "unreal" and not _explicit_source_file_references(text):
+        from tech_connector.services.prompt.prompt_route_rules import _is_unreal_blueprint_read_query
+
+        if _is_unreal_blueprint_read_query(lower):
+            operation = _known_unreal_operation_from_text(text)
+            if operation.get("operation_key") in {"blueprint.scan", "blueprint.assess_features"}:
+                return _finalize_decision(PromptRouteDecision(
+                    route="unreal_capability", provider="unreal", intent_category="dcc_unreal_capability",
+                    host=host, confidence=0.98, target_identifier=operation["operation_key"],
+                    callable_name=operation["function"], keyword_args=operation["keyword_args"],
+                    operation_mode="query", target_type="dcc_callable", mutation_scope="read_only",
+                    model_tier="none_deterministic", required_context=["dcc_connection", "unreal_blueprint_context"],
+                    reasons=["Inventory the named or active Blueprint using the verified read-only operation."],
+                ), lower)
+        if (not no_execute and references_live_graph_destination(text)
+                and re.search(r"\b(?:add|create|implement|define)\s+(?:(?:a|an|new)\s+){0,3}function\b", lower)):
+            from tech_connector.services.unreal.unreal_operation_service import (
+                extract_unreal_asset_name, extract_unreal_package_like_path,
+            )
+            target = extract_unreal_package_like_path(text) or extract_unreal_asset_name(text)
+            return _finalize_decision(PromptRouteDecision(
+                route="unreal_capability", provider="unreal", intent_category="unreal_semantic_graph_modification",
+                host=host, confidence=0.95, target_identifier=target,
+                callable_name="unreal_tools.graph.semantic_edit_plan", keyword_args={"target_asset":target} if target else {},
+                mutation_scope="graph_asset", requires_confirmation=True, model_tier="local_code",
+                required_context=["dcc_connection", "unreal_blueprint_context", "graph_node_pin_link_index"],
+                reasons=["The function belongs to a live Unreal Blueprint, not the open source file."],
+                rejected_routes=["target_discovery", "project_search"],
+            ), lower)
+
+    external_host_scene_request = bool(
+        host and host != 'tech_connector'
+        and not _is_explicit_source_code_mutation(text, lower)
+        and not re.search(r'\b(?:tech\s+connector|bridges?|mcp|our\s+app|this\s+app|source\s+code|python\s+(?:code|script)|cpp\s+files?)\b|\bc\+\+(?=\W|$)', lower)
+    )
     if not host and (
         re.search(r"\b(?:game template|fighting game|third person game|first person game|side scroller game|top down game|vehicle game|8[- ]?bit platformer)\b", lower)
         or re.search(r"\b(?:launch readiness|competitive readiness|production ready|ready to ship|missing before shipping|external dcc tools)\b", lower)
@@ -225,12 +982,14 @@ def classify_prompt_route(
     # Keep the most common engine workflows instant on a cold UI. These use
     # the same canonical operation IDs as the full catalog and therefore flow
     # through the same validation, permission, undo, and API layers.
-    fast_native_workflow = _fast_native_workflow_operation(text) if host == "tech_connector" else None
+    fast_native_workflow = (
+        _fast_native_workflow_operation(text) if host == "tech_connector" and "{" not in text else None
+    )
     if fast_native_workflow is not None and not re.search(r"\bnative\.", lower):
         operation_key, method_name, mutates_project = fast_native_workflow
         params = (
             _native_game_template_prompt_args(text)
-            if method_name == "create_game_project_from_template"
+            if method_name in {"create_game_project_from_template", "preview_game_template"}
             else {}
         )
         read_only = not mutates_project or no_execute
@@ -242,7 +1001,7 @@ def classify_prompt_route(
             callable_name=f"TCEditorAPI.{method_name}",
             target_identifier=operation_key,
             keyword_args=params,
-            operation_mode="preview" if no_execute else "execute",
+            operation_mode="preview" if no_execute else ("query" if read_only else "execute"),
             target_type="native_editor_operation",
             mutation_scope="read_only" if read_only else "asset_mutation",
             risk_level="low" if read_only else "medium",
@@ -257,7 +1016,17 @@ def classify_prompt_route(
     # User Tools labels are also first-class prompt phrases. This keeps the
     # visible and conversational surfaces on one typed operation contract and
     # resolves the full label deterministically before broader intent rules.
-    if host == "tech_connector" and not re.search(r"\bnative\.", lower):
+    check_native_label = host == "tech_connector" and not re.search(r"\bnative\.", lower)
+    compile_selected_asset = False
+    if check_native_label:
+        from .prompt_intent_service import mentions_selected_asset_compile, requests_native_asset_compile
+
+        # A single-word label may also occur in requests about the selected asset.
+        # Leave these to canonical intent so negation and approval remain intact.
+        if mentions_selected_asset_compile(text):
+            check_native_label = False
+            compile_selected_asset = not no_execute and requests_native_asset_compile(text)
+    if check_native_label:
         from tech_connector.game_engine.integration.native_editor_operation_service import (
             native_editor_operation_catalog,
             native_editor_operation_from_explicit_label,
@@ -601,7 +1370,7 @@ def classify_prompt_route(
         natural_native_operation = native_editor_operation(natural_native_key)
         if natural_native_operation is not None:
             params: dict[str, Any] = {}
-            if natural_native_operation.method == "create_game_project_from_template":
+            if natural_native_operation.method in {"create_game_project_from_template", "preview_game_template"}:
                 params.update(_native_game_template_prompt_args(text))
             if "name" in natural_native_operation.required:
                 name_match = re.search(
@@ -637,6 +1406,42 @@ def classify_prompt_route(
     # An exact Unreal operation key, function, or catalog label is already a
     # complete intent selection. Route it before broad feature, debug, search,
     # and pipeline heuristics can reinterpret individual words in the label.
+    if (
+        host == "unreal"
+        and re.search(r"\bblueprints?\b", lower)
+        and re.search(r"\b(?:create|add|edit|modify|build|wire|connect|refactor|implement)\w*\b", lower)
+        and sum(bool(re.search(pattern, lower)) for pattern in (
+            r"\bvariables?\b", r"\bfunctions?\b", r"\b(?:nodes?|pins?|graph)\b",
+            r"\b(?:events?|logic|system)\b",
+        )) >= 2
+    ):
+        return _finalize_decision(PromptRouteDecision(
+            route="unreal_capability",
+            provider="unreal",
+            intent_category="dcc_unreal_semantic_graph_edit",
+            host="unreal",
+            callable_name="unreal_tools.blueprint.apply_graph_spec",
+            target_identifier="blueprint.apply_graph_spec",
+            operation_mode="plan" if no_execute else "execute",
+            target_type="semantic_blueprint_graph",
+            mutation_scope="read_only" if no_execute else "dcc_scene_mutation",
+            risk_level="low" if no_execute else "high",
+            confidence=0.96,
+            requires_confirmation=not no_execute,
+            required_context=[
+                "active_unreal_blueprint", "semantic_project_index",
+                "graph_node_pin_link_index", "live_palette_actions",
+                "verified_pin_signatures", "existing_behavior_preservation",
+            ],
+            missing_info=["blueprint_path", "graph_name", "approved_graph_spec"],
+            model_tier="local_code",
+            reasons=[
+                "A multi-part Blueprint request uses the batched graph-spec path instead of one MCP call per node.",
+                "The graph is read first, validated against live node/pin evidence, applied in one undoable transaction, compiled, and read back.",
+            ],
+            rejected_routes=["blueprint.create_variable", "blueprint.add_node", "dcc_prototype"],
+        ), lower)
+
     if host == "unreal":
         explicit_operation_refs = _explicit_unreal_catalog_operations_from_text(text)
         if len(explicit_operation_refs) > 1:
@@ -720,9 +1525,8 @@ def classify_prompt_route(
                 rejected_routes=["project_search", "target_discovery", "dcc_prototype", "pipeline_graph"],
             ), lower)
 
-    # This is one validated Maya operation despite its internal HIK, bake and
-    # save stages. Route only when every input/output role is explicit; an
-    # incomplete or cross-host request still goes through normal planning.
+    # Resolve a single transfer once. Keep missing or conflicting roles on
+    # the decision so later planning cannot guess a path by position.
     if (
         hosts == ["maya"]
         and not no_execute
@@ -733,34 +1537,39 @@ def classify_prompt_route(
     ):
         from tech_connector.game_engine.integration.dcc_operation_service import (
             MAYA_OPERATIONS,
-            build_dcc_operation_params,
             dcc_prompt_to_operation,
+            resolve_maya_transfer_files,
         )
 
         transfer_key = dcc_prompt_to_operation(
             "maya", text, problem_formulation={"action_mode": "execute", "deliverables": []}
         )
-        if transfer_key == "animation.fbx_to_control_rig":
+        if transfer_key in {"animation.fbx_to_control_rig", "animation.fbx_to_engine"}:
             transfer = MAYA_OPERATIONS[transfer_key]
-            transfer_params = build_dcc_operation_params("maya", transfer_key, text)
-            if all(transfer_params.get(name) for name in transfer.required):
-                return _finalize_decision(PromptRouteDecision(
-                    route="dcc_execute",
-                    provider="dcc",
-                    intent_category="dcc_execution",
-                    host="maya",
-                    confidence=0.97,
-                    callable_name=transfer.function,
-                    target_identifier=transfer_key,
-                    keyword_args=transfer_params,
-                    mutation_scope="dcc_scene_mutation",
-                    requires_confirmation=True,
-                    requires_dcc_connection=True,
-                    required_context=["dcc_connection", "resolved_callable", "argument_validation"],
-                    model_tier="none_deterministic",
-                    reasons=["All selected FBX, rig, HumanIK and output file roles are explicit."],
-                    rejected_routes=["pipeline_graph", "project_search"],
-                ), lower)
+            transfer_params, conflicts = resolve_maya_transfer_files(transfer_key, text)
+            missing = [name for name in transfer.required if not transfer_params.get(name)]
+            missing.extend(name for name in conflicts if name not in missing)
+            reasons = ["One registered Maya transfer covers the requested actions."]
+            if conflicts:
+                reasons.append("Please choose one file for " + ", ".join(conflicts) + ".")
+            return _finalize_decision(PromptRouteDecision(
+                route="dcc_execute",
+                provider="dcc",
+                intent_category="dcc_execution",
+                host="maya",
+                confidence=0.97,
+                callable_name=transfer.function,
+                target_identifier=transfer_key,
+                keyword_args=transfer_params,
+                missing_info=missing,
+                mutation_scope="dcc_scene_mutation",
+                requires_confirmation=True,
+                requires_dcc_connection=True,
+                required_context=["dcc_connection", "resolved_callable", "argument_validation"],
+                model_tier="none_deterministic",
+                reasons=reasons,
+                rejected_routes=["pipeline_graph", "project_search"],
+            ), lower)
 
     # An explicit ordered function list is an execution contract, not a symbol
     # lookup.  Route it before semantic code-search heuristics see dotted
@@ -947,20 +1756,6 @@ def classify_prompt_route(
         canonical_visible_progress = dict(
             context_data.get("visible_progress") or {}
         )
-        if _is_scoped_project_guidance_request(lower):
-            return _finalize_with_context(PromptRouteDecision(
-                route="project_search",
-                provider="project_search",
-                intent_category="code_generation_guidance",
-                host="",
-                confidence=0.88,
-                operation_mode="query",
-                mutation_scope="read_only",
-                required_context=["project_index", "symbol_index", "scoped_file_context"],
-                model_tier="none_deterministic",
-                reasons=["Prompt asks for a scoped code example/guidance and explicitly avoids mutation."],
-                rejected_routes=["unreal_capability", "dcc_execute", "target_discovery"],
-            ))
     except Exception:
         context_data = {}
         phrase_intent = None
@@ -1107,8 +1902,12 @@ def classify_prompt_route(
         decision.requires_validation = (
             decision.requires_validation or requires_validation
         )
+        scoped_guidance = (
+            decision.intent_category == "code_generation_guidance"
+            and decision.mutation_scope == "read_only"
+        )
         decision.requires_execution = (
-            decision.requires_execution or requires_execution
+            decision.requires_execution or (requires_execution and not scoped_guidance)
         )
         finalized = _finalize_decision(decision, lower)
         if finalized.intent_category == "staged_long_contract":
@@ -1247,6 +2046,28 @@ def classify_prompt_route(
             finalized.reasoning_pipeline = {}
         return finalized
 
+    compiled_plan = dict(context_data.get("planning_result") or {})
+    scope = context_data.get("request_understanding") or {}
+    if (scope.get("source") == "explicit_guidance" and not compiled_plan.get("function_calls")):
+        return _finalize_with_context(PromptRouteDecision(
+            route="chat", provider="llm", intent_category="dcc_guidance",
+            host=scope["host"], confidence=0.95, operation_mode="explain", mutation_scope="read_only",
+            reasons=["The requested deliverable is guidance or a plan."],
+        ))
+    if (compiled_plan.get("planning_mode") == "fast_preview"
+            and scope.get("source") == "provisional_host_scope"
+            and scope.get("mutation_requested") and not no_execute):
+        # The preview has no validated invocation. It cannot select a read
+        # from a later clause, authorize execution, or silently become chat.
+        preview = _finalize_with_context(PromptRouteDecision(
+            route="dcc_execute", provider="dcc", intent_category="dcc_execution",
+            host=scope["host"], confidence=0.9, operation_mode="plan",
+            mutation_scope="dcc_scene_mutation", requires_plan=True,
+            requires_confirmation=True, can_execute_directly=False,
+            reasons=["The requested host edit still needs an executable plan and review."],
+        ))
+        preview.can_execute_directly = False
+        return preview
     planner_calls = [
         dict(item)
         for item in dict(context_data.get("planning_result") or {}).get("function_calls") or []
@@ -1271,41 +2092,6 @@ def classify_prompt_route(
                 "Canonical prompt planning selected a configured native MCP action from discovered server capabilities."
             ],
             rejected_routes=["llm", "dcc_execute", "project_search"],
-        ))
-
-    from tech_connector.services.file_scope_requirement_service import (
-        is_context_bound_code_edit_request,
-    )
-
-    if (
-        not no_execute
-        and is_context_bound_code_edit_request(text, active_path=active_path or "")
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="context_bound_code_edit",
-            host=host,
-            confidence=0.97,
-            target_type="code",
-            target_identifier=str(active_path or ""),
-            operation_mode="edit",
-            mutation_scope="file_modification",
-            requires_confirmation=True,
-            requires_project_search=False,
-            requires_generation=True,
-            requires_validation=True,
-            required_context=[
-                "active_editor_snapshot",
-                "editor_selection",
-                "cursor_symbol",
-                "editor_diagnostics",
-            ],
-            model_tier="local_code",
-            reasons=[
-                "The mutation refers to the submitted editor context; keep that file and buffer snapshot authoritative."
-            ],
-            rejected_routes=["chat", "project_search", "dcc_execute"],
         ))
 
     if _looks_like_staged_long_contract(text, lower):
@@ -1344,7 +2130,8 @@ def classify_prompt_route(
         and re.search(r"\b(add|fix|update|repair|change|write|missing)\b", lower)
     )
     pipeline_ui_code_edit = bool(
-        re.search(r"\b(?:pipeline|node graph|node view)\b", lower)
+        not external_host_scene_request
+        and re.search(r"\b(?:pipeline|node graph|node view)\b", lower)
         and re.search(
             r"\b(?:button|warning|right click|context menu|filter|code path|"
             r"find where|fix|patch|repair|improve|slow)\b",
@@ -1425,32 +2212,9 @@ def classify_prompt_route(
     if (host == "maya" and not code_authoring_request
             and not _is_explicit_source_code_mutation(text, lower)
             and not _is_explicit_pipeline_build_request(lower)):
-        try:
-            from tech_connector.game_engine.integration.dcc_operation_service import (
-                MAYA_OPERATIONS,
-                build_dcc_operation_params,
-                dcc_prompt_to_operation,
-            )
-
-            early_operation = dcc_prompt_to_operation(
-                "maya",
-                text,
-                problem_formulation={"action_mode": "execute", "deliverables": []},
-            )
-            if early_operation in MAYA_OPERATIONS:
-                early_params = build_dcc_operation_params("maya", early_operation, text)
-                early_prerequisite = _maya_rigging_prerequisite_decision(
-                    host="maya",
-                    operation_key=early_operation,
-                    op_function=MAYA_OPERATIONS[early_operation].function,
-                    text=text,
-                    params=early_params,
-                    no_execute=no_execute,
-                )
-                if early_prerequisite:
-                    return _finalize_with_context(early_prerequisite, lower)
-        except Exception:
-            pass
+        prerequisite = _plan_maya_control_prerequisites(text, no_execute=no_execute)
+        if prerequisite:
+            return _finalize_with_context(prerequisite, lower)
         if not _looks_like_read_only_project_question(lower):
             maya_rig_scene = _maya_create_rig_from_current_scene_decision(
                 raw_text,
@@ -1493,59 +2257,19 @@ def classify_prompt_route(
         request_understanding.confidence if request_understanding else 0.0
     )
 
-    if no_execute and re.search(r"\b(review|inspect|analyze|analyse|explain|find)\b", lower) and re.search(
-        r"\b(planner|service|code|files?|functions?|dependencies|hotspots?|line numbers?|performance|graph mutation)\b",
-        lower,
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="project_search",
-            provider="project_search",
-            intent_category="read_only_project_review",
-            host=host,
-            confidence=0.88,
-            operation_mode="query",
-            mutation_scope="read_only",
-            requires_confirmation=False,
-            required_context=["project_index", "symbol_index", "code_chunks", "request_goal_graph"],
-            model_tier="none_deterministic",
-            task_graph=_read_only_review_task_graph(text),
-            reasons=["Prompt asks for a read-only project/code review with evidence, not a mutation."],
-            rejected_routes=["target_discovery", "dcc_execute", "unreal_capability"],
-        ))
+    decision = _route_project_review_or_tool_edit(text, lower, host, no_execute)
+    if decision is not None:
+        return _finalize_with_context(decision)
 
-    if re.search(r"\b(create|add|build|implement|write)\b", lower) and re.search(
-        r"\b(pyside|pyqt|qt|ui|tool|panel|dialog)\b",
-        lower,
-    ) and re.search(r"\b(maya|rigging|skin|bind|influence|joints?)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="dcc_tool_code_edit",
-            host=host,
-            confidence=0.9,
-            operation_mode="edit",
-            mutation_scope="file_modification" if not no_execute else "read_only",
-            requires_confirmation=not no_execute,
-            requires_plan=True,
-            required_context=["target_discovery", "symbol_index", "maya_rigging_functions", "project_ui_patterns", "tests"],
-            model_tier="local_code",
-            task_graph=_dcc_tool_task_graph(text, read_only=no_execute),
-            reasons=["Prompt asks to discover existing Maya rigging functions and create project UI/tool code."],
-            rejected_routes=["project_search", "dcc_execute", "dcc_query"],
-        ))
 
-    gameplay_feature_terms = bool(re.search(
-        r"\b(stamina|sprint|dodg(?:e|ing)|melee|combo|inventory|pickup|replicated|authority|save/load|enemy ai|patrol|perception|blackboard|behavior tree|behaviour tree|chase|debug draw|hud|gameplay)\b",
-        lower,
-    ))
-    gameplay_mutation_terms = bool(re.search(r"\b(add|create|build|implement|make|update|wire|integrate)\b", lower))
     explicit_cross_dcc_pipeline = (
         len(hosts) >= 2
         and bool(re.search(r"\b(pipeline|workflow|cross-dcc|multi-dcc|transfer)\b", lower))
     )
+    from .planning_defaults import has_bound_authoring_targets
     if (
-        gameplay_feature_terms
-        and gameplay_mutation_terms
+        requests_gameplay_feature(lower)
+        and not has_bound_authoring_targets(text, host)
         and not no_execute
         and not explicit_cross_dcc_pipeline
         and not _is_explicit_pipeline_build_request(lower)
@@ -1652,110 +2376,41 @@ def classify_prompt_route(
             )
         )
 
-    if _is_connection_status_question(lower):
+    # Resolve explicit scoped guidance once the context is available. General
+    # semantic routes can still describe an earlier, superseded edit request.
+    if (
+        _is_scoped_project_guidance_request(lower)
+        and not _is_explicit_source_code_mutation(text, lower)
+    ):
         return _finalize_with_context(PromptRouteDecision(
-            route="connection_status",
-            provider="connection_status",
-            intent_category="connection_status",
+            route="project_search",
+            provider="project_search",
+            intent_category="code_generation_guidance",
             host=host,
-            confidence=0.9,
+            confidence=0.89,
+            operation_mode="query",
             mutation_scope="read_only",
+            required_context=["project_index", "symbol_index", "scoped_file_context"],
             model_tier="none_deterministic",
-            reasons=["Prompt asks for connection/status information; do not compile an action graph."],
-            rejected_routes=["action_graph", "pipeline_graph", "dcc_execute"],
+            route_candidates=route_candidates,
+            selected_route_reason="The prompt explicitly asks for a read-only scoped project example.",
+            request_understanding=request_understanding.to_dict() if request_understanding else {},
+            task_graph=goal_graph,
+            semantic_execution_contract=semantic_execution_contract,
+            primary_goal=primary_goal,
+            goal_type=goal_type,
+            estimated_steps=estimated_steps,
+            requires_generation=requires_generation,
+            requires_project_search=True,
+            requires_validation=requires_validation,
+            requires_execution=False,
+            reasons=["Prompt asks for scoped code guidance and explicitly blocks project mutation."],
+            rejected_routes=["target_discovery", "dcc_execute", "dcc_prototype"],
         ))
 
-    if (
-        host
-        and no_execute
-        and not _is_scoped_project_guidance_request(lower)
-        and re.search(r"\b(show|explain|teach|preview|plan)\b", lower)
-        and re.search(r"\b(how|would|create|make|run|execute|call|export|import)\b", lower)
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="chat",
-            provider="llm",
-            intent_category="dcc_guidance",
-            host=host,
-            confidence=0.86,
-            operation_mode="explain",
-            mutation_scope="read_only",
-            requires_confirmation=False,
-            requires_dcc_connection=False,
-            model_tier="local_fast",
-            reasons=["Prompt asks for DCC guidance and explicitly blocks execution."],
-            rejected_routes=["dcc_execute", "dcc_query", "action_graph"],
-        ))
-
-    if (
-        not host
-        and re.search(r"\b(failed|error|exception|traceback|broken|doesn't work|does not work)\b", lower)
-        and re.search(r"\b(fix|repair|resolve|debug)\b", lower)
-        and re.search(r"\b(validate|test|confirm|verify)\b", lower)
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="failure_repair",
-            confidence=0.78,
-            requires_confirmation=True,
-            required_context=["target_discovery", "symbol_index", "error_context", "code_chunks"],
-            model_tier="local_code",
-            reasons=["Prompt asks to repair a failure and validate the result; discover the failing target before responding."],
-            rejected_routes=["chat", "project_search", "dcc_execute"],
-        ))
-
-    if host == "maya" and not _is_explicit_source_code_mutation(text, lower):
-        try:
-            from tech_connector.game_engine.integration.dcc_operation_service import (
-                MAYA_OPERATIONS,
-                build_dcc_operation_params,
-                dcc_prompt_to_operation,
-            )
-
-            early_operation = dcc_prompt_to_operation(
-                "maya",
-                text,
-                problem_formulation={"action_mode": "execute", "deliverables": []},
-            )
-            if early_operation in MAYA_OPERATIONS:
-                early_params = build_dcc_operation_params("maya", early_operation, text)
-                early_prerequisite = _maya_rigging_prerequisite_decision(
-                    host="maya",
-                    operation_key=early_operation,
-                    op_function=MAYA_OPERATIONS[early_operation].function,
-                    text=text,
-                    params=early_params,
-                    no_execute=no_execute,
-                )
-                if early_prerequisite:
-                    return _finalize_with_context(early_prerequisite, lower)
-        except Exception:
-            pass
-
-    if (
-        not host
-        and re.search(r"\b(?:propose|plan|identify|find|show)\b", lower)
-        and re.search(r"\b(?:code path|implementation path|owning files?|services?|modules?)\b", lower)
-        and re.search(r"\b(?:test|tests|validation|verify|rollback|error reporting|documentation)\b", lower)
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="read_only_code_planning",
-            confidence=0.94,
-            operation_mode="plan",
-            mutation_scope="read_only",
-            requires_confirmation=False,
-            requires_dcc_connection=False,
-            requires_plan=True,
-            required_context=["target_discovery", "symbol_index", "code_chunks", "test_index"],
-            model_tier="local_code",
-            reasons=[
-                "Prompt asks for an evidence-backed project code path and tests; discover owning files before explaining the plan.",
-            ],
-            rejected_routes=["chat", "connection_status", "dcc_execute"],
-        ), lower)
+    decision = _route_status_or_repair_request(lower, host, no_execute)
+    if decision is not None:
+        return _finalize_with_context(decision)
 
     if (
         request_understanding
@@ -1764,37 +2419,6 @@ def classify_prompt_route(
         and not request_understanding.mutation_requested
         and not requires_execution
     ):
-        if semantic_route == "project_search" and _is_scoped_project_guidance_request(lower):
-            return _finalize_with_context(
-                PromptRouteDecision(
-                    route="project_search",
-                    provider="project_search",
-                    confidence=semantic_confidence,
-                    intent_category=request_understanding.primary_intent or "code_generation_guidance",
-                    host=host,
-                    operation_mode="query",
-                    mutation_scope="read_only",
-                    required_context=["project_index", "symbol_index", "scoped_file_context", "request_goal_graph"],
-                    model_tier="none_deterministic",
-                    primary_goal=primary_goal,
-                    goal_type=goal_type,
-                    estimated_steps=estimated_steps,
-                    requires_generation=requires_generation,
-                    requires_project_search=True,
-                    requires_validation=requires_validation,
-                    requires_execution=False,
-                    request_understanding=request_understanding.to_dict(),
-                    task_graph=goal_graph,
-                    route_candidates=route_candidates,
-                    selected_route_reason="The terminal request is a read-only scoped project example, so project evidence is the answer source.",
-                    reasons=[
-                        "The prompt asks for a scoped code example/guidance and explicitly avoids mutation.",
-                        "Host wording is contextual and does not make the project-file example a DCC action.",
-                    ],
-                    rejected_routes=["chat", "target_discovery", "dcc_execute"],
-                ),
-                lower,
-            )
         return _finalize_with_context(
             PromptRouteDecision(
                 route="chat",
@@ -1946,6 +2570,27 @@ def classify_prompt_route(
             rejected_routes=["action_graph", "pipeline_graph", "dcc_execute", "dcc_prototype"],
         ))
 
+    # Resolve the scope of an editor read before a generic symbol search
+    # or navigation classifier can reinterpret the requested subject.
+    if (host == "unreal" and phrase_intent and not phrase_intent.wants_mutation
+            and not phrase_intent.wants_execution and not _explicit_source_file_references(text)):
+        if phrase_intent.read_only and _needs_unreal_project_inventory(lower):
+            inspection = _known_unreal_operation_from_text(text)
+            if inspection.get("operation_key") == "project.snapshot":
+                return _finalize_with_context(_unreal_inspection_decision(inspection))
+        from tech_connector.services.unreal.unreal_request_details import asks_about_active_editor_context
+
+        if asks_about_active_editor_context(lower):
+            return _finalize_with_context(_unreal_editor_state_decision())
+
+    # Use the same handoff evidence for semantic and fallback routing. Bare
+    # import/export and connect verbs can refer to operations inside one host.
+    explicit_pipeline_request = (
+        len(hosts) >= 2
+        or bool(re.search(r"\b(pipeline|workflow|multi-dcc|cross-dcc|multi-step|multi step|sequence|compose)\b", lower))
+        or bool(host and _has_host_handoff_language(lower, hosts))
+    )
+
     # Semantic understanding owns the primary intent for mixed-language requests.
     # Deterministic routing still verifies facts, contracts, and safety.
     if (
@@ -1966,12 +2611,7 @@ def classify_prompt_route(
             "semantic_execution_contract": semantic_execution_contract,
         }
 
-        semantic_explicit_pipeline_request = (
-            len(hosts) >= 2
-            or bool(re.search(r"\b(pipeline|workflow|multi-dcc|cross-dcc|multi-step|multi step|sequence|compose)\b", lower))
-            or bool(host and _has_host_handoff_language(lower, hosts))
-        )
-        if semantic_explicit_pipeline_request and re.search(
+        if explicit_pipeline_request and re.search(
             r"\b(create|make|setup|build|design|scaffold|graph|ui|nodes?|nodes? view|compose|sequence|export|import|transfer)\b",
             lower,
         ):
@@ -2011,11 +2651,22 @@ def classify_prompt_route(
                 )
             )
         )
+        live_host_asset_mutation = bool(
+            host
+            and host != "tech_connector"
+            and re.search(
+                r"\b(?:model|rig|skin|sculpt|unwrap|texture|shade|animate|retarget|simulate|"
+                r"render|composite|author|create|build|add|edit|modify|wire|connect|generate|bake|fix|repair|merge|swap|rename|insert)\w*\b",
+                lower,
+            )
+            and not _explicit_source_file_references(text)
+            and not re.search(r"\b(?:source code|codebase|python file|implementation file)\b|\bc\+\+(?=\W|$)", lower)
+        )
         if semantic_route == "target_discovery" and (
             request_understanding.mutation_requested
             or goal_type == "modify"
             or bool(goal_graph.get("mutation_goal_ids"))
-        ) and not unreal_live_asset_mutation:
+        ) and not unreal_live_asset_mutation and not live_host_asset_mutation:
             source_files = _explicit_source_file_references(text)
             return _finalize_with_context(
                 PromptRouteDecision(
@@ -2045,6 +2696,7 @@ def classify_prompt_route(
             semantic_route == "target_discovery"
             and not request_understanding.mutation_requested
             and not unreal_live_asset_mutation
+            and not live_host_asset_mutation
         ):
             source_files = _explicit_source_file_references(text)
             return _finalize_with_context(
@@ -2123,35 +2775,6 @@ def classify_prompt_route(
                 lower,
             )
 
-    # Version 1.0 Recovery precedence law: explicit source-code mutation wins
-    # before DCC operation inference and workflow/pipeline classification.
-    if _is_scoped_project_guidance_request(lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="project_search",
-            provider="project_search",
-            intent_category="code_generation_guidance",
-            host=host,
-            confidence=0.89,
-            operation_mode="query",
-            mutation_scope="read_only",
-            required_context=["project_index", "symbol_index", "scoped_file_context"],
-            model_tier="none_deterministic",
-            route_candidates=route_candidates,
-            selected_route_reason="The prompt explicitly asks for a read-only scoped project example.",
-            request_understanding=request_understanding.to_dict() if request_understanding else {},
-            task_graph=goal_graph,
-            semantic_execution_contract=semantic_execution_contract,
-            primary_goal=primary_goal,
-            goal_type=goal_type,
-            estimated_steps=estimated_steps,
-            requires_generation=requires_generation,
-            requires_project_search=True,
-            requires_validation=requires_validation,
-            requires_execution=False,
-            reasons=["Prompt asks for scoped code guidance and explicitly blocks project mutation."],
-            rejected_routes=["target_discovery", "dcc_execute", "dcc_prototype"],
-        ))
-
     # A keyed animation range is a registered live query. Resolve it before
     # generic host-state phrasing can reduce the target to an opaque "state".
     if host == "maya" and not no_execute and re.search(r"\b(?:animation|keyframe|clip)\b", lower):
@@ -2182,23 +2805,7 @@ def classify_prompt_route(
     if phrase_intent and phrase_intent.kind == "host_state_query" and not _has_explicit_dcc_operation(lower):
         target = phrase_intent.target or "selection"
         if host == "unreal" and target == "project":
-            return _finalize_with_context(PromptRouteDecision(
-                route="dcc_query",
-                provider="dcc",
-                intent_category="dcc_query",
-                host="unreal",
-                target_identifier="editor_state",
-                operation_mode="query",
-                mutation_scope="read_only",
-                risk_level="low",
-                confidence=phrase_intent.confidence,
-                requires_confirmation=False,
-                requires_dcc_connection=True,
-                required_context=["dcc_connection"],
-                model_tier="none_deterministic",
-                reasons=list(phrase_intent.reasons or ["Prompt asks for lightweight read-only Unreal editor state."]),
-                rejected_routes=["project.snapshot", "navigation.open_asset", "dcc_execute", "action_graph"],
-            ))
+            return _finalize_with_context(_unreal_editor_state_decision())
         keyword_args: dict[str, Any] = {}
         if host == "maya" and target == "scene.list_joints":
             try:
@@ -2350,11 +2957,6 @@ def classify_prompt_route(
             rejected_routes=["target_discovery", "dcc_execute", "dcc_prototype", "unreal_capability"],
         ))
 
-    explicit_pipeline_request = (
-        len(hosts) >= 2
-        or bool(re.search(r"\b(pipeline|workflow|multi-dcc|cross-dcc|multi-step|multi step|sequence|compose)\b", lower))
-        or bool(host and _has_host_handoff_language(lower, hosts))
-    )
     if explicit_pipeline_request and re.search(
         r"\b(create|make|setup|build|design|scaffold|graph|ui|nodes?|nodes? view|compose|sequence|export|import|transfer)\b",
         lower,
@@ -2649,7 +3251,11 @@ def classify_prompt_route(
         except Exception:
             pass
 
+    # Host assets also have UI, graphs and dependency cycles. Those nouns do
+    # not establish a request to edit Tech Connector's own Python sources.
     pipeline_code_target = bool(
+        not external_host_scene_request
+        and
         re.search(r"\b(pipeline|node graph|node view|add and connect|right click|right-click|compile button|required inputs|tool filter)\b", lower)
         and re.search(r"\b(find|where|code path|fix|improve|patch|repair|update|slow|warning|propose)\b", lower)
     )
@@ -2668,6 +3274,8 @@ def classify_prompt_route(
         ))
 
     status_code_target = bool(
+        not external_host_scene_request
+        and
         re.search(r"\b(index|indexing|knowledge|status|status bar|status panel|progress|ready|stale|connection|connected|theme|color|ui)\b", lower)
         and re.search(r"\b(find|where|code path|owning files?|likely owning|fix|improve|patch|repair|update|wrong|bug|says|still|running|slow|freeze|frozen)\b", lower)
         and not (
@@ -2733,16 +3341,7 @@ def classify_prompt_route(
             rejected_routes=["unreal_capability", "dcc_execute", "dcc_prototype", "pipeline_graph", "action_graph"],
         ))
     
-    # Check if this is a pipeline or multi-DCC request
-    is_pipeline = False
-    if len(hosts) >= 2:
-        is_pipeline = True
-    elif len(hosts) == 1 and re.search(r"\b(pipeline|workflow|bridge|connect|transfer|export|import)\b", lower):
-        is_pipeline = True
-    elif re.search(r"\b(pipeline|workflow|multi-dcc|cross-dcc|multi-step|multi step|sequence|compose)\b", lower):
-        is_pipeline = True
-        
-    if is_pipeline:
+    if explicit_pipeline_request:
         route = "pipeline_graph" if re.search(
             r"\b(create|make|set\s*up|setup|build|design|scaffold|graph|ui|nodes?|nodes? view|compose|sequence)\b",
             lower,
@@ -2757,11 +3356,7 @@ def classify_prompt_route(
             reasons=["Prompt is classified as a multi-DCC or pipeline request."],
         ))
 
-    if (
-        host == "tech_connector"
-        and re.search(r"\b(?:compile|build|cook)\b", lower)
-        and re.search(r"\b(?:asset|class|graph|character|material|effect|animation)\b", lower)
-    ):
+    if compile_selected_asset:
         return _finalize_with_context(PromptRouteDecision(
             route="native_engine_capability",
             provider="tech_connector",
@@ -2842,7 +3437,11 @@ def classify_prompt_route(
     file_ref = _has_file_ref(text) or bool(active_path and re.search(r"\b(this|current|active|selected)\s+(?:file|script)\b", lower))
     symbol_ref = bool(re.search(r"\b[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+\b", text or ""))
     execution_callable = _callable_after_execution_verb(text)
-    known_unreal_operation = _known_unreal_operation_from_text(text)
+    # The Unreal catalog is large. Never scan it for an explicitly different
+    # host; this used to dominate Blender/Maya/Houdini prompt latency.
+    known_unreal_operation = (
+        _known_unreal_operation_from_text(text) if host in {"", "unreal"} else {}
+    )
 
     if host and re.search(r"\b(find|locate|identify|choose|select)\b", lower) and re.search(
         r"\b(existing|project)\b", lower
@@ -2881,7 +3480,10 @@ def classify_prompt_route(
 
     if phrase_intent and phrase_intent.kind in {"asset_navigation", "graph_read_or_navigation"} and host == "unreal" and known_unreal_operation:
         operation_key = str(known_unreal_operation.get("operation_key") or "")
-        if operation_key.startswith("navigation.") or operation_key in {"blueprint.scan", "blueprint.assess_features", "assets.inspect"}:
+        if not known_unreal_operation.get("mutates_project") and (
+            operation_key.startswith("navigation.")
+            or operation_key in {"blueprint.scan", "blueprint.assess_features", "assets.inspect"}
+        ):
             return _finalize_with_context(PromptRouteDecision(
                 route="unreal_capability",
                 provider="unreal",
@@ -2926,45 +3528,11 @@ def classify_prompt_route(
 
     if host == "unreal" and known_unreal_operation:
         early_unreal_operation_key = str(known_unreal_operation.get("operation_key") or "")
-        if early_unreal_operation_key == "project.snapshot" and phrase_intent and phrase_intent.kind == "host_state_query":
-            return _finalize_with_context(PromptRouteDecision(
-                route="dcc_query",
-                provider="dcc",
-                intent_category="dcc_query",
-                host="unreal",
-                target_identifier="editor_state",
-                operation_mode="query",
-                mutation_scope="read_only",
-                risk_level="low",
-                confidence=max(0.92, phrase_intent.confidence),
-                requires_confirmation=False,
-                requires_dcc_connection=True,
-                required_context=["dcc_connection"],
-                model_tier="none_deterministic",
-                reasons=["Prompt asks only for current Unreal editor state, so skip the full project snapshot."],
-                rejected_routes=["project.snapshot", "unreal_capability", "project_search"],
-            ))
+        if (early_unreal_operation_key == "project.snapshot" and phrase_intent
+                and phrase_intent.kind == "host_state_query" and not _needs_unreal_project_inventory(lower)):
+            return _finalize_with_context(_unreal_editor_state_decision())
         if early_unreal_operation_key in {"project.snapshot", "blueprint.scan", "blueprint.assess_features", "assets.inspect"}:
-            return _finalize_with_context(PromptRouteDecision(
-                route="unreal_capability",
-                provider="unreal",
-                intent_category="dcc_unreal_capability",
-                host="unreal",
-                callable_name=str(known_unreal_operation.get("function") or execution_callable),
-                target_identifier=early_unreal_operation_key,
-                keyword_args=dict(known_unreal_operation.get("keyword_args") or {}),
-                operation_mode="query",
-                target_type="dcc_callable",
-                mutation_scope="read_only",
-                risk_level="low",
-                confidence=0.92,
-                requires_confirmation=False,
-                required_context=["unreal_reflection_index", "capability_graph", "argument_validation"],
-                missing_info=list(known_unreal_operation.get("required") or []),
-                model_tier="none_deterministic",
-                reasons=["Prompt maps to a registered read-only Unreal operation; do not fall back to generic project source search."],
-                rejected_routes=["project_search", "dcc_query"],
-            ))
+            return _finalize_with_context(_unreal_inspection_decision(known_unreal_operation, execution_callable))
 
     if re.search(r"\b(docstring|docstrings|function docs|function documentation|param docs|parameter docs|missing params?|missing parameters?)\b", lower) and re.search(
         r"\b(add|create|write|generate|fill|fix|update|patch|improve)\b", lower
@@ -3181,86 +3749,9 @@ def classify_prompt_route(
         except Exception:
             pass
 
-    if (
-        re.search(r"\b(dead|unused|unresolved|missing|broken)\b", lower)
-        and re.search(r"\b(import|imports|code|files|functions|classes|dependencies)\b", lower)
-        and not re.search(r"\b(docstring|docstrings|function docs|function documentation|param docs|parameter docs)\b", lower)
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="project_health",
-            provider="project_health",
-            intent_category="code_health",
-            host=host,
-            confidence=0.86,
-            required_context=["dependency_graph", "call_graph", "symbol_index"],
-            model_tier="none_deterministic",
-            reasons=["Prompt asks for deterministic code health/dependency facts."],
-        ))
-
-    if re.search(r"\b(circular import|circular imports|circular dependency|circular dependencies|import cycle|dependency cycle)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="project_health",
-            provider="project_health",
-            intent_category="code_health",
-            host=host,
-            confidence=0.88,
-            required_context=["dependency_graph", "import_graph"],
-            model_tier="none_deterministic",
-            reasons=["Prompt asks for cycle detection, which should come from the dependency/import graph."],
-        ))
-
-    if re.search(r"\b(find|check|diagnose|inspect|review)\b", lower) and re.search(r"\b(problem|issue|bug|broken|error|failure)\b", lower) and re.search(r"\b(then|before|after|ask before|fix|fixing)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="guided_code_fix",
-            host=host,
-            confidence=0.77,
-            requires_confirmation=True,
-            required_context=["target_discovery", "symbol_index", "code_chunks"],
-            model_tier="local_code",
-            reasons=["Prompt asks for a staged diagnose-then-fix flow with confirmation before mutation."],
-        ))
-
-    if re.search(r"\b(memory leak|memory leaks|resource leak|resource leaks|race condition|race conditions|thread safety|security issue|security issues|exception handling|error recovery)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="quality_audit",
-            provider="project_search",
-            intent_category="quality_audit",
-            host=host,
-            confidence=0.76,
-            required_context=["symbol_index", "call_graph", "code_chunks"],
-            model_tier="local_code",
-            reasons=["Prompt asks for semantic quality risks; use indexed evidence first, then bounded code reasoning if needed."],
-            alternatives=[{"route": "target_discovery", "reason": "Use if the user asks to apply fixes after the audit."}],
-        ))
-
-    if re.search(r"\b(unclear|bad|poor|confusing|ambiguous|inconsistent)\b", lower) and re.search(r"\b(name|names|naming|variable|variables|function|functions|api|apis)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="quality_audit",
-            provider="project_search",
-            intent_category="naming_quality",
-            host=host,
-            confidence=0.74,
-            required_context=["symbol_index", "code_chunks"],
-            model_tier="local_fast",
-            reasons=["Prompt asks for naming clarity analysis grounded in indexed symbols."],
-            alternatives=[{"route": "target_discovery", "reason": "Use if the user asks to rename or change the code."}],
-        ))
-
-    if re.search(r"\b(optimize|profile|performance|faster|efficient|efficiency|startup|allocations|memory usage|disk io|database queries|rendering|caching|background work|hang|freeze|freezing|ui hang|ui hangs|responsive|responsiveness)\b", lower):
-        wants_change = bool(re.search(r"\b(make|improve|reduce|change|fix|update|refactor|speed up|harden|patch|repair)\b", lower))
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery" if wants_change else "quality_audit",
-            provider="target_discovery" if wants_change else "project_search",
-            intent_category="performance",
-            host=host,
-            confidence=0.78,
-            requires_confirmation=wants_change,
-            required_context=["symbol_index", "call_graph", "code_chunks"],
-            model_tier="local_code",
-            reasons=["Prompt asks for performance work; route to audit unless it explicitly asks for code changes."],
-        ))
+    decision = _route_code_quality_request(lower, host, external_host_scene_request)
+    if decision is not None:
+        return _finalize_with_context(decision)
 
     if host in {"maya", "blender", "houdini", "substance_painter", "motionbuilder", "unity"}:
         try:
@@ -3309,8 +3800,7 @@ def classify_prompt_route(
 
     if host == "unreal" and known_unreal_operation:
         operation_key = str(known_unreal_operation.get("operation_key") or "")
-        is_navigation = operation_key.startswith("navigation.")
-        if is_navigation:
+        if operation_key.startswith("navigation.") and not known_unreal_operation.get("mutates_project"):
             return _finalize_with_context(PromptRouteDecision(
                 route="unreal_capability",
                 provider="unreal",
@@ -3382,10 +3872,47 @@ def classify_prompt_route(
             rejected_routes=["dcc_execute", "target_discovery"],
         ))
 
+    if (
+        host == "unreal"
+        and re.search(r"\bblueprints?\b", lower)
+        and re.search(r"\b(?:create|add|edit|modify|build|wire|connect|refactor|implement)\b", lower)
+        and sum(bool(re.search(pattern, lower)) for pattern in (
+            r"\bvariables?\b", r"\bfunctions?\b", r"\b(?:nodes?|pins?|graph)\b",
+            r"\b(?:events?|logic|system)\b",
+        )) >= 2
+    ):
+        return _finalize_with_context(PromptRouteDecision(
+            route="unreal_capability",
+            provider="unreal",
+            intent_category="dcc_unreal_semantic_graph_edit",
+            host="unreal",
+            callable_name="unreal_tools.blueprint.apply_graph_spec",
+            target_identifier="blueprint.apply_graph_spec",
+            keyword_args={},
+            operation_mode="plan" if no_execute else "execute",
+            target_type="semantic_blueprint_graph",
+            mutation_scope="read_only" if no_execute else "dcc_scene_mutation",
+            risk_level="low" if no_execute else "high",
+            confidence=0.96,
+            requires_confirmation=not no_execute,
+            required_context=[
+                "active_unreal_blueprint", "semantic_project_index",
+                "graph_node_pin_link_index", "live_palette_actions",
+                "verified_pin_signatures", "existing_behavior_preservation",
+            ],
+            missing_info=["blueprint_path", "graph_name", "approved_graph_spec"],
+            model_tier="local_code",
+            reasons=[
+                "A multi-part Blueprint request uses the batched graph-spec path instead of one MCP call per node.",
+                "The graph is read first, validated against live node/pin evidence, applied in one undoable transaction, compiled, and read back.",
+            ],
+            rejected_routes=["blueprint.create_variable", "blueprint.add_node", "dcc_prototype"],
+        ))
+
     if host == "unreal" and known_unreal_operation:
         mutates = bool(known_unreal_operation.get("mutates_project"))
         operation_key = str(known_unreal_operation.get("operation_key") or "")
-        is_navigation = operation_key.startswith("navigation.")
+        is_navigation = operation_key.startswith("navigation.") and not mutates
         if operation_key == "niagara.attach_editable_character_fx":
             return _finalize_with_context(PromptRouteDecision(
                 route="dcc_execute",
@@ -3438,8 +3965,8 @@ def classify_prompt_route(
             keyword_args=dict(known_unreal_operation.get("keyword_args") or {}),
             operation_mode="navigate" if is_navigation else ("execute" if mutates else "query"),
             target_type="dcc_navigation" if is_navigation else "",
-            mutation_scope="read_only" if (is_navigation or not mutates) else "dcc_scene_mutation",
-            risk_level="low" if (is_navigation or not mutates) else "high",
+            mutation_scope="dcc_scene_mutation" if mutates else "read_only",
+            risk_level="high" if mutates else "low",
             can_execute_directly=is_navigation,
             confidence=0.92,
             requires_confirmation=mutates and not no_execute,
@@ -3452,7 +3979,7 @@ def classify_prompt_route(
             ] if semantic_graph_required else ["Prompt references a registered/base Unreal Python callable; route directly to deterministic Unreal execution preparation."],
         ))
 
-    if host in {"maya", "blender", "houdini", "substance_painter", "motionbuilder", "unity"}:
+    if host in {"maya", "blender", "houdini", "substance_painter", "motionbuilder", "unity", "3dsmax", "photoshop", "gimp", "godot"}:
         try:
             from tech_connector.game_engine.integration.dcc_operation_service import (
                 dcc_prompt_to_operation,
@@ -3506,137 +4033,58 @@ def classify_prompt_route(
         except Exception:
             pass
 
-    if host and re.search(r"\b(run|execute|call|test|launch)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="dcc_execute",
-            provider="dcc",
-            intent_category="dcc_execution",
-            host=host,
-            callable_name=execution_callable,
-            target_identifier=execution_callable,
-            confidence=0.90,
-            requires_confirmation=not no_execute,
-            required_context=["dcc_connection", "resolved_callable", "argument_validation"],
-            model_tier="none_deterministic",
-            reasons=[f"Prompt explicitly asks to run/execute in {host}."],
-            rejected_routes=["project_search", "target_discovery"],
-        ))
-
-    if host and not _has_explicit_dcc_operation(lower) and re.search(r"\b(selection|selected|current file|scene path|scene name|current scene|current level|active level|selected actors|selected assets|what is selected|what's selected)\b", lower):
-        target = "selection" if re.search(r"\b(selection|selected|selected actors|selected assets|what is selected|what's selected)\b", lower) else "scene"
-        return _finalize_with_context(PromptRouteDecision(
-            route="dcc_query",
-            provider="dcc",
-            intent_category="dcc_query",
-            host=host,
-            target_identifier=target,
-            confidence=0.84,
-            requires_confirmation=False,
-            required_context=["dcc_connection"],
-            model_tier="none_deterministic",
-            reasons=[f"Prompt asks for a read-only {host} host query."],
-            rejected_routes=["dcc_execute", "target_discovery"],
-        ))
-
     if (
-        not host
-        and not re.search(r"\brun\s+through\b", lower)
-        and re.search(r"\b(run|execute|call|launch)\s+[A-Za-z_][A-Za-z0-9_]*\b", lower)
+        host
+        and host != "tech_connector"
+        and not no_execute
+        and re.search(
+            r"\b(?:model|rig|skin|sculpt|unwrap|texture|shade|animate|retarget|simulate|"
+            r"render|composite|author|create|build|add|edit|modify|wire|connect|generate|bake|fix|repair|merge|swap|rename|insert)\b",
+            lower,
+        )
+        and not re.search(r"\b(?:how to|how do|how can|explain|tutorial|show me how)\b", lower)
     ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="function_execution",
-            provider="action_graph",
-            intent_category="function_execution",
-            host=host,
-            callable_name=execution_callable,
-            target_identifier=execution_callable,
-            confidence=0.66,
-            requires_confirmation=True,
-            required_context=["symbol_index", "callable_metadata", "execution_environment"],
-            missing_info=["execution_environment"],
-            model_tier="none_deterministic",
-            reasons=["Prompt asks to execute a function but does not specify where it should run."],
-            alternatives=[
-                {"route": "dcc_execute", "reason": "Use if the user names Maya, Unreal, Blender, or another host."},
-                {"route": "project_search", "reason": "Use if the user meant explain rather than execute."},
-            ],
-        ))
-
-    if host == "unreal" and re.search(r"\b(compile|spawn|duplicate|blueprint|asset|actor|refresh|inspect)\b", lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="unreal_capability",
-            provider="unreal",
-            intent_category="dcc_unreal_capability",
-            host="unreal",
-            confidence=0.84,
-            requires_confirmation=bool(re.search(r"\b(compile|spawn|duplicate|create|modify|delete)\b", lower)) and not no_execute,
-            required_context=["unreal_reflection_index", "capability_graph", "argument_validation"],
-            model_tier="none_deterministic",
-            reasons=["Prompt contains Unreal host plus Unreal capability terms."],
-        ))
-
-    if host and _looks_like_read_only_project_question(lower) and re.search(
-        r"\b(find|identify|locate|use|reuse)\b.*\b(function|method|class|tool)\b.*\b(create|build|add|implement|write)\b.*\b(ui|tool|window|panel|interface|code)\b",
-        lower,
-    ):
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="code_edit",
-            host=host,
-            confidence=0.84,
-            requires_confirmation=True,
-            required_context=["target_discovery", "symbol_index", "code_chunks", "ui_patterns"],
-            model_tier="local_code",
-            reasons=["Prompt asks to discover an existing host-related function, then create project UI/code around it."],
-            rejected_routes=["dcc_execute", "dcc_prototype", "project_search"],
-        ))
-
-    if host and _looks_like_read_only_project_question(lower):
-        return _finalize_with_context(PromptRouteDecision(
-            route="project_search",
-            provider="project_search",
-            intent_category="project_exploration",
-            host=host,
-            confidence=0.86,
-            required_context=["project_index", "symbol_index"],
-            model_tier="none_deterministic",
-            reasons=["Prompt names a DCC host but asks for indexed project/code facts, not host execution."],
-            rejected_routes=["dcc_execute", "dcc_prototype"],
-        ))
-
-    if host and _has_explicit_dcc_mutation(lower) and not no_execute:
+        # Nouns in an inspection are not authoring instructions.
+        from .request_language_contract_service import foreground_instruction
+        explicit_host, role = foreground_instruction(text)
+        if explicit_host and role == "inspect":
+            return _finalize_with_context(PromptRouteDecision(
+                route="dcc_query", provider="dcc", intent_category="dcc_query",
+                host=explicit_host, confidence=0.87, operation_mode="query", mutation_scope="read_only",
+                requires_confirmation=False, requires_plan=True, can_execute_directly=False,
+                required_context=["dcc_connection", "active_host_context"],
+                reasons=["Resolve the requested observation against read-only host capabilities."],
+            ))
         return _finalize_with_context(PromptRouteDecision(
             route="dcc_execute",
             provider="dcc",
-            intent_category="dcc_execution",
+            intent_category="dcc_universal_api_execution",
             host=host,
-            callable_name=execution_callable,
-            target_identifier=execution_callable,
-            confidence=0.78,
+            callable_name="api_gateway",
+            target_identifier="api.auto_resolve",
+            keyword_args={"request": text},
+            operation_mode="plan",
+            target_type="native_api_transaction",
+            mutation_scope="dcc_scene_mutation",
+            risk_level="high",
+            confidence=0.88,
             requires_confirmation=True,
-            required_context=["dcc_connection", "resolved_callable", "argument_validation"],
-            model_tier="none_deterministic",
-            reasons=[f"Prompt explicitly requests a live {host} scene mutation."],
-            rejected_routes=["project_search", "target_discovery", "action_graph"],
-            route_candidates=route_candidates,
-            selected_route_reason=f"Explicit live {host} mutation language selected DCC execution.",
+            required_context=[
+                "dcc_connection", "active_host_context", "semantic_project_index",
+                "typed_operation_catalog", "indexed_host_tools", "official_api_index",
+                "live_native_api_catalog", "readback_and_undo_contract",
+            ],
+            model_tier="local_code",
+            reasons=[
+                f"The request needs broader {host} functionality than a single curated operation.",
+                "Resolve it lazily across optimized tools and the complete addressable vendor API, then execute one validated host transaction.",
+            ],
+            rejected_routes=["chat", "project_search", "dcc_prototype"],
         ))
 
-    is_explanation = bool(re.search(r"\b(how to|how do|how can|how would|what would i|explain how|how should|can you tell me|can you show me|is there a way to)\b", lower))
-    if host and re.search(r"\b(make|create|build|prototype|set up|setup|add)\b", lower) and not re.search(r"\b(pipeline|workflow)\b", lower) and not is_explanation:
-        return _finalize_with_context(PromptRouteDecision(
-            route="dcc_prototype",
-            provider="dcc",
-            intent_category="dcc_prototype",
-            host=host,
-            confidence=0.68,
-            requires_confirmation=not no_execute,
-            required_context=["dcc_connection", "scene_context", "capability_graph"],
-            model_tier="local_code",
-            reasons=[f"Prompt asks to create/prototype inside {host}."],
-            alternatives=[{"route": "target_discovery", "reason": "Use if this is a code edit rather than an in-host operation."}],
-        ))
+    decision = _route_host_fallback(lower, host, no_execute, execution_callable, route_candidates)
+    if decision is not None:
+        return _finalize_with_context(decision)
 
     if re.search(r"\b(prototype|replacement)\b", lower) and re.search(r"\b(do not change|don't change|dont change|without changing|current code)\b", lower):
         return _finalize_with_context(PromptRouteDecision(

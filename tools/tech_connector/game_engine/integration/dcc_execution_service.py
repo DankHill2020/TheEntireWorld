@@ -442,6 +442,18 @@ def _required_args_from_signature(signature: str) -> list[str]:
     return required
 
 
+def _unreal_mutator(registry, identifier: str, callable_name: str):
+    """Use the registered side-effect policy for both operation keys and qualified callables."""
+    operation = registry.get(identifier)
+    if operation is not None and operation.mutates_project:
+        return operation
+    if operation is not None and callable_name in ("", identifier, operation.function):
+        return None
+    names = {identifier, callable_name} - {""}
+    return next((op for op in registry.values() if op.mutates_project
+                 and (op.function in names or op.key in names)), None)
+
+
 def build_dcc_execution_request(decision: dict, context: RequestContext) -> DccExecutionRequest:
     execution_environment = str(decision.get("execution_environment") or decision.get("host") or "").strip()
     if execution_environment == "dcc_host":
@@ -457,33 +469,13 @@ def build_dcc_execution_request(decision: dict, context: RequestContext) -> DccE
     if not target_identifier and not is_unreal_graph_edit:
         target_identifier = callable_name
     known_unreal_operation = False
-    if execution_environment == "unreal" and target_identifier:
-        try:
-            from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
-        except Exception:
-            UNREAL_OPERATIONS = {}
-        known_unreal_operation = target_identifier in UNREAL_OPERATIONS
-    if execution_environment == "unreal" and str(decision.get("mutation_scope") or "read_only") == "read_only":
-        # A read-only route must never retain a mutating callable selected by a
-        # fuzzy operation match.  This is a final execution-boundary guard;
-        # intent routing should normally have selected the proper query first.
-        try:
-            registry = UNREAL_OPERATIONS
-        except UnboundLocalError:
-            try:
-                from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS as registry
-            except Exception:
-                registry = {}
-        selected_operation = registry.get(target_identifier)
-        if selected_operation is None and callable_name:
-            selected_operation = next(
-                (
-                    op for op in registry.values()
-                    if str(getattr(op, "function", "") or "") == callable_name
-                ),
-                None,
-            )
-        if selected_operation is not None and bool(getattr(selected_operation, "mutates_project", False)):
+    if execution_environment == "unreal":
+        from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS as registry
+
+        known_unreal_operation = target_identifier in registry
+        # A read-only route must never retain a mutating callable selected by a fuzzy match.
+        if (str(decision.get("mutation_scope") or "read_only") == "read_only"
+                and _unreal_mutator(registry, target_identifier, callable_name) is not None):
             if re.search(r"\bblueprints?\b", context.text or "", re.IGNORECASE):
                 target_identifier = "blueprint.scan"
                 safe_operation = registry.get(target_identifier)
@@ -656,7 +648,7 @@ def build_dcc_execution_request(decision: dict, context: RequestContext) -> DccE
         mutation_scope=str(decision.get("mutation_scope") or "read_only"),
         risk_level=str(decision.get("risk_level") or "low"),
         requires_confirmation=bool(decision.get("requires_confirmation")),
-        approved=bool(decision.get("approved") or decision.get("confirmation_accepted")),
+        approved=decision.get("approved") is True or decision.get("confirmation_accepted") is True,
         timeout_seconds=(
             (300.0 if target_identifier == "animation.fbx_to_engine" else 180.0)
             if execution_environment == "maya"
@@ -781,12 +773,20 @@ class MayaExecutionAdapter(WindowDccExecutionAdapter):
             from tech_connector.game_engine.integration.dcc_operation_service import MAYA_OPERATIONS
 
             op = MAYA_OPERATIONS.get(request.target_identifier or "")
-            known_mutating_operation_requires_approval = bool(op and op.mutates_project and not request.approved)
+            known_mutating_operation_requires_approval = bool(op and op.mutates_project and request.approved is not True)
         except Exception:
             known_mutating_operation_requires_approval = False
         if known_mutating_operation_requires_approval and not request.missing_slots and not _prompt_mentions_maya_session(context.text or ""):
             return CapabilityCheckResult(ok=True)
-        direct_operations = {"scene.select", "scene.move", "scene.create_locator", "scene.create_control", "node.connect_attr", "node.disconnect_attr", "constraints.create", "modeling.create_primitive", "api.call", "tool.call", "script.run"}
+        direct_operations = {
+            "scene.select", "scene.move", "scene.create_locator", "scene.create_control",
+            "node.connect_attr", "node.disconnect_attr", "constraints.create", "modeling.create_primitive",
+            "api.call", "tool.call", "script.run", "navigation.frame_selection",
+        }
+        # A reviewed prerequisite may reuse an existing control or build it through
+        # the registered Maya adapter. Keep the ordinary rig route unchanged.
+        if (request.keyword_args or {}).get("required_control"):
+            direct_operations.add("rigging.create_rig")
         sessions = _maya_direct_bridge_sessions()
         if len(sessions) > 1 and not (request.keyword_args or {}).get("maya_port"):
             selected_port = _maya_port_for_prompted_session(context.text or "", sessions)
@@ -813,7 +813,7 @@ class MayaExecutionAdapter(WindowDccExecutionAdapter):
             _window(context) is None
             and (
                 (request.operation_mode == "query" and request.mutation_scope == "read_only")
-                or (request.approved and request.target_identifier in direct_operations)
+                or (request.approved is True and request.target_identifier in direct_operations)
             )
             and bool(sessions or _maya_direct_bridge_available())
         ):
@@ -875,7 +875,7 @@ class MayaExecutionAdapter(WindowDccExecutionAdapter):
         op = MAYA_OPERATIONS[operation_key]
         if operation_key == "scene.list_joints":
             return self._query_maya_joints(request, context)
-        if getattr(op, "mutates_project", False) and not request.approved:
+        if getattr(op, "mutates_project", False) and request.approved is not True:
             return DccDispatchResult(
                 status="confirmation_required",
                 execution_environment=self.host,
@@ -1242,7 +1242,7 @@ class BlenderExecutionAdapter(WindowDccExecutionAdapter):
         if operation_key not in BLENDER_OPERATIONS:
             return None
         op = BLENDER_OPERATIONS[operation_key]
-        if getattr(op, "mutates_project", False) and not request.approved:
+        if getattr(op, "mutates_project", False) and request.approved is not True:
             return DccDispatchResult(
                 status="confirmation_required",
                 execution_environment=self.host,
@@ -1309,7 +1309,7 @@ class UnrealExecutionAdapter(WindowDccExecutionAdapter):
         approved_graph_patch = (
             request.target_type == "unreal_capability"
             and request.mutation_scope == "graph_asset"
-            and request.approved
+            and request.approved is True
         )
         if _window(context) is None and (read_only_direct or approved_graph_patch) and _unreal_direct_bridge_available():
             return CapabilityCheckResult(ok=True)
@@ -1390,19 +1390,24 @@ print(json.dumps(out))
         ]
 
     def query(self, request: DccExecutionRequest, context: RequestContext) -> DccDispatchResult:
+        from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+
+        mutation = _unreal_mutator(UNREAL_OPERATIONS, request.target_identifier, request.callable_name)
+        if mutation is not None:
+            # A queued request can predate a registry correction. Never forward an edit to a quick-query UI.
+            return DccDispatchResult(
+                status="blocked", execution_environment=self.host, operation_mode="query",
+                user_message=f"`{mutation.key}` changes Unreal state and cannot run as an inspection.",
+                structured_data={"operation": mutation.key},
+            )
         window = _window(context)
         if request.target_identifier == "editor_state":
             return self._query_unreal_editor_state_direct(request)
         if request.target_identifier == "project.snapshot":
             return self._execute_unreal_project_snapshot_direct(request)
         if request.target_identifier == "blueprint.assess_features":
-            return self._execute_unreal_blueprint_feature_assessment(request)
-        try:
-            from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
-            registered_query = UNREAL_OPERATIONS.get(request.target_identifier)
-        except Exception:
-            registered_query = None
-        if registered_query is not None and not bool(getattr(registered_query, "mutates_project", False)):
+            return self._execute_unreal_blueprint_feature_assessment(request, context)
+        if request.target_identifier in UNREAL_OPERATIONS:
             result = self._execute_known_unreal_operation(request.target_identifier, request, context)
             if result is not None:
                 return result
@@ -1587,6 +1592,15 @@ print(json.dumps(out))
             result = self._execute_known_unreal_operation(operation_key, request, context)
             if result is not None:
                 return result
+        from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+
+        # A direct or resumed callable may have no operation key. Do not let it bypass approval
+        # or the canonical argument checks by falling through to a raw bridge request.
+        mutation = _unreal_mutator(UNREAL_OPERATIONS, operation_key, request.callable_name)
+        if mutation is not None and (not request.positional_args or request.approved is not True):
+            result = self._execute_known_unreal_operation(mutation.key, request, context)
+            if result is not None:
+                return result
         if request.callable_name.startswith("unreal_tools.") and not request.requires_confirmation:
             result = self._execute_unreal_python_callable(request, context)
             if result is not None:
@@ -1686,10 +1700,10 @@ print(json.dumps(out))
         result = execute_patch(
             patch,
             graph_snapshot=graph_snapshot if isinstance(graph_snapshot, dict) else {},
-            allow_apply=bool(request.approved and not request.preview_only),
+            allow_apply=bool(request.approved is True and not request.preview_only),
             bridge=bridge,
         )
-        apply_requested = bool(request.approved and not request.preview_only)
+        apply_requested = bool(request.approved is True and not request.preview_only)
         status = (
             "completed"
             if result.applied and result.ok
@@ -1812,7 +1826,7 @@ print(json.dumps(out))
                     ) if value
                 ),
             )
-        if getattr(op, "mutates_project", False) and not request.approved:
+        if getattr(op, "mutates_project", False) and request.approved is not True:
             return DccDispatchResult(
                 status="confirmation_required",
                 execution_environment=self.host,
@@ -1880,161 +1894,35 @@ print(json.dumps(out))
             return None
 
     def _execute_unreal_blueprint_feature_assessment(
-        self, request: DccExecutionRequest
+        self, request: DccExecutionRequest, context: RequestContext | None = None
     ) -> DccDispatchResult:
-        """Assess Blueprint abilities through deployed read-only bridge primitives."""
-        bridge = self._unreal_bridge()
+        """Use the same bounded read-only evidence path as MCP/API planning."""
+        extras = context.extras if context is not None else {}
+        selection = (extras or {}).get("application_selection") or {}
+        port = selection.get("port") if str(selection.get("application") or selection.get("host") or "").lower() == "unreal" else None
+        if type(port) is int and 1 <= port <= 65535:
+            from tech_connector.bridges.unreal.unreal_bridge import UnrealBridge
+
+            bridge = UnrealBridge(forced_port=port)
+        else:
+            bridge = self._unreal_bridge()
         if bridge is None:
-            return DccDispatchResult(
-                status="failed",
-                execution_environment=self.host,
-                operation_mode="query",
-                user_message="The Unreal bridge is unavailable for Blueprint feature assessment.",
-            )
+            return DccDispatchResult(status="failed", execution_environment=self.host, operation_mode="query",
+                user_message="The Unreal bridge is unavailable for Blueprint feature assessment.")
         params = dict(request.keyword_args or {})
-        target_query = str(params.get("asset_path") or "")
         ok, raw = bridge.call(
-            "tech_connector.bridges.unreal.unreal_blueprint_inspection.scan_blueprint_by_query",
-            kwargs={"asset_path": target_query, "include_graphs": True, "include_defaults": False},
-            timeout=30,
-            retries=0,
-            retry_safe=True,
-            operation="blueprint.resolve_context",
-        )
-        resolved = _coerce_dict(raw)
-        target_path = str(resolved.get("asset_path") or "")
-        if not ok or not target_path:
-            message = "Could not resolve one Blueprint from the active Unreal context. Select or open the intended character Blueprint and retry."
-            return DccDispatchResult(
-                status="failed",
-                execution_environment=self.host,
-                operation_mode="query",
-                user_message=message,
-                rendered_output=message,
-                raw_result=raw,
-            )
-
-        details: list[dict[str, Any]] = []
-        paths = [target_path]
-        relationships = {target_path: "target"}
-        seen = set()
-        while paths and len(details) < 8:
-            path = paths.pop(0)
-            if path in seen:
-                continue
-            seen.add(path)
-            detail_ok, detail_raw = bridge.call(
-                "tech_connector.bridges.unreal.unreal_semantic_index_collector.collect_semantic_project_batch",
-                kwargs={
-                    "cursor": 0,
-                    "batch_size": 1,
-                    "detail_paths": [path],
-                    "include_dependencies": False,
-                },
-                timeout=45,
-                retries=0,
-                retry_safe=True,
-                operation="blueprint.semantic_assessment",
-            )
-            packet = _coerce_dict(detail_raw)
-            rows = list(packet.get("details") or []) if detail_ok else []
-            if not rows or not isinstance(rows[0], dict):
-                continue
-            detail = dict(rows[0])
-            detail["relationship"] = relationships.get(path, "related")
-            details.append(detail)
-            parent_text = str(detail.get("parent_class") or "")
-            parent_match = re.search(r"(/Game/[^'\"\s]+)", parent_text)
-            if parent_match:
-                parent_path = parent_match.group(1).split(".", 1)[0]
-                if parent_path not in seen:
-                    relationships[parent_path] = "parent"
-                    paths.append(parent_path)
-
-            blob = json.dumps(detail, default=str)
-            if "BP_TemporalSlotManager" in blob and not any(
-                "BP_TemporalSlotManager" in value for value in seen | set(paths)
-            ):
-                manager_matches = re.findall(
-                    r"(/Game/[A-Za-z0-9_./-]*BP_TemporalSlotManager)(?:\.BP_TemporalSlotManager(?:_C)?)?",
-                    blob,
-                )
-                manager_path = (
-                    manager_matches[0].split(".BP_TemporalSlotManager", 1)[0]
-                    if manager_matches
-                    else ""
-                )
-                if not manager_path:
-                    catalog_ok, catalog_raw = bridge.call(
-                        "unreal_tools.get_skeletons.get_all_assets_of_type",
-                        args=["Blueprint", "/Game/"],
-                        timeout=30,
-                        retries=0,
-                        retry_safe=True,
-                        operation="blueprint.find_related_manager",
-                    )
-                    catalog = _coerce_dict(catalog_raw) if catalog_ok else {}
-                    for object_path, row in catalog.items():
-                        name = str(row.get("asset_name") or "") if isinstance(row, dict) else ""
-                        if name == "BP_TemporalSlotManager":
-                            manager_path = str(row.get("package_name") or object_path).split(".", 1)[0]
-                            break
-                if manager_path and manager_path not in seen:
-                    relationships[manager_path] = "referenced_manager"
-                    paths.append(manager_path)
-
-        evidence: dict[str, list[dict[str, str]]] = {}
-        for detail in details:
-            for graph in detail.get("graphs") or []:
-                if not isinstance(graph, dict):
-                    continue
-                for node in graph.get("nodes") or []:
-                    if not isinstance(node, dict):
-                        continue
-                    blob = json.dumps(node, default=str)
-                    for ability in re.findall(r"\bBP_Ability[A-Za-z0-9_]+\b", blob):
-                        item = {
-                            "blueprint": str(detail.get("asset_path") or ""),
-                            "graph": str(graph.get("name") or ""),
-                            "node": str(node.get("title") or node.get("name") or ""),
-                        }
-                        evidence.setdefault(ability, [])
-                        if item not in evidence[ability]:
-                            evidence[ability].append(item)
-        assessment = {
-            "asset_path": target_path,
-            "feature_query": request.original_prompt,
-            "abilities": [
-                {"name": name, "evidence": rows}
-                for name, rows in sorted(evidence.items())
-            ],
-            "ability_count": len(evidence),
-            "inspected_blueprints": [
-                {
-                    "asset_path": detail.get("asset_path"),
-                    "relationship": detail.get("relationship"),
-                    "graph_count": len(detail.get("graphs") or []),
-                    "node_count": sum(
-                        len(graph.get("nodes") or [])
-                        for graph in detail.get("graphs") or []
-                        if isinstance(graph, dict)
-                    ),
-                }
-                for detail in details
-            ],
-            "read_only": True,
-            "warnings": [] if evidence else ["No BP_Ability graph bindings were found in the bounded relationship trace."],
-        }
+            "tech_connector.bridges.unreal.unreal_blueprint_inspection.assess_blueprint_features",
+            kwargs={"asset_path": str(params.get("asset_path") or ""),
+                "feature_query": str(params.get("feature_query") or request.original_prompt),
+                "max_related_blueprints": int(params.get("max_related_blueprints") or 12)},
+            timeout=15, retries=0, retry_safe=True, operation="blueprint.semantic_assessment")
+        assessment = _coerce_dict(raw)
+        success = bool(ok and assessment.get("ok", assessment.get("sufficient", False)))
         report = _format_unreal_blueprint_assessment_report(assessment, request.original_prompt)
-        return DccDispatchResult(
-            status="completed" if evidence else "failed",
-            execution_environment=self.host,
-            operation_mode="query",
-            user_message=report,
-            rendered_output=report,
-            structured_data={"operation": "blueprint.assess_features", "ok": bool(evidence), "assessment": assessment},
-            raw_result=assessment,
-        )
+        return DccDispatchResult(status="completed" if success else "failed", execution_environment=self.host,
+            operation_mode="query", user_message=report, rendered_output=report,
+            structured_data={"operation": "blueprint.assess_features", "ok": success, "assessment": assessment},
+            raw_result=raw)
 
     def _run_unreal_python(self, source: str, request: DccExecutionRequest) -> tuple[bool, Any]:
         bridge = self._unreal_bridge()
@@ -2098,7 +1986,11 @@ print(json.dumps(out))
         source = """
 import json
 import unreal
-out = {'current_level': '', 'selected_actors': [], 'selected_assets': [], 'errors': []}
+out = {'project_file': '', 'current_level': '', 'selected_actors': [], 'selected_assets': [], 'errors': []}
+try:
+    out['project_file'] = str(unreal.Paths.get_project_file_path() or '')
+except Exception as exc:
+    out['errors'].append('project file: ' + str(exc))
 try:
     world = unreal.EditorLevelLibrary.get_editor_world()
     out['current_level'] = str(world.get_path_name()) if world else ''
@@ -2125,6 +2017,7 @@ print(json.dumps(out))
         message = "\n".join(
             [
                 "Unreal current editor state:",
+                f"- Project file: {state.get('project_file') or 'unknown'}",
                 f"- Current level: {level}",
                 f"- Selected actors: {', '.join(actors[:8]) if actors else 'none'}",
                 f"- Selected assets: {', '.join(assets[:8]) if assets else 'none'}",
@@ -2355,7 +2248,7 @@ print(json.dumps(out))
             kwargs=dict(request.keyword_args or {}),
             timeout=request.timeout_seconds,
             retries=0,
-            retry_safe=True,
+            retry_safe=False,
             label="direct_unreal_callable",
             operation=request.callable_name,
         )
@@ -2417,7 +2310,7 @@ class SubstancePainterExecutionAdapter(WindowDccExecutionAdapter):
         if operation_key not in SUBSTANCE_PAINTER_OPERATIONS:
             return None
         op = SUBSTANCE_PAINTER_OPERATIONS[operation_key]
-        if getattr(op, "mutates_project", False) and not request.approved:
+        if getattr(op, "mutates_project", False) and request.approved is not True:
             return DccDispatchResult(
                 status="confirmation_required",
                 execution_environment=self.host,
@@ -2500,7 +2393,7 @@ class MotionBuilderExecutionAdapter(WindowDccExecutionAdapter):
         if operation_key not in MOTIONBUILDER_OPERATIONS:
             return None
         op = MOTIONBUILDER_OPERATIONS[operation_key]
-        if getattr(op, "mutates_project", False) and not request.approved:
+        if getattr(op, "mutates_project", False) and request.approved is not True:
             return DccDispatchResult(
                 status="confirmation_required",
                 execution_environment=self.host,
@@ -2583,7 +2476,7 @@ class UnityExecutionAdapter(WindowDccExecutionAdapter):
         if operation_key not in UNITY_OPERATIONS:
             return None
         op = UNITY_OPERATIONS[operation_key]
-        if getattr(op, "mutates_project", False) and not request.approved:
+        if getattr(op, "mutates_project", False) and request.approved is not True:
             return DccDispatchResult(
                 status="confirmation_required",
                 execution_environment=self.host,
@@ -2741,6 +2634,22 @@ def _format_unreal_blueprint_assessment_report(raw: Any, prompt: str) -> str:
     asset_path = str(data.get("asset_path") or data.get("object_path") or data.get("name") or "resolved Blueprint")
     abilities = list(data.get("abilities") or [])
     inspected_blueprints = list(data.get("inspected_blueprints") or [])
+    animation_query = bool(re.search(r"\b(?:anim(?:ation)?\s*blueprints?|post[- ]process|locomotion)\b", prompt, re.I))
+    inventory_query = bool(re.search(r"\b(?:abilit(?:y|ies)|powers?)\b", prompt, re.I))
+    if animation_query and not inventory_query and isinstance(data.get("development_context"), dict):
+        bindings = set()
+        for row in data["development_context"].get("animation_bindings") or []:
+            if row.get("owner") != asset_path:
+                continue
+            for key, label in (("anim_class", "animation Blueprint"), ("post_process_anim_blueprint", "mesh post-process")):
+                if row.get(key):
+                    bindings.add((row["component"], label, row[key].split(".", 1)[0]))
+        lines = ["Unreal animation assignments", "", f"- Character Blueprint: `{asset_path}`"]
+        lines.extend(f"- **{component}** {label} — `{path}`" for component,label,path in sorted(bindings))
+        if not bindings:
+            lines.append("- No animation assignments were verified on this Blueprint’s authored component defaults.")
+        lines.append("- Read-only authored defaults. Runtime swaps have not been tested.")
+        return "\n".join(lines)
     if abilities:
         lines = [
             "Unreal Blueprint feature assessment",

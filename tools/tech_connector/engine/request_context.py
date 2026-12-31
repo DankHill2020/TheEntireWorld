@@ -12,6 +12,149 @@ from reasoning_runtime.engine.request_context import (
 )
 
 
+def review_signature(context: RequestContext, payload: dict) -> str:
+    """Bind a preview to its request and the editor and application targets it saw."""
+    from tech_connector.services.chat_continuation_service import context_signature
+    from tech_connector.services.execution_journal import fingerprint
+
+    target = context_signature(context)
+    # Index refreshes do not change the reviewed request or its destination.
+    target.pop("index_state", None)
+    return fingerprint({"payload": payload, "request": context.text, "target": target})
+
+
+def model_visible_development_facts(value):
+    """Project prior evidence without transporting connection or local machine details."""
+    import re
+    from reasoning_runtime.engine.request_context import redact_sensitive_text
+
+    private = {"pid", "port", "session_id", "session_port", "project_dir", "project_root",
+               "database_identity", "database_path", "settings", "headers", "environment"}
+    def clean(item):
+        if isinstance(item, dict):
+            return {k: clean(v) for k, v in item.items() if str(k).casefold() not in private}
+        if isinstance(item, (tuple, list)):
+            return [clean(v) for v in item]
+        if isinstance(item, str):
+            text, _ = redact_sensitive_text(item)
+            # Keep Unreal content paths and virtual IDs. Local traces and
+            # machine endpoints are for the controller's diagnostic report.
+            text = re.sub(r"(?i)(?:https?://)?(?:127\.0\.0\.1|localhost|\[::1\]):\d+", "<local endpoint>", text)
+            # A private filename in a prior turn must not erase instructions
+            # following it. Keep quoted paths opaque, including embedded spaces.
+            start = r"(?:\b[a-z]:[\\/]|\\\\[^\\/]+\\|/(?:home|Users|tmp|var|mnt)/)"
+            text = re.sub(r"""(?i)(["'])""" + start + r"""[^\n"']*\1""", "<local path>", text)
+            return re.sub(r"(?i)" + start + r"""[^\n"']*?(?=\s+(?:and|but|then|without|before|after|while)\s|[,;]\s|["'\n]|\Z)""",
+                          "<local path>", text)
+        return item
+    return clean(sanitize_prompt_context(value))
+
+
+def development_context(request: RequestContext, host: str, *, workspace_bound: bool,
+                        session: dict | None = None) -> dict:
+    """Keep host identity and user-supplied facts identical through review and repair.
+
+    The caller binds the actual project and session. Neither history nor this
+    model-visible projection may supply permissions, tool bindings or receipts.
+    """
+    from tech_connector.services.universal_dcc_api_service import HOST_ALIASES, normalize_host
+
+    target = normalize_host(host)
+    # Project only referenced fields. UI extras can include the entire project index.
+    extras = request.extras or {}
+    packet = {
+        "host": target, "host_aliases": sorted(name for name, key in HOST_ALIASES.items() if key == target),
+        "workspace_bound": bool(workspace_bound),
+    }
+    selection = extras.get("application_selection") or {}
+    if target and isinstance(selection, dict) and normalize_host(selection.get("application") or selection.get("host") or target) == target:
+        from tech_connector.services.prompt.context_candidates import _planner_host_facts, _spatial_facts
+
+        fields = _planner_host_facts(selection)
+        for key in ("host", "application"):
+            fields.pop(key, None)
+        for key in ("level", "scene", "active_object", "selected_assets"):
+            value = selection.get(key)
+            if key in {"scene", "level"} and session and session.get(key):
+                value = session[key]
+            if value is None or value == "":
+                continue
+            if isinstance(value, list):
+                value = [
+                    {**{k: item[k] for k in ("id", "name", "type", "asset_path", "identity", "object_path")
+                        if isinstance(item.get(k), (str, int))}, **_spatial_facts(item)}
+                    if isinstance(item, dict) else item for item in value
+                ]
+            if isinstance(value, str) and Path(value).is_absolute() and not value.startswith(("/Game/", "/Engine/")):
+                value = Path(value).name
+            fields[key] = value
+        if fields:
+            packet["application_selection"] = fields
+    turns = []
+    for row in extras.get("conversation_history") or ():
+        if not isinstance(row, dict) or row.get("role") not in {"user", "assistant"}:
+            continue
+        content = row.get("content", row.get("text"))
+        if isinstance(content, str) and content.strip():
+            turns.append({"role": row["role"], "content": content})
+    if turns and turns[-1] == {"role":"user", "content":request.text}:
+        turns.pop()
+    if not turns:
+        turn = extras.get("conversation_turn_context") or {}
+        if isinstance(turn, dict):
+            previous = turn.get("previous_user_message")
+            if isinstance(previous, str) and previous.strip() and previous != request.text:
+                turns.append({"role":"user", "content":previous})
+    if turns:
+        packet["prior_turns_unverified"] = turns
+    for field in ("constraints", "acceptance_criteria", "requirements"):
+        if extras.get(field):
+            packet[field] = extras[field]
+    # The execution report originates in the controller. User-supplied history
+    # is an unverified hint and must be reconciled against the active session.
+    prior = extras.get("prior_result_metadata") or {}
+    if isinstance(prior, dict):
+        report = prior.get("execution_report") or prior
+        if isinstance(report, dict) and report.get("continuation"):
+            packet["prior_attempt_to_inspect"] = report["continuation"]
+    pending = extras.get("pending_source_verification") or {}
+    if pending and target and workspace_bound and request.project_roots:
+        from tech_connector.services.prompt.prompt_task_splitter_service import split_prompt_clauses
+
+        if (pending.get("project_root") and Path(pending["project_root"]) == Path(request.project_roots[0])
+                and any(c.action == "validate" for c in split_prompt_clauses(request.text).clauses)):
+            checks = [row["text"] for row in pending.get("remaining") or []
+                      if row.get("text") and normalize_host(row.get("host")) == target]
+            if checks:
+                # Never credit a source revision as evidence of live host behavior.
+                packet["unverified_source_changes"] = {
+                    "checks_to_reconcile": checks,
+                    "files_to_reinspect": [Path(p).name for p in pending.get("revisions") or {}],
+                }
+    if not target:
+        unbound = {key: model_visible_development_facts(packet[key]) for key in _REQUEST_FACTS if key in packet}
+        return {"host": "", **unbound} if unbound else {}
+    return model_visible_development_facts(packet)
+
+
+_REQUEST_FACTS = ("constraints", "acceptance_criteria", "requirements", "prior_turns_unverified")
+
+
+def bind_development_facts(packet: dict, host: str) -> dict:
+    """Resolve late UI routing without attributing the previous app's selection to the new one."""
+    from tech_connector.services.universal_dcc_api_service import HOST_ALIASES, normalize_host
+
+    target = normalize_host(host)
+    if not packet or not target:
+        return {}
+    # Existing callers can supply host-neutral, already filtered observations.
+    if "host" not in packet or normalize_host(packet.get("host")) == target:
+        return dict(packet)
+    return {"host": target, "workspace_bound": False,
+            "host_aliases": sorted(name for name, key in HOST_ALIASES.items() if key == target),
+            **{key: packet[key] for key in _REQUEST_FACTS if key in packet}}
+
+
 def _active_editor_context(window: Any, current_file_path: str) -> dict[str, Any]:
     """Capture bounded, already-loaded editor state without reading from disk."""
 
@@ -51,7 +194,9 @@ def _active_editor_context(window: Any, current_file_path: str) -> dict[str, Any
 def should_prioritize_open_file_context(window: Any, text: str = "") -> bool:
     """Decide whether already-open editor files should get ranking weight."""
 
-    if explicitly_requests_open_file_context(text):
+    from tech_connector.services.file_scope_requirement_service import references_active_editor_context
+
+    if explicitly_requests_open_file_context(text) or references_active_editor_context(text):
         return True
     try:
         widget = getattr(window, "prioritize_open_file_context_checkbox", None)
@@ -129,6 +274,9 @@ def snapshot_from_window(window: Any, text: str = "") -> RequestContext:
         if current_diagnostics:
             captured_editor["diagnostics"] = current_diagnostics
         captured_editor["explicitly_attached"] = True
+        # A right-click attachment can outlive a tab switch. Its captured
+        # source path, not the new active tab, owns this submitted request.
+        current_file_path = str(captured_editor["path"])
     selection_text = str(captured_editor.get("selection_text") or "")[:12_000]
 
     roots: list[str] = []
@@ -246,6 +394,10 @@ def snapshot_from_window(window: Any, text: str = "") -> RequestContext:
         prior_result = getattr(window, "_last_engine_result_metadata", None)
         if isinstance(prior_result, dict):
             extras["prior_result_metadata"] = dict(prior_result)
+        pending = getattr(window, "_pending_source_verification", None)
+        if (pending and roots and pending.get("project_root")
+                and Path(pending["project_root"]) == Path(roots[0])):
+            extras["pending_source_verification"] = pending
     except Exception:
         pass
     # Language understanding needs the conversational turn that made words
@@ -256,7 +408,7 @@ def snapshot_from_window(window: Any, text: str = "") -> RequestContext:
         last_assistant = str(getattr(window, "last_assistant_output", "") or "").strip()
         transcript = str(getattr(window, "chat_history_raw", "") or "").strip()
         extras["conversation_turn_context"] = {
-            "previous_user_message": last_user[-3000:],
+            "previous_user_message": last_user,
             "previous_assistant_message": last_assistant[-5000:],
             "recent_transcript_excerpt": transcript[-8000:],
         }

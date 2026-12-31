@@ -185,9 +185,11 @@ def create_default_graph_operation_registry() -> GraphOperationRegistry:
     registry.register("character.ragdoll", _enter_ragdoll)
     registry.register("character.recover", _recover_ragdoll)
     registry.register("event.emit", _emit_gameplay_event)
+    registry.register("event.impact", _emit_surface_impact)
     registry.register("variable.set", _set_variable)
     registry.register("variable.add", _add_variable)
     registry.register("branch.greater", _branch_greater)
+    registry.register("logic.boolean_gate", _boolean_gate)
     registry.register("entity.spawn", _spawn_entity)
     registry.register("component.get_position", _get_component_position)
     registry.register("component.set_position", _set_component_position)
@@ -469,6 +471,21 @@ def _set_actor_velocity(
     actor["velocity"] = _finite_vector(velocity, 3, "Velocity")
 
 
+def _emit_surface_impact(
+    *, context: GraphExecutionContext, event: str, source: str = "", target: str = "",
+    surface: str = "", material: str = "", x: float = 0, y: float = 0, z: float = 0,
+    normal_x: float = 0, normal_y: float = 1, normal_z: float = 0, impulse: float = 0,
+) -> None:
+    if (not all(math.isfinite(v) for v in (x, y, z, normal_x, normal_y, normal_z, impulse))
+            or not any((normal_x, normal_y, normal_z)) or impulse < 0):
+        raise GraphExecutionError("invalid_contact", "Supply a surface normal and a nonnegative impulse.",
+                                  operation="event.impact")
+    _emit_gameplay_event(context=context, event=event, payload={
+        "source": source, "target": target, "surface": surface, "material": material,
+        "point": [x, y, z], "normal": [normal_x, normal_y, normal_z], "impulse": impulse,
+    })
+
+
 def _emit_gameplay_event(
     *,
     context: GraphExecutionContext,
@@ -531,6 +548,11 @@ def _branch_greater(*, context: GraphExecutionContext, name: str, threshold: flo
     return result
 
 
+def _boolean_gate(*, context: GraphExecutionContext, expression: str) -> bool:
+    from tech_connector.services.boolean_expression_service import boolean_program, evaluate_boolean_program
+    return evaluate_boolean_program(boolean_program(expression), _variables(context))
+
+
 def _spawn_entity(
     *, context: GraphExecutionContext, name: str, x: float = 0.0, y: float = 0.0, z: float = 0.0,
 ) -> str:
@@ -573,11 +595,18 @@ def _enter_ragdoll(
     muscle = float(muscle_strength)
     if not math.isfinite(muscle) or not 0.0 <= muscle <= 1.0:
         raise GraphExecutionError("invalid_muscle_strength", "Retained Muscle must be between zero and one.", operation="character.ragdoll")
-    ragdolls = context.metadata.setdefault("ragdolls", {})
-    ragdolls[skeleton_id] = {
+    poses = context.actors[actor_name].setdefault("ragdolls", {})
+    if poses.get(skeleton_id, {}).get("movement_locked"):
+        return
+    poses[skeleton_id] = {
         "target": actor_name, "phase": "entering" if blend > 0.0 else "ragdoll",
         "blend_seconds": blend, "muscle_strength": muscle, "movement_locked": True,
     }
+    # Preserve the first owner's legacy readout without letting a second
+    # character on the same source rig take over that actor's transitions.
+    legacy = context.metadata.setdefault("ragdolls", {})
+    if legacy.get(skeleton_id, {}).get("target", actor_name) == actor_name:
+        legacy[skeleton_id] = poses[skeleton_id]
     context.events.append({
         "event": "RagdollRequested", "payload": {"target": actor_name, "skeleton": skeleton_id},
         "authority": context.authority,
@@ -591,8 +620,9 @@ def _recover_ragdoll(
 ) -> None:
     actor_name = str(target).strip() or "Self"
     skeleton_id = str(skeleton).strip()
-    ragdolls = context.metadata.setdefault("ragdolls", {})
-    state = ragdolls.get(skeleton_id)
+    actor = context.actors.get(actor_name)
+    legacy = context.metadata.get("ragdolls", {}).get(skeleton_id)
+    state = actor.get("ragdolls", {}).get(skeleton_id, legacy) if actor is not None else None
     if not isinstance(state, dict) or state.get("target") != actor_name:
         raise GraphExecutionError("ragdoll_not_active", "Recover From Ragdoll needs a matching active character and skeleton.", operation="character.recover")
     state.update({
@@ -602,6 +632,9 @@ def _recover_ragdoll(
         "face_up_clip": str(face_up_clip), "face_down_clip": str(face_down_clip),
         "movement_locked": True,
     })
+    actor.setdefault("ragdolls", {})[skeleton_id] = state
+    if isinstance(legacy, dict) and legacy.get("target") == actor_name:
+        context.metadata["ragdolls"][skeleton_id] = state
     context.events.append({
         "event": "RagdollRecoveryStarted", "payload": {"target": actor_name, "skeleton": skeleton_id},
         "authority": context.authority,
@@ -613,11 +646,21 @@ def _set_runtime_ui_text(*, context: GraphExecutionContext, text: str) -> str:
     return str(text)
 
 
-def _set_facial_control(*, context: GraphExecutionContext, rig: str, control: str, value: Any) -> float:
+def _facial_state(context: GraphExecutionContext, actor: str) -> dict[str, Any]:
+    if not actor:
+        return context.metadata
+    if actor not in context.actors:
+        raise ValueError(f"Facial animation target does not exist: {actor}")
+    return context.actors[actor]
+
+
+def _set_facial_control(
+    *, context: GraphExecutionContext, rig: str, control: str, value: Any, actor: str = "",
+) -> float:
     amount = float(value)
     if not math.isfinite(amount):
         raise ValueError("Facial control values must be finite.")
-    controls = context.metadata.setdefault("facial_controls", {})
+    controls = _facial_state(context, actor).setdefault("facial_controls", {})
     controls.setdefault(str(rig), {})[str(control)] = amount
     return amount
 
@@ -627,7 +670,7 @@ def _look_at_facial_target(
     left_x: Any, left_y: Any, left_z: Any,
     right_x: Any, right_y: Any, right_z: Any,
     target_x: Any, target_y: Any, target_z: Any,
-    maximum_yaw: Any = 38.0, maximum_pitch: Any = 28.0,
+    maximum_yaw: Any = 38.0, maximum_pitch: Any = 28.0, actor: str = "",
 ) -> dict[str, Any]:
     """Solve binocular gaze and stage every related FACS control once.
 
@@ -652,20 +695,21 @@ def _look_at_facial_target(
         maximum_yaw=float(maximum_yaw), maximum_pitch=float(maximum_pitch),
     )
     evaluation = eye_gaze_facs_controls(solution)
-    controls = context.metadata.setdefault("facial_controls", {}).setdefault(rig_id, {})
+    state = _facial_state(context, actor)
+    controls = state.setdefault("facial_controls", {}).setdefault(rig_id, {})
     for side in ("L", "R"):
         for direction in ("in", "out", "up", "down"):
             controls[f"eye_look_{direction}_{side}"] = 0.0
     controls.update(evaluation["generated_controls"])
     # Replace one bounded diagnostic row per rig instead of accumulating a
     # per-frame history in long editor or packaged-player sessions.
-    context.metadata.setdefault("facial_gaze", {})[rig_id] = {
+    state.setdefault("facial_gaze", {})[rig_id] = {
         "target": [float(target_x), float(target_y), float(target_z)],
         "focus_distance": float(solution["focus_distance"]),
         "near_focus": bool(solution["near_focus"]),
         "controls": dict(evaluation["generated_controls"]),
     }
-    return context.metadata["facial_gaze"][rig_id]
+    return state["facial_gaze"][rig_id]
 
 
 def _play_audio(*, context: GraphExecutionContext, asset: str) -> None:

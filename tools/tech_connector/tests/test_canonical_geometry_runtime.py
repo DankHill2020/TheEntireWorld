@@ -47,3 +47,29 @@ def test_canonical_geometry_catalog_executes_through_api_and_prompts(tmp_path):
     assert "execute_canonical_geometry" in api.capability_contract()["canonical_geometry_operations"]
     assert native_editor_operation_catalog()["native.execute_canonical_geometry"].mutates_project is False
     assert native_editor_operation_from_text("Preview this point cloud") == "native.execute_canonical_geometry"
+
+
+def test_uv_query_resolves_corner_indices_and_rejects_invalid_references():
+    import pytest
+    from tech_connector.game_engine.runtime.canonical_geometry_runtime_service import execute_canonical_geometry
+
+    uv = {"name": "map", "coordinates": [[0, 0], [1, 0], [1, 1]], "face_vertex_indices": [2, 0, 1, 2]}
+    result = execute_canonical_geometry("tc.uv_layout", {"sets": [uv]}, {"corner_index": 3})
+    assert result["uv"] == [1, 1]
+    with pytest.raises(ValueError, match="UV"):
+        execute_canonical_geometry("tc.uv_layout", {"sets": [uv]}, {"set_name": "missing"})
+    uv["face_vertex_indices"][0] = 3
+    with pytest.raises(ValueError, match="UV"):
+        execute_canonical_geometry("tc.uv_layout", {"sets": [uv]}, {"corner_index": 0})
+
+
+def test_optional_topology_inspection_through_editor_api(tmp_path):
+    from tech_connector.game_engine.authoring.procedural_mesh_service import create_cube_mesh, mesh_to_data
+
+    api = TCEditorAPI(tmp_path, database=AssetDatabase(tmp_path / "geometry.sqlite3"))
+    mesh = api.create_canonical_geometry("tc.editable_mesh", "Part", properties={
+        "topology": mesh_to_data(create_cube_mesh((2, 4, 8)))
+    })
+    report = api.execute_canonical_geometry(mesh.asset_id, context={"inspect_topology": True})
+    assert report["inspection"]["components"][0]["collision"]["half_extents"] == [1, 2, 4]
+    assert "inspection" not in api.execute_canonical_geometry(mesh.asset_id)

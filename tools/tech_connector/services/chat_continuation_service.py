@@ -7,6 +7,7 @@ Qt widgets so routing authority stays in services.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import time
 import uuid
@@ -47,12 +48,15 @@ class ClarificationViewModel:
 
 
 def create_pending_continuation(result_metadata: dict[str, Any], context: RequestContext, *, message: str = "") -> PendingChatContinuation | None:
-    pending = dict(result_metadata.get("pending_clarification") or {})
+    pending = deepcopy(result_metadata.get("pending_clarification") or {})
     if not pending:
         return None
     clarification = dict(result_metadata.get("clarification") or {})
     pending.setdefault("route_decision", result_metadata.get("route_decision") or clarification.get("route_decision") or {})
     pending.setdefault("execution_request", result_metadata.get("dcc_request") or clarification.get("execution_request") or {})
+    signature = dict(result_metadata.get("continuation_context") or context_signature(context))
+    if pending.get("kind") == "confirmation":
+        signature["confirmation"] = _fingerprint(pending)
     return PendingChatContinuation(
         continuation_id=str(uuid.uuid4()),
         pending_clarification=pending,
@@ -60,7 +64,7 @@ def create_pending_continuation(result_metadata: dict[str, Any], context: Reques
         route_decision=dict(pending.get("route_decision") or {}),
         dispatch_request=dict(pending.get("execution_request") or {}),
         ui_controls=list(result_metadata.get("ui_controls") or clarification.get("ui_controls") or []),
-        context_signature=context_signature(context),
+        context_signature=signature,
     )
 
 
@@ -81,21 +85,49 @@ def continuation_view_model(continuation: PendingChatContinuation, *, message: s
 
 
 def context_signature(context: RequestContext) -> dict[str, Any]:
+    from os.path import normcase, normpath
+
+    def path(value):
+        return normcase(normpath(str(value))) if value else ""
+
     extras = context.extras or {}
+    editor = extras.get("active_editor") or {}
     return {
-        "project_roots": list(context.project_roots or []),
-        "current_file_path": context.current_file_path or "",
+        "project_roots": [path(root) for root in context.project_roots or ()],
+        "current_file_path": path(context.current_file_path),
         "index_state": context.index_state or "",
-        "dcc_host": extras.get("dcc_host") or extras.get("active_dcc_host") or "",
-        "selection_fingerprint": _fingerprint(extras.get("selected_objects") or extras.get("selected_actors") or []),
+        "dcc_host": extras.get("dcc_host") or extras.get("active_dcc_host") or extras.get("host_hint") or "",
+        "selection_fingerprint": _fingerprint({
+            "objects": extras.get("selected_objects"), "actors": extras.get("selected_actors"),
+            "application": extras.get("application_selection"), "text": context.selection_text,
+            "target": extras.get("active_target_lock"), "object": extras.get("active_scene_object"),
+            "symbol": extras.get("active_symbol"),
+        }),
+        "target_fingerprint": _fingerprint({
+            "editor": path(editor.get("path")), "buffer": editor.get("buffer_text"),
+            "partial": editor.get("buffer_truncated"), "host": extras.get("host_hint"),
+            "session_id": extras.get("session_id"), "port": extras.get("session_port"),
+            "ports": extras.get("dcc_session_ports"), "session": extras.get("host_session_snapshot"),
+            "native_asset": extras.get("active_native_asset_id"),
+            "selected_asset": extras.get("selected_native_asset_id"),
+        }),
     }
 
 
 def validate_continuation_context(continuation: PendingChatContinuation, context: RequestContext) -> dict[str, Any]:
     before = continuation.context_signature or {}
     now = context_signature(context)
+    pending = getattr(continuation, "pending_clarification", {}) or {}
+    if pending.get("kind") == "confirmation" or "confirmation" in before:
+        if before.get("confirmation") != _fingerprint(pending):
+            return {"status": "must_cancel_and_reroute", "reason": "The reviewed operation changed. Request a new preview."}
+        if before.get("current_file_path") != now["current_file_path"]:
+            return {"status": "must_cancel_and_reroute", "reason": "The reviewed file changed. Request a new preview."}
     if not before:
         return {"status": "safe_to_continue", "reason": ""}
+    if (before.get("dcc_host") != now["dcc_host"]
+            or before.get("target_fingerprint") != now["target_fingerprint"]):
+        return {"status": "must_cancel_and_reroute", "reason": "The host, editor or session changed. Refresh the request."}
     if before.get("project_roots") != now.get("project_roots"):
         return {"status": "must_cancel_and_reroute", "reason": "The active project changed."}
     target_file = str((continuation.dispatch_request or {}).get("file") or "")
@@ -152,8 +184,5 @@ def continuation_resume_prompt(
 
 
 def _fingerprint(value: Any) -> str:
-    if not value:
-        return ""
-    if isinstance(value, (list, tuple, set)):
-        return "|".join(str(item) for item in value)
-    return str(value)
+    from tech_connector.services.execution_journal import fingerprint
+    return fingerprint(value)

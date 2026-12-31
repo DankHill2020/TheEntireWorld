@@ -3,8 +3,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import os
+import tempfile
+from threading import RLock
 from pathlib import Path
 from typing import Any, Mapping
+
+
+_update_lock = RLock()
 
 
 class CapabilityTimeline:
@@ -15,15 +20,24 @@ class CapabilityTimeline:
         self.max_events = max(20, int(max_events))
 
     def append(self, event: Mapping[str, Any]) -> dict[str, Any]:
-        rows = self.events()
+        with _update_lock:
+            return self._append_event(event)
+
+    def _append_event(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        rows = self.events(limit=self.max_events)
         payload = dict(event)
         payload.setdefault("occurred_at", datetime.now(timezone.utc).isoformat())
         rows.append(payload)
         rows = rows[-self.max_events:]
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps(rows, indent=2, sort_keys=True, default=str), encoding="utf-8")
-        os.replace(temporary, self.path)
+        stream = tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False, mode="w", encoding="utf-8")
+        temporary = Path(stream.name)
+        try:
+            with stream:
+                json.dump(rows, stream, indent=2, sort_keys=True, default=str)
+            os.replace(temporary, self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
         return payload
 
     def events(self, *, program_id: str = "", limit: int = 100) -> list[dict[str, Any]]:

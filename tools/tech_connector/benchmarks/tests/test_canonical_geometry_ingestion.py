@@ -93,5 +93,95 @@ class CanonicalGeometryIngestionTests(unittest.TestCase):
             self.assertEqual(first.content_hash, second.content_hash)
 
 
+    def test_round_trip_rehydrates_edited_children_and_preserves_untranslated_data(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = AssetDatabase(root / "assets.sqlite3")
+            source_path = root / "props.obj"
+            source_path.write_text("# test", encoding="utf8")
+            source = SourceAssetService(root, db).ingest(source_path)
+            service = CanonicalGeometryService(root, db)
+            item = {
+                "source_id": "mesh:1", "name": "Plate",
+                "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "faces": [[0, 1, 2]],
+                "uv_sets": [{"name": "uv", "coordinates": [[0, 0], [1, 0], [0, 1]],
+                             "face_vertex_indices": [0, 1, 2]}],
+                "units": "cm", "host_data": {"driver": "source_only"},
+                "collision": {"mode": "box"}, "material_asset_ids": ["unresolved"],
+                "face_material_indices": [0],
+            }
+            receipt = service.ingest_dcc_geometry(source.asset_id, {"meshes": [item]})
+            self.assertTrue(any("host_data" in w for w in receipt.warnings))
+            mesh_id = receipt.source_to_asset["mesh:1"]
+            uv_id = service.properties(mesh_id)["uv_layout_asset_id"]
+            item["uv_sets"][0]["coordinates"][1] = [0.75, 0]
+            service.update(uv_id, {"sets": item["uv_sets"]})
+            service = CanonicalGeometryService(root, db)
+            result = service.export_mesh_document([mesh_id])
+            self.assertTrue(any("unresolved" in w for w in result["warnings"]))
+            for key, value in item.items():
+                self.assertEqual(result["meshes"][0][key], value)
+            second = service.ingest_dcc_geometry(source.asset_id, result, folder="Assets/Other")
+            self.assertEqual(service.export_mesh_document([second.source_to_asset["mesh:1"]]), result)
+
+    def test_preflight_rejects_bad_corner_maps_and_duplicate_ids_before_any_writes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = AssetDatabase(root / "assets.sqlite3")
+            source_path = root / "assembly.obj"
+            source_path.write_text("# test", encoding="utf8")
+            source = SourceAssetService(root, db).ingest(source_path)
+            service = CanonicalGeometryService(root, db)
+            item = {"source_id": "panel", "name": "Panel", "faces": [[0, 1, 2]],
+                    "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]]}
+            for bad in (item, dict(item, source_id="b", uv_sets=[{
+                "name": "uv", "coordinates": [[0, 1]], "face_vertex_indices": [0, 0, 8]
+            }]), dict(item, source_id="c", face_material_indices=[3])):
+                with self.assertRaises(ValueError):
+                    service.ingest_dcc_geometry(source.asset_id, {"meshes": [item, bad]})
+                self.assertFalse(list(root.rglob("*.editmesh.tcasset")))
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                service.ingest_dcc_geometry(source.asset_id, {
+                    "meshes": [item], "curves": [{"source_id": "panel", "degree": 1,
+                                                   "control_points": [[0, 0, 0], [1, 0, 0]]}]
+                })
+            self.assertFalse(list(root.rglob("*.editmesh.tcasset")))
+
+
+    def test_packed_uv_graph_preserves_material_slots_and_corner_data_through_round_trip(self):
+        from tech_connector.game_engine.authoring.procedural_generation_service import ProceduralPayload
+        from tech_connector.game_engine.authoring.procedural_geometry_advanced_service import evaluate_advanced_geometry_node
+        from tech_connector.game_engine.authoring.procedural_mesh_service import create_cube_mesh, mesh_to_data
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = AssetDatabase(root / "assets.sqlite3")
+            source_path = root / "part.obj"
+            source_path.write_text("# test", encoding="utf8")
+            source = SourceAssetService(root, db).ingest(source_path)
+            service = CanonicalGeometryService(root, db)
+            box = mesh_to_data(create_cube_mesh((2, 6, 8)))
+            box["face_material_indices"] = [0, 0, 1, 1, 0, 1]
+            box["material_asset_ids"] = ["a", "b"]
+            value = evaluate_advanced_geometry_node(
+                "mesh_generate_uv", "project", {"projection": "packed", "padding": 0.05},
+                [ProceduralPayload(meshes={"box": box})]
+            ).meshes["box"]
+            uv = value["uv_sets"][0]
+            self.assertEqual(len(uv["coordinates"]), 24)
+            self.assertEqual(uv["face_vertex_indices"], list(range(24)))
+            self.assertTrue(all(0 < min(pt) <= max(pt) < 1 for pt in uv["coordinates"]))
+            cells = {(int(u * 3), int(v * 3)) for u, v in uv["coordinates"]}
+            self.assertEqual(len(cells), 6)
+            self.assertNotIn("uv_sets", box)
+            receipt = service.ingest_dcc_geometry(source.asset_id, {"meshes": [value]})
+            exported = service.export_mesh_document([receipt.asset_ids[0]])["meshes"][0]
+            self.assertEqual(exported["uv_sets"], [uv])
+            self.assertEqual(exported["face_material_indices"], box["face_material_indices"])
+            self.assertEqual(exported["attributes"][0]["domain"], "corner")
+            self.assertEqual(exported["attributes"][0]["values"], uv["coordinates"])
+            self.assertEqual(value["vertices"], box["vertices"])
+
+
 if __name__ == "__main__":
     unittest.main()

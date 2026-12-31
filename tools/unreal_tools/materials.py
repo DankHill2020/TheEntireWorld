@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 from unreal_tools.assets import load_asset
 
@@ -23,6 +24,15 @@ def _asset_parts(asset_path):
     return package_path, asset_name
 
 
+def _parameter_matches(actual, expected):
+    if isinstance(expected, (int, float)):
+        return math.isclose(float(actual), float(expected), rel_tol=1e-6, abs_tol=1e-6)
+    return all(
+        math.isclose(float(getattr(actual, field)), float(getattr(expected, field)), rel_tol=1e-6, abs_tol=1e-6)
+        for field in ("r", "g", "b", "a")
+    )
+
+
 def _expression_row(unreal, expression):
     """
     Gets a serializable material-expression receipt.
@@ -38,7 +48,12 @@ def _expression_row(unreal, expression):
     }
     for property_name in ("parameter_name", "default_value"):
         try:
-            row[property_name] = expression.get_editor_property(property_name)
+            value = expression.get_editor_property(property_name)
+            if property_name == "parameter_name":
+                value = str(value)
+            elif all(hasattr(value, component) for component in ("r","g","b","a")):
+                value = [float(getattr(value, component)) for component in ("r","g","b","a")]
+            row[property_name] = value
         except Exception:
             pass
     return row
@@ -148,12 +163,15 @@ def inspect_material(asset_path):
             "expression": str(node.get_name()) if node else "",
             "output": str(library.get_material_property_input_node_output_name(material, material_property) or ""),
         }
+    expression_rows = [_expression_row(unreal, expression) for expression in expressions]
     return json.dumps({
         "ok": True,
         "asset_path": asset_path,
         "class_path": str(material.get_class().get_path_name()),
         "expression_count": len(expressions),
-        "expressions": [_expression_row(unreal, expression) for expression in expressions],
+        "expressions": expression_rows,
+        "parameter_defaults": {row["parameter_name"]:row["default_value"] for row in expression_rows
+                               if "parameter_name" in row and "default_value" in row},
         "property_inputs": properties,
     }, indent=2, default=str)
 
@@ -163,7 +181,7 @@ def create_material(asset_path, overwrite=False, dry_run=False):
     Creates a blank Material asset with save and registry readback.
 
     :param asset_path: destination Unreal material content path
-    :param overwrite: whether to delete the exact existing asset first
+    :param overwrite: whether to reuse the exact existing Material in place
     :param dry_run: whether to validate without mutation
     :return: JSON creation receipt
     """
@@ -186,8 +204,19 @@ def create_material(asset_path, overwrite=False, dry_run=False):
         receipt = json.loads(inspect_material(asset_path))
         receipt.update({"created": False, "status": "already_exists"})
         return json.dumps(receipt, indent=2, default=str)
-    if exists_before and overwrite and not unreal.EditorAssetLibrary.delete_asset(asset_path):
-        raise RuntimeError("Could not delete exact existing material: " + asset_path)
+    if exists_before and overwrite:
+        material = load_asset(unreal, asset_path)
+        if material is None or not isinstance(material, unreal.Material):
+            raise ValueError("Existing asset is not a Material: " + asset_path)
+        return json.dumps({
+            "ok": True,
+            "status": "reused_in_place",
+            "asset_path": asset_path,
+            "created": False,
+            "updated_in_place": True,
+            "saved": False,
+            "exists_after": True,
+        }, indent=2)
     material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
         asset_name,
         package_path,
@@ -252,6 +281,49 @@ def create_parameterized_pbr_material(
         }, indent=2)
 
     existed_before = bool(unreal.EditorAssetLibrary.does_asset_exist(asset_path))
+    if existed_before:
+        material = load_asset(unreal, asset_path)
+        if not isinstance(material, unreal.Material):
+            raise TypeError("Existing asset is not a Material: " + asset_path)
+        library = unreal.MaterialEditingLibrary
+        expressions = list(library.get_material_expressions(material) or [])
+        parameters = {}
+        for expression in expressions:
+            try:
+                parameters[str(expression.get_editor_property("parameter_name"))] = expression
+            except Exception:
+                pass
+        expected = {"BaseColor": unreal.MaterialExpressionVectorParameter, "Roughness": unreal.MaterialExpressionScalarParameter, "Metallic": unreal.MaterialExpressionScalarParameter}
+        if len(expressions) != 3 or any(not isinstance(parameters.get(name), cls) for name, cls in expected.items()):
+            raise ValueError("Existing Material does not match the requested PBR graph; inspect and plan its graph edit before replacement: " + asset_path)
+        requested = {"BaseColor": unreal.LinearColor(*(float(value) for value in color_values)), "Roughness": float(roughness), "Metallic": float(metallic)}
+        previous = {name: node.get_editor_property("default_value") for name, node in parameters.items()}
+        property_names = {"BaseColor": "MP_BASE_COLOR", "Roughness": "MP_ROUGHNESS", "Metallic": "MP_METALLIC"}
+        if any(library.get_material_property_input_node(material, getattr(unreal.MaterialProperty, property_name)) != parameters[name] for name, property_name in property_names.items()):
+            raise ValueError("Existing PBR graph wiring differs; inspect its graph before an edit: " + asset_path)
+        changed = any(not _parameter_matches(previous[name], value) for name, value in requested.items())
+        if not changed:
+            return json.dumps({"ok": True, "status": "already_satisfied", "asset_path": asset_path, "created": False, "updated": False, "graph_readback_verified": True}, indent=2)
+        if not overwrite:
+            raise ValueError("Existing Material parameters differ; overwrite=True is required for an in-place update: " + asset_path)
+        try:
+            with unreal.ScopedEditorTransaction("Tech Connector: Update PBR Material"):
+                material.modify()
+                for name, value in requested.items():
+                    parameters[name].modify()
+                    parameters[name].set_editor_property("default_value", value)
+                library.recompile_material(material)
+                inspection = json.loads(inspect_material(asset_path))
+                if not all((inspection["property_inputs"].get(name) or {}).get("connected") for name in ("MP_BASE_COLOR", "MP_ROUGHNESS", "MP_METALLIC")):
+                    raise RuntimeError("PBR graph outputs are disconnected")
+                if not unreal.EditorAssetLibrary.save_loaded_asset(material, False):
+                    raise RuntimeError("PBR parameter update could not be saved")
+        except Exception:
+            for name, value in previous.items():
+                parameters[name].set_editor_property("default_value", value)
+            library.recompile_material(material)
+            raise
+        return json.dumps({"ok": True, "status": "updated_in_place", "asset_path": asset_path, "created": False, "saved": True, "inspection": inspection}, indent=2, default=str)
     create_receipt = json.loads(create_material(asset_path, overwrite=overwrite))
     created = bool(create_receipt.get("created"))
     if existed_before and not overwrite:
@@ -424,9 +496,11 @@ def create_material_from_spec(
             "output_count": len(normalized_outputs),
         }, indent=2)
 
+    if unreal.EditorAssetLibrary.does_asset_exist(asset_path):
+        raise ValueError("An existing Material graph requires an explicit graph edit plan; it was left intact: " + asset_path)
     create_receipt = json.loads(create_material(asset_path, overwrite=overwrite))
     created = bool(create_receipt.get("created"))
-    if not created:
+    if not created and not overwrite:
         raise ValueError("Refusing to modify an existing Material without overwrite=True: " + asset_path)
     material = load_asset(unreal, asset_path)
     library = unreal.MaterialEditingLibrary

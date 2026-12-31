@@ -100,8 +100,16 @@ def test_public_and_editor_apis_expose_same_fx_debugger_contract(tmp_path):
     assert capabilities["runtime_source"] == "effect_world_from_properties"
     assert direct["schema"] == editor_result["schema"] == FX_DEBUG_SCHEMA
     assert editor.effect_debugger_capabilities() == capabilities
+    report = editor.inspect_effect_execution(asset_id, backend_order=("reference_cpu",))
+    assert report["metrics"]["effective_preview_backend"] == "reference_cpu"
+    assert report["metrics"]["execution_state"] == "pending"
+    assert any(p["backend_id"] == "reference_cpu" and p["available"] for p in report["providers"])
+    forced = editor.debug_effect_system(asset_id, frame_count=2, backend_order=("reference_cpu",))
+    assert all(f["execution"]["execution_backend"] == "reference_cpu" for f in forced["frames"])
+    assert forced["frames"][0]["execution"]["particle_count"] > 0
     assert {
         "effect_debugger_capabilities",
+        "inspect_effect_execution",
         "debug_effect_system",
         "inspect_effect_particles",
     } <= set(editor.capability_contract()["effect_operations"])

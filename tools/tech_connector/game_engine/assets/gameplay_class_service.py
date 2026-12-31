@@ -5,7 +5,6 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
@@ -22,6 +21,7 @@ from tech_connector.game_engine.runtime.graph_execution_service import (
     execute_graph_manifest,
 )
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .gameplay_foundation_service import FIELD_TYPES, validate_foundation_asset
@@ -99,9 +99,7 @@ class GameplayClassService:
         if self._would_create_inheritance_cycle(asset_id, parent_candidate):
             raise ValueError("Gameplay Class inheritance contains a cycle.")
         payload["properties"] = properties
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         dependencies: dict[str, str] = {}
         parent = str(properties.get("parent_class_id") or "")
         if parent and self.database.asset(parent) is not None:

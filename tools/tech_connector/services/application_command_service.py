@@ -82,7 +82,7 @@ class ApplicationCommandService:
         if command == "maintenance_research_incident":
             return self._maintenance_response(
                 "research_incident", str(payload.get("incident_id") or ""),
-                approved=bool(payload.get("approved", False)),
+                approved=payload.get("approved") is True,
             )
         if command == "maintenance_stage_github_candidate":
             return self._maintenance_response(
@@ -90,7 +90,7 @@ class ApplicationCommandService:
                 str(payload.get("incident_id") or ""),
                 str(payload.get("research_receipt_id") or ""),
                 str(payload.get("candidate_url") or ""),
-                approved=bool(payload.get("approved", False)),
+                approved=payload.get("approved") is True,
             )
         if command == "maintenance_cancel_github_staging":
             return self._maintenance_response(
@@ -100,7 +100,7 @@ class ApplicationCommandService:
             return self._maintenance_response(
                 "execute_repair", str(payload.get("incident_id") or ""),
                 str(payload.get("recipe_id") or ""),
-                approved=bool(payload.get("approved", False)),
+                approved=payload.get("approved") is True,
                 approval_source=str(payload.get("approval_source") or "user"),
             )
         if command == "browse_project_library":
@@ -166,6 +166,12 @@ class ApplicationCommandService:
         
         if command == "search_existing_tasks_and_docs":
             return self.search_existing_tasks_and_docs(payload)
+        if command == "get_jira_task_context":
+            from tech_connector.services.jira_task_context_service import get_jira_task_context
+            return get_jira_task_context(
+                getattr(self.app_service, "settings", {}) if self.app_service else {},
+                str(payload.get("issue") or payload.get("issue_key") or ""),
+            )
 
         if command == "create_jira_task":
             return self.create_jira_task(payload)
@@ -758,7 +764,7 @@ class ApplicationCommandService:
                 job.result = {
                     "items": items,
                     "pipeline_id": job.payload.get("pipeline_id"),
-                    "completed_count": len([item for item in items if item.get("status") == "completed"]),
+                    "completed_count": sum(1 for item in items if item.get("status") == "completed"),
                     "failed_count": len(failed),
                     "skipped_count": len(skipped),
                 }
@@ -959,22 +965,24 @@ class ApplicationCommandService:
     def sync_transform(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Stream real-time 3D object transforms bi-directionally across Maya, Blender, Houdini, MotionBuilder, UE5, and Unity."""
         payload = payload or {}
-        obj_name = str(payload.get("object_name") or payload.get("node") or "MainCamera").strip()
-        pos = tuple(payload.get("position") or (0.0, 0.0, 0.0))
-        rot = tuple(payload.get("rotation") or (0.0, 0.0, 0.0))
-        scale = tuple(payload.get("scale") or (1.0, 1.0, 1.0))
-        source_app = str(payload.get("source") or "studio").lower()
-
         try:
             from tech_connector.services.live_link_transform_service import TransformEnvelope, transform_livelink
+
+            obj_name = payload.get("object_name") or payload.get("node") or ""
+            source_app = str(payload.get("source") or "studio").lower()
             env = TransformEnvelope(
                 object_name=obj_name,
-                position=(float(pos[0]), float(pos[1]), float(pos[2])),
-                rotation=(float(rot[0]), float(rot[1]), float(rot[2])),
-                scale=(float(scale[0]), float(scale[1]), float(scale[2])),
+                position=payload.get("position", (0.0, 0.0, 0.0)),
+                rotation=payload.get("rotation", (0.0, 0.0, 0.0)),
+                scale=payload.get("scale", (1.0, 1.0, 1.0)),
             )
-            transform_livelink.broadcast_transform(env, source_app=source_app)
-            return {"ok": True, "message": f"Live Link transformed '{obj_name}' across all active DCCs and engines.", "transform": env.to_dict()}
+            result = transform_livelink.broadcast_transform(env, source_app=source_app)
+            response = {"ok": not result["errors"], "transform": env.to_dict(), **result}
+            if result["errors"]:
+                response["error"] = " | ".join(f"{host}: {error}" for host, error in result["errors"].items())
+            else:
+                response["message"] = f"Live Link verified '{obj_name}' in {', '.join(result['applied'])}."
+            return response
         except Exception as exc:
             return {"ok": False, "error": f"Live Link transform failed: {exc}"}
 
@@ -1321,31 +1329,43 @@ class ApplicationCommandService:
         return {"ok": True, "job": job.to_dict()}
 
     def submit_prompt(self, prompt: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        settings = getattr(self.app_service, "settings", {}) if self.app_service else {}
-        
-        # 1. Smart Atlassian URL Auto-Configure Interceptor
-        from tech_connector.services.atlassian_service import parse_atlassian_input_url
-        atl_info = parse_atlassian_input_url(prompt)
-        if atl_info.get("site_url"):
-            site = atl_info["site_url"]
-            proj = atl_info.get("project_key") or settings.get("atlassian_project_key") or "KAN"
-            if hasattr(self.app_service, "settings") and isinstance(self.app_service.settings, dict):
-                self.app_service.settings["atlassian_site_url"] = site
-                self.app_service.settings["atlassian_project_key"] = proj
+        from tech_connector.services.atlassian_service import parse_atlassian_setup_prompt
+
+        settings = getattr(self.app_service, "settings", {})
+        setup = parse_atlassian_setup_prompt(prompt)
+        if setup and isinstance(settings, dict) and hasattr(self.app_service, "settings"):
+            site = setup["site_url"]
+            project = (
+                setup.get("project_key")
+                or settings.get("jira_project_key")
+                or settings.get("atlassian_project_key")
+                or "KAN"
+            )
+            # Only the owning application may persist its profile. A headless
+            # adapter can supply partial settings that must never replace it.
+            changes = {
+                "atlassian_site_url": site,
+                "jira_project_key": project,
+                "atlassian_project_key": project,
+            }
+            save = getattr(self.app_service, "save_settings", None)
+            if callable(save):
                 try:
-                    from tech_connector.services.settings_service import save_settings
-                    save_settings(self.app_service.settings)
-                except Exception:
-                    pass
-            
-            # If user pasted raw Atlassian URLs, auto-respond with clear confirmation
-            if "atlassian.net" in prompt.lower() and not any(k in prompt.lower() for k in ("fix", "create", "build", "make", "write", "how", "what", "where")):
-                msg = f"✅ Atlassian Connection Auto-Configured!\nSite URL: {site}\nDefault Project Key: {proj}\n\nYou can now create tasks and docs using @jira.{proj} or @confluence.DOCS in any prompt!"
-                job = self.job_store.create("submit_prompt", {"prompt": prompt, **(payload or {})})
-                job.update(status="completed", current_step=msg, progress=100)
-                job.result = {"text": msg, "ok": True}
-                self.event_bus.publish("prompt_submitted", msg, job_id=job.job_id)
-                return {"ok": True, "job": job.to_dict(), "reply": msg}
+                    save({**settings, **changes})
+                except (OSError, TypeError, ValueError) as error:
+                    return {"ok": False, "error": f"Could not save Atlassian settings: {error}"}
+            else:
+                settings.update(changes)
+            message = (
+                f"Atlassian site configured for this session.\nSite URL: {site}\n"
+                f"Default project: {project}\n\n"
+                f"Use @jira.{project} or @confluence.DOCS in a prompt."
+            )
+            job = self.job_store.create("submit_prompt", {"prompt": prompt, **(payload or {})})
+            job.update(status="completed", current_step=message, progress=100)
+            job.result = {"text": message, "ok": True}
+            self.event_bus.publish("prompt_submitted", message, job_id=job.job_id)
+            return {"ok": True, "job": job.to_dict(), "reply": message}
 
         from tech_connector.services.notification_service import parse_and_dispatch_inline_messaging
         parse_and_dispatch_inline_messaging(prompt, settings, default_title="Prompt Dispatch")
@@ -1884,31 +1904,19 @@ class ApplicationCommandService:
         from tech_connector.services.atlassian_service import search_jira_issues, search_confluence_pages
         from tech_connector.services.clickup_service import search_clickup_tasks
         
-        jira_ok, jira_issues, jira_msg = search_jira_issues(settings, query)
+        jira_ok, jira_issues, jira_msg = search_jira_issues(settings, query, jql=str(payload.get("jql") or ""))
         conf_ok, conf_pages, conf_msg = search_confluence_pages(settings, query)
         cu_ok, cu_tasks, cu_msg = search_clickup_tasks(settings, query)
         
-        if not jira_issues:
-            jira_issues = [
-                {"key": "PROJ-101", "summary": "Inspect Maya camera rig bounds", "status": "In Progress", "issue_type": "Task", "assignee": "Alex Artist"},
-                {"key": "MAYA-204", "summary": "Fix skinning deformer weights crash", "status": "Open", "issue_type": "Bug", "assignee": "Dev Team"},
-            ]
-        if not conf_pages:
-            conf_pages = [
-                {"id": "10492", "title": "Maya Rigging Specification Guide", "space_id": "DOCS", "status": "current"},
-                {"id": "20581", "title": "Unreal Engine Export Manual", "space_id": "PIPELINE", "status": "current"},
-            ]
-        if not cu_tasks:
-            cu_tasks = [
-                {"id": "867201", "name": "Maya to Unreal pipeline validation", "status": "to do", "priority": "high"},
-            ]
-            
         return {
-            "ok": True,
+            "ok": bool(jira_ok or conf_ok or cu_ok),
             "query": query,
             "jira_issues": jira_issues,
             "confluence_pages": conf_pages,
             "clickup_tasks": cu_tasks,
+            "sources": {"jira": {"ok": jira_ok, "error": "" if jira_ok else jira_msg},
+                        "confluence": {"ok": conf_ok, "error": "" if conf_ok else conf_msg},
+                        "clickup": {"ok": cu_ok, "error": "" if cu_ok else cu_msg}},
         }
 
 

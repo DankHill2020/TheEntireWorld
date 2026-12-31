@@ -5,7 +5,50 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from functools import lru_cache
+from typing import Any, ClassVar
+
+from tech_connector.bridges.unreal.unreal_enhanced_input import VALUE_TYPES
+from tech_connector.services.unreal.unreal_operation_schemas import (
+    _blueprint_input_schema as _blueprint_input_schema,
+    _GRAPH_NODE_SELECTORS as _GRAPH_NODE_SELECTORS,
+    BLUEPRINT_GRAPH_SPEC_INPUT_SCHEMA as BLUEPRINT_GRAPH_SPEC_INPUT_SCHEMA,
+    _CUT_QUANTITIES as _CUT_QUANTITIES,
+    _material_graph_schema as _material_graph_schema,
+    _MATERIAL_INSTANCE_FIELDS as _MATERIAL_INSTANCE_FIELDS,
+    _material_instance_schema as _material_instance_schema,
+    _MATERIAL_SLOT_FIELDS as _MATERIAL_SLOT_FIELDS,
+    _material_slot_schema as _material_slot_schema,
+    _camera_cut_schema as _camera_cut_schema,
+)
+from tech_connector.services.unreal.unreal_operation_arguments import (
+    build_unreal_editable_character_fx_params as build_unreal_editable_character_fx_params,
+    parse_operation_arguments as _parse_operation_arguments,
+)
+from tech_connector.services.unreal.unreal_execution_steps import (
+    execution_steps as _execution_steps,
+    generate_gameplay_prototype_steps as generate_gameplay_prototype_steps,
+    explain_unreal_execution_plan as explain_unreal_execution_plan,
+)
+from tech_connector.services.unreal.unreal_operation_matching import (
+    _UNREAL_OPERATION_DOMAIN_TERMS as _UNREAL_OPERATION_DOMAIN_TERMS,
+    _bounded_api_key as _bounded_api_key,
+    explicit_operation as _explicit_operation,
+    rank_operations as _rank_operations,
+)
+
+# Core ships independently of the optional tools bundle. Reuse the same
+# domain IDs for discovery and contracts, checked against the wrapper in tests.
+_DOMAIN_ASSET_TERMS = (
+    ("widget_blueprint", r"\b(?:widget blueprint|umg|user widget)\b"),
+    ("pcg_graph", r"\b(?:pcg graph|procedural content generation graph)\b"),
+    ("behavior_tree", r"\bbehavio(?:u)?r tree\b"),
+    ("blackboard", r"\bblackboard(?: data| asset)?\b"),
+    ("level_sequence", r"\b(?:level sequence|sequencer asset|cinematic sequence)\b"),
+    ("metasound_source", r"\bmeta\s?sound(?: source)?\b"),
+)
+_DOMAIN_ASSET_TYPES = sorted(key for key, _ in _DOMAIN_ASSET_TERMS)
+_PATH_TEXT = {"type": "string", "minLength": 1, "pattern": r"\S"}
 
 PROJECT_SCAN_ASSET_CLASSES = [
     "Skeleton",
@@ -27,58 +70,51 @@ PROJECT_SCAN_ASSET_CLASSES = [
     "Texture2D",
 ]
 
-UNREAL_PROTOTYPE_VERBS = (
-    "prototype",
-    "create",
-    "implement",
-    "build",
-    "make",
-    "add",
-    "set up",
-    "setup",
-    "connect",
-    "attach",
-    "link",
-    "wire",
-    "bind",
+from tech_connector.services.unreal.unreal_prototype_requests import (
+    UNREAL_PROTOTYPE_VERBS as UNREAL_PROTOTYPE_VERBS,
+    UNREAL_PROTOTYPE_FEATURE_ALIASES as UNREAL_PROTOTYPE_FEATURE_ALIASES,
+    is_unreal_niagara_create_request as is_unreal_niagara_create_request,
+    build_unreal_niagara_create_params as build_unreal_niagara_create_params,
+    is_unreal_prototype_request as is_unreal_prototype_request,
+    infer_unreal_prototype_template as infer_unreal_prototype_template,
+    research_mode_from_settings as research_mode_from_settings,
+    build_unreal_prototype_params as build_unreal_prototype_params,
 )
 
-UNREAL_PROTOTYPE_FEATURE_ALIASES = {
-    "rock_climbing": (
-        "rock climbing",
-        "climbing",
-        "climb",
-        "ledge grab",
-        "mantle",
-        "mantling",
-    ),
-    "motion_matching_locomotion": ("motion matching", "pose search", "motion matched", "locomotion", "locomotion template"),
-    "combat_combo": ("combat combo", "combo attack", "melee combo", "attack chain", "combat", "combat template"),
-    "time_rewind": ("rewind", "time rewind", "personal rewind", "world rewind"),
-    "dash": ("dash", "air dash", "dodge"),
-    "interaction": ("interact", "interaction", "pickup", "usable"),
-}
 
-UNREAL_DEBUG_TERMS = (
-    "debug",
-    "diagnose",
-    "what is broken",
-    "what's broken",
-    "broken",
-    "fix",
-    "validate",
-    "errors",
-    "warnings",
-    "compile errors",
-    "not working",
-    "failing",
-    "full project",
-    "whole project",
+from tech_connector.services.unreal.unreal_debug_requests import (
+    UNREAL_DEBUG_TERMS as UNREAL_DEBUG_TERMS,
+    is_unreal_debug_request as is_unreal_debug_request,
+    extract_unreal_asset_paths as extract_unreal_asset_paths,
+    _select_unreal_asset_path as _select_unreal_asset_path,
+    _extract_blackboard_key_specs as _extract_blackboard_key_specs,
+    _extract_sequencer_key_specs as _extract_sequencer_key_specs,
+    build_unreal_debug_params as build_unreal_debug_params,
 )
 
 
 @dataclass(frozen=True)
 class UnrealOperation:
+    # The legacy wrappers distinguish scalar paths from arrays of paths.
+    # Explicit operation schemas and wrapper annotations take precedence.
+    untyped_required_schemas: ClassVar[dict[str, dict[str, Any]]] = {
+        name: _PATH_TEXT
+        for name in (
+            "anim_bp_path", "folder_path", "asset_path", "level_path", "skeleton_path",
+            "target_path", "blueprint_path", "skeletal_mesh_path", "character_blueprint_path",
+            "destination_path", "class_path", "object_path", "sound_wave_path", "row_struct_path",
+            "graph_path", "widget_blueprint_path", "behavior_tree_path", "blackboard_path",
+            "sequence_path", "animation_path", "ik_rig_path", "source_ik_rig_path",
+            "target_ik_rig_path", "retargeter_path", "rig_path", "anim_path", "anim_dict_path",
+            "bp_path", "map_path", "level_sequence_path", "uproject_path", "script_path",
+            "database_path", "control_rig_blueprint_path",
+        )
+    }
+    untyped_required_schemas.update({
+        name: {"type": "array", "items": _PATH_TEXT}
+        for name in ("montage_paths", "imported_paths", "animation_paths")
+    })
+
     key: str
     label: str
     function: str
@@ -89,9 +125,49 @@ class UnrealOperation:
     description: str = ""
     execution_mode: str = "host_native"
     delegation: dict[str, Any] = field(default_factory=dict)
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    idempotent: bool = False
+    inspection: dict[str, Any] = field(default_factory=dict)
+    context_read_safe: bool = False
+    preview: dict[str, Any] = field(default_factory=dict)
+    invocation_contract: dict[str, Any] = field(default_factory=dict)
+    script_globals: tuple[str, ...] | None = None
+    script_global_modules: dict[str, str] = field(default_factory=dict)
+
+
+def _spatial_game_inputs():
+    from tech_connector.services.spatial_game_service import game_design_schema
+
+    return _blueprint_input_schema(("design",), design=game_design_schema())
+
+
+def _physics_property_input(owner):
+    # These installed setters always save on success. Do not offer transient edits.
+    return _blueprint_input_schema(
+        ("asset_path", owner, "property_name", "value"),
+        value={"type": ["boolean", "number", "string", "array", "object", "null"]},
+        value_type={"type": "string"}, save={"type": "boolean", "const": True},
+    )
+
+
+_SNAPSHOT_TOKEN = r"rollback:[0-9]{8}T[0-9]{6}Z:[0-9a-f]{8}"
+
+_BLUEPRINT_GRAPH_CHECKS = (
+    "blueprint.development_context", "blueprint.compile", "blueprint.get_compile_errors",
+)
 
 
 UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
+    "script.run": UnrealOperation(
+        key="script.run", label="Unreal Reviewed Python",
+        function="tech_connector.bridges.unreal.unreal_dynamic_exec.run_reviewed_python",
+        required=("code",), mutates_project=True,
+        description="Run complete reviewed Python on the bound Unreal editor thread through the existing bridge. Each call has an isolated namespace; import dependencies and reacquire objects. Actor set_editor_property can reconstruct components even during PIE: reacquire components after such edits before changing them. Use inspected public APIs, actual result checks and explicit recovery. No implicit saving, retries or automatic scene rollback.",
+        input_schema={"type":"object","required":["code"],"properties":{
+            "code":{"type":"string","minLength":1,"maxLength":131072}},"additionalProperties":False},
+        script_globals=("unreal", "__name__"), script_global_modules={"unreal":"unreal"},
+        invocation_contract={"common":"Unreal actor set_editor_property may reconstruct components even during PIE. Reacquire component references after those editor-property changes before editing their geometry or state. Blueprint Transform inputs that reject inline defaults, including GameplayStatics SpawnTransform, can use a /Script/Engine.KismetMathLibrary:MakeTransform node with ReturnValue connected to that input."},
+    ),
     "anim_graph.add_state_machine": UnrealOperation(
         key="anim_graph.add_state_machine",
         label="Unreal Anim Graph Add State Machine",
@@ -168,7 +244,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="level.scan_loaded",
         label="Unreal Loaded Level Scan",
         function="unreal_tools.level.scan_loaded_level",
-        description="Return the current level, loaded actors, components, tags, selected actors, and streaming levels.",
+        description="Inspect the current level. Return loaded actors, components, tags, selected actors, streaming level dependencies with package and visibility, duplicate actor names and labels, and light component active/inactive state, intensity and visibility grouped by folder. Check inventory_complete and inspection_gaps. Excludes World Partition cells and other maps.",
     ),
     "navigation.open_content_browser": UnrealOperation(
         key="navigation.open_content_browser",
@@ -194,6 +270,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
     "navigation.load_level": UnrealOperation(
         key="navigation.load_level",
+        mutates_project=True,
         label="Unreal Load Level",
         function="unreal_tools.navigation.load_level",
         required=("level_path",),
@@ -212,8 +289,63 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Inspect Asset",
         function="unreal_tools.assets.inspect_asset",
         required=("asset_path",),
-        description="Return class, package, metadata, dependencies, references, tags, and asset-specific summary.",
+        optional={'allow_missing':False,'max_dependencies':128,'max_lods':8},
+        context_read_safe=True,
+        input_schema=_blueprint_input_schema(('asset_path',),allow_missing={'type':'boolean'},
+            max_dependencies={'type':'integer','minimum':0,'maximum':256},max_lods={'type':'integer','minimum':1,'maximum':32}),
+        description="Read exact asset registry identity, native type/lookup, bounded metadata/dependencies and StaticMesh LOD counts, reductions, screen sizes, bounds and materials. Does not build, compile, save, open an editor or switch levels. Unknown paths return a missing observation only with allow_missing=True. No full vertex/topology fingerprints; other asset implementations need focused inspection.",
     ),
+    'level.preview_procedural_mesh_save': UnrealOperation(
+        key='level.preview_procedural_mesh_save',label='Unreal Read Level and Generated Mesh Before Saving',
+        function='unreal_tools.procedural_mesh_persistence.preview_procedural_mesh_save',
+        required=('level_path','actor_name','component_name'),context_read_safe=True,
+        input_schema=_blueprint_input_schema(('level_path','actor_name','component_name')),
+        description='Read and bind an exact existing /Game level package and a native Actor-owned procedural instance component. No save or level changes. Blueprint-created components and external actors are not supported.'),
+    'level.save_procedural_mesh': UnrealOperation(
+        key='level.save_procedural_mesh',label='Unreal Save Generated Mesh in the Reviewed Level',
+        function='unreal_tools.procedural_mesh_persistence.save_procedural_mesh_level',
+        required=('level_path','actor_name','component_name','expected_context_fingerprint'),mutates_project=True,
+        input_schema=_blueprint_input_schema(('level_path','actor_name','component_name','expected_context_fingerprint')),
+        preview={'operation':'level.preview_procedural_mesh_save','prepare_in_plan':True,'require_plan_binding':True,
+            'fingerprint_parameter':'expected_context_fingerprint','result_path':'result.context_fingerprint',
+            'identity_parameters':['level_path','actor_name','component_name']},
+        inspection={'operation':'level.inspect_procedural_mesh_save','result_params':{'audit':'result.audit'},
+                    'assertions':{'ok':{'equals':True}}},
+        description='Save the exact reviewed open level with its generated native procedural mesh sections. Writes the whole named level package, not any other dirty package. Does not rebuild geometry, switch levels, start Play, or qualify a cooked build.'),
+    'level.inspect_procedural_mesh_save': UnrealOperation(
+        key='level.inspect_procedural_mesh_save',label='Unreal Verify Saved Level File and Unchanged Sections',
+        function='unreal_tools.procedural_mesh_persistence.inspect_procedural_mesh_save',required=('audit',),context_read_safe=True,
+        input_schema={'type':'object','required':['audit'],'properties':{'audit':{'type':'object'}},'additionalProperties':False},
+        description='Read the saved file digest and live native section fingerprints from the approved writer audit; no editing, reopening or Play.'),
+    'assets.preview_static_mesh_lods': UnrealOperation(
+        key='assets.preview_static_mesh_lods',label='Unreal Preview Batch Static Mesh LODs',
+        function='unreal_tools.static_mesh_lods.preview_static_mesh_lods',required=('asset_paths',),context_read_safe=True,
+        input_schema={'type':'object','required':['asset_paths'],'properties':{'asset_paths':{'type':'array','minItems':1,'maxItems':8,'items':{'type':'string','minLength':1}}},'additionalProperties':False},
+        description='Read exact existing project StaticMeshes, identities, source geometry revisions, native reduction/build settings, screens and authored materials. Returns context_fingerprint without editing, building, saving or changing levels. Bounded to 8 meshes and 100,000 triangle corners plus vertices.'),
+    'assets.configure_static_mesh_lods': UnrealOperation(
+        key='assets.configure_static_mesh_lods',label='Unreal Generate Verified Batch Static Mesh LODs',
+        function='unreal_tools.static_mesh_lods.configure_static_mesh_lods',
+        required=('asset_paths','triangle_ratios','screen_sizes','expected_context_fingerprint'),mutates_project=True,
+        input_schema={'type':'object','required':['asset_paths','triangle_ratios','screen_sizes','expected_context_fingerprint'],
+            'properties':{'asset_paths':{'type':'array','minItems':1,'maxItems':8,'items':{'type':'string','minLength':1}},
+                'triangle_ratios':{'type':'array','minItems':1,'maxItems':8,'items':{'type':'number','exclusiveMinimum':0,'maximum':1}},
+                'screen_sizes':{'type':'array','minItems':1,'maxItems':8,'items':{'type':'number','exclusiveMinimum':0,'maximum':1}},
+                'expected_context_fingerprint':{'type':'string','minLength':1}},'additionalProperties':False},
+        preview={'operation':'assets.preview_static_mesh_lods','prepare_in_plan':True,'fingerprint_parameter':'expected_context_fingerprint',
+            'result_path':'result.context_fingerprint','identity_parameters':['asset_paths']},
+        inspection={'operation':'assets.inspect_static_mesh_lods','result_params':{'audit':'result.audit'},'assertions':{'ok':{'equals':True}}},
+        invocation_contract={'common':'Generates actual static-mesh LOD geometry for every asset_paths target using the same triangle_ratios and manual screen_sizes. Ratios start at 1 for unchanged LOD0 and decrease; each array describes 1-8 LODs. Verifies actual rendered triangle reduction and screens, exact LOD0 geometry/build settings and authored material assignments/overrides. Proves recovery on temporary geometry before editing, restores changed targets on failure, and returns a bounded native undo checkpoint and audit. No saves, level changes or unrelated mesh edits. Native automatic UV-density recalculation is allowed; authored density overrides are preserved.'},
+        description='Apply the same real autogenerated static-mesh LOD profile to 1-8 existing project meshes, with manual screen thresholds and actual geometry-reduction verification. Preserve LOD0 geometry, authored materials, unrelated assets and the current level. Ratios are fractions (100%,50%,25% means [1,0.5,0.25]). Always leaves changes unsaved. Uses a controller-prepared preview revision, checkpoint, verified rollback/undo and separate inspection. Requires the native bridge unsaved-reflection capability and an exactly recoverable source profile; rejects stale or oversized geometry before edits.'),
+    'assets.inspect_static_mesh_lods': UnrealOperation(
+        key='assets.inspect_static_mesh_lods',label='Unreal Inspect Verified Batch Static Mesh LODs',
+        function='unreal_tools.static_mesh_lods.inspect_static_mesh_lods',required=('audit',),
+        input_schema={'type':'object','required':['audit'],'properties':{'audit':{'type':'object'}},'additionalProperties':False},
+        description='Independently read actual LOD counts, geometry reduction, screen thresholds, LOD0 geometry/build state and authored materials using the writer audit and live checkpoint. Refuses changed assets or altered audit profiles. Does not generate, pose, save or change levels.'),
+    'assets.undo_static_mesh_lods': UnrealOperation(
+        key='assets.undo_static_mesh_lods',label='Unreal Undo Batch Static Mesh LODs',
+        function='unreal_tools.static_mesh_lods.undo_static_mesh_lods',required=('checkpoint_id',),mutates_project=True,
+        input_schema=_blueprint_input_schema(('checkpoint_id',)),
+        description='Restore the exact recoverable source LOD geometry, build/reduction settings, screen sizes/mode and full material state from a bounded native checkpoint. Refuse later changes. Return a checkpoint for redo. No saves or level changes; the two-entry cache expires with the host or eviction.'),
     "blueprint.scan": UnrealOperation(
         key="blueprint.scan",
         label="Unreal Scan Blueprint",
@@ -225,17 +357,86 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="blueprint.assess_features",
         label="Unreal Assess Blueprint Features",
         function="tech_connector.bridges.unreal.unreal_blueprint_inspection.assess_blueprint_features",
-        optional={"asset_path": "", "feature_query": "", "max_related_blueprints": 8},
+        optional={"asset_path": "", "feature_query": "", "max_related_blueprints": 12},
         description="Trace read-only feature and ability evidence through the active Blueprint, Blueprint parents, and referenced managers.",
+    ),
+    "blueprint.development_context": UnrealOperation(
+        key="blueprint.development_context",
+        label="Unreal Blueprint Development Context",
+        function="tech_connector.bridges.unreal.unreal_development_context.collect_blueprint_development_context",
+        optional={"asset_path": "", "query": "", "max_assets": 12, "max_chars": 14000, "graph_names": None, "allow_missing": False},
+        input_schema=_blueprint_input_schema(asset_path={"type": "string"}, query={"type": "string"},
+            max_assets={"type": "integer", "minimum": 1, "maximum": 24}, max_chars={"type": "integer", "minimum": 2000, "maximum": 48000},
+            graph_names={"type": ["array", "null"], "items": {"type": "string"}}, allow_missing={"type": "boolean"}),
+        description="Read actual Blueprint inheritance, components, variable defaults, related Blueprint implementations and revision fingerprints. Request exact graph_names for node/pin/link evidence before editing. Does not open editors or compile/save assets.",
+    ),
+    "level.create_replay_room": UnrealOperation(
+        key="level.create_replay_room",label="Create Playable Replay Puzzle Room",
+        function="unreal_tools.replay_room.create_replay_room",
+        required=("map_path","player_blueprint","echo_mesh","echo_material","plate_a_tag","plate_b_tag","echo_tag","exit_tag"),
+        optional={"plate_distance":480.0},mutates_project=True,
+        input_schema=_blueprint_input_schema(("map_path","player_blueprint","echo_mesh","echo_material","plate_a_tag","plate_b_tag","echo_tag","exit_tag"),
+            **{k:{"type":"string"} for k in ("map_path","player_blueprint","echo_mesh","echo_material","plate_a_tag","plate_b_tag","echo_tag","exit_tag")},
+            plate_distance={"type":"number","minimum":300,"maximum":1200}),
+        description="Create a new editable room with a possessed character, a skinned echo, two tagged pressure plates, lighting, and a physical exit. Requires the replay and gate components on the player.",
+    ),
+    "blueprint.author_paired_gate": UnrealOperation(
+        key="blueprint.author_paired_gate",label="Author Paired Pressure Plate Exit",
+        function="unreal_tools.replay_graph.author_paired_gate",
+        required=("asset_path","replay_path","plate_a_tag","plate_b_tag","exit_tag","echo_tag"),
+        optional={"plate_radius":115.0,"exit_radius":60.0,"restart_key":"R","save":False},
+        input_schema=_blueprint_input_schema(("asset_path","replay_path","plate_a_tag","plate_b_tag","exit_tag","echo_tag"),
+            **{k:{"type":"string"} for k in ("asset_path","replay_path","plate_a_tag","plate_b_tag","exit_tag","echo_tag","restart_key")},
+            plate_radius={"type":"number","exclusiveMinimum":0}, exit_radius={"type":"number","exclusiveMinimum":0}, save={"type":"boolean"}),
+        mutates_project=True,
+        description="Author an actor component Blueprint that gates a tagged physical exit on two different occupants (player and active replay), detects a win and restarts the loaded level.",
+    ),
+    "blueprint.author_path_echo": UnrealOperation(
+        key="blueprint.author_path_echo", label="Author Recorded Transform Echo",
+        function="unreal_tools.replay_graph.author_path_echo",
+        required=("asset_path","recorder_path","echo_tag"), optional={"hold_seconds":8.0,"anchor_key":"Q","save":False},
+        input_schema=_blueprint_input_schema(("asset_path","recorder_path","echo_tag"),
+            asset_path={"type":"string"},recorder_path={"type":"string"},echo_tag={"type":"string"},
+            hold_seconds={"type":"number","minimum":0.1,"maximum":120},anchor_key={"type":"string"},save={"type":"boolean"}),
+        mutates_project=True,
+        description="Build an editable actor component Blueprint to play recorded transforms forward on one tagged actor after a compatible owner's Personal Rewind ends. Hold the final location for hold_seconds.",
+    ),
+    "blueprint.bind_animation_blueprint": UnrealOperation(
+        key="blueprint.bind_animation_blueprint",
+        label="Unreal Bind Skeletal Mesh to Animation Blueprint",
+        function="unreal_tools.blueprint_anim_binding.bind_animation_blueprint",
+        required=("blueprint_path", "component_name", "anim_blueprint_path"),
+        optional={"save": False}, mutates_project=True, idempotent=True,
+        input_schema=_blueprint_input_schema(("blueprint_path", "component_name", "anim_blueprint_path"),
+            component_name={"type": "string"}, anim_blueprint_path={"type": "string",
+                "description": "Exact Animation Blueprint package path as supplied by the user, e.g. /Game/Anims/ABP_Run. Supply the asset package, without a generated class suffix."}, save={"type": "boolean"}),
+        inspection={"operation": "blueprint.inspect_animation_binding",
+            "identity_params": ["blueprint_path", "component_name"],
+            "params": {"blueprint_path": "blueprint_path", "component_name": "component_name"},
+            "checks": {"anim_blueprint_path": "anim_blueprint_path"}, "per_stage": True},
+        description="Assign an existing Animation Blueprint to one exact skeletal mesh component owned by the target Blueprint. Verifies matching skeleton, recompiles and reads back the binding. Does not edit the Animation Blueprint or component defaults outside the target package.",
+    ),
+    "blueprint.inspect_animation_binding": UnrealOperation(
+        key="blueprint.inspect_animation_binding",
+        label="Unreal Inspect Skeletal Mesh Animation Binding",
+        function="unreal_tools.blueprint_anim_binding.inspect_animation_binding",
+        required=("blueprint_path", "component_name"), context_read_safe=True,
+        input_schema=_blueprint_input_schema(("blueprint_path", "component_name"), component_name={"type": "string"}),
+        description="Read the exact compiled animation class assigned to one target-owned skeletal mesh component. Does not compile or edit.",
     ),
     "blueprint.add_component": UnrealOperation(
         key="blueprint.add_component",
         label="Unreal Add Blueprint Component",
         function="unreal_tools.blueprint.add_component",
         required=("blueprint_path", "component_class", "component_name"),
-        optional={"asset_path": "", "attach_bone": "", "socket_name": "", "save": True},
+        optional={"asset_path": "", "attach_bone": "", "socket_name": "", "save": True, "parent_component": ""},
+        input_schema=_blueprint_input_schema(('blueprint_path','component_class','component_name'),
+            component_class={'type':'string'},component_name={'type':'string'},asset_path={'type':'string'},
+            attach_bone={'type':'string'},socket_name={'type':'string'},save={'type':'boolean'},
+            parent_component={'type':'string', 'description':'Exact existing SceneComponent variable on this Blueprint.'}),
         mutates_project=True,
-        description="Add a Blueprint-authored component with SubobjectData compile/save readback.",
+        description="Add a Blueprint component with compile/save readback. For scene hierarchy use parent_component. "
+                    "attach_bone and socket_name specify sockets only. Existing components cannot be reparented here.",
     ),
     "input.create_action": UnrealOperation(
         key="input.create_action",
@@ -244,7 +445,34 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         required=("asset_path",),
         optional={"value_type": "boolean", "description": "", "save": True, "dry_run": False},
         mutates_project=True,
-        description="Create or validate an Enhanced Input Action and verify its saved asset state.",
+        input_schema=_blueprint_input_schema(("asset_path",),
+            value_type={"type":"string","description":"Boolean, Axis1D, Axis2D or Axis3D. No suffixes.",
+                        "pattern": "^("+"|".join("".join(
+                            f"[{c}{c.upper()}]" if c.isalpha() else c for c in s)
+                            for s in VALUE_TYPES)+"|[aA][xX][iI][sS]_[123][dD])$"}, description={"type":"string"},
+            save={"type":"boolean"}, dry_run={"type":"boolean"}),
+        invocation_contract={"related_operations":["input.create_mapping_context","input.add_mapping",
+                                                   "input.inspect_mapping_context"],
+                             "common":"Create one InputAction asset and check the reloaded value type. "
+                                      "A separate InputMappingContext owns the bindings."},
+        description="Create or validate an Enhanced Input Action (IA) and verify its saved asset state.",
+    ),
+    "input.create_mapping_context": UnrealOperation(
+        key="input.create_mapping_context", label="Unreal Create Input Mapping Context",
+        function="tech_connector.bridges.unreal.unreal_enhanced_input.create_mapping_context",
+        required=("asset_path",), optional={"save": True, "dry_run": False},
+        mutates_project=True, idempotent=True,
+        input_schema=_blueprint_input_schema(("asset_path",),save={"type":"boolean"},dry_run={"type":"boolean"}),
+        invocation_contract={"related_operations":["input.create_action","input.add_mapping",
+                                                   "input.inspect_mapping_context"]},
+        description="Create and save an Enhanced Input Mapping Context (IMC) or validate its identity without replacing existing bindings.",
+    ),
+    "input.inspect_mapping_context": UnrealOperation(
+        key="input.inspect_mapping_context", label="Unreal Inspect Input Mapping Context",
+        function="tech_connector.bridges.unreal.unreal_enhanced_input.inspect_mapping_context",
+        required=("mapping_context_path",), context_read_safe=True,
+        input_schema=_blueprint_input_schema(("mapping_context_path",)),
+        description="Read every default Enhanced Input key binding, action path, value type, invalid action and duplicate count.",
     ),
     "input.add_mapping": UnrealOperation(
         key="input.add_mapping",
@@ -253,6 +481,14 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         required=("mapping_context_path", "action_path", "key_name"),
         optional={"save": True, "dry_run": False},
         mutates_project=True,
+        idempotent=True,
+        input_schema=_blueprint_input_schema(("mapping_context_path","action_path","key_name"),
+                                             save={"type":"boolean"},dry_run={"type":"boolean"}),
+        invocation_contract={"related_operations":["input.create_action","input.create_mapping_context",
+                                                   "input.inspect_mapping_context"],
+                             "common":"Requires an existing IMC and action. Add the named key once, "
+                                      "or verify the binding already exists exactly once. dry_run checks "
+                                      "would_add without changing the context."},
         description="Idempotently add and verify a key mapping in an Enhanced Input Mapping Context.",
     ),
     "gameplay.create_stamina_component": UnrealOperation(
@@ -271,6 +507,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
     "gameplay.validate_stamina_feature": UnrealOperation(
         key="gameplay.validate_stamina_feature",
+        mutates_project=True,
         label="Unreal Validate Stamina Feature",
         function="tech_connector.bridges.unreal.unreal_stamina_sprint_feature.validate_stamina_feature",
         description="Compile and read back stamina variables, functions, component, input mappings, and graph layout.",
@@ -373,6 +610,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Set Physics Body Property",
         function="unreal_tools.physics.set_body_property",
         required=("asset_path", "body_name", "property_name", "value"),
+        input_schema=_physics_property_input("body_name"),
         optional={"save": True, "value_type": "auto"},
         mutates_project=True,
         description="Set a common tunable property on a PhysicsAsset body instance, such as mass or damping.",
@@ -382,6 +620,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal List Physics Bodies",
         function="unreal_tools.physics.list_bodies",
         required=("asset_path",),
+        context_read_safe=True,
+        input_schema=_blueprint_input_schema(('asset_path',)),
         description="List discovered bodies in a PhysicsAsset along with likely editable fields.",
     ),
     "physics.list_constraints": UnrealOperation(
@@ -389,6 +629,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal List Physics Constraints",
         function="unreal_tools.physics.list_constraints",
         required=("asset_path",),
+        context_read_safe=True,
+        input_schema=_blueprint_input_schema(('asset_path',)),
         description="List discovered constraints in a PhysicsAsset along with likely editable fields.",
     ),
     "physics.set_constraint_property": UnrealOperation(
@@ -396,6 +638,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Set Physics Constraint Property",
         function="unreal_tools.physics.set_constraint_property",
         required=("asset_path", "constraint_name", "property_name", "value"),
+        input_schema=_physics_property_input("constraint_name"),
         optional={"save": True, "value_type": "auto"},
         mutates_project=True,
         description="Set a common tunable property on a PhysicsAsset constraint instance, such as disable_collision or motion mode.",
@@ -405,6 +648,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Set Physics Profile Property",
         function="unreal_tools.physics.set_profile_property",
         required=("asset_path", "profile_name", "property_name", "value"),
+        input_schema=_physics_property_input("profile_name"),
         optional={"save": True, "value_type": "auto"},
         mutates_project=True,
         description="Set a tunable property on a PhysicsAsset profile when exposed through editor reflection.",
@@ -413,17 +657,65 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="blueprint.create_from_template",
         label="Unreal Blueprint From Template",
         function="unreal_tools.blueprint.create_from_template",
+        input_schema=_blueprint_input_schema(("template", "asset_path"),
+            template={"type": "string", "enum": ["actor", "character", "locomotion", "climbing", "animation_child"],
+                "x-user-literals": {"actor": r"\b(?:create|build|make)\s+(?:an?\s+)?(?:new\s+)?Actor\s+Blueprint\b",
+                                    "character": r"\b(?:create|build|make)\s+(?:an?\s+)?(?:new\s+)?Character\s+Blueprint\b"},
+                "description": "Use actor for an Actor Blueprint or character for a Character Blueprint. Use animation_child with parent_class set to an existing Animation Blueprint package to inherit its skeleton and graphs."},
+            asset_path={"type": "string"}, parent_class={"type": "string"},
+            require_new={"type": "boolean",
+                "description": "Reject an occupied destination without editing or saving its asset."},
+            parameters={"type": "object", "additionalProperties": False},save={"type":"boolean"}),
+        idempotent=True,
         required=("template", "asset_path"),
-        optional={"parent_class": "", "parameters": {}},
+        optional={"parent_class": "", "parameters": {}, "save": True, "require_new": False},
         mutates_project=True,
-        description="Create a Blueprint from a controlled template rather than raw generated graph edits.",
+        description="Create or load a Blueprint subclass and compile it. Template selects the parent. "
+                    "No custom components, variables, event handlers or gameplay logic are authored.",
+        invocation_contract={"declaration_only": True, "inherits_from": "parent_class",
+                             "assembly": {
+                                 "authoring_subjects": ["Actor Blueprint", "Character Blueprint",
+                                                        "reusable actor", "reusable Blueprint"],
+                                 "part_subjects": ["SceneComponent", "StaticMeshComponent", "SkeletalMeshComponent",
+                                                   "CameraComponent", "SpringArmComponent", "AudioComponent",
+                                                   "PointLightComponent", "SpotLightComponent", "BoxComponent",
+                                                   "SphereComponent", "CapsuleComponent", "collision box",
+                                                   "box collider", "box collision", "sphere collision",
+                                                   "capsule collision", "spring arm"],
+                                 "related_operations": ["blueprint.add_component", "blueprint.development_context",
+                                                        "blueprint.create_variable", "blueprint.apply_graph_spec"],
+                             },
+                             "common": "Creates or loads the subclass and compiles it. For custom behavior "
+                                       "use separate component, member and graph authoring calls. A subsequent "
+                                       "edit needs its own compilation and inspection."},
     ),
     "blueprint.compile": UnrealOperation(
         key="blueprint.compile",
         label="Unreal Compile Blueprint",
         function="unreal_tools.blueprint.compile_blueprint",
         required=("asset_path",),
-        description="Compile a Blueprint and return compiler errors/warnings.",
+        optional={"save": None},
+        input_schema=_blueprint_input_schema(("asset_path",), save={"type": ["boolean", "null"]}),
+        mutates_project=True,
+        description="Compile a Blueprint and check its status. Standalone compilation does not save by default. A batch can save its edits once on success.",
+    ),
+    "gameplay.create_spatial_game": UnrealOperation(
+        key="gameplay.create_spatial_game", label="Unreal Create Playable Spatial Game",
+        function="unreal_tools.spatial_game.create_game", required=("design",),
+        input_schema=_spatial_game_inputs(), mutates_project=True,
+        description="Create one new top-down arena map with a playable pawn, trigger actors, "
+                    "score, timed outcomes, restart controls and a HUD. Requires the TCSpatialGame "
+                    "runtime plugin. The map title determines a new path. Existing assets are refused.",
+        inspection={"operation": "gameplay.inspect_spatial_game", "per_stage": True,
+                    "checks": {"design": "design"}, "assertions": {"saved": {"equals": True}}},
+        invocation_contract={"related_operations": ["gameplay.inspect_spatial_game", "runtime.pie_begin",
+            "runtime.pie_status", "runtime.inject_key", "runtime.inspect_spatial_game", "runtime.pie_end"]},
+    ),
+    "gameplay.inspect_spatial_game": UnrealOperation(
+        key="gameplay.inspect_spatial_game", label="Unreal Inspect Spatial Game Map",
+        function="unreal_tools.spatial_game.inspect_game", context_read_safe=True,
+        description="Read the active editor map's saved state, player, rules, HUD binding and "
+                    "placed trigger definitions. Gameplay must be verified in Play in Editor.",
     ),
     "gameplay.prototype_from_template": UnrealOperation(
         key="gameplay.prototype_from_template",
@@ -436,6 +728,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
     "validate.references": UnrealOperation(
         key="validate.references",
+        mutates_project=True,
         label="Unreal Validate References",
         function="unreal_tools.validate.references",
         optional={"paths": [], "compile_blueprints": True, "save": False},
@@ -456,10 +749,10 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
     "rollback.latest": UnrealOperation(
         key="rollback.latest",
-        label="Unreal Rollback Latest Operation",
+        label="Unreal Inspect Most Recent Rollback Journal Entry",
         function="unreal_tools.rollback.latest",
-        mutates_project=True,
-        description="Rollback the latest tracked safe operation when the Unreal side supports rollback data.",
+        context_read_safe=True,
+        description="Read the latest entry in the current Unreal project's rollback journal without changing assets.",
     ),
     "rollback.record_asset_snapshot": UnrealOperation(
         key="rollback.record_asset_snapshot",
@@ -468,15 +761,18 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         required=("asset_path",),
         optional={"reason": "", "operation": "", "metadata": {}},
         mutates_project=True,
-        description="Duplicate an asset into the rollback journal before a bounded mutation.",
+        description="Record an asset snapshot and verify the saved copy before relying on its journal token.",
     ),
     "rollback.restore_asset_snapshot": UnrealOperation(
         key="rollback.restore_asset_snapshot",
-        label="Restore Unreal Asset Snapshot",
+        label="Restore Unreal Asset Snapshot by Verified Token",
         function="unreal_tools.rollback.restore_asset_snapshot",
-        optional={"token": ""},
+        required=("token",),
+        input_schema={"type": "object", "additionalProperties": False, "required": ["token"],
+                      "properties": {"token": {"type": "string", "pattern": "^" + _SNAPSHOT_TOKEN + "$",
+                                               "maxLength": 34}}},
         mutates_project=True,
-        description="Restore the asset recorded by a rollback journal token, or the latest snapshot.",
+        description="Restore a verified saved snapshot by explicit token only when the original asset path is vacant.",
     ),
     "network.inspect_authority_flow": UnrealOperation(
         key="network.inspect_authority_flow",
@@ -496,14 +792,22 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.skeletal.inspect_bones",
         required=("skeletal_mesh_path",),
         optional={"include_hierarchy": True},
+        context_read_safe=True,
         description="Read bone names and hierarchy from a SkeletalMesh before attachment or retargeting.",
     ),
     "runtime.pie_begin": UnrealOperation(
         key="runtime.pie_begin",
         label="Unreal Begin PIE",
         function="unreal_tools.runtime.begin_pie",
+        mutates_project=True,
         optional={"simulate": False},
         description="Request Play In Editor and report whether PIE was already active or started.",
+    ),
+    "runtime.inspect_spatial_game": UnrealOperation(
+        key="runtime.inspect_spatial_game", label="Unreal Inspect Spatial Game In Play",
+        function="unreal_tools.spatial_game.play_state", context_read_safe=True,
+        description="Inspect actual player possession, camera, HUD, score, time left, round, phase, "
+                    "position in metres and remaining markers in a single active PIE world.",
     ),
     "runtime.pie_status": UnrealOperation(
         key="runtime.pie_status",
@@ -515,12 +819,14 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="runtime.pie_end",
         label="Unreal End PIE",
         function="unreal_tools.runtime.end_pie",
+        mutates_project=True,
         description="Request PIE shutdown and report the observed prior state.",
     ),
     "runtime.inject_key": UnrealOperation(
         key="runtime.inject_key",
         label="Unreal Inject PIE Key",
         function="unreal_tools.runtime.inject_key",
+        mutates_project=True,
         required=("key_name",),
         optional={"pressed": True},
         description="Inject a public keyboard input into the active PIE viewport through AIStudioBridge.",
@@ -533,10 +839,19 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         optional={"expected_anim_class_contains": "", "property_names": []},
         description="Observe a live PIE character, its requested properties, active AnimInstance, and active montage.",
     ),
+    "runtime.inspect_actor_state": UnrealOperation(
+        key="runtime.inspect_actor_state",
+        label="Unreal Inspect Live Gameplay Actor State",
+        function="unreal_tools.runtime.inspect_actor_state",
+        required=("actor_name",),
+        optional={"property_names": [], "component_name": ""},
+        description="Read an exact live PIE actor's position and named scalar Blueprint properties. Supports an exact component name. Rejects editor-world lookalikes, absent or ambiguous actors and missing properties.",
+    ),
     "runtime.validate_character_montages": UnrealOperation(
         key="runtime.validate_character_montages",
         label="Unreal Validate Character Montages In PIE",
         function="unreal_tools.runtime.validate_character_montages",
+        mutates_project=True,
         required=("character_blueprint_path", "montage_paths"),
         optional={"expected_anim_class_contains": ""},
         description="Play and observe montage assets on the live character AnimInstance; asset existence alone is not accepted.",
@@ -545,6 +860,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="runtime.pie_validate",
         label="Unreal Validate PIE Scenario",
         function="unreal_tools.runtime.pie_validate",
+        mutates_project=True,
         optional={"target_assets": [], "expected": {}, "start_pie": False},
         description="Fail-closed PIE validation of target assets and structured runtime expectations.",
     ),
@@ -552,6 +868,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="runtime.multiplayer_pie_validate",
         label="Unreal Multiplayer PIE Validation",
         function="unreal_tools.runtime.multiplayer_pie_validate",
+        mutates_project=True,
         optional={
             "target_assets": [],
             "expected": {},
@@ -581,12 +898,23 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     # ── Expanded DCC Operation Catalog ──
 
     # ── Asset Management Additions ──
+    "asset.inspect_presence": UnrealOperation(
+        key="asset.inspect_presence", label="Inspect project asset presence",
+        function="unreal_tools.assets.inspect_asset_presence", required=("asset_paths",),
+        input_schema=_blueprint_input_schema(("asset_paths",), asset_paths={"anyOf":[
+            dict(_PATH_TEXT), {"type":"array","minItems":1,"items":dict(_PATH_TEXT)}]}),
+        context_read_safe=True, description="Report remaining assets under /Game after registry discovery."),
     "asset.delete": UnrealOperation(
         key="asset.delete",
         label="Unreal Delete Assets",
         function="unreal_tools.assets.delete_assets",
         required=("asset_paths",),
+        input_schema=_blueprint_input_schema(("asset_paths",), asset_paths={"anyOf": [
+            dict(_PATH_TEXT), {"type": "array", "minItems": 1, "items": dict(_PATH_TEXT)},
+        ]}),
         mutates_project=True,
+        inspection={"operation":"asset.inspect_presence","params":{"asset_paths":"asset_paths"},
+                    "assertions":{"remaining":{"equals":[]}}},
         description="Delete one or more assets from the Content Browser.",
     ),
     "asset.rename": UnrealOperation(
@@ -619,6 +947,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="level.save",
         label="Unreal Save Current Level",
         function="unreal_tools.level.save_current_level",
+        optional={"expected_package": ""},
         mutates_project=True,
         description="Save the currently loaded Unreal level and verify its package state.",
     ),
@@ -627,6 +956,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Delete Actor",
         function="unreal_tools.level.delete_actor",
         required=("actor_query",),
+        input_schema={"type": "object", "required": ["actor_query"], "additionalProperties": False,
+                      "properties": {"actor_query": {"type": "string", "pattern": r"\S"}}},
         mutates_project=True,
         description="Delete a placed actor from the current level.",
     ),
@@ -644,12 +975,89 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         mutates_project=True,
         description="Set the active actor selection in the current level.",
     ),
+    "level.assign_material_slot": UnrealOperation(
+        key="level.assign_material_slot", label="Assign Material to Mesh Component Slot",
+        function="unreal_tools.material_slots.assign_material_slot",
+        required=("actor_query", "slot_index", "material_path"), optional={"component_name": ""},
+        input_schema=_material_slot_schema(assign=True), mutates_project=True,
+        description="Override one material slot of a placed mesh component with an existing material or material "
+                    "instance. Undoable editor-only change. Verifies the override and preserves other slots. "
+                    "No mesh asset edits, saves or PIE mutation.",
+        invocation_contract={"related_operations": ["level.inspect_actor", "level.inspect_material_slot",
+                                                     "material.inspect", "material.inspect_instance"],
+                             "result_fields": [*_MATERIAL_SLOT_FIELDS, "previous_material_path",
+                                               "previous_override_path", "saved", "changed"]},
+        inspection={"operation": "level.inspect_material_slot", "per_stage": True,
+                    "params": {"actor_query": "actor_query", "slot_index": "slot_index",
+                               "component_name": "component_name"},
+                    "checks": {"slot_index": "slot_index", "material_path": "material_path",
+                               "override_path": "material_path"},
+                    "assertions": {"has_override": {"equals": True}}},
+    ),
+    "level.inspect_material_slot": UnrealOperation(
+        key="level.inspect_material_slot", label="Inspect Material on Mesh Component Slot",
+        function="unreal_tools.material_slots.inspect_material_slot",
+        required=("actor_query", "slot_index"), optional={"component_name": ""},
+        input_schema=_material_slot_schema(assign=False), context_read_safe=True,
+        description="Read the actor and mesh component identity, slot count, effective material path and "
+                    "explicit override path in the current editor level. Does not load assets.",
+        invocation_contract={"result_fields": list(_MATERIAL_SLOT_FIELDS), "observation_only": True},
+    ),
+    "level.place_mesh_actors": UnrealOperation(
+        key="level.place_mesh_actors", label="Place Static Mesh Actors in Current Level",
+        function="unreal_tools.level.place_mesh_actors", mutates_project=True,
+        idempotent=True,
+        invocation_contract={
+            "authoring_subjects":["Cube", "Sphere", "Cylinder", "Cone", "Plane", "static mesh actor"],
+            "self_inspecting":True,
+            "row_inspection":{
+                "operation":"level.inspect_actor", "rows":"actors", "params":{"query":"label"},
+                "creation_identity":["label"], "case_insensitive":True,
+                "checks":{
+                    "matches.0.label":{"row":"label"},
+                    "matches.0.location":{"row":"location", "tolerance":0.001},
+                    "matches.0.scale":{"parameter":"scale", "tolerance":0.001},
+                    "matches.0.folder_path":{"parameter":"folder", "empty":"None"},
+                    "matches.0.path":{"receipt":"actors.{index}.path"},
+                    "matches.0.bounds.extent":{"receipt":"actors.{index}.bounds_extent", "tolerance":0.001},
+                },
+            },
+            "common":"Batch parameters apply to every row. Group rows by shared arguments. "
+                     "Use a distinct label for each placement. Reuse exact matches only. Internal readback verifies each actor's "
+                     "mesh, label, location, scale and folder and returns world bounds center and "
+                     "half extents. Readback covers every placement in the batch. Location is "
+                     "the pivot. Engine cubes are centered with dimensions 100x100x100 before scale."},
+        required=("mesh", "actors"), optional={"scale": [1, 1, 1], "folder": ""},
+        input_schema={
+            "type": "object", "required": ["mesh", "actors"], "additionalProperties": False,
+            "properties": {
+                "mesh": {"type": "string", "description": "An existing static mesh asset path or Cube, Sphere, Cylinder, Cone, Plane."},
+                "actors": {"type": "array", "minItems": 1, "maxItems": 512, "items": {
+                    "type": "object", "required": ["label", "location"], "additionalProperties": False,
+                    "properties": {"label": {"type": "string"}, "location": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}}}},
+                "scale": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+                "folder": {"type": "string", "description": "Exact shared World Outliner folder from the request, relative to the level. Set it in this placement call."}}},
+        description="Place static mesh or primitive actors, including cubes, with the requested labels, world locations, scale and shared Outliner folder in one undoable edit. Verify each placement.",
+    ),
     "level.organize_actors": UnrealOperation(
         key="level.organize_actors",
         label="Organize Unreal Level Actors",
         function="unreal_tools.level.organize_actors",
         required=("actor_specs",),
         optional={"save": True},
+        input_schema={
+            "type": "object", "required": ["actor_specs"], "additionalProperties": False,
+            "properties": {"save": {"type": "boolean"}, "actor_specs": {"type": "array", "minItems": 1,
+                "items": {"type": "object", "allOf": [
+                    {"anyOf": [{"required": ["query"]}, {"required": ["actor"]}]},
+                    {"anyOf": [{"required": [key]} for key in ("folder", "folder_path", "label", "add_tags", "remove_tags", "hidden")]},
+                ],
+                    "additionalProperties": False, "properties": {
+                        "query": {"type": "string", "pattern": r"\S", "description": "Exact actor name, label, path or 'selected' for a single selected actor"},
+                        "actor": {"type": "string", "pattern": r"\S"}, "folder": {"type": "string", "description": "Relative Outliner folder, or empty for root"},
+                        "folder_path": {"type": "string"}, "label": {"type": "string", "pattern": r"\S"},
+                        "add_tags": {"type": "array", "items": {"type": "string"}},
+                        "remove_tags": {"type": "array", "items": {"type": "string"}}, "hidden": {"type": "boolean"}}}}}},
         mutates_project=True,
         description=(
             "Transactionally organize exact loaded actors by Outliner folder, label, "
@@ -663,9 +1071,24 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Add Blueprint Function",
         function="unreal_tools.blueprint.add_function",
         required=("blueprint_path", "function_name"),
-        optional={"inputs": [], "outputs": []},
+        optional={"inputs": [], "outputs": [], "save": True},
+        input_schema=_blueprint_input_schema(("blueprint_path", "function_name"),
+            inputs={"type": "array", "items": {"type": "object", "required": ["name", "type"], "properties": {
+                "name": {"type": "string"}, "type": {"type": "string"}}, "additionalProperties": False}},
+            outputs={"type": "array", "items": {"type": "object", "required": ["name", "type"], "properties": {
+                "name": {"type": "string"}, "type": {"type": "string"}}, "additionalProperties": False}}, save={"type": "boolean"}),
         mutates_project=True,
-        description="Add a new function to a Blueprint asset.",
+        description="Declare or reuse a Blueprint function with typed input and output pins and compile its signature.",
+        invocation_contract={
+            "declaration_only": True,
+            "authoring_subjects": ["Blueprint function", "function graph", "Boolean function", "gameplay function", "game function"],
+            "related_operations": ["blueprint.apply_graph_spec", "blueprint.set_boolean_expression",
+                                   "blueprint.evaluate_boolean_gate", "blueprint.create_variable",
+                                   *_BLUEPRINT_GRAPH_CHECKS],
+            "common": "Inspect the target first. This declares the signature only. Use the same function_name "
+                      "as graph_name to author its body. A no-argument Boolean gate has inputs=[] and exactly "
+                      "one output named ReturnValue of type bool. Verify behavior after compilation.",
+        },
     ),
     "blueprint.set_property": UnrealOperation(
         key="blueprint.set_property",
@@ -731,6 +1154,13 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         },
         mutates_project=True,
         description="Configure replicated variables, RepNotify fields, and server RPCs.",
+        invocation_contract={
+            "related_operations": ["blueprint.create_from_template", "blueprint.create_variable",
+                                   "blueprint.add_function", "blueprint.apply_graph_spec",
+                                   "blueprint.development_context"],
+            "common": "Configures metadata on an existing Blueprint and named members. "
+                      "Create the members and implement behavior separately. Requires the live bridge library.",
+        },
     ),
     "asset.create_by_class_path": UnrealOperation(
         key="asset.create_by_class_path",
@@ -754,15 +1184,30 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Set Reflected Asset Property",
         function="unreal_tools.assets.set_reflected_property",
         required=("asset_path", "property_name", "value"),
+        optional={'save':True},
         mutates_project=True,
-        description="Set and read back one reflected Unreal asset property.",
+        inspection={"operation": "asset.inspect_reflected",
+                    "params": {"asset_path": "asset_path"},
+                    "singleton_params": {"property_names": "property_name"},
+                    "required_checks": ["asset_path", "property_name", "value"],
+                    "checks": {"asset_path": "asset_path", "properties.0.name": "property_name",
+                               "properties.0.typed_value": "value"}},
+        description="Set and read back one reflected Unreal asset property. save=True preserves existing save behavior; save=False keeps the edit in memory and requires an updated native bridge. Transient objects require save=False and never enter project undo history.",
     ),
+    "asset.inspect_array_reference": UnrealOperation(
+        key="asset.inspect_array_reference", label="Inspect reflected array membership",
+        function="unreal_tools.assets.inspect_array_reference",
+        required=("asset_path","property_name","object_path"),context_read_safe=True,
+        description="Resolve both endpoints and read live object reference array membership."),
     "asset.array_add_object_reference": UnrealOperation(
         key="asset.array_add_object_reference",
         label="Add Reflected Object Array Reference",
         function="unreal_tools.assets.array_add_object_reference",
         required=("asset_path", "property_name", "object_path"),
         mutates_project=True,
+        inspection={"operation":"asset.inspect_array_reference",
+                    "params":{k:k for k in ("asset_path","property_name","object_path")},
+                    "assertions":{"present":{"equals":True}}},
         description="Add an object reference to a reflected array with readback.",
     ),
     "asset.array_remove_object_reference": UnrealOperation(
@@ -771,17 +1216,49 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.assets.array_remove_object_reference",
         required=("asset_path", "property_name", "object_path"),
         mutates_project=True,
+        inspection={"operation":"asset.inspect_array_reference",
+                    "params":{k:k for k in ("asset_path","property_name","object_path")},
+                    "assertions":{"present":{"equals":False}}},
         description="Remove an object reference from a reflected array with readback.",
+    ),
+    "material.create_instance": UnrealOperation(
+        key="material.create_instance", label="Create Unreal Material Instance",
+        function="unreal_tools.material_instances.create_material_instance",
+        required=("asset_path", "parent_path"), optional={"overrides": {}},
+        input_schema=_material_instance_schema(create=True), mutates_project=True,
+        description="Create and save a new editable MaterialInstanceConstant from an existing Material or "
+                    "MaterialInstanceConstant. Verify parent, effective values and explicit global overrides. "
+                    "No overwrites, layer selection, slot assignment or shader compilation guarantee.",
+        invocation_contract={"related_operations": ["material.create_from_spec", "material.inspect",
+                                                     "material.inspect_instance"],
+                             "result_fields": [*_MATERIAL_INSTANCE_FIELDS, "saved"],
+                             "common": "Parent and any compatible texture dependencies must exist before creation."},
+        inspection={"operation": "material.inspect_instance",
+                    "params": {"asset_path": "asset_path", "expected_overrides": "overrides"},
+                    "checks": {"asset_path": "asset_path", "parent_path": "parent_path"},
+                    "assertions": {"matches_expected": {"equals": True}}},
+    ),
+    "material.inspect_instance": UnrealOperation(
+        key="material.inspect_instance", label="Inspect Unreal Material Instance",
+        function="unreal_tools.material_instances.inspect_material_instance",
+        required=("asset_path",), optional={"expected_overrides": None}, context_read_safe=True,
+        input_schema=_material_instance_schema(create=False),
+        description="Read the immediate parent, effective global parameter values and explicit overrides of "
+                    "a MaterialInstanceConstant. Optionally compare the entire override set.",
+        invocation_contract={"result_fields": list(_MATERIAL_INSTANCE_FIELDS), "observation_only": True},
     ),
     "material.inspect": UnrealOperation(
         key="material.inspect",
         label="Inspect Unreal Material",
         function="unreal_tools.materials.inspect_material",
         required=("asset_path",),
+        invocation_contract={"result_identity": {"asset_path": "asset_path"}},
         description="Inspect material expressions and material-property graph connections.",
+        input_schema={"type":"object","required":["asset_path"],"properties":{"asset_path":{"type":"string"}},"additionalProperties":False},
     ),
     "material.create": UnrealOperation(
         key="material.create",
+        invocation_contract={"related_operations":["material.create_from_spec", "material.inspect"]},
         label="Create Unreal Material",
         function="unreal_tools.materials.create_material",
         required=("asset_path",),
@@ -791,6 +1268,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
     "material.create_parameterized_pbr": UnrealOperation(
         key="material.create_parameterized_pbr",
+        invocation_contract={"related_operations":["material.create_from_spec", "material.inspect"]},
         label="Create Parameterized PBR Material",
         function="unreal_tools.materials.create_parameterized_pbr_material",
         required=("asset_path",),
@@ -803,16 +1281,27 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
             "cleanup_on_failure": True,
         },
         mutates_project=True,
-        description="Create, wire, compile, save, and verify a parameterized PBR material graph.",
+        description="Create, wire, compile, save, and verify a PBR graph with base color, roughness and metallic parameters only.",
+        idempotent=True,
+        inspection={"operation":"material.inspect","params":{"asset_path":"asset_path"},
+                    "checks":{"parameter_defaults.Roughness":"roughness","parameter_defaults.Metallic":"metallic",
+                              "parameter_defaults.BaseColor":{"parameter":"base_color","normalize":"rgba"}}},
+        input_schema={"type":"object","required":["asset_path"],"properties":{
+            "asset_path":{"type":"string"},
+            "base_color":{"type":"array","minItems":3,"maxItems":4,"items":{"type":"number"}},
+            "roughness":{"type":"number","minimum":0,"maximum":1},"metallic":{"type":"number","minimum":0,"maximum":1},
+            "overwrite":{"type":"boolean"},"dry_run":{"type":"boolean"},"cleanup_on_failure":{"type":"boolean"},
+        },"additionalProperties":False},
     ),
     "material.create_from_spec": UnrealOperation(
         key="material.create_from_spec",
+        invocation_contract={"related_operations":["material.inspect", "material.create_instance"]},
         label="Create Unreal Material Graph from Specification",
         function="unreal_tools.materials.create_material_from_spec",
-        required=("asset_path", "nodes"),
+        required=("asset_path", "nodes", "outputs"),
+        input_schema=_material_graph_schema(),
         optional={
             "connections": [],
-            "outputs": [],
             "material_domain": "MD_SURFACE",
             "material_properties": {},
             "overwrite": False,
@@ -821,8 +1310,9 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         },
         mutates_project=True,
         description=(
-            "Create a generic Surface, Post Process, UI, or other Material graph from "
-            "validated expression nodes, connections, outputs, reflected properties, and domain."
+            "Create a new Material graph. Connect nodes by id, using real MaterialExpression classes "
+            "and named material_property outputs. Saves and compiles the parent. Does not create "
+            "instances or assign material slots."
         ),
     ),
     "sound_cue.create_from_wave": UnrealOperation(
@@ -877,6 +1367,11 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.domain_assets.create_domain_asset",
         required=("asset_type", "asset_path"),
         optional={"overwrite": False, "dry_run": False, "cleanup_on_failure": True},
+        input_schema=_blueprint_input_schema(("asset_type", "asset_path"),
+            asset_type={"type": "string", "enum": list(_DOMAIN_ASSET_TYPES)},
+            asset_path={"type": "string", "pattern": r"^/Game/([^/.:\\\s]+/)*[^/.:\\\s]+$"},
+            overwrite={"type": "boolean"}, dry_run={"type": "boolean"},
+            cleanup_on_failure={"type": "boolean"}),
         mutates_project=True,
         description=(
             "Create a Widget Blueprint, PCG Graph, Behavior Tree, Blackboard, Level Sequence, "
@@ -889,6 +1384,9 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.domain_assets.inspect_domain_asset",
         required=("asset_path",),
         optional={"expected_type": ""},
+        input_schema=_blueprint_input_schema(("asset_path",),
+            asset_path={"type": "string", "minLength": 1, "pattern": r"\S"},
+            expected_type={"type": "string", "enum": ["", *_DOMAIN_ASSET_TYPES]}),
         description="Inspect a domain asset and verify its reflected class and asset-registry identity.",
     ),
     "pcg.inspect_graph": UnrealOperation(
@@ -1122,6 +1620,28 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
 
     # ── Sequencer Additions ──
+    "sequencer.preview_actor_binding_repair": UnrealOperation(
+        key="sequencer.preview_actor_binding_repair", label="Unreal Preview Broken Sequencer Actor Binding Repair",
+        function="unreal_tools.sequencer_binding.preview_actor_binding_repair", context_read_safe=True,
+        required=("sequence_path","binding_name","actor_name"),
+        description="Read the exact classic root actor possessable and current editor-world actor by name, verify that the binding is broken and has no competing owner, and fingerprint its current native references. No edits or saving.",
+    ),
+    "sequencer.repair_actor_binding": UnrealOperation(
+        key="sequencer.repair_actor_binding", label="Unreal Repair a Broken Sequencer Actor Binding by Name",
+        function="unreal_tools.sequencer_binding.repair_actor_binding", mutates_project=True,
+        required=("sequence_path","binding_name","actor_name","expected_context_fingerprint"),
+        preview={"operation":"sequencer.preview_actor_binding_repair","prepare_in_plan":True,"require_plan_binding":True,
+                 "identity_parameters":["sequence_path","binding_name","actor_name"],"result_path":"result.context_fingerprint"},
+        inspection={"operation":"sequencer.inspect_actor_binding_repair","result_params":{"audit":"result.audit"},
+                    "assertions":{"ok":{"equals":True}}},
+        description="Restore one unresolved classic root Sequencer possessable to one exact existing level actor. Preserve its binding ID, tracks and other bindings, and require exactly one replacement reference. Undoable. Does not save a package, open a sequence, or fix all bindings.",
+    ),
+    "sequencer.inspect_actor_binding_repair": UnrealOperation(
+        key="sequencer.inspect_actor_binding_repair", label="Unreal Verify Exact Sequencer Actor Binding Repair",
+        function="unreal_tools.sequencer_binding.inspect_actor_binding_repair", required=("audit",),
+        input_schema={"type":"object","required":["audit"],"additionalProperties":False,"properties":{"audit":{"type":"object"}}},
+        description="Resolve the original authored binding ID and its one actor reference again. Does not save, reopen, or play the sequence.",
+    ),
     "sequencer.delete_track": UnrealOperation(
         key="sequencer.delete_track",
         label="Unreal Delete Sequencer Track",
@@ -1129,6 +1649,54 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         required=("sequence_path", "track_name"),
         mutates_project=True,
         description="Delete a track from a Level Sequence.",
+    ),
+    "sequencer.inspect_character_handoff": UnrealOperation(
+        key="sequencer.inspect_character_handoff",
+        label="Unreal Inspect Sequencer Character Handoff",
+        function="unreal_tools.sequencer.inspect_character_handoff",
+        required=("sequence_path", "binding_name"), context_read_safe=True,
+        description="Inspect the exact character binding's authored root motion, swap mode, section offsets, active tracks, transform keys, overlaps and available completion metadata. Does not start PIE or prove movement.",
+    ),
+    "sequencer.preview_character_handoff": UnrealOperation(
+        key="sequencer.preview_character_handoff", label="Unreal Preview Exact Character Handoff Settings",
+        function="unreal_tools.sequencer.preview_character_handoff",
+        required=("sequence_path","binding_name","sections"), context_read_safe=True,
+        input_schema={'type':'object','required':['sequence_path','binding_name','sections'],
+            'additionalProperties':False,'properties':{'sequence_path':{'type':'string','minLength':1},
+             'binding_name':{'type':'string','minLength':1},'sections':{'type':'array','minItems':1,'maxItems':24,
+                 'items':{'type':'object','additionalProperties':False,
+                     'required':['start','end','root','completion','start_offset'],
+                     'properties':{'start':{'type':'integer'},'end':{'type':'integer'},
+                        'root':{'enum':['actor','component','none']},'completion':{'enum':['keep','restore']},
+                        'start_offset':{'type':'array','minItems':3,'maxItems':3,
+                            'items':{'type':'number','minimum':-1000000,'maximum':1000000}}}}}}},
+        description="Resolve exact existing animation sections by display-frame range on one character binding. Check active clips, root extraction and conflicting transform tracks before approving an edit. Read-only. Not runtime proof.",
+    ),
+    "sequencer.apply_character_handoff": UnrealOperation(
+        key="sequencer.apply_character_handoff", label="Unreal Configure Existing Character Handoff Sections",
+        function="unreal_tools.sequencer.apply_character_handoff",
+        required=("sequence_path","binding_name","sections","expected_context_fingerprint"), mutates_project=True,
+        input_schema={'type':'object','required':['sequence_path','binding_name','sections','expected_context_fingerprint'],
+            'additionalProperties':False,'properties':{'sequence_path':{'type':'string','minLength':1},
+             'binding_name':{'type':'string','minLength':1},'sections':{'type':'array','minItems':1,'maxItems':24,
+                 'items':{'type':'object','additionalProperties':False,
+                     'required':['start','end','root','completion','start_offset'],
+                     'properties':{'start':{'type':'integer'},'end':{'type':'integer'},
+                        'root':{'enum':['actor','component','none']},'completion':{'enum':['keep','restore']},
+                        'start_offset':{'type':'array','minItems':3,'maxItems':3,
+                            'items':{'type':'number','minimum':-1000000,'maximum':1000000}}}}},'expected_context_fingerprint':{'type':'string','minLength':64,'maxLength':64}}},
+        preview={'operation':'sequencer.preview_character_handoff','prepare_in_plan':True,'require_plan_binding':True,
+            'identity_parameters':['sequence_path','binding_name','sections'],'result_path':'result.context_fingerprint'},
+        inspection={'operation':'sequencer.inspect_character_handoff_result','result_params':{'audit':'result.audit'},
+                    'assertions':{'ok':{'equals':True}}},
+        description="Set root destination, completion modes and explicit section start offsets on the exact authored character sections only. Requires bound preview, rejects conflicts, verifies native authored state, and restores the original section properties on mismatch. Does not save, edit shared animation clips, add a Blueprint event, or claim PIE verified gameplay.",
+    ),
+    "sequencer.inspect_character_handoff_result": UnrealOperation(
+        key="sequencer.inspect_character_handoff_result", label="Unreal Verify Authored Character Handoff",
+        function="unreal_tools.sequencer.inspect_character_handoff_result", required=("audit",),
+        input_schema={'type':'object','required':['audit'],'additionalProperties':False,
+                      'properties':{'audit':{'type':'object'}}},
+        description="Read the same sequence and character sections after an edit using the exact native audit. Does not run or claim runtime verification.",
     ),
     "sequencer.get_tracks": UnrealOperation(
         key="sequencer.get_tracks",
@@ -1148,14 +1716,18 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
     "sequencer.author_camera_cuts": UnrealOperation(
         key="sequencer.author_camera_cuts",
+        invocation_contract={"related_operations":["sequencer.create_level_sequence", "sequencer.validate_playback"],
+                             "quantity_definitions":_CUT_QUANTITIES},
         label="Author Sequencer Camera Cuts",
         function="unreal_tools.sequencer.author_camera_cuts",
         required=("sequence_path", "cameras"),
         optional={"display_rate": 30, "replace_existing": False, "save": True},
+        input_schema=_camera_cut_schema(),
         mutates_project=True,
         description=(
             "Author spawnable CineCameraActors, keyed transform tracks, non-overlapping "
-            "camera cuts, playback range, save, and structural readback in a Level Sequence."
+            "camera cuts, playback range, save, and structural readback in a Level Sequence. "
+            "Use unique names and keys inside each cut [start_frame, end_frame)."
         ),
     ),
 
@@ -1201,17 +1773,84 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         label="Unreal Create Blueprint Variable",
         function="unreal_tools.blueprint.create_variable",
         required=("blueprint_path", "variable_name", "variable_type"),
-        optional={"is_array": False, "default_value": None, "save": True},
+        optional={"is_array": False, "default_value": None, "save": True, "instance_editable": None, "defer_compile": False},
+        input_schema=_blueprint_input_schema(("blueprint_path", "variable_name", "variable_type"),
+            defer_compile={"type": "boolean"},
+            is_array={"type": "boolean"}, default_value={"type": ["boolean", "number", "string", "array", "object", "null"]}, save={"type": "boolean"}, instance_editable={"type": ["boolean", "null"]}),
         mutates_project=True,
-        description="Create a typed Blueprint variable with generated-class default-value readback.",
+        inspection={"operation":"blueprint.inspect_variable", "identity_params":["blueprint_path", "variable_name"],
+            "params":{"blueprint_path":"blueprint_path",
+            "variable_name":"variable_name", "variable_type":"variable_type", "is_array":"is_array"},
+            "checks":{"name":"variable_name", "default_value":"default_value"},
+            "assertions":{"type_matches":{"equals":True}}, "per_stage":True},
+        description="Create a typed Blueprint member. Set instance_editable=true only if requested. The independent inspector reads the generated default and native pin type after the edit.",
+    ),
+    "blueprint.inspect_variable": UnrealOperation(
+        key="blueprint.inspect_variable", label="Unreal Inspect Blueprint Variable",
+        function="unreal_tools.blueprint_member_inspection.inspect_variable", required=("blueprint_path", "variable_name"),
+        optional={"variable_type":"", "is_array":False}, context_read_safe=True,
+        input_schema=_blueprint_input_schema(("blueprint_path", "variable_name"),
+            variable_type={"type":"string"}, is_array={"type":"boolean"}),
+        description="Read one exact declaration, native pin type, and generated default from a Blueprint or Animation Blueprint. No compile or save.",
+    ),
+    "blueprint.evaluate_boolean_gate": UnrealOperation(
+        key="blueprint.evaluate_boolean_gate", label="Unreal Evaluate Boolean Gate Cases",
+        function="unreal_tools.blueprint.evaluate_boolean_gate",
+        required=("blueprint_path", "function_name", "cases"),
+        input_schema=_blueprint_input_schema(("blueprint_path", "function_name", "cases"), cases={
+            "type": "array", "minItems": 1, "maxItems": 64, "items": {
+                "type": "object", "required": ["properties", "expected"], "properties": {
+                    "properties": {"type": "object", "additionalProperties": {"type": "boolean"}},
+                    "expected": {"type": "boolean"}}, "additionalProperties": False}}),
+        description="Independently execute a no-argument Boolean function on isolated instances for cases=[{properties:{member:bool},expected:bool}]. Requires a concrete compiled Blueprint based on Actor, Pawn, Character or ActorComponent without custom native constructors or Actor teardown overrides. Returns actual values, member defaults/editability and source_unchanged. Restricted to Boolean variable reads, Boolean-only pure Kismet math, entry/return and reroutes. Never writes CDO defaults or saves.",
+    ),
+    "blueprint.set_boolean_expression": UnrealOperation(
+        key="blueprint.set_boolean_expression", label="Unreal Author Verified Boolean Function",
+        function="unreal_tools.boolean_graph.set_boolean_expression",
+        required=("blueprint_path", "graph_name", "expression"), optional={"variables": [], "save": False, "preserve_existing": False},
+        input_schema=_blueprint_input_schema(("blueprint_path", "graph_name", "expression"),
+            expression={"type": "string", "description": "Python Boolean syntax using exact member names, for example: not bBusy and (bReady or bOverride). No Get prefixes, display labels, uppercase operators or invented aliases."},
+            variables={"type": "array", "maxItems": 6, "items": {"type": "object", "required": ["name"], "properties": {
+                "name": {"type": "string"}, "default_value": {"type": "boolean"}, "instance_editable": {"type": "boolean"}}, "additionalProperties": False}},
+            save={"type": "boolean"}, preserve_existing={"type":"boolean","description":"True adds expression as an AND guard to the existing function. Original wiring and behavior are preserved whenever this guard is true. Expression then contains ONLY the new restriction."}), mutates_project=True,
+        invocation_contract={
+            "authoring_subjects": ["Boolean gate", "Boolean expression", "Boolean function", "Boolean guard"],
+            "related_operations": ["blueprint.evaluate_boolean_gate", "blueprint.add_function",
+                                   "blueprint.inspect_variable", *_BLUEPRINT_GRAPH_CHECKS],
+            "common": "Inspect the named graph and member defaults. Declare a missing signature only for a new "
+                      "function. For an additional restriction, use preserve_existing=true with just the new guard. "
+                      "Check independently expected cases with evaluate_boolean_gate using function_name=graph_name.",
+        },
+        description="Atomically update an EXISTING no-argument Boolean function using expression with member names, True/False, and/or/not and parentheses. Declare NEW flags in variables=[{name,default_value:false,instance_editable:true}]. Reuse existing flags without redeclaring them. To add a restriction while preserving existing behavior, set preserve_existing=true and express ONLY the new guard, e.g. not bStunned. Compiles native Blueprint nodes and verifies every input combination in the actual VM (up to six flags), using the original VM baseline for preservation. Preserves the function interface and unrelated graphs; restores on failure. Default save=false.",
     ),
     "blueprint.connect_node_pins": UnrealOperation(
         key="blueprint.connect_node_pins",
         label="Unreal Connect Blueprint Node Pins",
         function="unreal_tools.blueprint.connect_node_pins",
         required=("blueprint_path", "graph_name", "source_node", "source_pin", "target_node", "target_pin"),
+        optional={"save": True},
+        input_schema=_blueprint_input_schema(("blueprint_path", "graph_name", "source_node", "source_pin", "target_node", "target_pin"), save={"type": "boolean"}),
         mutates_project=True,
         description="Connect pin A of node X to pin B of node Y in a Blueprint graph (EventGraph or AnimGraph).",
+    ),
+    "blueprint.create_spline_sweep": UnrealOperation(
+        key="blueprint.create_spline_sweep", label="Unreal Create Runtime Spline Sweep Blueprint",
+        function="unreal_tools.spline_sweep.create_spline_sweep_blueprint",
+        required=("asset_path","path_points","profile_points"),
+        optional={"closed":False,"miter_limit":4.0,"save":False},mutates_project=True,
+        inspection={"operation":"blueprint.inspect_spline_sweep","params":{"asset_path":"asset_path"},
+            "checks":{"path_points":"path_points","closed":"closed"},"creates_target":True},
+        input_schema=_blueprint_input_schema(("asset_path","path_points","profile_points"),
+            path_points={"type":"array","minItems":2,"maxItems":128,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number","minimum":-1000000,"maximum":1000000}}},
+            profile_points={"type":"array","minItems":3,"maxItems":64,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number","minimum":-1000000,"maximum":1000000}}},
+            closed={"type":"boolean"},miter_limit={"type":"number","minimum":1,"maximum":16},save={"type":"boolean"}),
+        description="Create a NEW /Game Blueprint with editable linear PathSpline, editable SweepProfile and native Geometry Script mesh generation on BeginPlay. profile_points is a closed 2D cross section [right,up] in Unreal units; omit its repeated end point. RebuildSweep regenerates after runtime spline/profile edits; no per-frame polling. Capped open sweeps and miters support continuous walls/rails/pipes. Never overwrites existing assets; defaults save=false. Requires Geometry Script. Native graph/default verification does not prove rendered visibility, collision or packaged support; qualify those separately. Failed new assets remain available for inspection.",
+    ),
+    "blueprint.inspect_spline_sweep": UnrealOperation(
+        key="blueprint.inspect_spline_sweep", label="Unreal Inspect Runtime Spline Sweep Blueprint",
+        function="unreal_tools.spline_sweep.inspect_spline_sweep_blueprint",required=("asset_path",),
+        input_schema=_blueprint_input_schema(("asset_path",)),context_read_safe=True,
+        description="Read a Tech Connector spline sweep Blueprint's real path/profile defaults, closed flag, native graph pin connections and compile status. Does not compile, save, spawn actors or execute PIE; runtime geometry and rendered visibility remain unverified.",
     ),
     "blueprint.apply_graph_spec": UnrealOperation(
         key="blueprint.apply_graph_spec",
@@ -1219,14 +1858,23 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.blueprint.apply_graph_spec",
         required=("blueprint_path", "graph_name", "graph_spec"),
         optional={"save": True},
+        input_schema=BLUEPRINT_GRAPH_SPEC_INPUT_SCHEMA,
         mutates_project=True,
-        description="Apply an explicit node, pin-value, and link specification; reject incomplete or schema-invalid graph work.",
+        invocation_contract={
+            "authoring_subjects": ["Blueprint graph", "function body", "event graph"],
+            "related_operations": ["blueprint.search_node_actions", "blueprint.describe_node_action",
+                                   "blueprint.validate_graph_spec_evidence", "blueprint.add_function",
+                                   *_BLUEPRINT_GRAPH_CHECKS],
+            "common":"Use inspected exact native pins. A struct input may reject inline pin_values even when its exported text is valid. In particular GameplayStatics SpawnTransform works with a native /Script/Engine.KismetMathLibrary:MakeTransform node whose ReturnValue connects to the input. Rejected graph edits restore the original implementation; do not retry the same invalid literal or replace pin types.",
+        },
+        description="Apply graph_spec={nodes,links,variables?}. Each node has id and exactly one of function_path (exact reflected path), palette_action (verified action ID), existing_node (inspected node name), variable_get/variable_set (member name), function_entry:true or function_result:true (unique existing node). Optional pin_values maps exact pins to defaults. Each link uses source_node/source_pin/target_node/target_pin. Compile and independently read back links before saving.",
     ),
     "blueprint.describe_node_action": UnrealOperation(
         key="blueprint.describe_node_action",
         label="Unreal Describe Blueprint Node Action",
         function="unreal_tools.blueprint.describe_node_action",
         required=("blueprint_path", "graph_name", "palette_action"),
+        input_schema=_blueprint_input_schema(("blueprint_path", "graph_name", "palette_action")),
         description="Verify one exact context-filtered palette action and return its typed pins without modifying the Blueprint.",
     ),
     "blueprint.search_node_actions": UnrealOperation(
@@ -1235,6 +1883,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.blueprint.search_node_actions",
         required=("blueprint_path", "graph_name", "query"),
         optional={"max_results": 50},
+        input_schema=_blueprint_input_schema(("blueprint_path", "graph_name", "query"),
+            max_results={"type": "integer", "minimum": 1, "maximum": 100}),
         description="Search the live context-filtered Blueprint action database without modifying the Blueprint.",
     ),
     "blueprint.probe_node_action": UnrealOperation(
@@ -1411,7 +2061,11 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.control_rig.set_control_property",
         required=("rig_path", "control_name", "property_name", "value"),
         mutates_project=True,
-        description="Set a property (like position, limits) on a Control Rig control.",
+        input_schema=_blueprint_input_schema(
+            ("rig_path", "control_name", "property_name", "value"),
+            value={"type": ["boolean", "string", "number"]},
+        ),
+        description="Set a reflected scalar setting on one named Control Rig control and save the asset.",
     ),
     "control_rig.set_control_default": UnrealOperation(
         key="control_rig.set_control_default",
@@ -1419,7 +2073,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.control_rig.set_control_default",
         required=("rig_path", "control_name", "value"),
         mutates_project=True,
-        description="Set the default initialization value of a Control Rig control.",
+        input_schema=_blueprint_input_schema(("rig_path", "control_name", "value"), value={"type": "number"}),
+        description="Set the initial value of a named Float, ScaleFloat or Integer control and save the asset.",
     ),
     "control_rig.rename_control": UnrealOperation(
         key="control_rig.rename_control",
@@ -1481,8 +2136,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="motion_matching.create_schema",
         label="Unreal Create Motion Matching Schema",
         function="unreal_tools.motion_matching.create_schema",
-        required=("schema_name",),
-        optional={"save_path": ""},
+        required=("skeleton_path", "asset_path"),
+        optional={"sample_rate": 30, "channels": []},
         mutates_project=True,
         description="Create a new Pose Search Schema asset defining query features.",
     ),
@@ -1490,8 +2145,8 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         key="motion_matching.add_schema_channel",
         label="Unreal Add Motion Matching Schema Channel",
         function="unreal_tools.motion_matching.add_schema_channel",
-        required=("schema_path", "channel_type"),
-        optional={"bone_name": ""},
+        required=("schema_path", "channel_name", "channel_type"),
+        optional={"settings": {}},
         mutates_project=True,
         description="Add a channel/feature description (like feet alignment or history) to a Pose Search Schema.",
     ),
@@ -1501,7 +2156,7 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
         function="unreal_tools.blueprint.compile_and_save_blueprint",
         required=("asset_path",),
         mutates_project=True,
-        description="Compile a Blueprint and save it if compilation succeeds.",
+        description="Compile and save one exact Blueprint. With an updated Unreal bridge, a writable /Game package can be saved locally without a revision-control connection or checkout dialog. Read-only packages are never forced writable.",
     ),
 }
 
@@ -1562,8 +2217,33 @@ UNREAL_OPERATIONS.update(
             optional={"component_name": ""}, mutates_project=True,
             description="Assign a collision profile to an actor component.",
         ),
+        'physics.set_collision_responses': UnrealOperation(
+            key='physics.set_collision_responses',label='Unreal Set Component Collision Responses',
+            function='unreal_tools.physics.set_collision_responses',required=('actor_query','responses'),
+            optional={'component_name':''},mutates_project=True,
+            input_schema={'type':'object','required':['actor_query','responses'],'properties':{
+                'actor_query':{'type':'string','minLength':1},'component_name':{'type':'string'},
+                'responses':{'type':'object','minProperties':1,'maxProperties':32,'additionalProperties':{'type':'string'}}},'additionalProperties':False},
+            description='Change requested exposed channels only, e.g. responses={"Visibility":"Block"}. Resolve one exact editor actor label/path or single selection. Select one PrimitiveComponent by exact component_name/path; empty requires exactly one, * explicitly selects all (max 64). Preserves geometry, transforms, materials and other actors. Audits other public channels, retains editor undo, and restores failures. Native profile name may become Custom. Does not save maps/assets or prove a trace hit; use physics.probe_collision_trace.',
+            inspection={'operation':'level.inspect_actor','params':{'query':'actor_query'},'assertions':{'ok':{'equals':True}},
+                'verification_overrides':[{
+                    'request_pattern':r'(?i)\b(?:verify|check|test)\s+(?:with\s+)?(?:an?\s+)?(?:actual\s+)?editor[- ]world\s+(?:trace|ray)\b',
+                    'when_any_parameter_equals':{'responses.Visibility':['Block','ECR_BLOCK'],'responses.ECC_VISIBILITY':['Block','ECR_BLOCK']},
+                    'operation':'physics.probe_collision_trace','params':{'actor_query':'actor_query'},
+                    'reuse_explicit_visibility_ray':True,
+                    'literal_params':{'expect_hit':True},'assertions':{'expected_actor_hit':{'equals':True}}}]}),
+        'physics.probe_collision_trace': UnrealOperation(
+            key='physics.probe_collision_trace',label='Unreal Probe Editor Collision Trace',
+            function='unreal_tools.physics.probe_collision_trace',required=('actor_query',),
+            optional={'start':None,'end':None,'trace_channel':'ECC_VISIBILITY','expect_hit':None},context_read_safe=True,
+            input_schema={'type':'object','required':['actor_query'],'properties':{
+                'actor_query':{'type':'string','minLength':1},'start':{'type':['array','null'],'minItems':3,'maxItems':3,'items':{'type':'number'}},
+                'end':{'type':['array','null'],'minItems':3,'maxItems':3,'items':{'type':'number'}},
+                'trace_channel':{'type':'string'},'expect_hit':{'type':['boolean','null']}},'additionalProperties':False},
+            description='Perform an actual editor-world ray query using an exposed TraceTypeQuery enum (default Visibility). Supply both world-space start/end arrays or use a vertical ray through actor bounds. Returns actual hit actor/component, blocking state and distance. Set expect_hit=true/false for an independent verification assertion. No PIE, debug drawing, assets loaded, selection changes or edits.'),
         "navigation.add_nav_mesh_bounds": UnrealOperation(
             key="navigation.add_nav_mesh_bounds", label="Unreal Add Nav Mesh Bounds Volume",
+            invocation_contract={"authoring_subjects":["navigation bounds", "nav mesh bounds", "NavMeshBoundsVolume"]},
             function="unreal_tools.navigation.add_nav_mesh_bounds",
             optional={"location": [0.0, 0.0, 0.0], "extent": [1000.0, 1000.0, 500.0]},
             mutates_project=True, description="Place a NavMeshBoundsVolume in the current level.",
@@ -1650,7 +2330,12 @@ UNREAL_OPERATIONS.update(
             key="blueprint.add_custom_events", label="Unreal Add Blueprint Custom Events",
             function="unreal_tools.blueprint_events.add_custom_events_to_blueprint",
             required=("bp_path", "event_names"), mutates_project=True,
-            description="Add a set of idempotent custom events to the active Blueprint graph.",
+            optional={"defer_compile":False},
+            input_schema=_blueprint_input_schema(("bp_path","event_names"),
+                event_names={"type":"array","minItems":1,"uniqueItems":True,
+                             "items":{"type":"string","pattern":"^[A-Za-z_][A-Za-z_0-9]{0,127}$"}},
+                defer_compile={"type":"boolean"}),
+            description="Ensure named custom events exist on the EventGraph and check their member identities. Adds event declarations only, without execution links.",
         ),
         "blueprint.add_import_variables": UnrealOperation(
             key="blueprint.add_import_variables", label="Unreal Add Imported Blueprint Variables",
@@ -1682,9 +2367,18 @@ UNREAL_OPERATIONS.update(
             required=("skeletal_mesh_path", "root_bone"),
             description="Inspect a SkeletalMesh hierarchy from an explicit retarget root.",
         ),
+        "retarget.assign_missing_root": UnrealOperation(
+            key="retarget.assign_missing_root", label="Unreal Assign Missing IK Retarget Root",
+            function="unreal_tools.retargeting.assign_missing_retarget_root",
+            required=("asset_path", "retarget_root"), mutates_project=True,
+            inspection={"operation":"retarget.inspect_ik_rig","params":{"asset_path":"asset_path"},
+                        "checks":{"retarget_root":"retarget_root"},"assertions":{"ok":{"equals":True}}},
+            description="Fill an unset root on an existing IK Rig using an explicit preview skeleton bone. Verify mesh and chains. Undoable, leaves changes unsaved.",
+        ),
         "retarget.inspect_ik_rig": UnrealOperation(
             key="retarget.inspect_ik_rig", label="Unreal Inspect IK Rig",
             function="unreal_tools.retargeting.inspect_ik_rig", required=("asset_path",),
+            context_read_safe=True,
             description="Read back an IK Rig preview mesh, retarget root, and chain endpoints.",
         ),
         "retarget.inspect_ik_retargeter": UnrealOperation(
@@ -1733,6 +2427,31 @@ UNREAL_OPERATIONS.update(
             function="unreal_tools.skeletal.inspect_sockets", required=("skeletal_mesh_path",),
             description="Inspect socket names, parent bones, and local transforms on a SkeletalMesh.",
         ),
+        "skeletal.inspect_lods": UnrealOperation(
+            key="skeletal.inspect_lods", label="Unreal Inspect Skeletal Mesh LODs",
+            function="unreal_tools.skeletal.inspect_lods", required=("skeletal_mesh_path",),
+            context_read_safe=True,
+            input_schema=_blueprint_input_schema(('skeletal_mesh_path',)),
+            description="Inspect a SkeletalMesh distance-LOD chain, build settings, and assigned PhysicsAsset.",
+        ),
+        "skeletal.configure_distance_lods": UnrealOperation(
+            key="skeletal.configure_distance_lods", label="Unreal Configure Skeletal Mesh Distance LODs",
+            function="unreal_tools.skeletal.configure_distance_lods",
+            required=("skeletal_mesh_path",),
+            optional={
+                "lod_count": 4,
+                "save": True,
+                "triangle_ratios": None,
+                "screen_sizes": None,
+                  "force_rebuild": False,
+            },
+            mutates_project=True,
+              description="Generate, save, and verify a distance-optimized SkeletalMesh LOD chain. Reuse only matching settings with actual generated triangle/vertex readback; force_rebuild=True explicitly regenerates it.",
+              input_schema=_blueprint_input_schema(('skeletal_mesh_path',),
+                  lod_count={'type':'integer','minimum':1,'maximum':8},save={'type':'boolean'},force_rebuild={'type':'boolean'},
+                  triangle_ratios={'type':['array','null'],'minItems':1,'maxItems':8,'items':{'type':'number','exclusiveMinimum':0,'maximum':1}},
+                  screen_sizes={'type':['array','null'],'minItems':1,'maxItems':8,'items':{'type':'number','exclusiveMinimum':0,'maximum':1}}),
+        ),
         "skeletal.list_import_targets": UnrealOperation(
             key="skeletal.list_import_targets", label="Unreal List Skeletal Import Targets",
             function="unreal_tools.skeletal_mesh_import.list_skeletal_import_targets",
@@ -1762,26 +2481,45 @@ UNREAL_OPERATIONS.update(
             optional={"query": "selected", "allow_asset_lookup": True},
             description="Resolve the selected actor or an actor name, label, path, tag, Blueprint, or mesh reference without changing the level.",
         ),
+        'level.inspect_actor': UnrealOperation(
+            key='level.inspect_actor',label='Unreal Inspect Current Level Actor',function='unreal_tools.level.inspect_actor',
+            optional={'query':'selected'},context_read_safe=True,
+            input_schema={'type':'object','properties':{'query':{'type':'string','maxLength':512}},'additionalProperties':False},
+            description='Read selected or queried actors in the current editor world without loading assets. Includes object paths, labels, folder paths, world locations, scale, bounds (origin and half extents), actor GUIDs, bounded component identities and PrimitiveComponent collision/profile/visibility/camera responses. Exact matches rank above partial matches. Explicit completeness flags disclose component outlines above 64. Does not perform edits or prove trace results.'),
         "level.create_validation_map": UnrealOperation(
             key="level.create_validation_map", label="Unreal Create Disposable Validation Map",
             function="unreal_tools.level.create_validation_map",
             optional={
                 "map_path": "/Game/Developers/AI_Validation/Disposable_TestMap",
-                "spawn_actors": [], "test_steps": [], "save": True,
+                "spawn_actors": [], "test_steps": [], "save": True, "create_only": False,
             },
             mutates_project=True,
-            description="Create or open an isolated validation map, optionally spawn test actors, and return readback evidence.",
+            description="Create an isolated map with ordered actor specs {class_path,location:[x,y,z],label?,scale?:[x,y,z],mesh_path?}. For blockout cubes use /Script/Engine.StaticMeshActor and /Engine/BasicShapes/Cube.Cube; Unreal locations are centimeters. Set create_only=true for a new destination, then inspect actors independently.",
+        ),
+        "level.place_player_pawn": UnrealOperation(
+            key="level.place_player_pawn", label="Place Local Player Pawn in Loaded Level",
+            function="unreal_tools.level.place_player_pawn", mutates_project=True,
+            required=("map_path", "blueprint_path", "label", "location"),
+            description="Place an existing compiled Pawn or Character Blueprint for local player zero in the exact loaded /Game/ level. Pass a unique label and a clear location [x,y,z] in centimeters above a walkable floor. Saves the map; independently verify possession in PIE with runtime.inspect_actor_state.",
         ),
         "sequencer.validate_playback": UnrealOperation(
             key="sequencer.validate_playback", label="Unreal Validate Level Sequence Playback",
             function="unreal_tools.sequencer.validate_playback", required=("sequence_path",),
             optional={"expected_assets": [], "open_sequence": False},
-            description="Validate a Level Sequence's tracks, referenced assets, range, and editor playback readiness.",
+            input_schema=_blueprint_input_schema(("sequence_path",),
+                sequence_path={"type": "string", "minLength": 1}, open_sequence={"type": "boolean"},
+                expected_assets={"type": "array", "items": {"type": "string", "minLength": 1}}),
+            description=("List binding and master track names/classes and check existence of the supplied "
+                         "expected assets. Can open the editor. Does not read section ranges, "
+                         "evaluate playback or identify the active binding at a given time."),
         ),
         "sequencer.create_level_sequence": UnrealOperation(
             key="sequencer.create_level_sequence", label="Unreal Create Level Sequence",
+            invocation_contract={"related_operations":["sequencer.author_camera_cuts","sequencer.create_float_track"]},
             function="unreal_tools.sequence_importer.create_level_sequence",
             required=("sequence_name",), optional={"destination_path": "/Game/Cinematics/"},
+            input_schema=_blueprint_input_schema(("sequence_name",),
+                sequence_name={"type": "string", "minLength": 1}, destination_path={"type": "string", "minLength": 1}),
             mutates_project=True,
             description="Create a Level Sequence asset in the requested Content Browser destination.",
         ),
@@ -1797,8 +2535,10 @@ UNREAL_OPERATIONS.update(
             function="unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
             required=("anim_dict_path",),
             optional={"destination_path": "/Game/Cinematics/", "from_cmd": True},
+            input_schema=_blueprint_input_schema(("anim_dict_path",), anim_dict_path={"type": "string", "minLength": 1},
+                destination_path={"type": "string", "minLength": 1}, from_cmd={"type": "boolean"}),
             mutates_project=True,
-            description="Create and validate a cinematic Level Sequence from interchange JSON.",
+            description="Import a cinematic Level Sequence from an existing interchange JSON file. Requires its real file path.",
         ),
         "sequencer.retry_failed_import": UnrealOperation(
             key="sequencer.retry_failed_import", label="Unreal Retry Failed Cinematic Sequence Import",
@@ -1916,84 +2656,20 @@ UNREAL_OPERATIONS.update(
     }
 )
 
+from tech_connector.services.unreal.unreal_readback_contracts import register_effect_queries as _register_effect_queries
+
+_register_effect_queries(UNREAL_OPERATIONS, UnrealOperation)
+
 UNREAL_OPERATIONS_REQUIRING_IMPLEMENTATION_STRATEGY: set[str] = set()
 
 
-def build_unreal_editable_character_fx_params(text: str) -> dict[str, Any]:
-    """Build niagara.attach_editable_character_fx params from a natural-language prompt."""
-    q = (text or "").lower()
-
-    # Determine target blueprint
-    blueprint_path = "BP_ThirdPersonCharacter"
-    for token in re.findall(r'\bBP_\w+', text):
-        blueprint_path = token
-        break
-
-    # Determine socket
-    socket_match = re.search(
-        r'\b(spine_0[0-9]|hand_[lr]|pelvis|root|head|neck_0[0-9]|chest)\b', q
-    )
-    socket_name = socket_match.group(1) if socket_match else "spine_03"
-
-    # Determine profile / component name and system path
-    component_name = "AIStudio_AuraFX"
-    system_path = "/Game/AIStudio/Prototypes/Niagara/NS_AIStudio_CharacterAura"
-    profile = "default"
-
-    if "silhouette" in q or "outline" in q or "camera" in q:
-        component_name = "AIStudio_CameraSilhouetteOutlineFX"
-        system_path = "/Game/AIStudio/Prototypes/Niagara/NS_AIStudio_CameraSilhouetteOutline"
-        profile = "camera_silhouette_outline"
-
-    # Base parameters
-    params: dict[str, Any] = {
-        "blueprint_path": blueprint_path,
-        "component_name": component_name,
-        "socket_name": socket_name,
-        "system_path": system_path,
-        "parameters": {
-            "FX_Profile": profile,
-            "FX_Color": [0.0, 0.85, 1.0, 1.0] if profile == "camera_silhouette_outline" else [0.2, 0.85, 1.0, 1.0],
-            "FX_Intensity": 6.0,
-            "FX_SpawnRate": 160.0,
-            "FX_Radius": 72.0,
-            "FX_Lifetime": 1.25,
-            "FX_PulseSpeed": 2.5,
-        },
-    }
-
-    # Source mode for camera-facing profiles
-    if profile == "camera_silhouette_outline":
-        params["parameters"]["FX_SourceMode"] = "camera_facing_character_outline"
-        params["parameters"]["FX_EdgeThickness"] = 2.0
-        params["parameters"]["FX_CameraFade"] = 0.85
-
-    # Optional tunable expansion based on prompt keywords
-    if "color" in q:
-        params["parameters"].setdefault("FX_SecondaryColor", [0.75, 0.15, 1.0, 1.0])
-    if "spawn" in q or "rate" in q:
-        params["parameters"].setdefault("FX_SpawnRate", 160.0)
-    if "lifetime" in q:
-        params["parameters"].setdefault("FX_Lifetime", 1.25)
-    if "radius" in q:
-        params["parameters"].setdefault("FX_Radius", 72.0)
-    if "pulse" in q:
-        params["parameters"].setdefault("FX_PulseSpeed", 2.5)
-    if "velocity" in q:
-        params["parameters"].setdefault("FX_Velocity", [0.0, 0.0, 100.0])
-    if "noise" in q:
-        params["parameters"].setdefault("FX_NoiseStrength", 1.0)
-    if "offset" in q:
-        params["parameters"].setdefault("FX_AttachOffset", [0.0, 0.0, 0.0])
-    if "auto activate" in q or "auto_activate" in q:
-        params["parameters"].setdefault("FX_AutoActivate", True)
-
-    return params
-
-
-def operation_catalog() -> list[dict[str, Any]]:
+def operation_catalog(*, operation_key: str | None = None, include_schema: bool = True) -> list[dict[str, Any]]:
+    from tech_connector.services.dcc_argument_schema_service import operation_argument_schema
     from tech_connector.services.unreal.unreal_prompt_surface_service import unreal_operation_prompt_examples
 
+    operations = UNREAL_OPERATIONS.values()
+    if operation_key is not None:
+        operations = [UNREAL_OPERATIONS[operation_key]] if operation_key in UNREAL_OPERATIONS else []
     return [
         {
             "key": op.key,
@@ -2003,10 +2679,13 @@ def operation_catalog() -> list[dict[str, Any]]:
             "optional": op.optional,
             "mutates_project": op.mutates_project,
             "execution_host": op.execution_host,
+            "execution_mode": op.execution_mode,
+            **({"delegation": dict(op.delegation)} if op.delegation else {}),
+            **({"input_schema": operation_argument_schema(op)} if include_schema else {}),
             "description": op.description,
             "prompt_examples": unreal_operation_prompt_examples(op.key),
         }
-        for op in UNREAL_OPERATIONS.values()
+        for op in operations
     ]
 
 
@@ -2019,15 +2698,13 @@ def unreal_operation_payload(
             f"Unknown Unreal operation '{operation_key}'. Valid operations: {valid}"
         )
 
+    from tech_connector.game_engine.integration.dcc_operation_service import validate_dcc_operation_arguments
+
     op = UNREAL_OPERATIONS[operation_key]
-    params = dict(params or {})
-    missing = [
-        name for name in op.required if name not in params or params[name] in (None, "")
-    ]
-    if missing:
-        raise ValueError(
-            f"Unreal operation '{operation_key}' requires: {', '.join(missing)}"
-        )
+    params = {} if params is None else params
+    errors = validate_dcc_operation_arguments("unreal", operation_key, params, allow_result_references=False)
+    if errors:
+        raise ValueError("; ".join(errors))
 
     kwargs = dict(op.optional)
     kwargs.update(params)
@@ -2058,559 +2735,74 @@ def unreal_project_scan_payloads(directory: str = "/Game/") -> list[dict[str, An
     ]
 
 
-def is_unreal_niagara_create_request(text: str) -> bool:
-    q = (text or "").lower()
-    if "unreal" not in q:
-        return False
-    if not any(verb in q for verb in UNREAL_PROTOTYPE_VERBS):
-        return False
-    return any(
-        term in q for term in ("niagara", "niagra", "emitter", "particle system", "vfx")
-    )
+from tech_connector.services.unreal.unreal_request_details import (
+    normalize_unreal_package_path as normalize_unreal_package_path,
+    normalize_unreal_folder_path as normalize_unreal_folder_path,
+    extract_unreal_package_like_path as extract_unreal_package_like_path,
+    extract_unreal_asset_name as extract_unreal_asset_name,
+    extract_unreal_asset_names as extract_unreal_asset_names,
+    extract_requested_color as extract_requested_color,
+    extract_target_blueprint_name as extract_target_blueprint_name,
+    extract_attachment_bone_name as extract_attachment_bone_name,
+    extract_unreal_window_name as extract_unreal_window_name,
+    unreal_navigation_operation_from_text as unreal_navigation_operation_from_text,
+)
 
 
-def build_unreal_niagara_create_params(
-    text: str,
-    target_root: str = "/Game/AIStudio/Prototypes/Niagara",
-) -> dict[str, Any]:
-    q = (text or "").lower()
-    wants_emitter = any(
-        term in q for term in ("emitter", "niagara emitter", "niagra emitter")
-    )
-    requested_name = extract_unreal_asset_name(text)
-    base_name = requested_name or ("NE_AIStudioEmitter" if wants_emitter else "NS_AIStudioSystem")
-    parameters: dict[str, Any] = {
-        "request_text": text,
-        "return_created_name": True,
-        "asset_kind": "emitter" if wants_emitter else "system",
-    }
-    color = extract_requested_color(text)
-    if color:
-        parameters["requested_color"] = color
-    target_blueprint = extract_target_blueprint_name(text, exclude_asset=base_name)
-    if target_blueprint:
-        parameters["target_blueprint"] = target_blueprint
-        parameters["add_to_selected_blueprint"] = True
-    attach_bone = extract_attachment_bone_name(text)
-    if attach_bone:
-        parameters["attach_bone"] = attach_bone
-    return {
-        "asset_path": f"{target_root.rstrip('/')}/{base_name}",
-        "template": "empty_emitter" if wants_emitter else "empty_system",
-        "asset_name": base_name,
-        "parameters": parameters,
-    }
+def _snapshot_token_from_request(text: str) -> str:
+    if text.lower().count("rollback:") != 1:
+        return ""
+    if "{" in text:
+        try:
+            pairs = json.loads(text[text.index("{"):], object_pairs_hook=list)
+        except ValueError:
+            return ""
+        if len(pairs) != 1 or pairs[0][0] != "token":
+            return ""
+        token = pairs[0][1]
+        return token if isinstance(token, str) and re.fullmatch(_SNAPSHOT_TOKEN, token) else ""
+    match = re.search(r"(?<![\w:/.-])" + _SNAPSHOT_TOKEN + r"""(?=$|[\s"'\x60]|[.,!?](?:\s|$))""", text)
+    return match[0] if match else ""
 
 
-def is_unreal_prototype_request(text: str) -> bool:
-    q = (text or "").lower()
-    if "unreal" not in q:
-        return False
-    if not any(verb in q for verb in UNREAL_PROTOTYPE_VERBS):
-        return False
-    return any(
-        term in q
-        for term in (
-            "feature",
-            "prototype",
-            "gameplay",
-            "blueprint",
-            "anim",
-            "animation",
-            "graph",
-            "slot",
-            "system",
-            "mechanic",
-            "ability",
-            "setup",
-            "set up",
-        )
-    )
+def _journal_context_only(q: str) -> bool:
+    return bool(re.search(
+        r"\b(?:do not|don['’]?t|never|without)\s+(?:record|capture|restore|recover|run|execute|roll\s*back)\b"
+        r"|\b(?:show|inspect|read|review|explain|list|check|view|display|look up|what|how|which|describe)\b",
+        q.split("{", 1)[0],
+    ))
 
 
-def infer_unreal_prototype_template(text: str) -> str:
-    q = (text or "").lower()
-    for template, aliases in UNREAL_PROTOTYPE_FEATURE_ALIASES.items():
-        if any(alias in q for alias in aliases):
-            return template
-    feature_match = re.search(
-        r"\b(?:prototype|create|implement|build|make|add|set up|setup)\s+(?:a|an|the|new)?\s*([A-Za-z0-9 _-]{3,60}?)(?:\s+(?:feature|system|mechanic|ability|prototype|in|for|inside|with)\b|$)",
-        text or "",
-        re.IGNORECASE,
-    )
-    raw = feature_match.group(1) if feature_match else "gameplay_feature"
-    slug = re.sub(r"[^A-Za-z0-9]+", "_", raw.strip().lower()).strip("_")
-    return slug or "gameplay_feature"
-
-
-def research_mode_from_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
-    settings = settings or {}
-    return {
-        "project_snapshot": bool(settings.get("research_project_snapshot", True)),
-        "unreal_capabilities": bool(settings.get("research_unreal_capabilities", True)),
-        "official_docs": bool(settings.get("research_official_docs", True)),
-        "web_techniques": bool(settings.get("research_web_techniques", False)),
-        "github_examples": bool(settings.get("research_github_examples", False)),
-        "compare_architectures": bool(
-            settings.get("research_compare_architectures", True)
-        ),
-        "generate_plan": bool(settings.get("research_generate_plan", True)),
-        "auto_implement": bool(settings.get("research_auto_implement", False)),
-        "previous_ai_work": bool(settings.get("ai_work_memory_enabled", True)),
-        "locked_knowledge": bool(settings.get("ai_work_memory_include_locked", True)),
-    }
-
-
-def build_unreal_prototype_params(
-    text: str,
-    snapshot: str = "",
-    target_root: str = "/Game/AIStudio/Prototypes",
-    settings: dict[str, Any] | None = None,
-    previous_work_context: str = "",
-) -> dict[str, Any]:
-    from tech_connector.services.unreal.semantic_graph_service import build_semantic_graph_analysis
-
-    template = infer_unreal_prototype_template(text)
-    target_path = f"{target_root.rstrip('/')}/{template}"
-    snapshot_excerpt = (snapshot or "")[:16000]
-    semantic_graph = build_semantic_graph_analysis(
-        text,
-        operation="gameplay.prototype_from_template",
-        params={"target_path": target_path, "template": template},
-    )
-    return {
-        "template": template,
-        "target_path": target_path,
-        "parameters": {
-            "feature_goal": text,
-            "mode": "prototype_or_create_or_implement",
-            "use_project_snapshot": True,
-            "snapshot_excerpt": snapshot_excerpt,
-            "previous_ai_work_context": (previous_work_context or "")[:8000],
-            "research_mode": research_mode_from_settings(settings),
-            "asset_awareness": {
-                "scan_all_assets_first": True,
-                "inspect_candidate_blueprints": True,
-                "scan_blueprint_variables": True,
-                "scan_blueprint_functions": True,
-                "scan_components": True,
-                "scan_accessible_functions": True,
-                "scan_connectable_properties": True,
-                "find_compatible_animations": True,
-                "create_animation_slots": True,
-                "prefer_existing_assets": True,
-            },
-            "semantic_graph_understanding": semantic_graph,
-            "graph_comprehension_pipeline": [
-                "discover graph structure and linked assets",
-                "annotate major node clusters by behavior",
-                "map execution and data dependencies",
-                "map user intent to affected subsystems",
-                "choose integration points that preserve existing behavior",
-                "validate pins, references, compile status, and rollback path",
-            ],
-            "visible_edit_workflow": semantic_graph.get("visible_edit_lifecycle") or [],
-            "graph_edit_state_machine": semantic_graph.get("lifecycle_states") or [],
-            "graph_edit_failure_states": semantic_graph.get("failure_states") or [],
-            "graph_layout_contract": semantic_graph.get("layout_contract") or [],
-            "graph_edit_progress_stages": semantic_graph.get("progress_stages") or [],
-            "graph_edit_threading_contract": semantic_graph.get("threading_contract") or {},
-            "pre_edit_proposal_required_fields": semantic_graph.get("pre_edit_proposal_required_fields") or [],
-            "open_focus_operations": semantic_graph.get("open_focus_operations") or [],
-            "post_edit_report_fields": semantic_graph.get("post_edit_report_fields") or [],
-            "requested_outputs": [
-                "operation_plan",
-                "graph_semantic_summary",
-                "intent_graph",
-                "integration_point_justification",
-                "existing_behavior_preservation_report",
-                "created_or_modified_assets",
-                "animation_graph_changes",
-                "animation_slots",
-                "blueprint_variables",
-                "blueprint_functions",
-                "validation_report",
-                "rollback_token",
-            ],
-        },
-    }
-
-
-def is_unreal_debug_request(text: str) -> bool:
-    q = (text or "").lower()
-    if "unreal" not in q:
-        return False
-    return any(term in q for term in UNREAL_DEBUG_TERMS)
-
-
-def extract_unreal_asset_paths(text: str) -> list[str]:
-    """
-        Extracts Unreal content paths from game and plugin mount points.
-    :param text: natural-language request
-    :return: unique Unreal content paths in prompt order
-    """
-    paths = []
-    for match in re.finditer(r"(/(?:Game|[A-Za-z][A-Za-z0-9_]*)/[A-Za-z0-9_/.-]*)", text or ""):
-        path = match.group(1).rstrip(".,;:)")
-        if path and path not in paths:
-            paths.append(path)
-    return paths
-
-
-def _select_unreal_asset_path(paths, prefixes=()):
-    """
-        Selects a content path by conventional asset-name prefix.
-    :param paths: candidate Unreal content paths
-    :param prefixes: accepted basename prefixes
-    :return: selected content path or an empty string
-    """
-    normalized = tuple(str(prefix).casefold() for prefix in prefixes)
-    for path in paths:
-        name = str(path).rsplit("/", 1)[-1].casefold()
-        if any(name.startswith(prefix) for prefix in normalized):
-            return str(path)
-    return str(paths[0]) if paths else ""
-
-
-def _extract_blackboard_key_specs(text: str) -> list[dict[str, Any]]:
-    """
-        Extracts explicit Blackboard key-name and type pairs.
-    :param text: natural-language Unreal request
-    :return: ordered unique key specifications
-    """
-    aliases = {
-        "boolean": "bool",
-        "integer": "int",
-    }
-    types = "bool|boolean|class|enum|float|int|integer|name|object|rotator|string|vector"
-    pairs = []
-    patterns = (
-        rf"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:(?::|=|\bis\b)\s*|\s+)({types})\b",
-        rf"\b({types})\s+(?:key\s+)?(?:named\s+)?([A-Za-z_][A-Za-z0-9_]*)\b",
-    )
-    for pattern_index, pattern in enumerate(patterns):
-        for match in re.finditer(pattern, text or "", re.IGNORECASE):
-            if pattern_index == 0:
-                name, key_type = match.group(1), match.group(2)
-            else:
-                key_type, name = match.group(1), match.group(2)
-            key_type = aliases.get(key_type.casefold(), key_type.casefold())
-            if name.casefold() in {"key", "keys", "blackboard", "schema", "type", "typed"}:
-                continue
-            pairs.append({"name": name, "type": key_type})
-    result = []
-    seen = set()
-    for row in pairs:
-        marker = row["name"].casefold()
-        if marker not in seen:
-            seen.add(marker)
-            result.append(row)
-    return result
-
-
-def _extract_sequencer_key_specs(text: str) -> list[dict[str, Any]]:
-    """
-        Extracts explicit Sequencer frame and value pairs.
-    :param text: natural-language Unreal request
-    :return: sorted key specifications
-    """
-    rows = []
-    for match in re.finditer(
-        r"\b(?:frame\s*)?(\d+)\s*(?::|=|(?:(?:has|with|to)\s+)?value\s+)(-?\d+(?:\.\d+)?)\b",
-        text or "",
-        re.IGNORECASE,
-    ):
-        rows.append({"frame": int(match.group(1)), "value": float(match.group(2))})
-    unique = {row["frame"]: row for row in rows}
-    return [unique[frame] for frame in sorted(unique)]
-
-
-def build_unreal_debug_params(text: str, directory: str = "/Game/") -> dict[str, Any]:
-    q = (text or "").lower()
-    paths = extract_unreal_asset_paths(text)
-    full_project = not paths or any(
-        term in q
-        for term in (
-            "full project",
-            "whole project",
-            "entire project",
-            "everything",
-            "all",
-        )
-    )
-    compile_blueprints = "no compile" not in q and "don't compile" not in q
-    return {
-        "directory": directory,
-        "paths": [] if full_project else paths,
-        "compile_blueprints": compile_blueprints,
-        "save": False,
-        "parameters": {
-            "debug_goal": text,
-            "scope": "full_project" if full_project else "selected_assets",
-            "requested_report": [
-                "broken_references",
-                "missing_assets",
-                "blueprint_compile_errors",
-                "blueprint_compile_warnings",
-                "invalid_parent_classes",
-                "missing_interfaces_or_functions",
-                "animation_asset_mismatches",
-                "recommended_fix_order",
-                "safe_fix_operations",
-            ],
-        },
-    }
-
-
-def normalize_unreal_package_path(path: str, default_name: str = "Asset") -> str:
-    if not path:
-        return f"/Game/{default_name}"
-    p = path.replace("\\", "/").strip().strip("\"'")
-    if p.endswith("/") and len(p) > 1:
-        p = p.rstrip("/")
-    lower = p.lower()
-    mounted_content_path = bool(
-        re.match(r"^/[A-Za-z][A-Za-z0-9_]*/[^/]+", p)
-    )
-    if not mounted_content_path and not any(
-        lower.startswith(root) for root in ("/game", "/engine", "/script", "/plugin")
-    ):
-        if any(lower.startswith(root) for root in ("game/", "engine/", "script/", "plugin/")):
-            p = "/" + p
-        elif p.lower() in {"game", "engine", "script", "plugin"}:
-            p = f"/{p.capitalize()}/{default_name}"
-        else:
-            p = f"/Game/{p}"
-    if p.lower() in {"/game", "/engine", "/script", "/plugin"}:
-        p = f"{p}/{default_name}"
-    elif p.count("/") == 1:
-        p = f"{p}/{default_name}"
-    return p
-
-
-def normalize_unreal_folder_path(path: str) -> str:
-    if not path:
-        return "/Game"
-    p = path.replace("\\", "/").strip().strip("\"'")
-    if not p:
-        return "/Game"
-    lower = p.lower()
-    if not any(lower.startswith(root) for root in ("/game", "/engine", "/plugin")):
-        if lower.startswith(("game/", "engine/", "plugin/")):
-            p = "/" + p
-        else:
-            p = "/Game/" + p.lstrip("/")
-    return p.rstrip("/") or "/Game"
-
-
-def extract_unreal_package_like_path(text: str) -> str:
-    match = re.search(r"['\"]((?:/Game|/Engine|/Plugin)/[^'\"]+)['\"]", text or "", re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    match = re.search(r"((?:/Game|/Engine|/Plugin)/[A-Za-z0-9_./-]+)", text or "", re.IGNORECASE)
-    if match:
-        return match.group(1).rstrip(".,;:)")
-    return ""
-
-
-def extract_unreal_asset_name(text: str) -> str:
-    match = re.search(r"\b((?:ABP|BP|BPC|BPI|WBP|MI|M|T|SK|SM|NS|NE|GA|GE|IK|RT|RTG)_[A-Za-z0-9_]+)\b", text or "", re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    return ""
-
-
-def extract_unreal_asset_names(text: str) -> list[str]:
-    names = []
-    for match in re.finditer(r"\b((?:ABP|BP|BO|BPC|BPI|WBP|MI|M|T|SK|SM|NS|NE|GA|GE|IK|RT|RTG)_[A-Za-z0-9_]+)\b", text or "", re.IGNORECASE):
-        name = match.group(1).strip()
-        if name and name not in names:
-            names.append(name)
-    return names
-
-
-def extract_requested_color(text: str) -> str:
-    q = text or ""
-    for color in (
-        "orange", "red", "blue", "green", "yellow", "purple", "pink",
-        "white", "black", "cyan", "magenta", "teal", "gold",
-    ):
-        if re.search(rf"\b{re.escape(color)}\b", q, re.IGNORECASE):
-            return color
-    match = re.search(r"\b(?:color|colour)\s+(?:of\s+(?:the\s+)?)?(?:effect|emitter|system|it)?\s*(?:to|=|as)?\s*([A-Za-z][A-Za-z0-9_-]*)", q, re.IGNORECASE)
-    if match:
-        return match.group(1).strip().lower()
-    return ""
-
-
-def extract_target_blueprint_name(text: str, exclude_asset: str = "") -> str:
-    names = extract_unreal_asset_names(text)
-    excluded = {exclude_asset.lower()} if exclude_asset else set()
-    for pattern in (
-        r"\b(?:import|add|attach|put|insert)\s+[A-Za-z0-9_]+\s+(?:into|to|onto|on)\s+((?:BP|BO|ABP|BPC)_[A-Za-z0-9_]+)\b",
-        r"\b(?:into|to|onto|on)\s+((?:BP|BO|ABP|BPC)_[A-Za-z0-9_]+)\b",
-    ):
-        match = re.search(pattern, text or "", re.IGNORECASE)
-        if match:
-            candidate = match.group(1).strip()
-            if candidate.lower() not in excluded:
-                return candidate
-    for name in names:
-        lower = name.lower()
-        if lower in excluded:
-            continue
-        if lower.startswith(("bp_", "bo_", "abp_", "bpc_")):
-            return name
-    return ""
-
-
-def extract_attachment_bone_name(text: str) -> str:
-    q = text or ""
-    match = re.search(r"\b(?:to|onto|on|at)\s+(?:the\s+)?([A-Za-z][A-Za-z0-9_]*)(?:\s+(?:bone|joint|socket))\b", q, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    match = re.search(r"\b([lr]_[A-Za-z0-9_]*(?:hand|foot|arm|leg)[A-Za-z0-9_]*)\b", q, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    lower = q.lower()
-    if "left hand" in lower:
-        return "l_hand"
-    if "right hand" in lower:
-        return "r_hand"
-    return ""
-
-
-def extract_unreal_window_name(text: str) -> str:
-    patterns = (
-        r"\b(?:open|show|focus|bring up|launch)\s+(?:the\s+)?(.+?)\s+(?:window|panel|tab|tool)\b",
-        r"\b(?:open|show|focus|bring up|launch)\s+(?:the\s+)?(.+)$",
-    )
-    for pattern in patterns:
-        match = re.search(pattern, text or "", re.IGNORECASE)
-        if match:
-            value = re.sub(r"\b(?:in|inside)\s+(?:unreal|ue5|ue4)\b", "", match.group(1), flags=re.IGNORECASE)
-            value = re.sub(r"\b(?:window|panel|tab|tool)\b", "", value, flags=re.IGNORECASE)
-            value = value.strip(" .,'\"")
-            if value and "content browser" not in value.lower():
-                return value
-    return ""
-
-
-def unreal_navigation_operation_from_text(text: str) -> tuple[str, dict[str, Any]]:
-    q = (text or "").lower()
-    package_path = extract_unreal_package_like_path(text)
-    asset_name = extract_unreal_asset_name(text)
-    if "content browser" in q:
-        return (
-            "navigation.open_content_browser",
-            {
-                "folder_path": normalize_unreal_folder_path(package_path or "/Game"),
-                "asset_name": asset_name,
-                "new_browser": bool(re.search(r"\b(new|another|second|separate)\b", q)),
-            },
-        )
-    if re.search(r"\b(load|open)\b", q) and re.search(r"\b(level|map|world)\b", q):
-        return ("navigation.load_level", {"level_path": normalize_unreal_package_path(package_path, default_name="Level") if package_path else ""})
-    open_match = re.search(r"\b(?:open|edit|load|focus)\s+([A-Za-z0-9_\-\/\s]+(?:\s+[A-Za-z0-9_\-\/\s]+)*)\b", q)
-    if open_match and "content browser" not in q and not any(w in q for w in ("level", "map", "world", "window", "panel", "tab", "tool")):
-        target_name = open_match.group(1).strip()
-        clean_target = target_name
-        for suffix in ("in unreal", "unreal", "in ue5", "ue5", "in ue4", "ue4"):
-            if clean_target.endswith(suffix):
-                clean_target = clean_target[:-len(suffix)].strip()
-        is_generic = clean_target.lower() in {"asset", "an asset", "the asset", "selected asset", "active asset", "current asset"}
-        if is_generic:
-            resolved_asset_ref = ""
-        else:
-            resolved_asset_ref = package_path or asset_name or clean_target
-        if resolved_asset_ref:
-            return (
-                "navigation.open_asset",
-                {
-                    "asset_path": normalize_unreal_package_path(resolved_asset_ref, default_name=resolved_asset_ref) if "/" in resolved_asset_ref else resolved_asset_ref,
-                    "asset_name": asset_name or clean_target,
-                },
-            )
-        else:
-            return (
-                "navigation.open_asset",
-                {}
-            )
-    if re.search(r"\b(open|show|focus|bring up|launch)\b", q) and re.search(r"\b(window|panel|tab|tool|outliner|details|sequencer|console|world settings|place actors)\b", q):
-        window_name = extract_unreal_window_name(text)
-        return ("navigation.open_window", {"window_name": window_name or "Content Browser"})
-    return "", {}
+def _journal_request(text: str) -> str | None:
+    """Return an exact journal intent, an unsupported undo (empty), or unrelated intent (None)."""
+    q = text.lower()
+    if re.search(r"\b(?:undo|revert|roll\s+back)\b", q):
+        return ""
+    if _journal_context_only(q) or re.search(r"\b(?:get|fetch)\b", q):
+        if (re.search(r"\b(?:latest|last|most recent)\b", q)
+                and re.search(r"\brollback\s+(?:journal|entry|record|log)\b", q)
+                and not re.search(r"\b(?:restore|overwrite|delete)\b", q)):
+            return "rollback.latest"
+        if re.search(r"\b(?:rollback|asset snapshot)\b", q):
+            return ""
+    if re.search(r"\b(?:restore|recover)\b.*\b(?:asset )?snapshot\b", q):
+        return "rollback.restore_asset_snapshot" if _snapshot_token_from_request(text) else ""
+    if re.search(r"\b(?:record|capture|take)\s+(?:(?:a|an|the)\s+)?asset snapshot\b", q):
+        return "rollback.record_asset_snapshot"
+    if re.search(r"\brollback\b", q):
+        return ""
+    return None
 
 
 def find_best_unreal_operation(prompt: str) -> tuple[str, float]:
     """Score all UNREAL_OPERATIONS against the prompt and return (best_key, score)."""
-    q = (prompt or "").lower()
-    # Replace underscores with spaces so BP_Lester becomes BP Lester, and include 2-letter tokens like 'bp'
-    tokens = {part for part in re.findall(r"\b\w{2,}\b", q.replace("_", " "))}
-    if not tokens:
-        return "level.scan_loaded", 0.0
-
-    best_key = "level.scan_loaded"
-    best_score = 0.0
-
-    def word_matches_any_token(word: str) -> bool:
-        w = re.sub(r"\W+", "", word.lower())
-        if not w:
-            return False
-        for tk in tokens:
-            if w == tk:
-                return True
-            # Allow 'bp' to match 'blueprint'
-            if w == "blueprint" and tk == "bp":
-                return True
-            if tk == "blueprint" and w == "bp":
-                return True
-            # General prefix matching
-            if len(w) > 3 and len(tk) > 3:
-                if w.startswith(tk) or tk.startswith(w):
-                    return True
-        return False
-
-    for key, op in UNREAL_OPERATIONS.items():
-        score = 0.0
-        
-        key_parts = key.lower().replace(".", " ").split()
-        label_parts = op.label.lower().split()
-        desc_parts = op.description.lower().split()
-        
-        overlap_count = sum(1 for part in (key_parts + label_parts + desc_parts) if word_matches_any_token(part))
-        score += overlap_count * 8.0
-        
-        for part in key_parts:
-            if word_matches_any_token(part):
-                score += 15.0
-                
-        if key in q or key.replace(".", " ") in q:
-            score += 60.0
-            
-        if "niagara" in key or "niagra" in key:
-            if any(word_matches_any_token(w) for w in ("niagara", "niagra", "emitter", "emitters")):
-                score += 10.0
-        if "physics" in key:
-            if any(word_matches_any_token(w) for w in ("physics", "body", "constraint", "constraints", "joint")):
-                score += 10.0
-        if "blueprint" in key:
-            if any(word_matches_any_token(w) for w in ("blueprint", "blueprints", "bp")):
-                score += 10.0
-        if "compile" in key:
-            if any(word_matches_any_token(w) for w in ("compile", "recompile", "build")):
-                score += 15.0
-        if "rollback" in key:
-            if any(word_matches_any_token(w) for w in ("rollback", "undo", "revert")):
-                score += 20.0
-                
-        if score > best_score:
-            best_score = score
-            best_key = key
-            
-    return best_key, best_score
+    key, score = _rank_operations(prompt, UNREAL_OPERATIONS, _UNREAL_OPERATION_DOMAIN_TERMS)
+    # Journal reads, snapshots and restores have distinct authority. Word
+    # overlap with any of their labels cannot select one of these operations.
+    return ("", 0.0) if key.startswith("rollback.") else (key, score)
 
 
+@lru_cache(maxsize=4096)
 def unreal_prompt_to_operation(text: str) -> str:
     q = (text or "").lower()
     # A negative instruction may name an operation for context, but must never
@@ -2623,52 +2815,23 @@ def unreal_prompt_to_operation(text: str) -> str:
     # before Unreal is installed or connected: execution availability is a
     # later concern. Prefer the longest full label so a specific operation such
     # as "Export Selected Animation Assets" beats a shorter neighboring label.
-    compact_query = re.sub(r"[^a-z0-9]+", " ", q).strip()
-    full_description_matches: list[tuple[int, str]] = []
-    for key, operation in UNREAL_OPERATIONS.items():
-        description = re.sub(
-            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
-        ).strip()
-        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
-            full_description_matches.append((len(description), key))
-    if full_description_matches:
-        longest = max(length for length, _key in full_description_matches)
-        winners = {key for length, key in full_description_matches if length == longest}
-        if len(winners) == 1:
-            return next(iter(winners))
-    exact_keys = [
-        key for key in UNREAL_OPERATIONS
-        if re.search(rf"(?<![a-z0-9_]){re.escape(key.lower())}(?![a-z0-9_])", q)
-    ]
-    if len(exact_keys) == 1:
-        return exact_keys[0]
-    label_matches: list[tuple[int, str]] = []
-    for key, operation in UNREAL_OPERATIONS.items():
-        label = re.sub(r"[^a-z0-9]+", " ", str(operation.label or "").lower()).strip()
-        if label and re.search(rf"\b{re.escape(label)}\b", compact_query):
-            label_matches.append((len(label), key))
-    if label_matches:
-        longest = max(length for length, _key in label_matches)
-        winners = {key for length, key in label_matches if length == longest}
-        if len(winners) == 1:
-            return next(iter(winners))
-    description_matches: list[tuple[int, str]] = []
-    for key, operation in UNREAL_OPERATIONS.items():
-        description = re.sub(
-            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
-        ).strip()
-        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
-            description_matches.append((len(description), key))
-    if description_matches:
-        longest = max(length for length, _key in description_matches)
-        winners = {key for length, key in description_matches if length == longest}
-        if len(winners) == 1:
-            return next(iter(winners))
+    explicit = _explicit_operation(q, UNREAL_OPERATIONS, _bounded_api_key)
+    if explicit is not None:
+        if explicit in ("rollback.record_asset_snapshot", "rollback.restore_asset_snapshot") and _journal_context_only(q):
+            return ""
+        return explicit
+    journal = _journal_request(text or "")
+    if journal is not None:
+        return journal
     create_request = bool(re.search(r"\b(?:create|make|build|generate|new|set up|setup)\b", q))
     inspect_request = bool(re.search(r"\b(?:inspect|scan|analy[sz]e|describe|show)\b", q))
     author_request = create_request or bool(
         re.search(r"\b(?:add|author|populate|configure|connect|wire|key)\b", q)
     )
+    if re.search(r'\b(?:create|make|build)\s+(?:an?\s+)?(?:new\s+)?(?:Actor|Character)\s+Blueprint\b',text,re.I):
+        return 'blueprint.create_from_template'
+    if author_request and re.search(r'\b(?:StaticMeshComponent|SkeletalMeshComponent|SceneComponent|ActorComponent|blueprint component)\b',text,re.I):
+        return 'blueprint.add_component'
     if re.search(r"\bsound\s+cue\b", q):
         if create_request:
             return "sound_cue.create_from_wave"
@@ -2679,6 +2842,9 @@ def unreal_prompt_to_operation(text: str) -> str:
             return "data_table.create_from_rows"
         if inspect_request:
             return "data_table.inspect"
+    if (re.search(r"\b(?:create|spawn|place|add|build|make)\b[^.!?]{0,90}\b(?:cubes?|spheres?|cylinders?|cones?|planes?|static mesh(?:es)?)\b", q)
+            and not re.search(r"\b(?:blueprint|component|procedural mesh|volume)\b", q)):
+        return "level.place_mesh_actors"
     if re.search(r"\b(?:outliner|level actors?|actors?)\b", q) and re.search(
         r"\b(?:organize|folder|folders|categorize|rename|tag|hide)\b", q
     ):
@@ -2733,15 +2899,7 @@ def unreal_prompt_to_operation(text: str) -> str:
             return "sequencer.author_camera_cuts"
         if author_request and re.search(r"\b(?:float track|float channel|keys?|keyframes?)\b", q):
             return "sequencer.create_float_track"
-    domain_asset_terms = (
-        ("widget_blueprint", r"\b(?:widget blueprint|umg|user widget)\b"),
-        ("pcg_graph", r"\b(?:pcg graph|procedural content generation graph)\b"),
-        ("behavior_tree", r"\bbehavio(?:u)?r tree\b"),
-        ("blackboard", r"\bblackboard(?: data| asset)?\b"),
-        ("level_sequence", r"\b(?:level sequence|sequencer asset|cinematic sequence)\b"),
-        ("metasound_source", r"\bmeta\s?sound(?: source)?\b"),
-    )
-    if any(re.search(pattern, q) for _, pattern in domain_asset_terms):
+    if any(re.search(pattern, q) for _, pattern in _DOMAIN_ASSET_TERMS):
         if create_request:
             return "domain_asset.create"
         if inspect_request:
@@ -2754,8 +2912,14 @@ def unreal_prompt_to_operation(text: str) -> str:
     navigation_key, _navigation_params = unreal_navigation_operation_from_text(text)
     if navigation_key:
         return navigation_key
-    if is_unreal_debug_request(text):
+    project_scope = bool(re.search(r'\bproject\b|\ball\s+blueprints\b',q))
+    specific_authoring_target = bool(re.search(r'\b(?:actors?|components?|spline|collision|materials?|niagara|sequencer|animation|characters?|blueprint|physics|LODs?)\b',q,re.I))
+    if is_unreal_debug_request(text) and (project_scope or not specific_authoring_target):
         return "project.debug"
+    if re.search(r'\bcollision\s+responses?\b',q) and author_request:
+        return 'physics.set_collision_responses'
+    if re.search(r'\b(?:probe|verify|test|check)\b',q) and re.search(r'\b(?:collision|visibility|editor[- ]world)\b.*\b(?:traces?|rays?)\b',q) and not author_request:
+        return 'physics.probe_collision_trace'
     character_fx_request = bool(
         re.search(r"\b(?:niagara|niagra|vfx|particle)\b", q)
         and re.search(r"\b(?:character|mesh|blueprint|bp_[a-z0-9_]+)\b", q)
@@ -2768,6 +2932,17 @@ def unreal_prompt_to_operation(text: str) -> str:
         return "niagara.attach_editable_character_fx"
     if is_unreal_niagara_create_request(text):
         return "niagara.create_emitter"
+    if re.search(r"\b(?:skeletal mesh|character|mesh)\b", q) and re.search(
+        r"\b(?:lods?|level(?:s)? of detail|distance optimi[sz](?:e|ed|ation))\b", q
+    ):
+        if inspect_request and not author_request:
+            return "skeletal.inspect_lods"
+        return "skeletal.configure_distance_lods"
+    if re.search(r"\b(?:physics asset|ragdoll)\b", q):
+        if create_request or re.search(r"\b(?:set up|setup|generate|build|full)\b", q):
+            return "physics.create_physics_asset"
+        if inspect_request or re.search(r"\b(?:bodies|collision bodies)\b", q):
+            return "physics.list_bodies"
     if "blueprint" in q and ("create" in q or "make" in q or "new" in q) and "template" in q:
         return "blueprint.create_from_template"
     if is_unreal_prototype_request(text):
@@ -2816,177 +2991,15 @@ def unreal_prompt_to_operation(text: str) -> str:
         return "gameplay.prototype_from_template"
     if any(term in q for term in ("validate", "references", "broken refs")):
         return "validate.references"
-    return "level.scan_loaded"
-
-
-def generate_gameplay_prototype_steps(feature_goal: str) -> list[str]:
-    q = (feature_goal or "").lower()
-    
-    if any(w in q for w in ("rewind", "time rewind", "personal rewind")):
-        return [
-            "Create a modular Actor Component named 'BPC_TimeRewindComponent'.",
-            "Define custom struct 'FTimeKeyframe' containing Location, Rotation, Velocity, ControlRotation, and AnimTime.",
-            "Implement tick recording into a rolling ring-buffer bounded by MaxHistoryDuration (e.g. 5 seconds).",
-            "Set up reverse-playback interpolation to retrace the keyframe location history smoothly.",
-            "Integrate input bindings on the target character blueprint to trigger the rewind state.",
-            "Disable standard character movement and gravity during rewind playback, and restore state upon completion."
-        ]
-        
-    if any(w in q for w in ("zip line", "zipline", "grapple", "grappling", "hook")):
-        return [
-            "Create a line-trace or projectile detection system to find valid anchor points in the level.",
-            "Spawn and attach a CableComponent to visually connect the character to the target anchor.",
-            "Disable standard character movement and apply acceleration vectors pulling the actor towards the anchor.",
-            "Interpolate sliding speed along the cable vector and update camera framing.",
-            "Implement detaching logic when the player jumps, reaches the end of the line, or hits an obstacle."
-        ]
-        
-    if any(w in q for w in ("goo", "sticky", "glue", "fluid launcher")):
-        return [
-            "Create a weapon projectile class named 'BP_GooProjectile' with a collision sphere.",
-            "Configure on-impact logic to spawn decal visual effects and a physics puddle actor 'BP_GooPuddle'.",
-            "Implement overlap triggers on the puddle to decelerate entering characters by modifying their CharacterMovement Component speed.",
-            "Add a decay timeline to fade out the decal and destroy the puddle actor after a set duration.",
-            "Hook up firing inputs on the character's weapon component and spawn muzzle flash effects."
-        ]
-        
-    if any(w in q for w in ("dash", "blink", "warp", "air dash")):
-        return [
-            "Calculate the dash vector based on current movement input or actor forward vector.",
-            "Apply a launch velocity or swept teleport to move the actor rapidly while preventing clipping through geometry.",
-            "Disable gravity during the dash and spawn trail particle/decal effects.",
-            "Implement a cooldown timer and restrict multiple activations in mid-air.",
-            "Apply temporary invulnerability frames or collision channel modifications during the dash window."
-        ]
-        
-    if any(w in q for w in ("climbing", "climb", "mantle", "ledge grab")):
-        return [
-            "Set up forward and upward line traces to detect ledges and walls in front of the character.",
-            "Create a climbing movement state that restricts movement to the wall plane.",
-            "Interpolate actor transform to snap to the ledge height during a mantle.",
-            "Play mantling or ledge-grab animations synchronized with the movement transition.",
-            "Restore standard walking movement mode once the character has climbed over the ledge."
-        ]
-
-    feature_name = "gameplay"
-    feature_match = re.search(
-        r"\b(?:prototype|create|implement|build|make|add|set up|setup)\s+(?:a|an|the|new)?\s*([A-Za-z0-9 _-]{3,40}?)(?:\s+(?:feature|system|mechanic|ability|prototype|in|for|inside|with)\b|$)",
-        feature_goal,
-        re.IGNORECASE,
-    )
-    if feature_match:
-        feature_name = feature_match.group(1).strip()
-    else:
-        words = [w for w in q.split() if w not in ("i", "want", "to", "have", "an", "ability", "that", "allows", "my", "character", "please", "come", "up", "with", "implementation", "plan")]
-        if words:
-            feature_name = " ".join(words[:3])
-
-    return [
-        f"Define the conceptual architecture for the new custom system: '{feature_name}'.",
-        f"Create a custom Blueprint class or Actor Component (e.g., 'BPC_{feature_name.title().replace(' ', '')}Component') to isolate logic.",
-        "Bind input keys or trigger zones in the character blueprint to drive the feature's activation.",
-        "Implement state transitions and variable tracking (e.g., cooldowns, resources, active states).",
-        "Integrate movement physics modifications, timelines, or animation montages as needed.",
-        "Add visual/audio feedback (particles, UI indicators, sounds) to polish the user experience.",
-        "Verify compiled blueprint status, search for broken references, and test inside the active level."
-    ]
+    return ""
 
 
 def generate_unreal_execution_steps(operation: str, params: dict[str, Any], raw_text: str) -> list[str]:
-    steps = []
-    
-    asset_path = params.get("asset_path") or params.get("target_path") or params.get("blueprint_path") or ""
-    asset_name = asset_path.split("/")[-1] if asset_path else ""
-    
-    semantic_graph = {}
-    if isinstance(params, dict):
-        semantic_graph = (
-            params.get("semantic_graph_understanding")
-            or (params.get("parameters") or {}).get("semantic_graph_understanding")
-            or {}
-        )
-    if semantic_graph:
-        steps.append("Build a semantic graph understanding report before modifying graph structure.")
-        steps.append("Present a visible planned-change preview and wait for confirmation when risk, ambiguity, or destructiveness requires it.")
-        steps.append("Open and focus the affected Unreal asset/graph before applying graph changes.")
-        steps.append("Re-verify the target graph, nodes, pins, connections, and stale-state assumptions immediately before mutation.")
-        steps.append("Identify subsystem intent, existing behavior, integration points, and preservation checks.")
-        steps.append("Reserve graph layout space, preserve local graph style, and group new logic with intent-based comments.")
-
-    if operation == "niagara.attach_editable_character_fx":
-        steps.extend(
-            [
-                "Duplicate or reuse Niagara System assets without modifying the source template.",
-                "Attach the Niagara component to the validated character component, bone, or socket.",
-                "Create editable Blueprint variables for every requested Niagara user parameter.",
-                "Bind supported Blueprint variables into Niagara user parameters and verify readback.",
-            ]
-        )
-        if str((params.get("parameters") or {}).get("FX_SourceMode") or "") == "camera_facing_character_outline":
-            steps.append("Synthesize and validate the camera-facing silhouette/outline source strategy before emission.")
-        if re.search(r"\b(?:play mode|play in editor|pie)\b", raw_text, re.I):
-            steps.append("Run Play In Editor and capture source, attachment, parameter, and visible-state readback evidence.")
-    elif operation == "niagara.create_emitter":
-        steps.append(f"Create a new Niagara emitter asset named '{asset_name or 'NE_AIStudioEmitter'}' at '{asset_path or '/Game/AIStudio/Prototypes/Niagara/NE_AIStudioEmitter'}'.")
-        q = raw_text.lower()
-        if any(w in q for w in ("attach", "connect", "link", "parent")):
-            joint_name = "hand_l" if "left hand" in q or "hand_l" in q else ("hand_r" if "right hand" in q or "hand_r" in q else "")
-            target_bp = "BP_LesterPhoenix" if "bp lester" in q or "lester" in q else ""
-            if target_bp:
-                if joint_name:
-                    steps.append(f"Attach the new Niagara emitter component to the '{joint_name}' joint of character '{target_bp}'.")
-                else:
-                    steps.append(f"Attach the new Niagara emitter component to the root mesh of character '{target_bp}'.")
-            else:
-                steps.append("Attach the new Niagara emitter component to the selected character or level actor.")
-                
-    elif operation == "niagara.add_to_level":
-        steps.append(f"Spawn a Niagara system/actor for the emitter/system '{asset_name or 'emitter'}' in the current level.")
-        q = raw_text.lower()
-        if any(w in q for w in ("attach", "connect", "link", "parent")):
-            joint_name = "hand_l" if "left hand" in q or "hand_l" in q else ("hand_r" if "right hand" in q or "hand_r" in q else "")
-            target_bp = "BP_LesterPhoenix" if "bp lester" in q or "lester" in q else ""
-            if target_bp:
-                steps.append(f"Attach the spawned Niagara system component to the '{joint_name or 'root'}' joint of character '{target_bp}'.")
-            else:
-                steps.append("Attach the spawned Niagara system component to the selected target joint or bone.")
-                
-    elif operation == "physics.set_body_property":
-        body = params.get("body_name") or "default_body"
-        prop = params.get("property_name") or "property"
-        val = params.get("value") or "value"
-        steps.append(f"Load the physics asset for '{asset_name or 'target asset'}'.")
-        steps.append(f"Find the physics body matching '{body}'.")
-        steps.append(f"Set the physics property '{prop}' to '{val}' in the editor.")
-        
-    elif operation == "blueprint.compile":
-        steps.append(f"Locate and load the target Blueprint '{asset_name or 'selected Blueprint'}'.")
-        steps.append(f"Trigger the compilation of '{asset_name or 'selected Blueprint'}' in the editor.")
-        steps.append("Check for compile warnings or errors and report status.")
-        
-    elif operation == "gameplay.prototype_from_template":
-        steps.extend(generate_gameplay_prototype_steps(raw_text))
-        
-    elif operation == "rollback.latest":
-        steps.append("Inspect the local transaction and file modify history.")
-        steps.append("Revert the last modification made to Unreal assets or Blueprint graphs.")
-        
-    elif operation == "validate.references":
-        steps.append("Scan all asset packages in the project directory.")
-        steps.append("Find any missing, broken, or unresolved references between assets.")
-        
-    else:
-        q = raw_text.lower()
-        if any(w in q for w in ("ability", "system", "mechanic", "feature", "weapon", "character", "power", "skill", "prototype")):
-            steps.extend(generate_gameplay_prototype_steps(raw_text))
-        else:
-            steps.append(f"Identify and prepare the Unreal operation: '{operation}'.")
-            for k, v in params.items():
-                steps.append(f"Configure parameter '{k}' with value '{v}'.")
-            
-    steps.append("Compile and save modified assets to prevent unsaved data loss in the editor.")
-    steps.append("Validate references and check the editor log output for warnings or errors.")
-    return steps
+    if operation == "llm_fallback" and _journal_request(raw_text or "") == "":
+        return ["Leave the project unchanged. The request does not identify a supported recovery action."]
+    return _execution_steps(
+        operation, params, raw_text, gameplay_steps=generate_gameplay_prototype_steps
+    )
 
 
 def build_unreal_execution_plan(
@@ -3003,7 +3016,6 @@ def build_unreal_execution_plan(
     context = context or {}
     settings = settings or {}
     raw_text = text or ""
-    lower = raw_text.lower()
     intent = _uip.parse(raw_text)
     action = intent.action if intent else "llm"
     target_assets = extract_unreal_asset_paths(raw_text)
@@ -3037,7 +3049,7 @@ def build_unreal_execution_plan(
         "widget.author_canvas_text",
         "widget.author_from_spec",
     }
-    if resolved_op_key in bounded_domain_authoring:
+    if resolved_op_key in bounded_domain_authoring or resolved_op_key.startswith("rollback."):
         semantic_graph_required = False
     
     if resolved_op_key and resolved_op_key in UNREAL_OPERATIONS:
@@ -3045,7 +3057,12 @@ def build_unreal_execution_plan(
         operation = resolved_op_key
         mutating = op.mutates_project or action == "create" or high_risk_graph_rewrite
         
-        if operation == "project.debug":
+        if operation == "rollback.latest":
+            action, mutating, high_risk_graph_rewrite, params = "inspect", False, False, {}
+        elif operation == "rollback.restore_asset_snapshot":
+            token = _snapshot_token_from_request(raw_text)
+            params = {"token": token} if token else {}
+        elif operation == "project.debug":
             params = build_unreal_debug_params(raw_text)
         elif operation == "niagara.attach_editable_character_fx":
             params = build_unreal_editable_character_fx_params(raw_text)
@@ -3066,514 +3083,15 @@ def build_unreal_execution_plan(
             params["parameters"]["require_plan_only_for_graph_changes"] = bool(
                 high_risk_graph_rewrite
             )
-        elif operation == "pcg.create_grid_transform_graph":
-            graph_path = _select_unreal_asset_path(target_assets, ("pcg_",))
-            params = {"graph_path": graph_path} if graph_path else {}
-        elif operation == "pcg.inspect_graph":
-            graph_path = _select_unreal_asset_path(target_assets, ("pcg_",))
-            params = {"graph_path": graph_path} if graph_path else {}
-        elif operation == "pcg.apply_graph_spec":
-            graph_path = _select_unreal_asset_path(target_assets, ("pcg_",))
-            params = {"graph_path": graph_path} if graph_path else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("graph_spec", specification)
-                    if isinstance(specification, dict):
-                        if isinstance(specification.get("nodes"), list):
-                            params["nodes"] = specification["nodes"]
-                        if isinstance(specification.get("edges"), list):
-                            params["edges"] = specification["edges"]
-        elif operation == "metasound.create_sine_tone_source":
-            asset_path = _select_unreal_asset_path(target_assets, ("ms_", "metasound_"))
-            params = {"asset_path": asset_path} if asset_path else {}
-            frequency_match = re.search(
-                r"\b(\d+(?:\.\d+)?)\s*(?:hz|hertz)\b",
-                raw_text,
-                re.IGNORECASE,
-            )
-            if frequency_match:
-                params["frequency"] = float(frequency_match.group(1))
-        elif operation == "metasound.create_source_from_spec":
-            asset_path = _select_unreal_asset_path(target_assets, ("ms_", "metasound_"))
-            params = {"asset_path": asset_path} if asset_path else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("graph_spec", specification)
-                    if isinstance(specification, dict):
-                        if isinstance(specification.get("nodes"), list):
-                            params["nodes"] = specification["nodes"]
-                        if isinstance(specification.get("connections"), list):
-                            params["connections"] = specification["connections"]
-        elif operation in {"blackboard.set_schema", "blackboard.inspect_schema"}:
-            asset_path = _select_unreal_asset_path(target_assets, ("bb_",))
-            params = {"asset_path": asset_path} if asset_path else {}
-            if operation == "blackboard.set_schema":
-                keys = _extract_blackboard_key_specs(raw_text)
-                if keys:
-                    params["keys"] = keys
-        elif operation == "widget.author_canvas_text":
-            widget_path = _select_unreal_asset_path(target_assets, ("wbp_",))
-            params = {"widget_blueprint_path": widget_path} if widget_path else {}
-            text_match = re.search(
-                r"\b(?:text|label|title)\s+(?:to\s+)?[\"']([^\"']+)[\"']",
-                raw_text,
-                re.IGNORECASE,
-            )
-            if text_match:
-                params["text"] = text_match.group(1)
-        elif operation == "widget.author_from_spec":
-            widget_path = _select_unreal_asset_path(target_assets, ("wbp_",))
-            params = {"widget_blueprint_path": widget_path} if widget_path else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("widget_spec", specification)
-                    if isinstance(specification, dict) and isinstance(
-                        specification.get("widgets"), list
-                    ):
-                        params["widgets"] = specification["widgets"]
-        elif operation == "behavior_tree.author_baseline":
-            tree_path = _select_unreal_asset_path(target_assets, ("bt_",))
-            blackboard_path = _select_unreal_asset_path(target_assets, ("bb_",))
-            params = {"behavior_tree_path": tree_path} if tree_path else {}
-            if blackboard_path and blackboard_path != tree_path:
-                params["blackboard_path"] = blackboard_path
-            wait_match = re.search(
-                r"\bwait(?:\s+(?:for|time))?\s+(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)?\b",
-                raw_text,
-                re.IGNORECASE,
-            )
-            if wait_match:
-                params["wait_seconds"] = float(wait_match.group(1))
-        elif operation == "behavior_tree.author_wait_graph":
-            tree_path = _select_unreal_asset_path(target_assets, ("bt_",))
-            blackboard_path = _select_unreal_asset_path(target_assets, ("bb_",))
-            params = {"behavior_tree_path": tree_path} if tree_path else {}
-            params["composite_type"] = "sequence" if "sequence" in lower else "selector"
-            if blackboard_path and blackboard_path != tree_path:
-                params["blackboard_path"] = blackboard_path
-            waits_match = re.search(
-                r"\b(?:wait\s+tasks?|waits)\s+([0-9.,\s]+(?:and\s+)?[0-9.]+)",
-                raw_text,
-                re.IGNORECASE,
-            )
-            if waits_match:
-                params["wait_seconds"] = [
-                    float(value)
-                    for value in re.findall(r"\d+(?:\.\d+)?", waits_match.group(1))
-                ]
-            else:
-                wait_values = re.findall(
-                    r"\bwait(?:\s+(?:for|time))?\s+(\d+(?:\.\d+)?)",
-                    raw_text,
-                    re.IGNORECASE,
-                )
-                if wait_values:
-                    params["wait_seconds"] = [float(value) for value in wait_values]
-        elif operation == "behavior_tree.author_task_graph":
-            tree_path = _select_unreal_asset_path(target_assets, ("bt_",))
-            blackboard_path = _select_unreal_asset_path(target_assets, ("bb_",))
-            params = {"behavior_tree_path": tree_path} if tree_path else {}
-            if blackboard_path and blackboard_path != tree_path:
-                params["blackboard_path"] = blackboard_path
-            elif tree_path:
-                tree_folder, _, tree_name = tree_path.rpartition("/")
-                blackboard_name = re.sub(
-                    r"^BT_",
-                    "BB_",
-                    tree_name,
-                    count=1,
-                    flags=re.IGNORECASE,
-                )
-                if blackboard_name == tree_name:
-                    blackboard_name = f"BB_{tree_name}"
-                params["blackboard_path"] = (
-                    f"{tree_folder}/{blackboard_name}"
-                    if tree_folder
-                    else f"/Game/{blackboard_name}"
-                )
-            params["composite_type"] = "selector" if "selector" in lower else "sequence"
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("behavior_tree_spec", specification)
-                    if isinstance(specification, dict):
-                        if isinstance(specification.get("tasks"), list):
-                            params["tasks"] = specification["tasks"]
-                        if specification.get("composite_type"):
-                            params["composite_type"] = str(specification["composite_type"])
-            if "tasks" not in params:
-                task_matches = []
-                for match in re.finditer(
-                    r"\bmove\s*to\s+(?:(?:the\s+)?blackboard\s+key\s+)?([A-Za-z_][A-Za-z0-9_]*)"
-                    r"|\bwait(?:\s+(?:for|time))?\s+(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)?",
-                    raw_text,
-                    re.IGNORECASE,
-                ):
-                    if match.group(1):
-                        task_matches.append({"type": "move_to", "blackboard_key": match.group(1)})
-                    else:
-                        task_matches.append({"type": "wait", "seconds": float(match.group(2))})
-                if task_matches:
-                    params["tasks"] = task_matches
-            if "tasks" not in params:
-                task_matches = []
-                for match in re.finditer(
-                    r"\bmoves?\s*to\s+(?:(?:the\s+)?blackboard\s+key\s+)?([A-Za-z_][A-Za-z0-9_]*)"
-                    r"|\bwaits?(?:\s+(?:for|time))?\s+(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)?",
-                    raw_text,
-                    re.IGNORECASE,
-                ):
-                    if match.group(1):
-                        task_matches.append({"type": "move_to", "blackboard_key": match.group(1)})
-                    else:
-                        task_matches.append({"type": "wait", "seconds": float(match.group(2))})
-                if task_matches:
-                    params["tasks"] = task_matches
-        elif operation == "sequencer.create_float_track":
-            sequence_path = _select_unreal_asset_path(target_assets, ("ls_",))
-            params = {"sequence_path": sequence_path} if sequence_path else {}
-            track_match = re.search(
-                r"\b(?:float\s+track|track)\s+(?:named\s+)?(?:\"([^\"]+)\"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))",
-                raw_text,
-                re.IGNORECASE,
-            )
-            if track_match:
-                params["track_name"] = next(
-                    group.strip() for group in track_match.groups() if group
-                )
-            keys = _extract_sequencer_key_specs(raw_text)
-            if keys:
-                params["keys"] = keys
-        elif operation == "sequencer.author_camera_cuts":
-            sequence_path = _select_unreal_asset_path(target_assets, ("ls_",))
-            params = {"sequence_path": sequence_path} if sequence_path else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("camera_cut_spec", specification)
-                    if isinstance(specification, dict):
-                        if isinstance(specification.get("cameras"), list):
-                            params["cameras"] = specification["cameras"]
-                        if "display_rate" in specification:
-                            params["display_rate"] = specification["display_rate"]
-                        if "replace_existing" in specification:
-                            params["replace_existing"] = bool(specification["replace_existing"])
-            if "cameras" not in params:
-                between_match = re.search(
-                    r"\bbetween\s+([A-Za-z_][A-Za-z0-9_]*)\s+and\s+([A-Za-z_][A-Za-z0-9_]*)",
-                    raw_text,
-                    re.IGNORECASE,
-                )
-                camera_names = list(between_match.groups()) if between_match else []
-                frame_match = re.search(
-                    r"\b(?:at|starting at|on)\s+frames?\s+([0-9,\s]+(?:and\s+[0-9]+)?)",
-                    raw_text,
-                    re.IGNORECASE,
-                )
-                frames = [int(value) for value in re.findall(r"\d+", frame_match.group(1))] if frame_match else []
-                if camera_names and len(frames) >= len(camera_names):
-                    positive_deltas = [b - a for a, b in zip(frames, frames[1:]) if b > a]
-                    fallback_duration = positive_deltas[-1] if positive_deltas else 30
-                    params["cameras"] = [
-                        {
-                            "name": name,
-                            "start_frame": frames[index],
-                            "end_frame": frames[index + 1] if index + 1 < len(frames) else frames[index] + fallback_duration,
-                        }
-                        for index, name in enumerate(camera_names)
-                    ]
-            if "cameras" not in params:
-                count_match = re.search(
-                    r"\b(\d+|one|two|three|four|five|six|seven|eight)\s+"
-                    r"(?:cinematic\s+|shot\s+)?cameras?\b",
-                    raw_text,
-                    re.IGNORECASE,
-                )
-                if count_match:
-                    count_words = {
-                        "one": 1,
-                        "two": 2,
-                        "three": 3,
-                        "four": 4,
-                        "five": 5,
-                        "six": 6,
-                        "seven": 7,
-                        "eight": 8,
-                    }
-                    raw_count = count_match.group(1).casefold()
-                    camera_count = int(raw_count) if raw_count.isdigit() else count_words[raw_count]
-                    camera_count = max(1, min(camera_count, 8))
-                    shot_length = 30
-                    params["cameras"] = [
-                        {
-                            "name": f"Camera_{index + 1:02d}",
-                            "start_frame": index * shot_length,
-                            "end_frame": (index + 1) * shot_length,
-                            "location": [float(index * 300), -600.0, 180.0],
-                            "rotation": [0.0, -10.0, 0.0],
-                        }
-                        for index in range(camera_count)
-                    ]
-        elif operation == "level.organize_actors":
-            params = {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("outliner_spec", specification)
-                    if isinstance(specification, dict):
-                        if isinstance(specification.get("actors"), list):
-                            params["actor_specs"] = specification["actors"]
-                        if "save" in specification:
-                            params["save"] = bool(specification["save"])
-            if "actor_specs" not in params:
-                actor_match = re.search(
-                    r"\b(?:organize|actors?)\s+(?:actors?\s+)?(.+?)\s+into\s+(?:the\s+)?folder\s+([A-Za-z0-9_./-]+)",
-                    raw_text,
-                    re.IGNORECASE,
-                )
-                if actor_match:
-                    actor_text, folder = actor_match.groups()
-                    actor_names = [
-                        value.strip(" \t\"'")
-                        for value in re.split(r"\s*,\s*|\s+and\s+", actor_text)
-                        if value.strip(" \t\"'")
-                    ]
-                    tag_match = re.search(
-                        r"\btag\s+(?:them\s+)?(?:as\s+)?([A-Za-z_][A-Za-z0-9_]*)",
-                        raw_text,
-                        re.IGNORECASE,
-                    )
-                    hidden_match = re.search(
-                        r"\bhide\s+([A-Za-z_][A-Za-z0-9_]*)",
-                        raw_text,
-                        re.IGNORECASE,
-                    )
-                    hidden_name = hidden_match.group(1).casefold() if hidden_match else ""
-                    params["actor_specs"] = [
-                        {
-                            "query": name,
-                            "folder": folder,
-                            **({"add_tags": [tag_match.group(1)]} if tag_match else {}),
-                            **({"hidden": True} if name.casefold() == hidden_name else {}),
-                        }
-                        for name in actor_names
-                    ]
-        elif operation == "domain_asset.create":
-            domain_patterns = (
-                ("widget_blueprint", r"\b(?:widget blueprint|umg|user widget)\b"),
-                ("pcg_graph", r"\b(?:pcg graph|procedural content generation graph)\b"),
-                ("behavior_tree", r"\bbehavio(?:u)?r tree\b"),
-                ("blackboard", r"\bblackboard(?: data| asset)?\b"),
-                ("level_sequence", r"\b(?:level sequence|sequencer asset|cinematic sequence)\b"),
-                ("metasound_source", r"\bmeta\s?sound(?: source)?\b"),
-            )
-            asset_type = next(
-                (key for key, pattern in domain_patterns if re.search(pattern, lower)),
-                "",
-            )
-            params = {"asset_type": asset_type}
-            if target_assets:
-                params["asset_path"] = target_assets[0]
-            if params.get("asset_path"):
-                target_assets.append(params["asset_path"])
-        elif operation == "domain_asset.inspect":
-            params = {"expected_type": ""}
-            if target_assets:
-                params["asset_path"] = target_assets[0]
-        elif operation == "material.create_from_spec":
-            params = {"asset_path": target_assets[0]} if target_assets else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("material_spec", specification)
-                    if isinstance(specification, dict):
-                        for key in (
-                            "nodes", "connections", "outputs", "material_domain",
-                            "material_properties", "overwrite",
-                        ):
-                            if key in specification:
-                                params[key] = specification[key]
-            if "nodes" not in params and "post" in lower and "scene" in lower and "texture" in lower:
-                color_values = {
-                    "red": [1.0, 0.0, 0.0, 1.0], "green": [0.0, 1.0, 0.0, 1.0],
-                    "blue": [0.0, 0.0, 1.0, 1.0], "cyan": [0.0, 1.0, 1.0, 1.0],
-                    "magenta": [1.0, 0.0, 1.0, 1.0], "yellow": [1.0, 1.0, 0.0, 1.0],
-                    "white": [1.0, 1.0, 1.0, 1.0], "black": [0.0, 0.0, 0.0, 1.0],
-                }
-                tint = color_values.get(extract_requested_color(raw_text), [0.0, 1.0, 0.0, 1.0])
-                params.update({
-                    "material_domain": "MD_POST_PROCESS",
-                    "nodes": [
-                        {"id": "scene", "class": "MaterialExpressionSceneTexture", "properties": {"scene_texture_id": "PPI_POST_PROCESS_INPUT0"}},
-                        {"id": "tint", "class": "MaterialExpressionVectorParameter", "properties": {"parameter_name": "Tint", "default_value": tint}},
-                        {"id": "multiply", "class": "MaterialExpressionMultiply"},
-                    ],
-                    "connections": [
-                        {"source": "scene", "target": "multiply", "target_input": "A"},
-                        {"source": "tint", "target": "multiply", "target_input": "B"},
-                    ],
-                    "outputs": [{"source": "multiply", "material_property": "MP_EMISSIVE_COLOR"}],
-                })
-        elif operation == "sound_cue.create_from_wave":
-            cue_path = _select_unreal_asset_path(target_assets, ("sc_", "soundcue_"))
-            params = {"asset_path": cue_path} if cue_path else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("sound_cue_spec", specification)
-                    if isinstance(specification, dict):
-                        for key in (
-                            "asset_path", "sound_wave_path", "looping",
-                            "volume_multiplier", "pitch_multiplier", "overwrite",
-                        ):
-                            if key in specification:
-                                params[key] = specification[key]
-            if "sound_wave_path" not in params:
-                wave_path = next((path for path in target_assets if path != cue_path), "")
-                if wave_path:
-                    params["sound_wave_path"] = wave_path
-            if "modulator" in lower and "processors" not in params:
-                params["processors"] = [{"class": "SoundNodeModulator"}]
-            params["looping"] = bool(re.search(r"\bloop(?:ing|ed)?\b", lower))
-            for key, pattern in (
-                ("volume_multiplier", r"\bvolume(?:\s+multiplier)?\s*(?:to|=|of)?\s*(\d+(?:\.\d+)?)"),
-                ("pitch_multiplier", r"\bpitch(?:\s+multiplier)?\s*(?:to|=|of)?\s*(\d+(?:\.\d+)?)"),
-            ):
-                scalar_match = re.search(pattern, raw_text, re.IGNORECASE)
-                if scalar_match:
-                    params[key] = float(scalar_match.group(1))
-        elif operation == "sound_cue.inspect":
-            cue_path = _select_unreal_asset_path(target_assets, ("sc_", "soundcue_"))
-            params = {"asset_path": cue_path} if cue_path else {}
-        elif operation == "data_table.create_from_rows":
-            table_path = _select_unreal_asset_path(target_assets, ("dt_",))
-            params = {"asset_path": table_path} if table_path else {}
-            json_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if json_match:
-                try:
-                    specification = json.loads(json_match.group(1))
-                except (TypeError, ValueError):
-                    specification = {}
-                if isinstance(specification, dict):
-                    specification = specification.get("data_table_spec", specification)
-                    if isinstance(specification, dict):
-                        for key in ("asset_path", "row_struct_path", "rows", "overwrite"):
-                            if key in specification:
-                                params[key] = specification[key]
-                        if (
-                            "rows" not in params
-                            and re.search(r"\brows?\s*\{", raw_text, re.IGNORECASE)
-                            and not any(
-                                key in specification
-                                for key in (
-                                    "asset_path",
-                                    "row_struct_path",
-                                    "overwrite",
-                                )
-                            )
-                        ):
-                            params["rows"] = specification
-            if "row_struct_path" not in params:
-                struct_path = next((path for path in target_assets if path != table_path), "")
-                if struct_path:
-                    params["row_struct_path"] = struct_path
-            if "rows" not in params:
-                rows_match = re.search(r"\brows?\s+(.+?)(?:\s+with\s+|[.;]|$)", raw_text, re.IGNORECASE)
-                if rows_match:
-                    row_names = [
-                        value.strip(" \t\"'")
-                        for value in re.split(r"\s*,\s*|\s+and\s+", rows_match.group(1))
-                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value.strip(" \t\"'"))
-                    ]
-                    if row_names:
-                        params["rows"] = [{"Name": name} for name in row_names]
-        elif operation == "data_table.inspect":
-            table_path = _select_unreal_asset_path(target_assets, ("dt_",))
-            params = {"asset_path": table_path} if table_path else {}
-        elif operation in {"material.create", "material.create_parameterized_pbr", "material.inspect"}:
-            params = {}
-            if target_assets:
-                params["asset_path"] = target_assets[0]
-        elif operation == "project.scan_assets" and intent and intent.asset_class:
-            params = {
-                "mode": "standard",
-                "directory": intent.directory or "/Game/",
-                "asset_class": intent.asset_class,
-            }
-        elif operation == "project.scan_assets":
-            params = {"mode": "standard", "directory": "/Game/"}
-        elif operation == "project.snapshot":
-            params = {"mode": "standard", "directory": "/Game/"}
-        elif operation == "assets.inspect":
-            asset_path = target_assets[0] if target_assets else ""
-            params = {"asset_path": asset_path} if asset_path else {"directory": "/Game/"}
         else:
-            params = {}
-            if target_assets:
-                if "asset_path" in op.required or "asset_path" in op.optional:
-                    params["asset_path"] = target_assets[0]
-                elif "target_path" in op.required or "target_path" in op.optional:
-                    params["target_path"] = target_assets[0]
-                elif "blueprint_path" in op.required or "blueprint_path" in op.optional:
-                    params["blueprint_path"] = target_assets[0]
-                    
-            num_match = re.search(r"\b(\d+(?:\.\d+)?)\b", raw_text)
-            if num_match:
-                val = float(num_match.group(1))
-                if val.is_integer():
-                    val = int(val)
-                if "value" in op.required or "value" in op.optional:
-                    params["value"] = val
-                    
-            words = [
-                w for w in re.findall(r"\b[A-Za-z0-9_]{3,}\b", raw_text)
-                if w.lower() not in {
-                    "unreal", "set", "physics", "body", "property", "value",
-                    "parameter", "niagara", "emitter", "system", "component"
-                }
-            ]
-            if words:
-                if "property_name" in op.required or "property_name" in op.optional:
-                    params["property_name"] = words[0]
-                if "body_name" in op.required or "body_name" in op.optional:
-                    params["body_name"] = words[-1] if len(words) > 1 else words[0]
-                if "parameter_name" in op.required or "parameter_name" in op.optional:
-                    params["parameter_name"] = words[0]
+            params = _parse_operation_arguments(
+                operation, op, raw_text, target_assets, intent,
+                domain_asset_terms=_DOMAIN_ASSET_TERMS,
+                select_asset_path=_select_unreal_asset_path,
+                extract_blackboard_key_specs=_extract_blackboard_key_specs,
+                extract_sequencer_key_specs=_extract_sequencer_key_specs,
+                extract_requested_color=extract_requested_color,
+            )
     else:
         operation = "llm_fallback"
         params = {}
@@ -3613,6 +3131,12 @@ def build_unreal_execution_plan(
                 params["parameters"].setdefault("graph_edit_progress_stages", semantic_graph.get("progress_stages") or [])
                 params["parameters"].setdefault("graph_edit_threading_contract", semantic_graph.get("threading_contract") or {})
     capability_gaps: list[dict[str, Any]] = []
+    if not resolved_op_key and _journal_request(raw_text) == "":
+        capability_gaps.append({
+            "required_capability": "request.explicit_recovery",
+            "reason": "A journal lookup cannot undo an edit. Snapshot restoration needs an explicit verified "
+                      "token and a vacant original asset path.",
+        })
     selected_operation = UNREAL_OPERATIONS.get(operation)
     non_empty_required = {"keys", "nodes", "wait_seconds", "widgets"}
     missing_required = [
@@ -3668,10 +3192,4 @@ def build_unreal_execution_plan(
         "raw_request": raw_text,
         "complete": not capability_gaps,
         "capability_gaps": capability_gaps,
-    
-    # ── Traversal, Gameplay, Navigation & Physics Additions ──
     }
-
-
-def explain_unreal_execution_plan(plan: dict[str, Any]) -> str:
-    return json.dumps(plan, indent=2, default=str)

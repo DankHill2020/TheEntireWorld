@@ -78,510 +78,77 @@ from maya_tools.Rigging.create_rig_core import (
     store_all_control_cv_positions,
     strip_ctrl_shape_and_rename,
 )
-
-
-POST_BUILD_EXTENSION_ATTR = "postBuildExtensionManifest"
-RIG_OWNERSHIP_ATTR = "rigOwnedNodeUuids"
-DYNAMIC_MODULES_ATTR = "dynamicRigModules"
-POST_BUILD_EXTENSION_GROUP = "rig_user_extensions_preserve_grp"
-REBUILD_SHAPE_STORE_GROUP = "rig_rebuild_control_shapes_store_grp"
-RIG_MODULE_IDS = (
-    "Root / Origin", "Pelvis & Hips", "Spine", "Left Clavicle",
-    "Right Clavicle", "Neck", "Head", "Left Arm", "Right Arm",
-    "Left Leg", "Right Leg", "Brows (Left)", "Brows (Right)",
-    "Eyes Aim", "Eyelids (Left)", "Eyelids (Right)",
-    "Mouth & Lips", "Tongue", "Teeth", "Other Face Joints",
-)
-BUILDER_OWNED_CONTROL_ROOTS = (
-    # Principal nose controls are created inside Other Face Joints but are not
-    # one-control-per-joint, so legacy metadata discovery cannot infer them.
-    "nose_root_ctrl_pad",
-    # These secondary face controls can survive in old extension manifests
-    # from scenes built before Other Face Joints stored complete ownership.
-    # Keep the stems registered even when a pad is currently missing.
-    "l_chin_ctrl_pad",
-    "l_mandible_ctrl_pad",
-    "r_chin_ctrl_pad",
-    "r_mandible_ctrl_pad",
+from maya_tools.Rigging import (
+    rig_joint_mapping as _rig_joint_mapping,
+    face_controls as _face_controls,
+    rig_node_records as _rig_node_records,
+    limb_cleanup as _limb_cleanup,
+    rig_module_metadata as _rig_module_metadata,
+    rig_dynamic_modules as _rig_dynamic_modules,
+    rig_extension_systems as _rig_extension_systems,
+    rig_rebuild as _rig_rebuild,
 )
 
-def _mapped_existing_joint(mapping, slot):
-    """
-        Return a mapped joint only when it exists in the Maya scene.
-    :param mapping: mapping for mapping
-    :param slot: slot
-    :return: result
-    """
-    if not mapping:
-        return None
-
-    data = mapping.get(slot, {})
-    if isinstance(data, dict):
-        joint = data.get("joint")
-    elif isinstance(data, str):
-        joint = data
-    else:
-        joint = None
-
-    return joint if joint and cmds.objExists(joint) else None
-
-
-def _mapped_existing_joints(mapping, slot):
-    """
-        Return only existing joints from a mapped multi-joint slot.
-    :param mapping: mapping for mapping
-    :param slot: slot
-    :return: result
-    """
-    if not mapping:
-        return []
-
-    data = mapping.get(slot, {})
-    if isinstance(data, dict):
-        joints = data.get("joints", []) or []
-    elif isinstance(data, (list, tuple)):
-        joints = data
-    else:
-        joints = []
-
-    return [joint for joint in joints if joint and cmds.objExists(joint)]
-
-
-def _filter_existing_face_joint_map(face_joint_map):
-    """
-    Copy a face mapping while removing joints that do not exist.
-
-    Missing single-joint slots become None. Missing joints are removed from
-    multi-joint slots so modules never receive invalid scene nodes.
-    :param face_joint_map: mapping for face joint map
-    :return: result
-    """
-    filtered = {}
-
-    for slot, data in (face_joint_map or {}).items():
-        if isinstance(data, dict):
-            clean = dict(data)
-
-            if "joint" in clean:
-                joint = clean.get("joint")
-                clean["joint"] = joint if joint and cmds.objExists(joint) else None
-
-            if "joints" in clean:
-                clean["joints"] = [
-                    joint for joint in (clean.get("joints") or [])
-                    if joint and cmds.objExists(joint)
-                ]
-
-            filtered[slot] = clean
-        elif isinstance(data, (list, tuple)):
-            filtered[slot] = [
-                joint for joint in data
-                if joint and cmds.objExists(joint)
-            ]
-        elif isinstance(data, str):
-            filtered[slot] = data if cmds.objExists(data) else None
-        else:
-            filtered[slot] = data
-
-    return filtered
-
-
-def hik_map_to_rig_args(body_joint_map, face_joint_map):
-    """
-    Translate body and face mappings into rig arguments.
-
-    Only joints that exist in the scene are included. Face slots are read from
-    face_joint_map rather than body_joint_map.
-    :param body_joint_map: mapping for body joint map
-    :param face_joint_map: mapping for face joint map
-    :return: result
-    """
-    face_joint_map = _filter_existing_face_joint_map(face_joint_map)
-
-    def body_j(slot):
-        """
-            Body j.
-        :param slot: slot
-        :return: result
-        """
-        return _mapped_existing_joint(body_joint_map, slot)
-
-    def face_j(slot):
-        """
-            Face j.
-        :param slot: slot
-        :return: result
-        """
-        return _mapped_existing_joint(face_joint_map, slot)
-
-    def toe_tip(toe_joint):
-        """
-            Toe tip.
-        :param toe_joint: toe joint
-        :return: result
-        """
-        if not toe_joint or not cmds.objExists(toe_joint):
-            return None
-        children = cmds.listRelatives(toe_joint, c=True, type="joint") or []
-        return children[0] if children else None
-
-    left_toe = body_j("LeftToeBase")
-    right_toe = body_j("RightToeBase")
-
-    arm_joints = [
-        body_j("LeftArm"), body_j("RightArm"),
-        body_j("LeftShoulder"), body_j("RightShoulder"),
-        body_j("LeftForeArm"), body_j("RightForeArm"),
-        body_j("LeftHand"), body_j("RightHand")
-    ]
-
-    leg_joints = {
-        "l": [
-            body_j("LeftUpLeg"),
-            body_j("LeftLeg"),
-            body_j("LeftFoot"),
-            left_toe,
-            toe_tip(left_toe),
-        ],
-        "r": [
-            body_j("RightUpLeg"),
-            body_j("RightLeg"),
-            body_j("RightFoot"),
-            right_toe,
-            toe_tip(right_toe),
-        ]
-    }
-
-    spine_joints = [
-        joint for joint in (
-            body_j("Spine"),
-            body_j("Spine1"),
-            body_j("Spine2"),
-            body_j("Spine3"),
-        )
-        if joint
-    ]
-
-    root_joints = [
-        joint for joint in (body_j("Reference"), body_j("Hips"))
-        if joint
-    ]
-
-    body_dict = {
-        "arm_joints": [joint for joint in arm_joints if joint],
-        "leg_joints": leg_joints,
-        "spine_joints": spine_joints,
-        "root_joints": root_joints,
-    }
-
-    face_dict = {
-        "brows": {
-            "left": face_j("LeftBrow"),
-            "right": face_j("RightBrow"),
-        },
-        "eyelids": {
-            "left": {
-                "outer": face_j("LeftEyeLidOuter"),
-                "upper": face_j("LeftEyeLidUpper"),
-                "inner": face_j("LeftEyeLidInner"),
-                "lower": face_j("LeftEyeLidLower"),
-            },
-            "right": {
-                "outer": face_j("RightEyeLidOuter"),
-                "upper": face_j("RightEyeLidUpper"),
-                "inner": face_j("RightEyeLidInner"),
-                "lower": face_j("RightEyeLidLower"),
-            },
-        },
-        "lips": {
-            "chain": _mapped_existing_joints(face_joint_map, "LipChain"),
-            "upper_center": face_j("UpperLipCenter"),
-            "lower_center": face_j("LowerLipCenter"),
-            "left_corner": face_j("LeftLipCorner"),
-            "right_corner": face_j("RightLipCorner"),
-        },
-        "jaw": face_j("Jaw"),
-        "tongue": {
-            "chain": _mapped_existing_joints(face_joint_map, "TongueChain"),
-        },
-        "teeth": {
-            "upper": face_j("UpperTeeth"),
-            "lower": face_j("LowerTeeth"),
-        },
-        "other_face_joints": _mapped_existing_joints(
-            face_joint_map,
-            "OtherFaceJoints"
-        ),
-    }
-
-    return [body_dict, face_dict]
-
-
-def create_brow_main_setup(side, root_parent='head1_ctrl'):
-    """
-        Creates the main eyebrows setup, snapping it to the middle brow control.
-    :param side: Left or right side (l/r)
-    :param root_parent: Parent control node name
-    :return: dict
-    """
-
-    if not side:
-        cmds.error("A side value is required.")
-
-    snap_target = side + "_brow3_ctrl"
-    brow_main = side + "_brow_main"
-
-    if not cmds.objExists(snap_target):
-        cmds.error("Snap target does not exist: {0}".format(snap_target))
-
-    if not cmds.objExists(root_parent):
-        cmds.error("Root parent does not exist: {0}".format(root_parent))
-
-    # Create transform if it does not already exist
-    if cmds.objExists(brow_main):
-        brow_main_transform = brow_main
-    else:
-        brow_main_transform = cmds.createNode("transform", name=brow_main)
-
-    # Snap transform to brow3 ctrl
-    tmp_constraint = cmds.parentConstraint(snap_target, brow_main_transform, mo=False)
-    if tmp_constraint:
-        cmds.delete(tmp_constraint)
-
-    # Create control setup
-    ctrl_data = create_joint_controls(
-        [brow_main_transform],
-        control_shape="circle_z",
-        root_parent=root_parent,
-        sub_ctrls=False,
-        keep_constraint=False
-    )
-
-    if not ctrl_data or "ctrl" not in ctrl_data[0]:
-        cmds.error("create_joint_controls did not return expected ctrl_data.")
-
-    main_ctrl = ctrl_data[0]["ctrl"]
-
-    # Scale cvs
-    scale_ctrl_cvs_local(main_ctrl, [3, 3, 3])
-    rotate_ctrl_cvs_object_y(main_ctrl, 90.0)
-
-    # Parent pads underneath the new main control
-    child_nodes = []
-
-    for i in range(1, 6):
-        child_nodes.append("{0}_brow{1}_driver_pad".format(side, i))
-    for i in range(1, 6):
-        child_nodes.append("{0}_brow{1}_ctrl_pad".format(side, i))
-
-    existing_children = [node for node in child_nodes if cmds.objExists(node)]
-    missing_children = [node for node in child_nodes if not cmds.objExists(node)]
-
-    if missing_children:
-        cmds.warning(
-            "Some brow nodes were not found and were skipped: {0}".format(", ".join(missing_children))
-        )
-
-    if existing_children:
-        cmds.parent(existing_children, main_ctrl)
-        for i in range(1, 6):
-            driver_pad = "{0}_brow{1}_driver_pad".format(side, i)
-            if cmds.objExists(driver_pad):
-                cmds.setAttr(driver_pad + ".visibility", 0)
-
-    # brow_main is only a snap target used to place the real control hierarchy.
-    # Leaving it in world creates an inert top-level scaffold node.
-    if cmds.objExists(brow_main_transform):
-        cmds.delete(brow_main_transform)
-
-    return {
-        "group": "",
-        "ctrl_data": ctrl_data,
-        "parent_target": main_ctrl
-    }
-
-
-def _safe_rename_hierarchy_tokens(root_node, replacements, delete_shapes_on_driver=True):
-    """
-        Rename an entire hierarchy by applying ordered token replacements to every node name, leaf-to-root.
-    :param root_node: Root transform of hierarchy
-    :param replacements: Ordered string replacements list of tuples
-    :param delete_shapes_on_driver: Delete shapes under transforms containing 'driver'
-    :return: dict
-    """
-    if not cmds.objExists(root_node):
-        cmds.warning("Node does not exist, skipping: {0}".format(root_node))
-        return {}
-
-    # Gather all descendants + root as long names
-    hierarchy = cmds.listRelatives(root_node, ad=True, fullPath=True) or []
-    hierarchy.append(cmds.ls(root_node, long=True)[0])
-
-    # Deepest first so parent renames do not invalidate child paths
-    hierarchy.sort(key=lambda x: x.count("|"), reverse=True)
-
-    rename_map = {}
-
-    for old_long in hierarchy:
-        if not cmds.objExists(old_long):
-            continue
-
-        short_name = old_long.split("|")[-1]
-        new_name = short_name
-
-        for old, new in replacements:
-            new_name = new_name.replace(old, new)
-
-        current_long = cmds.ls(old_long, long=True)
-        if not current_long:
-            continue
-        current_long = current_long[0]
-
-        final_name = current_long.split("|")[-1]
-
-        if new_name != final_name:
-            renamed = cmds.rename(current_long, new_name)
-            rename_map[old_long] = renamed
-            final_name = renamed
-        else:
-            rename_map[old_long] = final_name
-
-        # Delete shapes for transforms renamed to driver
-        if delete_shapes_on_driver and "driver" in final_name:
-            current_long_after = cmds.ls(final_name, long=True) or cmds.ls(rename_map[old_long], long=True)
-            if current_long_after:
-                current_long_after = current_long_after[0]
-                if cmds.nodeType(current_long_after) == "transform":
-                    shapes = cmds.listRelatives(current_long_after, shapes=True, fullPath=True) or []
-                    if shapes:
-                        cmds.delete(shapes)
-
-    return rename_map
-
-
-def rename_brow_pad_hierarchies(side):
-    """
-    Rename these hierarchies for the given side:
-
-    1. side_browX_ctrl_pad      -> side_browX_driver_pad
-       and rename entire hierarchy ctrl -> driver
-
-    2. side_browX_main_ctrl_pad -> side_browX_ctrl_pad
-       and rename entire hierarchy main_ctrl -> ctrl
-
-    Also deletes shapes on nodes renamed to 'driver'.
-
-    Args:
-        side (str): 'l' or 'r'
-
-    Returns:
-        dict: {
-            "ctrl_to_driver": {pad_name: rename_map, ...},
-            "main_ctrl_to_ctrl": {pad_name: rename_map, ...}
-        }
-    :param side: side
-    :return: result
-    """
-    results = {
-        "ctrl_to_driver": {},
-        "main_ctrl_to_ctrl": {}
-    }
-
-    # Pass 1:
-    # side_brow1_ctrl_pad -> side_brow1_driver_pad
-    # hierarchy token rename: ctrl -> driver
-    for i in range(1, 6):
-        pad = "{0}_brow{1}_ctrl_pad".format(side, i)
-        if cmds.objExists(pad):
-            results["ctrl_to_driver"][pad] = _safe_rename_hierarchy_tokens(
-                pad,
-                replacements=[("ctrl", "driver")],
-                delete_shapes_on_driver=True
-            )
-
-    for i in range(1, 6):
-        pad = "{0}_brow{1}_main_ctrl_pad".format(side, i)
-        if cmds.objExists(pad):
-            results["main_ctrl_to_ctrl"][pad] = _safe_rename_hierarchy_tokens(
-                pad,
-                replacements=[("main_ctrl", "ctrl")],
-                delete_shapes_on_driver=False
-            )
-
-    return results
-
-
-def setup_secondary_face_constraints(face_joint_map=None, head_ctrl=None):
-    """
-        Setup secondary face constraints.
-    :param face_joint_map: mapping for face joint map
-    :param head_ctrl: head ctrl
-    :return:
-    """
-    head_ctrl = head_ctrl or "head1_ctrl"
-
-    l_co = "l_lip_corner1"
-    r_co = "r_lip_corner1"
-
-    if face_joint_map:
-        l_co = face_joint_map.get("LeftLipCorner", {}).get("joint") or l_co
-        r_co = face_joint_map.get("RightLipCorner", {}).get("joint") or r_co
-
-    for side in ["l", "r"]:
-        corner_base = l_co if side == "l" else r_co
-        corner_ctrl = f"{corner_base}_main_ctrl"
-
-        cheek_pad = f"{side}_inner_cheek_smile_ctrl_pad"
-        if cmds.objExists(head_ctrl) and cmds.objExists(corner_ctrl) and cmds.objExists(cheek_pad):
-            safe_constrain_two_parents(
-                [cheek_pad],
-                head_ctrl,
-                corner_ctrl,
-                parent1_value=0.5,
-                parent2_value=3.0,
-                maintain_offset=True
-            )
-
-        brow_main = f"{side}_brow_main_ctrl"
-
-        brow5_pad = f"{side}_brow5_ctrl_pad"
-        if cmds.objExists(head_ctrl) and cmds.objExists(brow_main) and cmds.objExists(brow5_pad):
-            safe_constrain_two_parents(
-                [brow5_pad],
-                head_ctrl,
-                brow_main,
-                parent1_value=0.6666,
-                parent2_value=0.3333,
-                maintain_offset=True
-            )
-
-        brow4_pad = f"{side}_brow4_ctrl_pad"
-        if cmds.objExists(head_ctrl) and cmds.objExists(brow_main) and cmds.objExists(brow4_pad):
-            safe_constrain_two_parents(
-                [brow4_pad],
-                head_ctrl,
-                brow_main,
-                parent1_value=0.3333,
-                parent2_value=0.6666,
-                maintain_offset=True
-            )
-
-
-def safe_constrain_two_parents(controls, parent1, parent2, **kwargs):
-    """
-        Safe constrain two parents.
-    :param controls: list of controls
-    :param parent1: parent1
-    :param parent2: parent2
-    :param kwargs: list of kwargs
-    :return:
-    """
-    existing_ctrls = [c for c in controls if cmds.objExists(c)]
-    if existing_ctrls and cmds.objExists(parent1) and cmds.objExists(parent2):
-        try:
-            constrain_controls_to_two_parents(existing_ctrls, parent1, parent2, **kwargs)
-        except Exception as e:
-            print(f"[Warning] Failed to constrain {existing_ctrls} to {parent1} and {parent2}: {e}")
+# Maya reloads these in dependency order before refreshing this module.
+_RIG_BUILD_MODULES = (
+    _rig_joint_mapping,
+    _face_controls,
+    _rig_node_records,
+    _limb_cleanup,
+    _rig_module_metadata,
+    _rig_dynamic_modules,
+    _rig_extension_systems,
+    _rig_rebuild,
+)
+
+from maya_tools.Rigging.rig_joint_mapping import (
+    _find_mapped_joint as _mapped_existing_joint,
+    _find_mapped_joints as _mapped_existing_joints,
+    _remove_missing_face_joints as _filter_existing_face_joint_map,
+    hik_map_to_rig_args as hik_map_to_rig_args,
+)
+from maya_tools.Rigging.face_controls import (
+    create_brow_main_setup as create_brow_main_setup,
+    _safe_rename_hierarchy_tokens as _safe_rename_hierarchy_tokens,
+    rename_brow_pad_hierarchies as rename_brow_pad_hierarchies,
+    setup_secondary_face_constraints as setup_secondary_face_constraints,
+    safe_constrain_two_parents as safe_constrain_two_parents,
+)
+from maya_tools.Rigging.rig_node_records import (
+    _node_name_without_parents as _short_scene_name,
+    _extension_base_name as _extension_base_name,
+    _BUILDER_CONTROL_ROOT_SUFFIXES as _BUILDER_CONTROL_ROOT_SUFFIXES,
+    USER_AUTHORED_EXTENSION_STEMS as USER_AUTHORED_EXTENSION_STEMS,
+    _is_builder_owned_extension_root as _is_builder_owned_extension_root,
+    _save_rig_record as _set_store_json,
+    _read_rig_record as _get_store_json,
+    _node_reference as _node_reference,
+    _find_saved_node as _resolve_node_reference,
+)
+from maya_tools.Rigging.limb_cleanup import (
+    _short_node_name as _short_node_name,
+    _base_from_joint as _base_from_joint,
+    _unique_existing_nodes as _unique_existing_nodes,
+    _has_limb_build_artifacts as _has_limb_build_artifacts,
+    _pad_for_ctrl as _pad_for_ctrl,
+    _safe_delete_nodes as _safe_delete_nodes,
+    _LIMB_TEARDOWN_CHANNELS as _LIMB_TEARDOWN_CHANNELS,
+    _save_limb_pose as _capture_limb_joint_state,
+    _restore_limb_pose as _restore_limb_joint_state,
+)
+from maya_tools.Rigging.rig_dynamic_modules import (
+    DYNAMIC_MODULES_ATTR as DYNAMIC_MODULES_ATTR,
+    RIG_MODULE_IDS as RIG_MODULE_IDS,
+)
+from maya_tools.Rigging.rig_extension_systems import (
+    POST_BUILD_EXTENSION_ATTR as POST_BUILD_EXTENSION_ATTR,
+    RIG_OWNERSHIP_ATTR as RIG_OWNERSHIP_ATTR,
+    POST_BUILD_EXTENSION_GROUP as POST_BUILD_EXTENSION_GROUP,
+    BUILDER_OWNED_CONTROL_ROOTS as BUILDER_OWNED_CONTROL_ROOTS,
+)
+from maya_tools.Rigging.rig_rebuild import (
+    REBUILD_SHAPE_STORE_GROUP as REBUILD_SHAPE_STORE_GROUP,
+)
 
 
 # Keep the historical import surface stable while the larger modular builders live
@@ -592,6 +159,88 @@ from maya_tools.Rigging import create_rig_modules as _create_rig_modules
 _create_rig_modules.bind_runtime(globals())
 __all__ = list(_create_rig_modules.__all__)
 from maya_tools.Rigging.create_rig_modules import *  # noqa: F401,F403,E402
+from maya_tools.Rigging.rig_module_metadata import (
+    _controls_from_joint_controls as _controls_from_joint_controls,
+    _is_rfl_pivot_joint as _is_rfl_pivot_joint,
+    _rfl_pivot_joints as _rfl_pivot_joints,
+    preserve_rfl_pivot_joints as preserve_rfl_pivot_joints,
+    _metadata_joint_nodes as _metadata_joint_nodes,
+    _MODULE_CLEANUP_SUFFIXES as _MODULE_CLEANUP_SUFFIXES,
+    _MODULE_CLEANUP_NODE_TYPES as _MODULE_CLEANUP_NODE_TYPES,
+    _safe_scene_nodes_by_prefix as _safe_scene_nodes_by_prefix,
+    _module_prefixes as _module_prefixes,
+    _connected_module_nodes as _connected_module_nodes,
+    _discover_module_controls as _discover_module_controls,
+    _discover_module_cleanup_nodes as _discover_module_cleanup_nodes,
+    _prepare_module_metadata_for_save as _prepare_module_metadata_for_save,
+    _get_module_controls_for_removal as _get_module_controls_for_removal,
+    get_module_controls as get_module_controls,
+    _module_attr_name as _module_attr_name,
+    save_module_metadata as save_module_metadata,
+    load_module_metadata as load_module_metadata,
+    get_all_module_metadata as get_all_module_metadata,
+    clear_module_metadata as clear_module_metadata,
+)
+from maya_tools.Rigging.rig_dynamic_modules import (
+    get_dynamic_rig_modules as get_dynamic_rig_modules,
+    _save_dynamic_rig_modules as _save_dynamic_rig_modules,
+    _capture_new_nodes as _capture_new_nodes,
+    _scene_node_uuids as _scene_node_uuids,
+    _dynamic_build_inputs as _dynamic_build_inputs,
+    _build_dynamic_module_record as _build_dynamic_module_record,
+    register_dynamic_rig_module as register_dynamic_rig_module,
+    remove_dynamic_rig_modules_for_rebuild as remove_dynamic_rig_modules_for_rebuild,
+    rebuild_dynamic_rig_modules as rebuild_dynamic_rig_modules,
+    set_dynamic_rig_module_active as set_dynamic_rig_module_active,
+    dynamic_module_spec as dynamic_module_spec,
+)
+from maya_tools.Rigging.rig_extension_systems import (
+    repair_preserved_extension_body_mapping as repair_preserved_extension_body_mapping,
+    _metadata_rig_ownership as _metadata_rig_ownership,
+    record_rig_owned_nodes as record_rig_owned_nodes,
+    _current_rig_ownership as _current_rig_ownership,
+    _extension_boundary_roots as _extension_boundary_roots,
+    _constraint_record as _constraint_record,
+    _node_from_plug as _node_from_plug,
+    _cross_boundary_connections as _cross_boundary_connections,
+    preserve_post_build_extensions as preserve_post_build_extensions,
+    _resolve_unique_node as _resolve_unique_node,
+    _additional_system_display_name as _additional_system_display_name,
+    _normalize_extension_manifest_state as _normalize_extension_manifest_state,
+    get_external_rig_systems as get_external_rig_systems,
+    get_embedded_secondary_arm_systems as get_embedded_secondary_arm_systems,
+    _short_plug as _short_plug,
+    _system_hierarchy_nodes as _system_hierarchy_nodes,
+    _boundary_constraint_records as _boundary_constraint_records,
+    _all_boundary_connections as _all_boundary_connections,
+    inspect_external_rig_system as inspect_external_rig_system,
+    inspect_dynamic_rig_module as inspect_dynamic_rig_module,
+    set_external_rig_system_active as set_external_rig_system_active,
+    _restore_constraint as _restore_constraint,
+    restore_post_build_extensions as restore_post_build_extensions,
+)
+from maya_tools.Rigging.rig_rebuild import (
+    query_space_switches as query_space_switches,
+    _capture_orphaned_space_switch_roles as _capture_orphaned_space_switch_roles,
+    _restore_orphaned_space_switch_roles as _restore_orphaned_space_switch_roles,
+    _delete_space_switch_for_ctrl as _delete_space_switch_for_ctrl,
+    _rebuild_identity_key as _rebuild_identity_key,
+    _capture_control_shape_snapshot as _capture_control_shape_snapshot,
+    _capture_control_shape_holder as _capture_control_shape_holder,
+    _restore_control_shape_holder as _restore_control_shape_holder,
+    _control_pad_hierarchy as _control_pad_hierarchy,
+    _restore_control_shape_snapshot as _restore_control_shape_snapshot,
+    capture_module_rebuild_identity as capture_module_rebuild_identity,
+    _unique_rebuild_role_map as _unique_rebuild_role_map,
+    _rename_rebuilt_node as _rename_rebuilt_node,
+    restore_module_rebuild_identity as restore_module_rebuild_identity,
+    store_rig_connections as store_rig_connections,
+    rebuild_all_space_switches as rebuild_all_space_switches,
+    _space_switch_targets_from_record as _space_switch_targets_from_record,
+    _space_switch_exists_in_scene as _space_switch_exists_in_scene,
+    _constraint_exists as _constraint_exists,
+    restore_rig_connections as restore_rig_connections,
+)
 
 
 POST_BUILD_HIDDEN_FACE_NODES = (
@@ -944,1355 +593,6 @@ def set_all_limb_ik_fk_switches(value=1.0):
     return updated
 
 
-def _short_scene_name(node):
-    return str(node or "").split("|")[-1]
-
-
-def _extension_base_name(node):
-    """Return the authored system stem for a joint/control hierarchy node."""
-    name = _short_scene_name(node)
-    suffixes = (
-        "_ctrl_sdk_pad", "_ctrl_pad", "_sub_ctrl_sdk", "_sub_ctrl_pad",
-        "_driver_pad", "_ctrl", "_sub_ctrl", "_driver", "_pad",
-    )
-    changed = True
-    while changed:
-        changed = False
-        for suffix in suffixes:
-            if name.endswith(suffix):
-                name = name[:-len(suffix)]
-                changed = True
-                break
-    return name
-
-
-_BUILDER_CONTROL_ROOT_SUFFIXES = (
-    "_ctrl_pad",
-    "_ctrl_sdk_pad",
-    "_sub_ctrl_pad",
-    "_sub_ctrl_sdk",
-)
-USER_AUTHORED_EXTENSION_STEMS = (
-    # Baby Neck is a separately authored control system, not part of the
-    # fixed face module, even when its source joint belongs to the skeleton.
-    "baby_neck",
-)
-
-
-def _is_builder_owned_extension_root(node, owned, known_bases):
-    """Return whether an apparent extension root belongs to a fixed module.
-
-    Old extension manifests can outlive the metadata bug that originally
-    misclassified a face control. Match generated control-root naming only;
-    custom systems with unrelated stems remain visible as external systems.
-    """
-    short = _short_scene_name(node)
-    stem = _extension_base_name(short)
-    if stem in USER_AUTHORED_EXTENSION_STEMS:
-        return False
-    if short in set(owned or ()):
-        return True
-    if not short.endswith(_BUILDER_CONTROL_ROOT_SUFFIXES):
-        return False
-    return stem in set(known_bases or ())
-
-
-def _set_store_json(attribute, value):
-    if not cmds.objExists(MODULE_STORE_NODE):
-        cmds.createNode("network", name=MODULE_STORE_NODE)
-    if not cmds.attributeQuery(attribute, node=MODULE_STORE_NODE, exists=True):
-        cmds.addAttr(MODULE_STORE_NODE, longName=attribute, dataType="string")
-    cmds.setAttr(
-        "{}.{}".format(MODULE_STORE_NODE, attribute),
-        json.dumps(value, sort_keys=True, separators=(",", ":")),
-        type="string",
-    )
-
-
-def _get_store_json(attribute, default=None):
-    plug = "{}.{}".format(MODULE_STORE_NODE, attribute)
-    if not cmds.objExists(plug):
-        return default
-    raw = cmds.getAttr(plug) or ""
-    if not raw:
-        return default
-    try:
-        return json.loads(raw)
-    except Exception:
-        return default
-
-
-def _node_reference(node):
-    """Return a rename-tolerant scene reference with a readable fallback."""
-    matches = cmds.ls(node, long=True) or []
-    if not matches:
-        return {"name": str(node or ""), "uuid": ""}
-    resolved = matches[0]
-    uuids = cmds.ls(resolved, uuid=True) or []
-    return {"name": resolved, "uuid": uuids[0] if uuids else ""}
-
-
-def _resolve_node_reference(reference):
-    """Resolve a stored node reference by UUID first and name second."""
-    if isinstance(reference, str):
-        reference = {"name": reference, "uuid": ""}
-    reference = reference or {}
-    uuid_value = reference.get("uuid")
-    if uuid_value:
-        matches = cmds.ls(uuid_value, long=True) or []
-        if len(matches) == 1:
-            return matches[0]
-    name = reference.get("name") or ""
-    matches = cmds.ls(name, long=True) or []
-    if len(matches) == 1:
-        return matches[0]
-    short_name = _short_scene_name(name)
-    matches = cmds.ls(short_name, long=True) or []
-    return matches[0] if len(matches) == 1 else None
-
-
-def get_dynamic_rig_modules():
-    """Return ordered tool-authored module build records stored in the scene."""
-    records = _get_store_json(DYNAMIC_MODULES_ATTR, []) or []
-    return sorted(
-        [record for record in records if isinstance(record, dict)],
-        key=lambda record: int(record.get("order", 0)),
-    )
-
-
-def _save_dynamic_rig_modules(records):
-    _set_store_json(DYNAMIC_MODULES_ATTR, list(records or []))
-
-
-def _capture_new_nodes(before_uuids):
-    """Capture all nodes created since a UUID snapshot."""
-    captured = []
-    for node in cmds.ls(long=True) or []:
-        uuids = cmds.ls(node, uuid=True) or []
-        if uuids and uuids[0] not in before_uuids:
-            captured.append(_node_reference(node))
-    return captured
-
-
-def _scene_node_uuids():
-    """Return all scene UUIDs without relying on Maya's argument-less ls mode."""
-    uuids = set()
-    for node in cmds.ls(long=True) or []:
-        values = cmds.ls(node, uuid=True) or []
-        if values:
-            uuids.add(values[0])
-    return uuids
-
-
-def _dynamic_build_inputs(spec):
-    joints = [_resolve_node_reference(item) for item in spec.get("joints", [])]
-    missing = [item for item, joint in zip(spec.get("joints", []), joints) if not joint]
-    if missing:
-        raise RuntimeError("Dynamic module input joints are missing: {}".format(missing))
-    parent = _resolve_node_reference(spec.get("parent")) if spec.get("parent") else None
-    if spec.get("parent") and not parent:
-        raise RuntimeError("Dynamic module parent is missing: {}".format(spec.get("parent")))
-    return joints, parent
-
-
-def _build_dynamic_module_record(record):
-    """Build one registered module and refresh its generated-node ownership."""
-    spec = dict(record.get("build_spec") or {})
-    module_type = record.get("module_type")
-    joints, parent = _dynamic_build_inputs(spec)
-    before = _scene_node_uuids()
-    result = None
-    if module_type == "controls":
-        result = create_joint_controls(
-            joint_list=joints,
-            control_shape=spec.get("control_shape", "cube"),
-            root_parent=parent,
-            sub_ctrls=bool(spec.get("sub_ctrls", False)),
-            keep_constraint=bool(spec.get("keep_constraint", True)),
-        )
-    elif module_type == "surface_rig":
-        result = setup_surface_rig_with_drivers(
-            joint_list=joints,
-            loft_name=spec.get("loft_name", "surface"),
-            offset=float(spec.get("offset", 0.5)),
-            driver_follicle_indices=spec.get("driver_follicle_indices"),
-            side=spec.get("side", "c"),
-            region=spec.get("region", "other"),
-            root_parent=parent,
-        )
-    elif module_type in ("arm", "leg"):
-        required = 3 if module_type == "arm" else 4
-        if len(joints) < required:
-            raise RuntimeError(
-                "{} module requires at least {} ordered joints.".format(module_type.title(), required)
-            )
-        result = create_ik_fk_limb(joints, parent)
-    else:
-        raise RuntimeError("Unsupported dynamic rig module type: {}".format(module_type))
-
-    generated = _capture_new_nodes(before)
-    record["generated_nodes"] = generated
-    record["built"] = True
-    record["last_error"] = ""
-    # Keep dynamic modules visible to the same metadata/detail infrastructure
-    # as the fixed studio modules without relying on naming heuristics.
-    generated_names = [item.get("name", "") for item in generated]
-    generated_controls = []
-    for item in generated:
-        node = _resolve_node_reference(item)
-        if not node or cmds.nodeType(node) != "transform":
-            continue
-        shapes = cmds.listRelatives(node, shapes=True, type="nurbsCurve") or []
-        if shapes:
-            generated_controls.append(item.get("name", ""))
-    save_module_metadata(record["module_id"], {
-        "module_type": module_type,
-        "build_spec": spec,
-        "joints": [item.get("name", "") for item in spec.get("joints", [])],
-        "parent": (spec.get("parent") or {}).get("name", ""),
-        "controls": generated_controls,
-        "cleanup_nodes": generated_names,
-        "built": True,
-        "dynamic": True,
-    })
-    return result
-
-
-def register_dynamic_rig_module(module_id, module_type, build_spec, build_now=True):
-    """Register a tool-authored module and optionally build it immediately."""
-    module_id = str(module_id or "").strip()
-    if not module_id:
-        raise ValueError("A unique module name is required.")
-    if module_id in RIG_MODULE_IDS:
-        raise ValueError(
-            "'{}' is reserved for a standard rig module.".format(module_id)
-        )
-    records = get_dynamic_rig_modules()
-    existing = next((item for item in records if item.get("module_id") == module_id), None)
-    if existing and existing.get("built"):
-        raise RuntimeError("Dynamic rig module already exists: {}".format(module_id))
-    record = existing or {
-        "module_id": module_id,
-        "order": max([int(item.get("order", 0)) for item in records] + [0]) + 1,
-    }
-    record.update({
-        "module_type": module_type,
-        "build_spec": dict(build_spec or {}),
-        "generated_nodes": [],
-        "built": False,
-        "enabled": True,
-    })
-    if not existing:
-        records.append(record)
-    if build_now:
-        _build_dynamic_module_record(record)
-    _save_dynamic_rig_modules(records)
-    # Do not refresh the whole-tree ownership snapshot here: user-authored
-    # extensions are attached during interactive module creation and must not
-    # be accidentally claimed. _current_rig_ownership unions this module's
-    # exact UUID inventory from metadata until the next full-build snapshot.
-    return record
-
-
-def remove_dynamic_rig_modules_for_rebuild():
-    """Remove generated nodes while retaining every registered build recipe."""
-    records = get_dynamic_rig_modules()
-    removed = 0
-    for record in reversed(records):
-        nodes = []
-        for reference in record.get("generated_nodes", []):
-            node = _resolve_node_reference(reference)
-            if node:
-                nodes.append(node)
-        # Delete deepest DAG paths first; Maya will naturally remove descendants.
-        nodes.sort(key=lambda node: node.count("|"), reverse=True)
-        removed += _safe_delete_nodes(nodes)
-        record["generated_nodes"] = []
-        record["built"] = False
-        clear_module_metadata(record.get("module_id", ""))
-    _save_dynamic_rig_modules(records)
-    return removed
-
-
-def rebuild_dynamic_rig_modules():
-    """Rebuild all enabled dynamic modules in their original creation order."""
-    records = get_dynamic_rig_modules()
-    rebuilt = []
-    failed = []
-    for record in records:
-        if not record.get("enabled", True):
-            continue
-        try:
-            _build_dynamic_module_record(record)
-            rebuilt.append(record.get("module_id"))
-        except Exception as exc:
-            record["built"] = False
-            record["last_error"] = str(exc)
-            failed.append({"module_id": record.get("module_id"), "error": str(exc)})
-            print("[Dynamic Rig Module] Failed {}: {}".format(record.get("module_id"), exc))
-    _save_dynamic_rig_modules(records)
-    return {"rebuilt": rebuilt, "failed": failed}
-
-
-def set_dynamic_rig_module_active(module_id, active):
-    """Remove or rebuild one registered module while retaining its recipe."""
-    records = get_dynamic_rig_modules()
-    record = next(
-        (item for item in records if item.get("module_id") == module_id), None
-    )
-    if record is None:
-        raise ValueError("Unknown dynamic rig module: {}".format(module_id))
-    if active:
-        if not record.get("built"):
-            record["enabled"] = True
-            _build_dynamic_module_record(record)
-    else:
-        nodes = []
-        for reference in record.get("generated_nodes", []):
-            node = _resolve_node_reference(reference)
-            if node:
-                nodes.append(node)
-        nodes.sort(key=lambda node: node.count("|"), reverse=True)
-        _safe_delete_nodes(nodes)
-        record["generated_nodes"] = []
-        record["built"] = False
-        record["enabled"] = False
-        clear_module_metadata(module_id)
-    _save_dynamic_rig_modules(records)
-    return record
-
-
-def dynamic_module_spec(joints, parent=None, **settings):
-    """Create the persistent input specification used by rigging UI widgets."""
-    spec = {
-        "joints": [_node_reference(joint) for joint in joints],
-        "parent": _node_reference(parent) if parent else None,
-    }
-    spec.update(settings)
-    return spec
-
-
-def repair_preserved_extension_body_mapping(body_joint_map):
-    """Keep preserved user systems out of fixed HumanIK body module slots.
-
-    Auto-detection can map a later user joint branch (for example baby_neck)
-    into the standard Neck/Head slots. During rebuild that would create a
-    second control with the same name as the detached extension. When a mapped
-    joint matches a preserved control stem, restore the last standard module
-    input saved in module metadata instead.
-    """
-    manifest = _get_store_json(POST_BUILD_EXTENSION_ATTR, {}) or {}
-    if not manifest.get("preserved") or not body_joint_map:
-        return {}
-
-    extension_stems = set()
-    for row in manifest.get("roots", []):
-        root = _resolve_unique_node(row.get("node"))
-        if not root:
-            continue
-        hierarchy = [root] + (
-            cmds.listRelatives(root, allDescendents=True, fullPath=True) or []
-        )
-        for node in hierarchy:
-            if cmds.nodeType(node) != "transform":
-                continue
-            shapes = cmds.listRelatives(node, shapes=True, type="nurbsCurve") or []
-            if shapes or _short_scene_name(node).endswith("_ctrl_pad"):
-                extension_stems.add(_extension_base_name(node))
-
-    slot_sources = {
-        "Neck": ("Neck", 0),
-        "Neck1": ("Neck", 1),
-        "Head": ("Head", 0),
-        "Reference": ("Root / Origin", 0),
-        "Hips": ("Pelvis & Hips", 0),
-        "Spine": ("Spine", 0),
-        "Spine1": ("Spine", 1),
-        "Spine2": ("Spine", 2),
-        "Spine3": ("Spine", 3),
-        "LeftArm": ("Left Arm", 0),
-        "LeftForeArm": ("Left Arm", 1),
-        "LeftHand": ("Left Arm", 2),
-        "RightArm": ("Right Arm", 0),
-        "RightForeArm": ("Right Arm", 1),
-        "RightHand": ("Right Arm", 2),
-        "LeftUpLeg": ("Left Leg", 0),
-        "LeftLeg": ("Left Leg", 1),
-        "LeftFoot": ("Left Leg", 2),
-        "RightUpLeg": ("Right Leg", 0),
-        "RightLeg": ("Right Leg", 1),
-        "RightFoot": ("Right Leg", 2),
-    }
-    repairs = {}
-    for slot, (module_id, index) in slot_sources.items():
-        value = body_joint_map.get(slot)
-        current = value.get("joint") if isinstance(value, dict) else value
-        if not current or _extension_base_name(current) not in extension_stems:
-            continue
-        saved_joints = (load_module_metadata(module_id) or {}).get("joints", [])
-        replacement = saved_joints[index] if index < len(saved_joints) else None
-        if not replacement or not cmds.objExists(replacement):
-            continue
-        if isinstance(value, dict):
-            value["joint"] = replacement
-        else:
-            body_joint_map[slot] = replacement
-        repairs[slot] = replacement
-    return repairs
-
-
-def _metadata_rig_ownership():
-    """Return builder-owned nodes, base joints, and known authored stems."""
-    owned = set()
-    base_joints = set()
-    known_bases = set()
-    for module_id in RIG_MODULE_IDS:
-        metadata = load_module_metadata(module_id) or {}
-        controls = _discover_module_controls(module_id, metadata)
-        cleanup = _discover_module_cleanup_nodes(module_id, metadata)
-        joints = _metadata_joint_nodes(metadata)
-        owned.update(_short_scene_name(node) for node in controls + cleanup)
-        base_joints.update(_short_scene_name(node) for node in joints)
-        known_bases.update(
-            _extension_base_name(node) for node in controls + cleanup + joints
-        )
-    for record in get_dynamic_rig_modules():
-        for reference in record.get("generated_nodes", []):
-            node = _resolve_node_reference(reference)
-            if not node:
-                continue
-            short_name = _short_scene_name(node)
-            owned.add(short_name)
-            known_bases.add(_extension_base_name(short_name))
-        for reference in (record.get("build_spec") or {}).get("joints", []):
-            node = _resolve_node_reference(reference)
-            if node:
-                base_joints.add(_short_scene_name(node))
-    for root_name in BUILDER_OWNED_CONTROL_ROOTS:
-        # Register the authored stem even when the control is temporarily
-        # missing. This lets get_external_rig_systems discard stale manifest
-        # rows such as a removed l_chin_ctrl_pad instead of presenting them as
-        # user-authored modules.
-        known_bases.add(_extension_base_name(root_name))
-        roots = cmds.ls(root_name, long=True) or []
-        if len(roots) != 1:
-            continue
-        root = roots[0]
-        hierarchy = [root] + (
-            cmds.listRelatives(root, allDescendents=True, fullPath=True) or []
-        )
-        owned.update(_short_scene_name(node) for node in hierarchy)
-        known_bases.update(_extension_base_name(node) for node in hierarchy)
-    # Joint Placer marks the complete deformation template, including terminal
-    # and detail joints that are intentionally omitted from compact module
-    # metadata. User-authored joints added later do not carry this marker.
-    for joint in cmds.ls(type="joint", long=True) or []:
-        if not cmds.attributeQuery(
-                "autoJointPlacerGenerated", node=joint, exists=True):
-            continue
-        if not cmds.getAttr(joint + ".autoJointPlacerGenerated"):
-            continue
-        short = _short_scene_name(joint)
-        base_joints.add(short)
-        known_bases.add(_extension_base_name(short))
-    return owned, base_joints, known_bases
-
-
-def record_rig_owned_nodes():
-    """Record the exact builder-owned scene nodes before extensions reattach."""
-    owned, base_joints, known_bases = _metadata_rig_ownership()
-    # At this stage preserved extensions are detached. Everything beneath the
-    # generated control-rig root can therefore be marked exactly, closing the
-    # gaps left by older per-module metadata.
-    root_control = _resolve_unique_node("origin_ctrl_pad")
-    if root_control:
-        top = root_control
-        while True:
-            parent = cmds.listRelatives(top, parent=True, fullPath=True) or []
-            if not parent:
-                break
-            top = parent[0]
-        owned.add(_short_scene_name(top))
-        owned.update(
-            _short_scene_name(node) for node in (
-                cmds.listRelatives(top, allDescendents=True, fullPath=True) or []
-            )
-        )
-
-    # The detached extension group is deliberately excluded from the base
-    # skeleton snapshot. Thus later joint branches can be recognized as user
-    # additions even when the source skeleton did not come from Joint Placer.
-    origin = _resolve_unique_node("origin")
-    if origin:
-        base_joints.add(_short_scene_name(origin))
-        base_joints.update(
-            _short_scene_name(node) for node in (
-                cmds.listRelatives(
-                    origin, allDescendents=True, type="joint", fullPath=True
-                ) or []
-            )
-        )
-        known_bases.update(_extension_base_name(node) for node in base_joints)
-
-    rows = []
-    for name in sorted(owned):
-        matches = cmds.ls(name, long=True) or []
-        if len(matches) != 1:
-            continue
-        uuids = cmds.ls(matches[0], uuid=True) or []
-        rows.append({
-            "name": name,
-            "uuid": uuids[0] if uuids else "",
-        })
-    payload = {
-        "schema": 1,
-        "nodes": rows,
-        "base_joints": sorted(base_joints),
-        "known_bases": sorted(known_bases),
-    }
-    _set_store_json(RIG_OWNERSHIP_ATTR, payload)
-    return payload
-
-
-def _current_rig_ownership():
-    """Resolve the latest exact ownership snapshot, with legacy fallback."""
-    fallback_owned, fallback_joints, fallback_bases = _metadata_rig_ownership()
-    stored = _get_store_json(RIG_OWNERSHIP_ATTR, {}) or {}
-    if not stored.get("nodes"):
-        return fallback_owned, fallback_joints, fallback_bases
-
-    live_by_uuid = {}
-    for node in cmds.ls(long=True) or []:
-        uuids = cmds.ls(node, uuid=True) or []
-        if uuids:
-            live_by_uuid[uuids[0]] = _short_scene_name(node)
-    exact_owned = {
-        live_by_uuid[row.get("uuid")]
-        for row in stored.get("nodes", [])
-        if row.get("uuid") in live_by_uuid
-    }
-    # Metadata may have been refreshed after the ownership snapshot. Unioning
-    # it is conservative: builder-declared nodes must never become extensions.
-    exact_owned.update(fallback_owned)
-    return (
-        exact_owned,
-        set(stored.get("base_joints") or fallback_joints),
-        set(stored.get("known_bases") or fallback_bases),
-    )
-
-
-def _extension_boundary_roots(owned, base_joints, known_bases):
-    """Find unowned control branches attached to the generated rig.
-
-    Extra deformation joints remain safe beneath the source skeleton during
-    teardown. Only control DAG branches must be detached from control parents
-    that the builder replaces.
-    """
-    boundary_parents = set(owned) | set(base_joints)
-    roots = []
-    for node in cmds.ls(type="transform", long=True) or []:
-        short = _short_scene_name(node)
-        if short in owned or short == POST_BUILD_EXTENSION_GROUP:
-            continue
-        parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-        if not parent or _short_scene_name(parent[0]) not in boundary_parents:
-            continue
-        if _extension_base_name(short) in known_bases:
-            continue
-        curve_shapes = [
-            descendant for descendant in (cmds.listRelatives(
-                node, allDescendents=True, fullPath=True
-            ) or [])
-            if cmds.nodeType(descendant) == "nurbsCurve"
-        ]
-        if not curve_shapes:
-            continue
-        curve_bases = {
-            _extension_base_name((
-                cmds.listRelatives(shape, parent=True, fullPath=False) or [""]
-            )[0])
-            for shape in curve_shapes
-        }
-        if curve_bases and curve_bases.issubset(known_bases):
-            continue
-        roots.append(node)
-    return roots
-
-
-def _constraint_record(node):
-    constraint_type = cmds.nodeType(node)
-    command = getattr(cmds, constraint_type, None)
-    if command is None:
-        return None
-    driven = cmds.listRelatives(node, parent=True, fullPath=False) or []
-    try:
-        targets = command(node, query=True, targetList=True) or []
-        aliases = command(node, query=True, weightAliasList=True) or []
-    except Exception:
-        return None
-    settings = {}
-    for attribute in (
-        "interpType", "offsetX", "offsetY", "offsetZ",
-        "aimVectorX", "aimVectorY", "aimVectorZ",
-        "upVectorX", "upVectorY", "upVectorZ", "worldUpType",
-        "worldUpVectorX", "worldUpVectorY", "worldUpVectorZ",
-    ):
-        plug = node + "." + attribute
-        if cmds.objExists(plug):
-            try:
-                settings[attribute] = cmds.getAttr(plug)
-            except Exception:
-                pass
-    return {
-        "name": _short_scene_name(node),
-        "type": constraint_type,
-        "driven": _short_scene_name(driven[0]) if driven else "",
-        "targets": [_short_scene_name(target) for target in targets],
-        "weights": [float(cmds.getAttr(node + "." + alias)) for alias in aliases],
-        "settings": settings,
-    }
-
-
-def _node_from_plug(plug):
-    return _short_scene_name(str(plug).split(".", 1)[0])
-
-
-def _cross_boundary_connections(extension_nodes, owned, constraint_nodes):
-    records = set()
-    for node in extension_nodes:
-        if not cmds.objExists(node):
-            continue
-        pairs = cmds.listConnections(
-            node, source=True, destination=True,
-            connections=True, plugs=True,
-        ) or []
-        for first, second in zip(pairs[0::2], pairs[1::2]):
-            if _node_from_plug(first) in constraint_nodes or _node_from_plug(second) in constraint_nodes:
-                continue
-            first_is_destination = bool(cmds.connectionInfo(first, isDestination=True))
-            second_is_destination = bool(cmds.connectionInfo(second, isDestination=True))
-            if first_is_destination and not second_is_destination:
-                source, destination = second, first
-            elif second_is_destination and not first_is_destination:
-                source, destination = first, second
-            else:
-                continue
-            source_node = _node_from_plug(source)
-            destination_node = _node_from_plug(destination)
-            if not (
-                (source_node in extension_nodes and destination_node in owned)
-                or (source_node in owned and destination_node in extension_nodes)
-            ):
-                continue
-            if source.endswith(".message") or destination.endswith(".message"):
-                continue
-            records.add((source, destination))
-    return [
-        {"source": source, "destination": destination}
-        for source, destination in sorted(records)
-    ]
-
-
-def preserve_post_build_extensions():
-    """Detach and store every post-build system crossing the rig boundary."""
-    existing = _get_store_json(POST_BUILD_EXTENSION_ATTR, {}) or {}
-    if existing.get("preserved"):
-        return existing
-
-    owned, base_joints, known_bases = _current_rig_ownership()
-    roots = _extension_boundary_roots(owned, base_joints, known_bases)
-
-    # Divine Being secondary arms are built into the main control hierarchy,
-    # so the ownership scan classifies them as core rig nodes. Preserve their
-    # control-pad roots explicitly before standard arm teardown deletes their
-    # controls. Their source joints stay in the skeleton as usual.
-    root_paths = [
-        (cmds.ls(root, long=True) or [root])[0]
-        for root in roots
-        if cmds.objExists(root)
-    ]
-    for system in get_embedded_secondary_arm_systems():
-        root_ctrl = _resolve_unique_node(system.get("root", ""))
-        if not root_ctrl:
-            continue
-        root_pad = cmds.listRelatives(root_ctrl, parent=True, fullPath=True) or []
-        if not root_pad or not _short_scene_name(root_pad[0]).endswith("_ctrl_pad"):
-            continue
-        pad_path = root_pad[0]
-        if any(
-            pad_path == existing or pad_path.startswith(existing + "|")
-            for existing in root_paths
-        ):
-            continue
-        # Keep the highest root if a general extension scan found a nested
-        # authored system inside this built-in secondary arm.
-        nested_roots = [
-            root for root in roots
-            if (cmds.ls(root, long=True) or [root])[0].startswith(pad_path + "|")
-        ]
-        roots = [root for root in roots if root not in nested_roots]
-        root_paths = [
-            path for path in root_paths
-            if not path.startswith(pad_path + "|")
-        ]
-        roots.append(pad_path)
-        root_paths.append(pad_path)
-
-    extension_nodes = set()
-    extension_root_by_node = {}
-    for root in roots:
-        root_short = _short_scene_name(root)
-        hierarchy = {root_short}
-        hierarchy.update(
-            _short_scene_name(node) for node in (
-                cmds.listRelatives(root, allDescendents=True, fullPath=True) or []
-            )
-        )
-        extension_nodes.update(hierarchy)
-        extension_root_by_node.update(
-            (node, root_short) for node in hierarchy
-        )
-
-    constraint_types = (
-        "parentConstraint", "pointConstraint", "orientConstraint",
-        "scaleConstraint", "aimConstraint",
-    )
-    constraints = []
-    cross_constraint_nodes = set()
-    for constraint_type in constraint_types:
-        for node in cmds.ls(type=constraint_type, long=True) or []:
-            record = _constraint_record(node)
-            if not record:
-                continue
-            endpoints = set(record["targets"] + [record["driven"]])
-            if endpoints & extension_nodes and endpoints - extension_nodes:
-                system_nodes = sorted(endpoints & extension_nodes)
-                record["system"] = extension_root_by_node.get(system_nodes[0], "")
-                constraints.append(record)
-                cross_constraint_nodes.add(record["name"])
-
-    connections = _all_boundary_connections(
-        extension_nodes, cross_constraint_nodes
-    )
-    for record in connections:
-        inside = (
-            _node_from_plug(record["source"])
-            if _node_from_plug(record["source"]) in extension_nodes
-            else _node_from_plug(record["destination"])
-        )
-        record["system"] = extension_root_by_node.get(inside, "")
-    if not roots and not constraints and not connections:
-        manifest = {
-            "schema": 1, "preserved": False, "roots": [],
-            "constraints": [], "connections": [],
-        }
-        _set_store_json(POST_BUILD_EXTENSION_ATTR, manifest)
-        return manifest
-    root_records = []
-    for root in roots:
-        parent = cmds.listRelatives(root, parent=True, fullPath=True) or []
-        root_records.append({
-            "node": _short_scene_name(root),
-            "parent": _short_scene_name(parent[0]) if parent else "",
-            "world_matrix": [float(value) for value in cmds.xform(
-                root, query=True, worldSpace=True, matrix=True
-            )],
-            "detached": True,
-        })
-
-    # Disconnect cross-boundary DG links before module discovery/teardown can
-    # mistake an extension helper for a generated module helper.
-    for row in connections:
-        if cmds.isConnected(row["source"], row["destination"]):
-            cmds.disconnectAttr(row["source"], row["destination"])
-    for record in constraints:
-        if cmds.objExists(record["name"]):
-            cmds.delete(record["name"])
-
-    if not cmds.objExists(POST_BUILD_EXTENSION_GROUP):
-        cmds.group(empty=True, world=True, name=POST_BUILD_EXTENSION_GROUP)
-    for root in roots:
-        if cmds.objExists(root):
-            cmds.parent(root, POST_BUILD_EXTENSION_GROUP, absolute=True)
-    cmds.setAttr(POST_BUILD_EXTENSION_GROUP + ".visibility", 0)
-
-    manifest = {
-        "schema": 1,
-        "preserved": True,
-        "roots": root_records,
-        "constraints": constraints,
-        "connections": connections,
-    }
-    _set_store_json(POST_BUILD_EXTENSION_ATTR, manifest)
-    print("[Rig Extensions] Preserved {} root system(s).".format(len(root_records)))
-    return manifest
-
-
-def _resolve_unique_node(name):
-    matches = cmds.ls(name, long=True) or []
-    return matches[0] if len(matches) == 1 else None
-
-
-def _additional_system_display_name(name):
-    """Return a concise animator-facing label for an authored system root."""
-    stem = _extension_base_name(name)
-    side_labels = {"l": "Left", "r": "Right", "c": "Center"}
-    pieces = [piece for piece in stem.split("_") if piece]
-    if pieces and pieces[0].lower() in side_labels:
-        pieces[0] = side_labels[pieces[0].lower()]
-    return " ".join(piece[:1].upper() + piece[1:] for piece in pieces) or stem
-
-
-def _normalize_extension_manifest_state(manifest):
-    """Clear a stale preserved flag once every saved root is reattached."""
-    if not manifest.get("preserved") or cmds.objExists(POST_BUILD_EXTENSION_GROUP):
-        return manifest
-    if any(row.get("detached") for row in manifest.get("roots", [])):
-        return manifest
-    for row in manifest.get("roots", []):
-        node = _resolve_unique_node(row.get("node"))
-        expected_parent = _resolve_unique_node(row.get("parent"))
-        if not node or not expected_parent:
-            return manifest
-        parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-        if not parent or parent[0] != expected_parent:
-            return manifest
-    manifest = dict(manifest)
-    manifest["preserved"] = False
-    _set_store_json(POST_BUILD_EXTENSION_ATTR, manifest)
-    return manifest
-
-
-def get_external_rig_systems(discover_live=True):
-    """Return user-authored control systems attached around the generated rig.
-
-    Saved manifest roots remain an inventory after restoration.  A live scan
-    also exposes newly-authored systems before the first Remove/Rebuild cycle.
-    Builder-owned systems (including the nose rig) and registered dynamic
-    modules are excluded by the ownership boundary calculation.
-    """
-    manifest = _normalize_extension_manifest_state(
-        _get_store_json(POST_BUILD_EXTENSION_ATTR, {}) or {}
-    )
-    owned, base_joints, known_bases = _current_rig_ownership()
-    root_rows = {}
-    for row in manifest.get("roots", []):
-        node = _resolve_unique_node(row.get("node"))
-        key = _short_scene_name(node or row.get("node"))
-        if key and not _is_builder_owned_extension_root(
-                key, owned, known_bases):
-            root_rows[key] = dict(row)
-
-    if discover_live:
-        for node in _extension_boundary_roots(owned, base_joints, known_bases):
-            short = _short_scene_name(node)
-            if _is_builder_owned_extension_root(
-                    short, owned, known_bases):
-                continue
-            if short in root_rows:
-                continue
-            parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-            root_rows[short] = {
-                "node": short,
-                "parent": _short_scene_name(parent[0]) if parent else "",
-            }
-
-    systems = []
-    for short, row in sorted(root_rows.items()):
-        node = _resolve_unique_node(short)
-        if not node:
-            state = "missing"
-            parent_name = row.get("parent", "")
-            node_count = 0
-        else:
-            parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-            parent_name = _short_scene_name(parent[0]) if parent else "World"
-            state = (
-                "preserved"
-                if row.get("detached") or parent_name == POST_BUILD_EXTENSION_GROUP
-                else "attached"
-            )
-            node_count = 1 + len(
-                cmds.listRelatives(node, allDescendents=True, fullPath=True) or []
-            )
-        inspection = inspect_external_rig_system(short, manifest=manifest)
-        systems.append({
-            "system_id": "external:{}".format(short),
-            "label": _additional_system_display_name(short),
-            "kind": "External",
-            "state": state,
-            "root": short,
-            "parent": parent_name,
-            "node_count": node_count,
-            "constraints": inspection["constraints"],
-            "connections": inspection["connections"],
-        })
-    return systems
-
-
-def get_embedded_secondary_arm_systems():
-    """Discover complete secondary arm modules embedded in the core rig.
-
-    Divine Being's extra arms are authored beneath the main control hierarchy,
-    so the general external-extension scanner correctly treats them as owned
-    core nodes. Expose their complete low-arm chains as inventory-only entries
-    in the HIK UI without detaching or reparenting parts of the core rig.
-    """
-    joints = cmds.ls(type="joint", long=True) or []
-    transforms = cmds.ls(type="transform", long=True) or []
-
-    def _unique_leaf(nodes, expected):
-        matches = [
-            node for node in nodes
-            if _short_scene_name(node).split(":")[-1] == expected
-        ]
-        return matches[0] if len(matches) == 1 else None
-
-    def _has_curve(node):
-        return bool(cmds.listRelatives(node, shapes=True, type="nurbsCurve") or [])
-
-    systems = []
-    for side, side_label in (("l", "Left"), ("r", "Right")):
-        chain_names = [
-            "{}_upperarm_low".format(side),
-            "{}_lowerarm_low".format(side),
-            "{}_hand_low".format(side),
-        ]
-        chain = [_unique_leaf(joints, name) for name in chain_names]
-        if any(node is None for node in chain):
-            continue
-        contiguous = True
-        for parent_joint, child_joint in zip(chain[:-1], chain[1:]):
-            actual_parent = cmds.listRelatives(
-                child_joint, parent=True, type="joint", fullPath=True
-            ) or []
-            if not actual_parent or actual_parent[0] != parent_joint:
-                contiguous = False
-                break
-        if not contiguous:
-            continue
-
-        control_names = {
-            "root_pad": "{}_clavicle1_ctrl_pad".format(side),
-            "root_ctrl": "{}_clavicle1_ctrl".format(side),
-            "fk": "{}_upperarm_low_fk_ctrl".format(side),
-            "ik": "{}_hand_low_ik_ctrl".format(side),
-            "pole": "{}_lowerarm_low_pv_ctrl".format(side),
-        }
-        controls = {
-            key: _unique_leaf(transforms, name)
-            for key, name in control_names.items()
-        }
-        if any(node is None for node in controls.values()):
-            continue
-        if not all(_has_curve(controls[key]) for key in ("root_ctrl", "fk", "ik", "pole")):
-            continue
-        parent_control = "World"
-        current = controls["root_pad"]
-        while True:
-            parents = cmds.listRelatives(current, parent=True, fullPath=True) or []
-            if not parents:
-                break
-            current = parents[0]
-            leaf = _short_scene_name(current).split(":")[-1]
-            if leaf.endswith("_ctrl"):
-                parent_control = leaf
-                break
-
-        root_hierarchy = [controls["root_pad"]] + (
-            cmds.listRelatives(
-                controls["root_pad"], allDescendents=True, fullPath=True
-            ) or []
-        )
-        systems.append({
-            "system_id": "embedded:secondary_arm:{}".format(side),
-            "label": "{} Secondary Arm".format(side_label),
-            "kind": "Built In",
-            "state": "built",
-            "root": controls["root_ctrl"],
-            "root_label": _short_scene_name(controls["root_ctrl"]).split(":")[-1],
-            "parent": parent_control,
-            "node_count": len(root_hierarchy),
-            "constraints": [],
-            "connections": [],
-            "managed": False,
-            "read_only": True,
-            "inventory_only": True,
-        })
-    return systems
-
-
-def _short_plug(plug):
-    node, attribute = str(plug).split(".", 1)
-    return _short_scene_name(node) + "." + attribute
-
-
-def _system_hierarchy_nodes(root):
-    node = _resolve_unique_node(root)
-    if not node:
-        return set()
-    return {
-        _short_scene_name(item)
-        for item in [node] + (
-            cmds.listRelatives(node, allDescendents=True, fullPath=True) or []
-        )
-    }
-
-
-def _boundary_constraint_records(system_nodes):
-    records = []
-    constraint_types = (
-        "parentConstraint", "pointConstraint", "orientConstraint",
-        "scaleConstraint", "aimConstraint",
-    )
-    for constraint_type in constraint_types:
-        for node in cmds.ls(type=constraint_type, long=True) or []:
-            record = _constraint_record(node)
-            if not record:
-                continue
-            endpoints = set(record["targets"] + [record["driven"]])
-            if endpoints & system_nodes and endpoints - system_nodes:
-                records.append(record)
-    return records
-
-
-def _all_boundary_connections(
-        system_nodes, constraint_nodes=(), include_internal=False):
-    """Capture non-message DG links touching a system hierarchy."""
-    records = set()
-    constraint_nodes = set(constraint_nodes)
-    for node in system_nodes:
-        if not cmds.objExists(node):
-            continue
-        pairs = cmds.listConnections(
-            node, source=True, destination=True, connections=True, plugs=True,
-        ) or []
-        for first, second in zip(pairs[0::2], pairs[1::2]):
-            if (
-                _node_from_plug(first) in constraint_nodes
-                or _node_from_plug(second) in constraint_nodes
-            ):
-                continue
-            first_is_destination = bool(cmds.connectionInfo(first, isDestination=True))
-            second_is_destination = bool(cmds.connectionInfo(second, isDestination=True))
-            if first_is_destination and not second_is_destination:
-                source, destination = second, first
-            elif second_is_destination and not first_is_destination:
-                source, destination = first, second
-            else:
-                continue
-            source_inside = _node_from_plug(source) in system_nodes
-            destination_inside = _node_from_plug(destination) in system_nodes
-            if source_inside == destination_inside and not (
-                include_internal and source_inside
-            ):
-                continue
-            if source.endswith(".message") or destination.endswith(".message"):
-                continue
-            records.add((_short_plug(source), _short_plug(destination)))
-    return [
-        {"source": source, "destination": destination}
-        for source, destination in sorted(records)
-    ]
-
-
-def inspect_external_rig_system(root, manifest=None):
-    """Return every saved/live connection that crosses one system boundary."""
-    short = _short_scene_name(root)
-    manifest = manifest or _get_store_json(POST_BUILD_EXTENSION_ATTR, {}) or {}
-    root_row = next(
-        (item for item in manifest.get("roots", [])
-         if _short_scene_name(item.get("node")) == short),
-        {},
-    )
-    nodes = _system_hierarchy_nodes(short)
-    if nodes and not root_row.get("detached"):
-        constraints = _boundary_constraint_records(nodes)
-        constraint_nodes = {item["name"] for item in constraints}
-        connections = _all_boundary_connections(
-            nodes, constraint_nodes, include_internal=True
-        )
-    else:
-        constraints = [
-            item for item in manifest.get("constraints", [])
-            if item.get("system") == short
-        ]
-        connections = [
-            item for item in manifest.get("connections", [])
-            if item.get("system") == short
-        ]
-    return {
-        "constraints": [
-            "{}: {} -> {}".format(
-                item.get("type", "constraint"),
-                ", ".join(item.get("targets", [])),
-                item.get("driven", ""),
-            )
-            for item in constraints
-        ],
-        "connections": [
-            "{} -> {}".format(item.get("source", ""), item.get("destination", ""))
-            for item in connections
-        ],
-    }
-
-
-def inspect_dynamic_rig_module(record):
-    """Return live boundary details for one recipe-backed added module."""
-    nodes = set()
-    for reference in (record or {}).get("generated_nodes", []):
-        node = _resolve_node_reference(reference)
-        if node:
-            nodes.add(_short_scene_name(node))
-    constraints = _boundary_constraint_records(nodes) if nodes else []
-    constraint_nodes = {item["name"] for item in constraints}
-    connections = _all_boundary_connections(
-        nodes, constraint_nodes, include_internal=True
-    ) if nodes else []
-    return {
-        "node_count": len(nodes),
-        "constraints": [
-            "{}: {} -> {}".format(
-                item.get("type", "constraint"),
-                ", ".join(item.get("targets", [])),
-                item.get("driven", ""),
-            )
-            for item in constraints
-        ],
-        "connections": [
-            "{} -> {}".format(item.get("source", ""), item.get("destination", ""))
-            for item in connections
-        ],
-    }
-
-
-def set_external_rig_system_active(root, active):
-    """Reversibly attach or detach one user-authored system."""
-    short = _short_scene_name(root)
-    manifest = _get_store_json(POST_BUILD_EXTENSION_ATTR, {}) or {
-        "schema": 1, "preserved": False, "roots": [],
-        "constraints": [], "connections": [],
-    }
-    row = next(
-        (item for item in manifest.get("roots", [])
-         if _short_scene_name(item.get("node")) == short),
-        None,
-    )
-    if row is None:
-        node = _resolve_unique_node(short)
-        if not node:
-            raise RuntimeError("External rig system is missing: {}".format(short))
-        parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-        row = {
-            "node": short,
-            "parent": _short_scene_name(parent[0]) if parent else "",
-            "world_matrix": [float(value) for value in cmds.xform(
-                node, query=True, worldSpace=True, matrix=True
-            )],
-            "detached": False,
-        }
-        manifest.setdefault("roots", []).append(row)
-
-    if not active and row.get("detached"):
-        return row
-
-    if active:
-        node = _resolve_unique_node(short)
-        parent = _resolve_unique_node(row.get("parent"))
-        if not node or not parent:
-            raise RuntimeError(
-                "Cannot attach {} because its node or parent is missing.".format(short)
-            )
-        reparented = cmds.parent(node, parent, absolute=True) or []
-        node = reparented[0] if reparented else _resolve_unique_node(short)
-        if not node:
-            raise RuntimeError("Maya did not return the reattached system root: {}".format(short))
-        cmds.xform(node, worldSpace=True, matrix=row.get("world_matrix"))
-        for record in manifest.get("constraints", []):
-            if record.get("system") == short:
-                _restore_constraint(record)
-        for record in manifest.get("connections", []):
-            if record.get("system") != short:
-                continue
-            source = _short_plug(record["source"])
-            destination = _short_plug(record["destination"])
-            if cmds.objExists(source) and cmds.objExists(destination):
-                if not cmds.isConnected(source, destination):
-                    cmds.connectAttr(source, destination, force=True)
-        row["detached"] = False
-    else:
-        node = _resolve_unique_node(short)
-        if not node:
-            raise RuntimeError("External rig system is missing: {}".format(short))
-        nodes = _system_hierarchy_nodes(short)
-        constraints = _boundary_constraint_records(nodes)
-        constraint_names = {item["name"] for item in constraints}
-        connections = _all_boundary_connections(nodes, constraint_names)
-        for item in constraints:
-            item["system"] = short
-        for item in connections:
-            item["system"] = short
-        manifest["constraints"] = [
-            item for item in manifest.get("constraints", [])
-            if item.get("system") != short
-        ] + constraints
-        manifest["connections"] = [
-            item for item in manifest.get("connections", [])
-            if item.get("system") != short
-        ] + connections
-        parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-        row["parent"] = _short_scene_name(parent[0]) if parent else row.get("parent", "")
-        row["world_matrix"] = [float(value) for value in cmds.xform(
-            node, query=True, worldSpace=True, matrix=True
-        )]
-        for item in connections:
-            if cmds.isConnected(item["source"], item["destination"]):
-                cmds.disconnectAttr(item["source"], item["destination"])
-        for item in constraints:
-            if cmds.objExists(item["name"]):
-                cmds.delete(item["name"])
-        if not cmds.objExists(POST_BUILD_EXTENSION_GROUP):
-            cmds.group(empty=True, world=True, name=POST_BUILD_EXTENSION_GROUP)
-        cmds.parent(node, POST_BUILD_EXTENSION_GROUP, absolute=True)
-        cmds.setAttr(POST_BUILD_EXTENSION_GROUP + ".visibility", 0)
-        row["detached"] = True
-
-    manifest["preserved"] = any(
-        item.get("detached") for item in manifest.get("roots", [])
-    )
-    if not manifest["preserved"] and cmds.objExists(POST_BUILD_EXTENSION_GROUP):
-        children = cmds.listRelatives(
-            POST_BUILD_EXTENSION_GROUP, children=True, fullPath=True
-        ) or []
-        if not children:
-            cmds.delete(POST_BUILD_EXTENSION_GROUP)
-    _set_store_json(POST_BUILD_EXTENSION_ATTR, manifest)
-    return row
-
-
-def _restore_constraint(record):
-    driven = _resolve_unique_node(record.get("driven"))
-    targets = [_resolve_unique_node(name) for name in record.get("targets", [])]
-    if not driven or not targets or any(target is None for target in targets):
-        return None
-    name = record.get("name") or ""
-    if name and cmds.objExists(name):
-        cmds.delete(name)
-    command = getattr(cmds, record.get("type", ""), None)
-    if command is None:
-        return None
-    create_kwargs = {"maintainOffset": True}
-    if name:
-        create_kwargs["name"] = name
-    created = command(targets, driven, **create_kwargs)[0]
-    aliases = command(created, query=True, weightAliasList=True) or []
-    for alias, value in zip(aliases, record.get("weights", [])):
-        cmds.setAttr(created + "." + alias, float(value))
-    for attribute, value in (record.get("settings") or {}).items():
-        plug = created + "." + attribute
-        if cmds.objExists(plug) and not cmds.getAttr(plug, lock=True):
-            try:
-                cmds.setAttr(plug, value)
-            except Exception:
-                pass
-    return created
-
-
-def restore_post_build_extensions():
-    """Reattach preserved extension systems to the newly generated rig."""
-    manifest = _get_store_json(POST_BUILD_EXTENSION_ATTR, {}) or {}
-    if not manifest.get("preserved"):
-        return {"restored": False, "roots": [], "constraints": [], "connections": []}
-
-    # A legacy manifest may contain fixed-module controls that older ownership
-    # discovery mistook for user extensions.  Full Build has already recorded
-    # the freshly generated ownership at this point; remove those stale rows
-    # before they can pull face controls back beneath their former bind-joint
-    # parents (for example ear/cheek/nose pads under ``origin``).
-    owned, _base_joints, known_bases = _current_rig_ownership()
-    builder_systems = set()
-    retained_roots = []
-    for row in manifest.get("roots", []):
-        short = _short_scene_name(row.get("node"))
-        if short and _is_builder_owned_extension_root(
-                short, owned, known_bases):
-            builder_systems.add(short)
-            continue
-        retained_roots.append(row)
-    if builder_systems:
-        manifest["roots"] = retained_roots
-        manifest["constraints"] = [
-            row for row in manifest.get("constraints", [])
-            if _short_scene_name(row.get("system")) not in builder_systems
-        ]
-        manifest["connections"] = [
-            row for row in manifest.get("connections", [])
-            if _short_scene_name(row.get("system")) not in builder_systems
-        ]
-
-    restored_roots = []
-    missing_parents = []
-    for row in manifest.get("roots", []):
-        node = _resolve_unique_node(row.get("node"))
-        parent = _resolve_unique_node(row.get("parent"))
-        if not node or not parent:
-            missing_parents.append(row)
-            continue
-        current_parent = cmds.listRelatives(node, parent=True, fullPath=True) or []
-        if current_parent and current_parent[0] == parent:
-            restored_node = node
-        else:
-            reparented = cmds.parent(node, parent, absolute=True) or []
-            restored_node = (
-                reparented[0]
-                if reparented
-                else _resolve_unique_node(row.get("node"))
-            )
-        if restored_node:
-            cmds.xform(
-                restored_node,
-                worldSpace=True,
-                matrix=row.get("world_matrix"),
-            )
-        restored_roots.append(row["node"])
-        row["detached"] = False
-
-    restored_constraints = []
-    for record in manifest.get("constraints", []):
-        created = _restore_constraint(record)
-        if created:
-            restored_constraints.append(_short_scene_name(created))
-
-    restored_connections = []
-    for row in manifest.get("connections", []):
-        source = _short_plug(row["source"])
-        destination = _short_plug(row["destination"])
-        if not cmds.objExists(source) or not cmds.objExists(destination):
-            continue
-        if not cmds.isConnected(source, destination):
-            cmds.connectAttr(source, destination, force=True)
-        restored_connections.append((source, destination))
-
-    if cmds.objExists(POST_BUILD_EXTENSION_GROUP):
-        remaining = cmds.listRelatives(
-            POST_BUILD_EXTENSION_GROUP, children=True, fullPath=True
-        ) or []
-        if not remaining:
-            cmds.delete(POST_BUILD_EXTENSION_GROUP)
-    complete = not missing_parents
-    if complete:
-        manifest["preserved"] = False
-        _set_store_json(POST_BUILD_EXTENSION_ATTR, manifest)
-    print("[Rig Extensions] Restored {} root system(s).".format(len(restored_roots)))
-    return {
-        "restored": complete,
-        "roots": restored_roots,
-        "constraints": restored_constraints,
-        "connections": restored_connections,
-        "missing_parents": missing_parents,
-    }
-
-
 def remove_full_rig(body_joint_map, face_joint_map=None):
     """
         Removes all controls, rig nodes, and clears the Do_Not_Touch group.
@@ -2448,107 +748,6 @@ def create_rig_from_mapping(body_joint_map, face_joint_map, mapping_only=False):
     )
 
 
-def query_space_switches(driven):
-    """
-        Queries and returns any space switches driving 'driven' checking control and pad levels.
-    :param driven: control node to query
-    :return: list[dict]
-    """
-    if not cmds.objExists(driven):
-        return []
-
-    nodes_to_check = [driven]
-    parents = cmds.listRelatives(driven, p=True)
-    if parents:
-        nodes_to_check.append(parents[0])
-        grandparents = cmds.listRelatives(parents[0], p=True)
-        if grandparents:
-            nodes_to_check.append(grandparents[0])
-
-    for suffix in ["_sdk_pad", "_pad"]:
-        pattern = driven + suffix
-        if cmds.objExists(pattern) and pattern not in nodes_to_check:
-            nodes_to_check.append(pattern)
-
-    switches = []
-    seen_constraints = set()
-
-    for node in nodes_to_check:
-        constraints = cmds.listConnections(node, type="constraint") or []
-        for con in list(set(constraints)):
-            if con in seen_constraints:
-                continue
-            seen_constraints.add(con)
-
-            con_type = cmds.objectType(con)
-            if con_type not in ("parentConstraint", "orientConstraint"):
-                continue
-            ctype = "parent" if con_type == "parentConstraint" else "orient"
-
-            targets = []
-            try:
-                con_targets = []
-                if con_type == "parentConstraint":
-                    con_targets = cmds.parentConstraint(con, q=True, targetList=True) or []
-                elif con_type == "orientConstraint":
-                    con_targets = cmds.orientConstraint(con, q=True, targetList=True) or []
-
-                for ct in con_targets:
-                    if ct.startswith(driven + "_") and "_spaceTarget" in ct:
-                        p = cmds.listRelatives(ct, p=True)
-                        if p and p[0] not in targets:
-                            targets.append(p[0])
-                    else:
-                        # Direct transform targets (like composite spaces or plain target transforms)
-                        shapes = cmds.listRelatives(ct, shapes=True, fullPath=True) or []
-                        if not shapes:
-                            if ct not in targets:
-                                targets.append(ct)
-            except Exception as e:
-                print(f"[Warning] Failed to query constraint targetList: {e}")
-
-            attr_name = "space"
-            # Maya creates animCurveUU nodes for the enum-driven constraint
-            # weights in current and legacy rigs. Query the animCurve base type
-            # so both UU and older UA variants are captured before rebuild.
-            weight_conn = cmds.listConnections(con, type="animCurve") or []
-            attr_from_driven = False
-            for curve in weight_conn:
-                plugs = cmds.listConnections(curve + ".input", plugs=True) or []
-                for plug in plugs:
-                    if plug.startswith(driven + "."):
-                        attr_name = plug.split(".")[-1]
-                        attr_from_driven = True
-                        break
-
-            if not attr_from_driven or not cmds.attributeQuery(attr_name, node=driven, exists=True):
-                continue
-
-            # Query custom enum display names
-            enum_names = []
-            try:
-                enum_str = cmds.attributeQuery(attr_name, node=driven, listEnum=True)
-                if enum_str:
-                    enum_names = [e.strip() for e in enum_str[0].split(":") if e.strip()]
-            except Exception:
-                pass
-
-            target_enum_pairs = []
-            for i, t in enumerate(targets):
-                disp_name = enum_names[i] if i < len(enum_names) else t
-                target_enum_pairs.append([t, disp_name])
-
-            if targets:
-                switches.append({
-                    "driven": driven,
-                    "target_enum_pairs": target_enum_pairs,
-                    "attr_name": attr_name,
-                    "constraint_type": ctype
-                })
-
-    return switches
-
-
 def delete_unused_scaffold_nodes():
     """
     Delete unused scaffold and temporary nodes without removing rig drivers.
@@ -2627,18 +826,38 @@ def rig_brows_module(side, face_joint_map, parent_ctrl=None):
         brow_joints = [f"{side}_brow{i}" for i in range(1, 6)]
     brow_joints = [bj for bj in brow_joints if cmds.objExists(bj)]
 
-    if len(brow_joints) >= 2 and cmds.objExists(parent_ctrl):
-        setup_surface_rig_with_drivers(
-            brow_joints,
-            loft_name=f"{side}_brow",
-            offset=0.5,
-            side=side,
-            region="brow",
-            driver_follicle_indices=list(range(len(brow_joints))),
-            root_parent=parent_ctrl
-        )
-        brow_rename = rename_brow_pad_hierarchies(side)
-        create_brow_main_setup(side, parent_ctrl)
+    if len(brow_joints) < 2 or not cmds.objExists(parent_ctrl):
+        raise ValueError(f"Building {side} brows requires at least two mapped joints and a parent control.")
+
+    # Keep the full paths for snapping and constraints. Only the generated
+    # control hierarchies use the mapped leaves, in the artist's chain order.
+    bases = [_core._joint_control_base(joint) for joint in brow_joints]
+    if len(set(bases)) != len(bases):
+        raise ValueError(f"Mapped {side} brow joints produce duplicate control names.")
+    reserved = [f"{side}_brow_main", f"{side}_brow_main_ctrl", f"{side}_brow_main_ctrl_pad"]
+    reserved.extend(base + suffix for base in bases for suffix in (
+        "_ctrl", "_ctrl_pad", "_ctrl_sdk_pad", "_driver", "_driver_pad", "_driver_sdk_pad",
+        "_main_ctrl", "_main_ctrl_pad", "_main_ctrl_sdk_pad",
+    ))
+    conflicts = cmds.ls(*reserved, long=True) or []
+    if conflicts:
+        raise ValueError("Brow control name already in use: " + ", ".join(conflicts))
+
+    _, _, controls, drivers = setup_surface_rig_with_drivers(
+        brow_joints,
+        loft_name=f"{side}_brow",
+        offset=0.5,
+        side=side,
+        region="brow",
+        driver_follicle_indices=list(range(len(brow_joints))),
+        root_parent=parent_ctrl
+    )
+    for joint, base in zip(brow_joints, bases):
+        driver = drivers.get(joint + "_main", {})
+        if controls.get(joint) != base + "_ctrl" or driver.get("pad") != base + "_main_ctrl_pad":
+            raise RuntimeError(f"Could not resolve the generated brow controls for {joint}.")
+    _face_controls._rename_brow_pads(bases)
+    _face_controls._create_brow_main(side, parent_ctrl, bases)
     save_module_metadata(f"Brows ({'Left' if side == 'l' else 'Right'})", {
         "joints": brow_joints,
         "parent": parent_ctrl or "",
@@ -2667,7 +886,7 @@ def remove_brows_module(side, face_joint_map):
         f"{side}_brow_main_ctrl_pad"
     ]
     for bj in brow_joints:
-        nodes_to_delete.append(f"{bj}_ctrl_pad")
+        nodes_to_delete.append(_core._joint_control_base(bj) + "_ctrl_pad")
 
     module_id = f"Brows ({'Left' if side == 'l' else 'Right'})"
     return _delete_module_from_metadata(module_id, nodes_to_delete)
@@ -2701,9 +920,10 @@ def rig_eyelids_module(side, face_joint_map, parent_ctrl=None):
         ]
     eyelid_joints = [ej for ej in eyelid_joints if cmds.objExists(ej)]
 
-    top_pad = f"{side}_eye_ctrl_pad"
-
-    static_root, static_nodes = duplicate_static_hierarchy(f"{side}_eye_ctrl_pad")
+    eye_slot = "LeftEye" if side == "l" else "RightEye"
+    eye_joint = _mapped_existing_joint(face_joint_map, eye_slot) or f"{side}_eye"
+    top_pad = _core._joint_control_base(eye_joint) + "_ctrl_pad"
+    static_root, static_nodes = duplicate_static_hierarchy(top_pad)
 
     eye_static = f"{side}_eye1_static"
     if cmds.objExists(eye_static):
@@ -2923,14 +1143,11 @@ def rig_mouth_module(face_joint_map, parent_ctrl=None, jaw_ctrl=None):
             l_co = face_joint_map.get("LeftLipCorner", {}).get("joint") or l_co
             r_co = face_joint_map.get("RightLipCorner", {}).get("joint") or r_co
 
-        drivers = [
-            f"{c_up}_main_ctrl",
-            f"{c_lo}_main_ctrl",
-            f"{r_co}_main_ctrl",
-            f"{l_co}_main_ctrl"
+        driver_keys = [f"{joint}_main" for joint in (c_up, c_lo, r_co, l_co)]
+        drivers = [driver_data.get(key, {}).get("ctrl") for key in driver_keys]
+        missing_drivers = [
+            key for key, ctrl in zip(driver_keys, drivers) if not ctrl or not cmds.objExists(ctrl)
         ]
-
-        missing_drivers = [driver for driver in drivers if not cmds.objExists(driver)]
         if missing_drivers:
             raise RuntimeError(
                 "Mouth surface was created without required main lip controls: {}".format(
@@ -3271,26 +1488,26 @@ def rig_other_face_module(face_joint_map, parent_ctrl=None, jaw_ctrl=None, jaw_j
 
     already_rigged.extend(["lower_teeth"])
 
-    face_joints = [
-        fj for fj in face_joints
-        if fj and cmds.objExists(fj) and fj not in already_rigged
-    ]
+    # Compare identities consistently when auto-detected paths and the
+    # supplemental short nose/chin names point at the same joint.
+    excluded = set(cmds.ls(already_rigged, long=True) or [])
+    paths = cmds.ls(face_joints, long=True) if face_joints else []
+    face_joints = [path for path in dict.fromkeys(paths or []) if path not in excluded]
 
     for fj in face_joints:
         target_p = parent_ctrl
 
-        if fj in jaw_driven_joints:
+        if fj.rsplit("|", 1)[-1] in jaw_driven_joints:
             target_p = jaw_ctrl
         elif jaw_joint and cmds.objExists(jaw_joint) and cmds.objExists(jaw_ctrl):
-            fj_long = cmds.ls(fj, long=True)[0]
             jaw_long = cmds.ls(jaw_joint, long=True)[0]
-            if fj_long.startswith(jaw_long + "|"):
+            if fj.startswith(jaw_long + "|"):
                 target_p = jaw_ctrl
 
         if not target_p or not cmds.objExists(target_p):
             continue
 
-        existing_pad = f"{fj}_ctrl_pad"
+        existing_pad = _core._joint_control_base(fj) + "_ctrl_pad"
         if cmds.objExists(existing_pad):
             pad_long = (cmds.ls(existing_pad, long=True) or [existing_pad])[0]
             target_long = (cmds.ls(target_p, long=True) or [target_p])[0]
@@ -3453,7 +1670,7 @@ def rig_arm_module(side, body_joint_map, parent_ctrl=None):
         spine_tip = body_joint_map.get("Spine2", {}).get("joint") if body_joint_map else "spine5_Tip"
         if not spine_tip or not cmds.objExists(spine_tip):
             spine_tip = "spine5_Tip"
-        spine_tip_ctrl = f"{spine_tip}_ctrl" if cmds.objExists(f"{spine_tip}_ctrl") else None
+        spine_tip_ctrl = _existing_joint_control(spine_tip)
 
         created = create_joint_controls(
             [clav_jnt],
@@ -3504,7 +1721,8 @@ def rig_arm_module(side, body_joint_map, parent_ctrl=None):
     finger_joints = [fj for fj in finger_joints if cmds.objExists(fj)]
     if finger_joints:
         bake_joint_orient_to_rotate(joints=finger_joints)
-        hand_driver = arm_chain[2] + "_driver" if len(arm_chain) >= 3 else f"{side}_hand_driver"
+        drivers = limb_data.get("driver_chain", [])
+        hand_driver = drivers[2] if len(drivers) >= 3 else f"{side}_hand_driver"
         create_finger_rigs(finger_joints, hand_driver=hand_driver)
 
     def get_twists(base_slot, count):
@@ -3565,7 +1783,10 @@ def rig_arm_module(side, body_joint_map, parent_ctrl=None):
         "twist_upper": upperarm_joints,
         "twist_lower": lowerarm_joints,
         "parent": clav_ctrl,
-        "cleanup_nodes": (limb_data.get("stretch") or {}).get("nodes", []),
+        "cleanup_nodes": (
+            (limb_data.get("stretch") or {}).get("nodes", [])
+            + limb_data.get("ik_pose_targets", [])
+        ),
         "built": True
     })
 
@@ -3593,1091 +1814,6 @@ def _find_parent_joint_control(joint):
             if cmds.objExists(ctrl_candidate):
                 return ctrl_candidate
     return None
-
-
-def _capture_orphaned_space_switch_roles(module_controls, module_name):
-    """
-    Before removing a module, scan every OTHER control in the scene for space
-    switches that list any of module_controls as a target.
-
-    The original ordered (target, display_name) pairs are stored inside
-    GLOBAL_RIG_STORE[module_name]["orphaned_roles"], then each affected switch
-    is rebuilt without the about-to-be-removed targets so remaining entries keep
-    their original index positions.
-
-    :param module_controls: list of control nodes belonging to the module being removed
-    :param module_name:     name of the module
-    :return: list[dict]
-    """
-    if not module_controls:
-        return []
-
-    module_ctrl_set = set(module_controls)
-    all_scene_ctrls = [n for n in (cmds.ls(type="transform") or [])
-                       if n.endswith("_ctrl") and n not in module_ctrl_set]
-
-    orphan_records = []
-    for driven in all_scene_ctrls:
-        switches = query_space_switches(driven)
-        for sw in switches:
-            pairs = sw.get("target_enum_pairs", [])
-            orphan_hit = [(i, t, d) for i, (t, d) in enumerate(pairs) if t in module_ctrl_set]
-            if not orphan_hit:
-                continue
-
-            orphan_records.append({
-                "driven": driven,
-                "attr_name": sw["attr_name"],
-                "constraint_type": sw["constraint_type"],
-                "full_ordered_pairs": list(pairs),
-                "orphaned_indices": [(i, t, d) for i, t, d in orphan_hit],
-            })
-
-            remaining_targets = [t for t, d in pairs if t not in module_ctrl_set]
-            remaining_names = [d for t, d in pairs if t not in module_ctrl_set]
-
-            if remaining_targets:
-                try:
-                    create_space_switch(
-                        driven=driven,
-                        targets=remaining_targets,
-                        attr_name=sw["attr_name"],
-                        constraint_type=sw["constraint_type"],
-                        enum_names=remaining_names
-                    )
-                    an = sw["attr_name"]
-                except Exception as e:
-                    print("[Warning] Could not rebuild space switch on " + driven + ": " + str(e))
-            else:
-                an = sw["attr_name"]
-                _delete_space_switch_for_ctrl(driven, an)
-
-    if module_name not in GLOBAL_RIG_STORE:
-        GLOBAL_RIG_STORE[module_name] = {"switches": [], "constraints": [], "connections": []}
-    GLOBAL_RIG_STORE[module_name]["orphaned_roles"] = orphan_records
-
-    return orphan_records
-
-
-def _restore_orphaned_space_switch_roles(module_name, rebuilt_ctrl_map=None):
-    """
-    After a module is rebuilt, re-insert its controls into every space switch
-    that previously referenced them, restoring the original enum index order.
-
-    :param module_name:      name of the module being restored
-    :param rebuilt_ctrl_map: optional dict mapping old_target_name -> new_target_name
-    :return: int  number of restored switches
-    """
-    if rebuilt_ctrl_map is None:
-        rebuilt_ctrl_map = {}
-
-    data = GLOBAL_RIG_STORE.get(module_name, {})
-    orphan_records = data.get("orphaned_roles", [])
-    if not orphan_records:
-        return 0
-
-    restored = 0
-    for record in orphan_records:
-        driven = record["driven"]
-        attr_name = record["attr_name"]
-        ctype = record["constraint_type"]
-        full_pairs = record["full_ordered_pairs"]
-
-        if not cmds.objExists(driven):
-            continue
-
-        remapped_pairs = [[rebuilt_ctrl_map.get(t, t), d] for t, d in full_pairs]
-        valid_targets = [t for t, d in remapped_pairs if t and cmds.objExists(t)]
-        valid_names = [d for t, d in remapped_pairs if t and cmds.objExists(t)]
-
-        if not valid_targets:
-            continue
-
-        try:
-            create_space_switch(
-                driven=driven,
-                targets=valid_targets,
-                attr_name=attr_name,
-                constraint_type=ctype,
-                enum_names=valid_names
-            )
-            restored += 1
-        except Exception as e:
-            print("[Warning] Could not restore orphaned space switch on " + driven + ": " + str(e))
-
-    return restored
-
-
-def _delete_space_switch_for_ctrl(ctrl, attr_name="space"):
-    """
-        Remove all space-switch scaffolding for ctrl by traversing the scene graph.
-    :param ctrl: control node name
-    :param attr_name: name of the enum attribute to delete
-    :return: None
-    """
-    if not cmds.objExists(ctrl):
-        return
-
-    # Collect all groups in the pad hierarchy of this control (control, sdk_pad, pad)
-    nodes_to_check = [ctrl]
-    p1 = (cmds.listRelatives(ctrl, parent=True, fullPath=False) or [None])[0]
-    if p1 and cmds.objExists(p1):
-        nodes_to_check.append(p1)
-        p2 = (cmds.listRelatives(p1, parent=True, fullPath=False) or [None])[0]
-        if p2 and cmds.objExists(p2):
-            nodes_to_check.append(p2)
-
-    # Collect all constraint nodes that live on (or are connected to) these groups
-    constraint_types = ["parentConstraint", "orientConstraint", "pointConstraint"]
-    constraints = []
-    for node in nodes_to_check:
-        for ct in constraint_types:
-            constraints += cmds.listRelatives(node, type=ct) or []
-        for con in (cmds.listConnections(node, source=True, destination=False, type="constraint") or []):
-            if con not in constraints:
-                constraints.append(con)
-
-    deleted_targets = []
-    for con in constraints:
-        if not cmds.objExists(con):
-            continue
-        con_type = cmds.nodeType(con)
-        # Query the real target objects the constraint is driven by
-        try:
-            if con_type == "parentConstraint":
-                targets = cmds.parentConstraint(con, q=True, targetList=True) or []
-            elif con_type == "orientConstraint":
-                targets = cmds.orientConstraint(con, q=True, targetList=True) or []
-            elif con_type == "pointConstraint":
-                targets = cmds.pointConstraint(con, q=True, targetList=True) or []
-            else:
-                targets = []
-        except Exception:
-            targets = []
-
-        for t in targets:
-            if not cmds.objExists(t):
-                continue
-            # Only delete scaffold transforms — real controls have shape nodes.
-            # Scaffold nodes (spaceTarget dups, composite spaces) are bare transforms.
-            shapes = cmds.listRelatives(t, shapes=True, fullPath=True) or []
-            if not shapes:
-                cmds.delete(t)
-                deleted_targets.append(t)
-
-        if cmds.objExists(con):
-            cmds.delete(con)
-
-    # Strip the space enum attr so it can be re-created on rebuild
-    if cmds.objExists(ctrl) and cmds.attributeQuery(attr_name, node=ctrl, exists=True):
-        cmds.deleteAttr(f"{ctrl}.{attr_name}")
-
-    return deleted_targets
-
-
-def _short_node_name(node):
-    """
-        Short node name.
-    :param node: node
-    :return: result
-    """
-    if not node:
-        return ""
-    return str(node).split("|")[-1].split(":")[-1]
-
-
-def _base_from_joint(joint):
-    """
-        Base from joint.
-    :param joint: joint
-    :return: result
-    """
-    base = _short_node_name(joint)
-    return base.replace("_jnt", "")
-
-
-def _unique_existing_nodes(nodes, include_missing=False):
-    """
-        Unique existing nodes.
-    :param nodes: list of nodes
-    :param include_missing: include missing
-    :return: result
-    """
-    result = []
-    seen = set()
-    for node in nodes or []:
-        if not node:
-            continue
-        node = _short_node_name(node)
-        if node in seen:
-            continue
-        if include_missing or cmds.objExists(node):
-            result.append(node)
-            seen.add(node)
-    return result
-
-
-def _has_limb_build_artifacts(node_names):
-    """Return whether any exact leaf name from a previous limb build remains.
-
-    Checking leaf names avoids Maya's ambiguous short-name lookup when a
-    failed rebuild has already produced duplicate DAG nodes.
-    """
-    requested = {_short_node_name(node) for node in (node_names or []) if node}
-    if not requested:
-        return False
-    return any(
-        _short_node_name(node) in requested
-        for node in (cmds.ls(long=True) or [])
-    )
-
-
-def _pad_for_ctrl(ctrl):
-    """
-        Pad for ctrl.
-    :param ctrl: ctrl
-    :return: result
-    """
-    ctrl = _short_node_name(ctrl)
-    if not ctrl:
-        return None
-    return ctrl[:-5] + "_ctrl_pad" if ctrl.endswith("_ctrl") else ctrl + "_pad"
-
-
-def _safe_delete_nodes(nodes):
-    """
-        Safe delete nodes.
-    :param nodes: list of nodes
-    :return: result
-    """
-    deleted = 0
-    for node in _unique_existing_nodes(nodes):
-        if cmds.objExists(node):
-            cmds.delete(node)
-            deleted += 1
-    return deleted
-
-
-_LIMB_TEARDOWN_CHANNELS = tuple(
-    f"{group}{axis}"
-    for group in ("translate", "rotate", "scale", "jointOrient", "preferredAngle", "inverseScale")
-    for axis in "XYZ"
-) + ("segmentScaleCompensate",)
-
-
-def _capture_limb_joint_state(joints):
-    """Capture evaluated joint channels before module constraints are removed.
-
-    Maya leaves the last constraint result on a driven channel when the
-    constraint is deleted.  Keeping an explicit snapshot lets module removal
-    preserve the skeleton pose instead of depending on that side effect.
-    """
-    records = []
-    for joint in _unique_existing_nodes(joints):
-        if cmds.nodeType(joint) != "joint":
-            continue
-        channels = {}
-        for attribute in _LIMB_TEARDOWN_CHANNELS:
-            plug = f"{joint}.{attribute}"
-            if not cmds.objExists(plug):
-                continue
-            try:
-                channels[attribute] = cmds.getAttr(plug)
-            except (RuntimeError, TypeError, ValueError):
-                continue
-        records.append({
-            "joint": _node_reference(joint),
-            "channels": channels,
-        })
-    return records
-
-
-def _restore_limb_joint_state(records):
-    """Restore a limb snapshot after all module-owned drivers are gone."""
-    restored = []
-    for record in records or []:
-        joint = _resolve_node_reference(record.get("joint"))
-        if not joint or not cmds.objExists(joint):
-            continue
-        for attribute, value in (record.get("channels") or {}).items():
-            plug = f"{joint}.{attribute}"
-            if not cmds.objExists(plug):
-                continue
-            # A surviving external connection owns this channel and must not
-            # be replaced by a teardown-time value. Module-owned connections
-            # have already disappeared with the deleted rig nodes.
-            if cmds.listConnections(plug, source=True, destination=False, plugs=True):
-                continue
-            try:
-                cmds.setAttr(plug, value)
-            except (RuntimeError, TypeError, ValueError):
-                continue
-        restored.append(joint)
-    return restored
-
-
-def _controls_from_joint_controls(joints):
-    """
-        Controls from joint controls.
-    :param joints: list of joints
-    :return: result
-    """
-    controls = []
-    for joint in joints or []:
-        base = _base_from_joint(joint)
-        if not base:
-            continue
-        controls.extend([f"{base}_ctrl", f"{base}_fk_ctrl", f"{base}_ik_ctrl"])
-    return controls
-
-
-def _is_rfl_pivot_joint(node):
-    """
-        Is rfl pivot joint.
-    :param node: node
-    :return: result
-    """
-    short = _short_node_name(node)
-    leaf = short.rsplit(":", 1)[-1]
-    if not leaf.lower().endswith("_rfl"):
-        return False
-    # Missing/stale metadata names still need to be treated as protected RFL
-    # candidates. For live nodes, verify the type without replacing the exact
-    # DAG path with a potentially ambiguous short name.
-    matches = cmds.ls(node, long=True) or []
-    if not matches:
-        return True
-    return any(cmds.nodeType(match) == "joint" for match in matches)
-
-
-def _rfl_pivot_joints(side=None):
-    """
-        Rfl pivot joints.
-    :param side: side
-    :return: result
-    """
-    requested_side = str(side or "").lower()
-    pivots = []
-    for joint in cmds.ls(type="joint", long=True) or []:
-        leaf = _short_node_name(joint).rsplit(":", 1)[-1]
-        if not leaf.lower().endswith("_rfl"):
-            continue
-        if requested_side and not leaf.lower().startswith(requested_side + "_"):
-            continue
-        pivots.append(joint)
-    return pivots
-
-
-def preserve_rfl_pivot_joints(side=None):
-    """
-        Preserve rfl pivot joints.
-    :param side: side
-    :return: result
-    """
-    rfl_joints = _rfl_pivot_joints(side)
-    rfl_uuids = {
-        uuid for rfl_jnt in rfl_joints
-        for uuid in (cmds.ls(rfl_jnt, uuid=True) or [])
-    }
-    external_roots = []
-    for rfl_jnt in rfl_joints:
-        if not cmds.objExists(rfl_jnt):
-            continue
-        for con in (cmds.listRelatives(rfl_jnt, type="constraint") or []):
-            if cmds.objExists(con):
-                cmds.delete(con)
-        parent = cmds.listRelatives(rfl_jnt, parent=True, fullPath=True) or []
-        parent_uuid = (cmds.ls(parent[0], uuid=True) or [""])[0] if parent else ""
-        if parent and parent_uuid not in rfl_uuids:
-            external_roots.append(rfl_jnt)
-    # Only detach hierarchy roots. Detaching every child changes authored RFL
-    # parenting and invalidates the long paths collected above.
-    for root in external_roots:
-        if cmds.objExists(root):
-            cmds.parent(root, world=True)
-    return _rfl_pivot_joints(side)
-
-
-def _metadata_joint_nodes(metadata):
-    """
-        Metadata joint nodes.
-    :param metadata: metadata
-    :return: result
-    """
-    joint_nodes = []
-    skip_keys = {"controls", "cleanup_nodes", "nodes", "custom_space_switches", "orphaned_roles"}
-    for key, value in (metadata or {}).items():
-        if key in skip_keys:
-            continue
-        if isinstance(value, (list, tuple)):
-            joint_nodes.extend(item for item in value if isinstance(item, str))
-        elif key in {"joint", "jaw_jnt"} and isinstance(value, str):
-            joint_nodes.append(value)
-    return _unique_existing_nodes(joint_nodes, include_missing=True)
-
-
-_MODULE_CLEANUP_SUFFIXES = (
-    "_ctrl",
-    "_ctrl_pad",
-    "_ctrl_sdk_pad",
-    "_sub_ctrl",
-    "_sub_ctrl_pad",
-    "_sub_ctrl_sdk",
-    "_fk",
-    "_ik",
-    "_driver",
-    "_driver_pad",
-    "_twist_driver",
-    "_folJoint",
-    "_ikh",
-    "_loc",
-    "_md",
-    "_rev",
-    "_surface",
-    "_surface_grp",
-    "_follicles",
-    "_space",
-)
-
-_MODULE_CLEANUP_NODE_TYPES = {
-    "aimConstraint",
-    "blendColors",
-    "condition",
-    "follicle",
-    "ikEffector",
-    "ikHandle",
-    "joint",
-    "multiplyDivide",
-    "multDoubleLinear",
-    "orientConstraint",
-    "parentConstraint",
-    "pointConstraint",
-    "plusMinusAverage",
-    "reverse",
-    "scaleConstraint",
-    "skinCluster",
-    "transform",
-}
-
-
-def _safe_scene_nodes_by_prefix(prefixes):
-    """
-        Safe scene nodes by prefix.
-    :param prefixes: list of prefixes
-    :return: result
-    """
-    nodes = []
-    for node in cmds.ls() or []:
-        short = _short_node_name(node)
-        if _is_rfl_pivot_joint(short):
-            continue
-        if not any(short.startswith(prefix) for prefix in prefixes):
-            continue
-        node_type = cmds.nodeType(node) if cmds.objExists(node) else ""
-        is_dag_owned = node_type in {"joint", "transform", "ikHandle"} and short.endswith(_MODULE_CLEANUP_SUFFIXES)
-        is_helper_owned = node_type not in {"joint", "transform",
-                                            "ikHandle"} and node_type in _MODULE_CLEANUP_NODE_TYPES
-        if is_dag_owned or is_helper_owned or short.endswith(_MODULE_CLEANUP_SUFFIXES):
-            nodes.append(short)
-    return nodes
-
-
-def _module_prefixes(module_id, metadata):
-    """
-        Module prefixes.
-    :param module_id: module id
-    :param metadata: metadata
-    :return: result
-    """
-    prefixes = []
-    prefixes.extend(_base_from_joint(joint) for joint in _metadata_joint_nodes(metadata) if joint)
-
-    if module_id in ("Left Arm", "Right Arm"):
-        side = "l" if module_id.startswith("Left") else "r"
-        prefixes.extend([
-            f"{side}_upperarm", f"{side}_lowerarm", f"{side}_hand",
-            f"{side}_thumb", f"{side}_index", f"{side}_middle", f"{side}_ring", f"{side}_pinky",
-            f"{side}_arm_pv",
-        ])
-    elif module_id in ("Left Leg", "Right Leg"):
-        side = "l" if module_id.startswith("Left") else "r"
-        prefixes.extend([
-            f"{side}_thigh", f"{side}_knee", f"{side}_ankle", f"{side}_toe", f"{side}_leg_pv",
-            f"{side}_heel_RFL", f"{side}_outerBank_RFL", f"{side}_innerBank_RFL",
-            f"{side}_toeTip_RFL", f"{side}_toe_RFL", f"{side}_ball_RFL", f"{side}_ankle_RFL",
-        ])
-    elif module_id in ("Brows (Left)", "Brows (Right)"):
-        side = "l" if "Left" in module_id else "r"
-        prefixes.append(f"{side}_brow")
-    elif module_id in ("Eyelids (Left)", "Eyelids (Right)"):
-        side = "l" if "Left" in module_id else "r"
-        prefixes.extend([
-            f"{side}_eyelid",
-            f"{side}_inner_eyelid", f"{side}_upper_inner_eyelid",
-            f"{side}_upper_eyelid", f"{side}_upper_outer_eyelid",
-            f"{side}_outer_eyelid", f"{side}_lower_outer_eyelid",
-            f"{side}_lower_eyelid", f"{side}_lower_inner_eyelid",
-        ])
-    elif module_id == "Mouth & Lips":
-        prefixes.extend(["mouth", "lip", "c_upper_lip", "c_lower_lip", "l_lip", "r_lip"])
-    elif module_id == "Eyes Aim":
-        prefixes.extend(["eye_aim", "l_eye_aim", "r_eye_aim"])
-    elif module_id == "Tongue":
-        prefixes.append("tongue")
-    elif module_id == "Teeth":
-        prefixes.extend(["upper_teeth", "lower_teeth"])
-    elif module_id == "Other Face Joints":
-        prefixes.extend(_base_from_joint(joint) for joint in metadata.get("joints", []) if joint)
-    else:
-        prefixes.extend(_base_from_joint(joint) for joint in metadata.get("joints", []) if joint)
-
-    return [prefix for prefix in dict.fromkeys(prefixes) if prefix]
-
-
-def _connected_module_nodes(seed_nodes, prefixes=None):
-    """
-        Connected module nodes.
-    :param seed_nodes: list of seed nodes
-    :param prefixes: list of prefixes
-    :return: result
-    """
-    prefixes = prefixes or []
-    module_nodes = set(_unique_existing_nodes(seed_nodes, include_missing=True))
-    checked = set()
-    queue = [node for node in module_nodes if cmds.objExists(node)]
-
-    while queue:
-        node = queue.pop(0)
-        if node in checked or not cmds.objExists(node):
-            continue
-        checked.add(node)
-
-        related = []
-        related.extend(cmds.listConnections(node, source=True, destination=True) or [])
-        related.extend(cmds.listRelatives(node, children=True, fullPath=False) or [])
-
-        for related_node in related:
-            # Keep Maya's resolved DAG path for API queries. Converting a
-            # nested node such as |Do_Not_Touch|mouth_surface_grp|mouth to the
-            # short name "mouth" can make nodeType fail even when objExists
-            # previously reported a match.
-            resolved_nodes = cmds.ls(related_node, long=True) or []
-            for resolved in resolved_nodes:
-                rel = _short_node_name(resolved)
-                if not rel or rel in module_nodes:
-                    continue
-                try:
-                    node_type = cmds.nodeType(resolved)
-                except RuntimeError:
-                    # Cleanup metadata is advisory. A stale history/DAG entry
-                    # must never fail an otherwise successful rig build.
-                    continue
-                if _is_rfl_pivot_joint(rel):
-                    continue
-                matches_prefix = any(rel.startswith(prefix) for prefix in prefixes)
-                is_owned_dag = matches_prefix and node_type in {"joint", "transform", "ikHandle"} and rel.endswith(
-                    _MODULE_CLEANUP_SUFFIXES)
-                is_owned_helper = node_type not in {"joint", "transform",
-                                                    "ikHandle"} and node_type in _MODULE_CLEANUP_NODE_TYPES
-                if is_owned_dag or is_owned_helper:
-                    module_nodes.add(rel)
-                    queue.append(resolved)
-
-    return list(module_nodes)
-
-
-def _discover_module_controls(module_id, metadata):
-    """
-        Discover module controls.
-    :param module_id: module id
-    :param metadata: metadata
-    :return: result
-    """
-    controls = list(metadata.get("controls", []))
-    joints = _metadata_joint_nodes(metadata)
-    controls.extend(_controls_from_joint_controls(joints))
-
-    if module_id in ("Left Arm", "Right Arm"):
-        side = "l" if module_id.startswith("Left") else "r"
-        controls.extend([
-            f"{side}_upperarm_fk_ctrl",
-            f"{side}_lowerarm_fk_ctrl",
-            f"{side}_hand_fk_ctrl",
-            f"{side}_hand_ik_ctrl",
-            f"{side}_lowerarm_pv_ctrl",
-            f"{side}_hand_switch_ctrl",
-        ])
-        controls.extend([n for n in cmds.ls(f"{side}_*_ctrl", type="transform") or []
-                         if any(term in _short_node_name(n) for term in
-                                ("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))])
-
-    elif module_id in ("Left Leg", "Right Leg"):
-        side = "l" if module_id.startswith("Left") else "r"
-        controls.extend([
-            f"{side}_thigh_fk_ctrl",
-            f"{side}_knee_fk_ctrl",
-            f"{side}_ankle_fk_ctrl",
-            f"{side}_ankle_ik_ctrl",
-            f"{side}_knee_pv_ctrl",
-            f"{side}_ankle_switch_ctrl",
-        ])
-        controls.extend([n for n in cmds.ls(f"{side}_*_ctrl", type="transform") or []
-                         if any(term in _short_node_name(n) for term in ("thigh", "knee", "ankle", "toe"))])
-
-    elif module_id in ("Brows (Left)", "Brows (Right)"):
-        side = "l" if "Left" in module_id else "r"
-        controls.extend(cmds.ls(f"{side}_brow*_ctrl", type="transform") or [])
-
-    elif module_id in ("Eyelids (Left)", "Eyelids (Right)"):
-        side = "l" if "Left" in module_id else "r"
-        controls.extend(cmds.ls(f"{side}_*eyelid*_ctrl", type="transform") or [])
-
-    elif module_id == "Mouth & Lips":
-        controls.extend(cmds.ls("*lip*_ctrl", type="transform") or [])
-
-    elif module_id == "Eyes Aim":
-        controls.extend(["eye_aim_ctrl", "l_eye_aim_ctrl", "r_eye_aim_ctrl"])
-
-    controls = [ctrl for ctrl in controls if not _is_rfl_pivot_joint(ctrl)]
-    return _unique_existing_nodes(controls, include_missing=True)
-
-
-def _discover_module_cleanup_nodes(module_id, metadata):
-    """
-        Discover module cleanup nodes.
-    :param module_id: module id
-    :param metadata: metadata
-    :return: result
-    """
-    nodes = list(metadata.get("cleanup_nodes", metadata.get("nodes", [])))
-    controls = _discover_module_controls(module_id, metadata)
-    nodes.extend(_pad_for_ctrl(ctrl) for ctrl in controls)
-
-    joints = _metadata_joint_nodes(metadata)
-    nodes.extend(f"{_base_from_joint(joint)}_ctrl_pad" for joint in joints if joint)
-    prefixes = _module_prefixes(module_id, metadata)
-    nodes.extend(_safe_scene_nodes_by_prefix(prefixes))
-
-    if module_id in ("Left Arm", "Right Arm"):
-        side = "l" if module_id.startswith("Left") else "r"
-        nodes.extend([f"{side}_arm_pv_handClav_space"])
-    elif module_id in ("Left Leg", "Right Leg"):
-        side = "l" if module_id.startswith("Left") else "r"
-        nodes.extend(
-            [f"{side}_ankle_toe_ik", f"{side}_toe_toeTip_ik", f"{side}_knee_twist_md", f"{side}_knee_twist_loc",
-             f"{side}_leg_pv_footHip_space"])
-    elif module_id == "Eyes Aim":
-        nodes.extend(["eye_aim_ctrl_pad", "l_eye_aim_ctrl_pad", "r_eye_aim_ctrl_pad"])
-
-    nodes.extend(_connected_module_nodes(nodes + controls, prefixes))
-    nodes = [node for node in nodes if not _is_rfl_pivot_joint(node)]
-    return _unique_existing_nodes(nodes, include_missing=True)
-
-
-def _prepare_module_metadata_for_save(module_id, data_dict):
-    """
-        Prepares module metadata for save.
-    :param module_id: module id
-    :param data_dict: mapping for data dict
-    :return: result
-    """
-    data = dict(data_dict or {})
-    # Dynamic modules already carry an exact UUID-derived node inventory.
-    # Applying the fixed-module prefix/connection heuristics here can claim
-    # unrelated nodes in scenes containing duplicate short names.
-    if data.get("dynamic") or data.get("exact_ownership"):
-        data["controls"] = _unique_existing_nodes(
-            data.get("controls", []), include_missing=True
-        )
-        data["cleanup_nodes"] = _unique_existing_nodes(
-            data.get("cleanup_nodes", []), include_missing=True
-        )
-        return data
-    if data.get("built"):
-        data["controls"] = _discover_module_controls(module_id, data)
-        data["cleanup_nodes"] = _discover_module_cleanup_nodes(module_id, data)
-    return data
-
-
-def _get_module_controls_for_removal(module_id, fallback_controls=None):
-    """
-        Gets module controls for removal.
-    :param module_id: module id
-    :param fallback_controls: list of fallback controls
-    :return: result
-    """
-    meta = load_module_metadata(module_id)
-    controls = meta.get("controls") or []
-    if not controls:
-        controls = fallback_controls or []
-    return _unique_existing_nodes(controls, include_missing=True)
-
-
-def get_module_controls(module_id, existing_only=True):
-    """
-        Return controls recorded/discovered for a stored rig module.
-    :param module_id: unique module identifier
-    :param existing_only: only return controls that exist in the current scene
-    :return: list[str]
-    """
-    metadata = load_module_metadata(module_id) or {}
-    controls = _discover_module_controls(module_id, metadata)
-    return _unique_existing_nodes(controls, include_missing=not existing_only)
-
-
-def _rebuild_identity_key(node_name):
-    """Return a conservative role key for matching controls across rebuilds."""
-    short_name = _short_node_name(node_name).split(":")[-1].lower()
-    if short_name.endswith("_ctrl"):
-        short_name = short_name[:-5]
-    # Older limb builders named the end control from the IK handle while the
-    # current builder names it from the end joint. Treat only that known legacy
-    # spelling as equivalent; the final alphanumeric fold also covers harmless
-    # separator differences such as ``thightwist3`` / ``thigh_twist3``.
-    short_name = short_name.replace("ikhandle", "ik")
-    return re.sub(r"[^a-z0-9]+", "", short_name)
-
-
-def _capture_control_shape_snapshot(ctrl):
-    """Capture editable NURBS control CVs without depending on shape names."""
-    result = []
-    shapes = cmds.listRelatives(ctrl, shapes=True, noIntermediate=True, fullPath=True) or []
-    for shape in shapes:
-        if cmds.nodeType(shape) != "nurbsCurve":
-            continue
-        cvs = cmds.ls(f"{shape}.cv[*]", flatten=True) or []
-        result.append({
-            "name": _short_node_name(shape),
-            "positions": [cmds.xform(cv, query=True, objectSpace=True, translation=True) for cv in cvs],
-        })
-    return result
-
-
-def _capture_control_shape_holder(ctrl):
-    """Instance a control's exact curve shapes into a hidden rebuild holder."""
-    shapes = [
-        shape for shape in (
-            cmds.listRelatives(ctrl, shapes=True, noIntermediate=True, fullPath=True) or []
-        ) if cmds.nodeType(shape) == "nurbsCurve"
-    ]
-    if not shapes:
-        return ""
-    if not cmds.objExists(REBUILD_SHAPE_STORE_GROUP):
-        store_group = cmds.createNode("transform", name=REBUILD_SHAPE_STORE_GROUP)
-        cmds.setAttr(f"{store_group}.visibility", 0)
-    holder = cmds.createNode("transform", name="rigRebuildControlShape#")
-    holder = cmds.parent(holder, REBUILD_SHAPE_STORE_GROUP)[0]
-    for shape in shapes:
-        cmds.parent(shape, holder, addObject=True, shape=True, relative=True)
-        # The stored instance is still the same shape node. Give it a neutral
-        # temporary name so the module builder can create its standard shape
-        # names without Maya resolving an ambiguous short name.
-        cmds.rename(shape, "rigRebuildStoredShape#")
-    return _short_node_name(holder)
-
-
-def _restore_control_shape_holder(ctrl, holder, shape_snapshot=None):
-    """Replace rebuilt curves with the exact instanced shapes saved pre-removal."""
-    if not holder or not cmds.objExists(holder) or not cmds.objExists(ctrl):
-        return False
-    saved_shapes = [
-        shape for shape in (
-            cmds.listRelatives(holder, shapes=True, noIntermediate=True, fullPath=True) or []
-        ) if cmds.nodeType(shape) == "nurbsCurve"
-    ]
-    if not saved_shapes:
-        return False
-    rebuilt_shapes = [
-        shape for shape in (
-            cmds.listRelatives(ctrl, shapes=True, noIntermediate=True, fullPath=True) or []
-        ) if cmds.nodeType(shape) == "nurbsCurve"
-    ]
-    if rebuilt_shapes:
-        cmds.delete(rebuilt_shapes)
-    for shape in saved_shapes:
-        cmds.parent(shape, ctrl, addObject=True, shape=True, relative=True)
-    # Removing the holder removes only its shape instances; the instances just
-    # added beneath the rebuilt control remain intact with original topology,
-    # color, and draw settings.
-    cmds.delete(holder)
-    remaining = cmds.listRelatives(ctrl, shapes=True, noIntermediate=True, fullPath=True) or []
-    desired_names = [
-        record.get("name") for record in (shape_snapshot or []) if record.get("name")
-    ]
-    for shape, desired_name in zip(remaining, desired_names):
-        if _short_node_name(shape) != desired_name:
-            try:
-                cmds.rename(shape, desired_name)
-            except RuntimeError:
-                pass
-    return bool(remaining)
-
-
-def _control_pad_hierarchy(ctrl):
-    """Return only the conventional SDK/pad parents for a control."""
-    parents = cmds.listRelatives(ctrl, parent=True, fullPath=False) or []
-    if not parents:
-        return "", ""
-    immediate = parents[0]
-    immediate_short = _short_node_name(immediate)
-    if immediate_short.endswith("_sdk_pad"):
-        pad_parents = cmds.listRelatives(immediate, parent=True, fullPath=False) or []
-        pad = pad_parents[0] if (
-            pad_parents and _short_node_name(pad_parents[0]).endswith("_ctrl_pad")
-        ) else ""
-        return immediate, pad
-    if immediate_short.endswith("_ctrl_pad"):
-        return "", immediate
-    return "", ""
-
-
-def _restore_control_shape_snapshot(ctrl, shape_snapshot):
-    """Restore captured CVs when the rebuilt curve topology is unambiguous."""
-    rebuilt_shapes = [
-        shape for shape in (
-            cmds.listRelatives(ctrl, shapes=True, noIntermediate=True, fullPath=True) or []
-        ) if cmds.nodeType(shape) == "nurbsCurve"
-    ]
-    if len(rebuilt_shapes) != len(shape_snapshot):
-        cmds.warning(
-            "Skipped saved control shape for '{}': expected {} curve shape(s), found {}.".format(
-                ctrl, len(shape_snapshot), len(rebuilt_shapes)
-            )
-        )
-        return False
-
-    # Shape node suffixes are not stable after rebuild. Match by name where
-    # possible and otherwise by the unique shape order under the transform.
-    by_name = {_short_node_name(shape): shape for shape in rebuilt_shapes}
-    used = set()
-    pairs = []
-    for index, record in enumerate(shape_snapshot):
-        shape = by_name.get(record.get("name"))
-        if not shape and index < len(rebuilt_shapes):
-            shape = rebuilt_shapes[index]
-        if not shape or shape in used:
-            return False
-        used.add(shape)
-        cvs = cmds.ls(f"{shape}.cv[*]", flatten=True) or []
-        positions = record.get("positions") or []
-        if len(cvs) != len(positions):
-            cmds.warning(
-                "Skipped saved control shape for '{}': CV topology changed ({} vs {}).".format(
-                    ctrl, len(positions), len(cvs)
-                )
-            )
-            return False
-        pairs.append((cvs, positions))
-
-    for cvs, positions in pairs:
-        for cv, position in zip(cvs, positions):
-            cmds.xform(cv, objectSpace=True, translation=position)
-    return True
-
-
-def capture_module_rebuild_identity(module_id, controls=None):
-    """Persist live control/space names and control shapes before module removal."""
-    controls = controls or get_module_controls(module_id)
-    controls = [ctrl for ctrl in controls if ctrl and cmds.objExists(ctrl)]
-    connection_data = store_rig_connections(controls, module_id)
-
-    previous_snapshot = (load_module_metadata(module_id) or {}).get("rebuild_identity") or {}
-    for old_record in previous_snapshot.get("controls", []):
-        old_holder = old_record.get("shape_holder")
-        if old_holder and cmds.objExists(old_holder):
-            cmds.delete(old_holder)
-
-    control_records = []
-    owned_spaces = set()
-    for ctrl in controls:
-        sdk, pad = _control_pad_hierarchy(ctrl)
-        switches = query_space_switches(ctrl)
-        for switch in switches:
-            for target, _display in switch.get("target_enum_pairs", []):
-                short_target = _short_node_name(target)
-                if short_target.endswith("_space"):
-                    owned_spaces.add(short_target)
-        control_records.append({
-            "name": _short_node_name(ctrl),
-            "role_key": _rebuild_identity_key(ctrl),
-            "sdk_name": _short_node_name(sdk) if sdk else "",
-            "pad_name": _short_node_name(pad) if pad else "",
-            "shapes": _capture_control_shape_snapshot(ctrl),
-            "shape_holder": _capture_control_shape_holder(ctrl),
-        })
-
-    # Module composite spaces can be absent from a queried switch on legacy
-    # scenes, so include owned cleanup spaces as well.
-    metadata = load_module_metadata(module_id) or {}
-    for node in _discover_module_cleanup_nodes(module_id, metadata):
-        short_node = _short_node_name(node)
-        if short_node.endswith("_space") and cmds.objExists(node):
-            owned_spaces.add(short_node)
-
-    snapshot = {
-        "schema": 1,
-        "controls": control_records,
-        "spaces": [
-            {"name": name, "role_key": _rebuild_identity_key(name)}
-            for name in sorted(owned_spaces)
-        ],
-        "rig_connections": connection_data,
-    }
-    save_module_metadata(module_id, {"rebuild_identity": snapshot})
-    return snapshot
-
-
-def _unique_rebuild_role_map(records):
-    """Return role -> record only for roles that occur exactly once."""
-    grouped = {}
-    for record in records:
-        key = record.get("role_key") or ""
-        if key:
-            grouped.setdefault(key, []).append(record)
-    return {key: rows[0] for key, rows in grouped.items() if len(rows) == 1}
-
-
-def _rename_rebuilt_node(node, desired_name):
-    """Rename one rebuilt node without overwriting a live scene node."""
-    if not node or not desired_name or not cmds.objExists(node):
-        return node
-    if _short_node_name(node) == desired_name:
-        return node
-    if cmds.objExists(desired_name):
-        cmds.warning(
-            "Refusing rebuild rename '{} -> {}': the destination already exists.".format(
-                node, desired_name
-            )
-        )
-        return node
-    return cmds.rename(node, desired_name)
-
-
-def restore_module_rebuild_identity(module_id):
-    """Restore uniquely matched legacy names, spaces, and control CV shapes."""
-    metadata = load_module_metadata(module_id) or {}
-    snapshot = metadata.get("rebuild_identity") or {}
-    old_records = snapshot.get("controls") or []
-    if not old_records or snapshot.get("applied"):
-        return {"renamed": {}, "shapes": 0, "spaces": {}}
-
-    stored_connections = snapshot.get("rig_connections")
-    if stored_connections:
-        # The UI's global-store refresh may already have observed the freshly
-        # built standard controls. The persisted pre-removal record is the
-        # authoritative source for this one identity restore.
-        GLOBAL_RIG_STORE[module_id] = stored_connections
-
-    rebuilt_controls = get_module_controls(module_id)
-    new_records = [
-        {
-            "name": _short_node_name(ctrl),
-            "node": ctrl,
-            "role_key": _rebuild_identity_key(ctrl),
-        }
-        for ctrl in rebuilt_controls if ctrl and cmds.objExists(ctrl)
-    ]
-    old_by_role = _unique_rebuild_role_map(old_records)
-    new_by_role = _unique_rebuild_role_map(new_records)
-    renamed = {}
-    rebuilt_to_final = {}
-    restored_shapes = 0
-
-    for role_key, old_record in old_by_role.items():
-        new_record = new_by_role.get(role_key)
-        if not new_record:
-            continue
-        ctrl = new_record["node"]
-        desired_ctrl = old_record.get("name") or ""
-
-        # Restore curve edits before renaming so either the new or old shape
-        # node spelling can be used as a deterministic match.
-        holder_restored = _restore_control_shape_holder(
-            ctrl,
-            old_record.get("shape_holder") or "",
-            old_record.get("shapes") or [],
-        )
-        if holder_restored or _restore_control_shape_snapshot(
-                ctrl, old_record.get("shapes") or []):
-            restored_shapes += 1
-
-        original_rebuilt_name = _short_node_name(ctrl)
-        sdk, pad = _control_pad_hierarchy(ctrl)
-        _rename_rebuilt_node(pad, old_record.get("pad_name") or "")
-        _rename_rebuilt_node(sdk, old_record.get("sdk_name") or "")
-        final_ctrl = _rename_rebuilt_node(ctrl, desired_ctrl)
-        # Preserve the authored curve geometry, then enforce the current rig's
-        # side-color standard on that restored shape.
-        apply_side_color_override(final_ctrl)
-        renamed[old_record["name"]] = _short_node_name(final_ctrl)
-        rebuilt_to_final[original_rebuilt_name] = _short_node_name(final_ctrl)
-
-    # Restore module-owned composite space names using the same conservative,
-    # unique-role rule. External target spaces are deliberately not renamed.
-    old_spaces = snapshot.get("spaces") or []
-    old_space_by_role = _unique_rebuild_role_map(old_spaces)
-    scene_spaces = [
-        {"name": _short_node_name(node), "node": node,
-         "role_key": _rebuild_identity_key(node)}
-        for node in (cmds.ls("*_space", type="transform") or [])
-    ]
-    new_space_by_role = _unique_rebuild_role_map(scene_spaces)
-    renamed_spaces = {}
-    for role_key, old_record in old_space_by_role.items():
-        new_record = new_space_by_role.get(role_key)
-        if not new_record:
-            continue
-        final_space = _rename_rebuilt_node(new_record["node"], old_record["name"])
-        renamed_spaces[old_record["name"]] = _short_node_name(final_space)
-
-    # Recreate captured switches after aliases are restored. This also fixes
-    # the generated *_spaceTarget node prefixes, which Maya does not rename
-    # automatically when their driven control is renamed.
-    data = stored_connections or GLOBAL_RIG_STORE.get(module_id) or {}
-    for switch in data.get("switches", []):
-        driven = renamed.get(switch.get("driven"), switch.get("driven"))
-        if not driven or not cmds.objExists(driven):
-            continue
-        pairs = switch.get("target_enum_pairs") or []
-        targets = []
-        enum_names = []
-        for target, display in pairs:
-            resolved = renamed.get(target, renamed_spaces.get(target, target))
-            if resolved and cmds.objExists(resolved):
-                targets.append(resolved)
-                enum_names.append(display)
-        if not targets:
-            continue
-        _delete_space_switch_for_ctrl(
-            driven, switch.get("attr_name", "space")
-        )
-        create_space_switch(
-            driven=driven,
-            targets=targets,
-            attr_name=switch.get("attr_name", "space"),
-            constraint_type=switch.get("constraint_type", "parent"),
-            enum_names=enum_names,
-        )
-        switch["driven"] = driven
-        switch["target_enum_pairs"] = [list(pair) for pair in zip(targets, enum_names)]
-
-    updated_controls = []
-    for record in new_records:
-        final_name = rebuilt_to_final.get(record["name"], record["name"])
-        if cmds.objExists(final_name):
-            updated_controls.append(final_name)
-    if updated_controls:
-        save_module_metadata(module_id, {"controls": updated_controls})
-
-    if cmds.objExists(REBUILD_SHAPE_STORE_GROUP):
-        remaining = cmds.listRelatives(REBUILD_SHAPE_STORE_GROUP, children=True) or []
-        if not remaining:
-            cmds.delete(REBUILD_SHAPE_STORE_GROUP)
-
-    _restore_orphaned_space_switch_roles(module_id, renamed)
-    snapshot["applied"] = True
-    save_module_metadata(module_id, {"rebuild_identity": snapshot})
-    return {"renamed": renamed, "shapes": restored_shapes, "spaces": renamed_spaces}
 
 
 def _delete_module_from_metadata(
@@ -5300,6 +2436,15 @@ def remove_leg_module(side, body_joint_map):
     return deleted
 
 
+def _existing_joint_control(joint):
+    """Resolve the control built for a mapped joint without changing its DAG path."""
+    if joint:
+        ctrl = _core._joint_control_base(joint) + "_ctrl"
+        if cmds.objExists(ctrl):
+            return ctrl
+    return None
+
+
 def rig_root_module(body_joint_map):
     """
         Builds the root origin control setup.
@@ -5310,8 +2455,7 @@ def rig_root_module(body_joint_map):
     if not root_jnt or not cmds.objExists(root_jnt):
         root_jnt = "origin"
     if cmds.objExists(root_jnt):
-        create_joint_controls([root_jnt], control_shape="circle")
-        ctrl_name = root_jnt + "_ctrl"
+        ctrl_name = create_joint_controls([root_jnt], control_shape="circle")[0]["ctrl"]
         if cmds.objExists(ctrl_name):
             scale_ctrl_cvs_local(ctrl_name, [25, 25, 25])
             orient_control_pad_to_world_safely(ctrl_name, root_jnt)
@@ -5348,12 +2492,11 @@ def rig_pelvis_module(body_joint_map, parent_ctrl=None):
     root_jnt = (body_joint_map.get("Root") or {}).get("joint") if body_joint_map else None
     if not root_jnt:
         root_jnt = "origin"
-    root_p = parent_ctrl or (root_jnt + "_ctrl" if cmds.objExists(root_jnt + "_ctrl") else None)
+    root_p = parent_ctrl or _existing_joint_control(root_jnt)
 
     joints_used = []
     if cmds.objExists(pelvis_jnt):
-        create_joint_controls([pelvis_jnt], control_shape="circle", root_parent=root_p)
-        ctrl_name = pelvis_jnt + "_ctrl"
+        ctrl_name = create_joint_controls([pelvis_jnt], control_shape="circle", root_parent=root_p)[0]["ctrl"]
         if cmds.objExists(ctrl_name):
             scale_ctrl_cvs_local(ctrl_name, [25, 25, 25])
             orient_control_pad_to_world_safely(ctrl_name, pelvis_jnt)
@@ -5364,9 +2507,8 @@ def rig_pelvis_module(body_joint_map, parent_ctrl=None):
         hip_swing = "hipswing"
 
     if cmds.objExists(hip_swing):
-        root_p_swing = pelvis_jnt + "_ctrl" if cmds.objExists(pelvis_jnt + "_ctrl") else None
-        create_joint_controls([hip_swing], control_shape="sphere", root_parent=root_p_swing)
-        swing_ctrl = hip_swing.replace("_jnt", "").split("|")[-1] + "_ctrl"
+        root_p_swing = _existing_joint_control(pelvis_jnt)
+        swing_ctrl = create_joint_controls([hip_swing], control_shape="sphere", root_parent=root_p_swing)[0]["ctrl"]
         orient_control_pad_to_world_safely(swing_ctrl, hip_swing)
         joints_used.append(hip_swing)
 
@@ -5419,7 +2561,7 @@ def rig_spine_module(body_joint_map, parent_ctrl=None):
     spine_joints = [s for s in spine_joints if cmds.objExists(s)]
 
     pelvis_jnt = body_joint_map.get("Hips", {}).get("joint") if body_joint_map else "pelvis"
-    root_p = parent_ctrl or (pelvis_jnt + "_ctrl" if cmds.objExists(pelvis_jnt + "_ctrl") else None)
+    root_p = parent_ctrl or _existing_joint_control(pelvis_jnt)
 
     stretch_data = {"enabled": False, "nodes": []}
     eligible_for_spline = len(spine_joints) >= 3
@@ -5431,8 +2573,8 @@ def rig_spine_module(body_joint_map, parent_ctrl=None):
                 eligible_for_spline = False
                 break
 
-    pelvis_ctrl = pelvis_jnt + "_ctrl" if pelvis_jnt else ""
-    eligible_for_spline = eligible_for_spline and cmds.objExists(pelvis_ctrl)
+    pelvis_ctrl = _existing_joint_control(pelvis_jnt)
+    eligible_for_spline = eligible_for_spline and bool(pelvis_ctrl)
 
     if spine_joints and eligible_for_spline:
         spine_tip = spine_joints[-1]
@@ -5448,7 +2590,7 @@ def rig_spine_module(body_joint_map, parent_ctrl=None):
             sub_ctrl_shape_rotation_x=90.0,
             sub_ctrl_shape_rotation_z=0.0,
         )
-        tip_root = spine_base[-1] + "_ctrl" if spine_base else root_p
+        tip_root = control_data[-1]["ctrl"] if spine_base else root_p
         control_data.extend(create_joint_controls(
             [spine_tip],
             control_shape="sphere",
@@ -5472,7 +2614,7 @@ def rig_spine_module(body_joint_map, parent_ctrl=None):
                 sub_ctrl_shape_rotation_x=90.0,
                 sub_ctrl_shape_rotation_z=0.0,
             )
-        tip_root = spine_base[-1] + "_ctrl" if spine_base else root_p
+        tip_root = control_data[-1]["ctrl"] if spine_base else root_p
         if cmds.objExists(spine_tip):
             create_joint_controls([spine_tip], control_shape="sphere", root_parent=tip_root)
 
@@ -5549,10 +2691,10 @@ def rig_neck_module(body_joint_map, parent_ctrl=None):
     spine_tip = body_joint_map.get("Spine2", {}).get("joint") if body_joint_map else "spine5_Tip"
     if not spine_tip or not cmds.objExists(spine_tip):
         spine_tip = "spine5_Tip"
-    root_p = parent_ctrl or (spine_tip + "_ctrl" if cmds.objExists(spine_tip + "_ctrl") else None)
+    root_p = parent_ctrl or _existing_joint_control(spine_tip)
     if neck_joints:
-        create_joint_controls(joint_list=neck_joints, control_shape="circle", root_parent=root_p)
-        neck_ctrl = neck_joints[0] + "_ctrl"
+        controls = create_joint_controls(joint_list=neck_joints, control_shape="circle", root_parent=root_p)
+        neck_ctrl = controls[0]["ctrl"]
         if cmds.objExists(neck_ctrl):
             targets = [t for t in ["pelvis_ctrl", "origin_ctrl", root_p] if t and cmds.objExists(t)]
             if targets:
@@ -5602,11 +2744,12 @@ def rig_head_module(body_joint_map, face_joint_map=None, parent_ctrl=None):
     neck_tip = body_joint_map.get("Neck1", {}).get("joint") if body_joint_map else "neck2"
     if not neck_tip or not cmds.objExists(neck_tip):
         neck_tip = "neck2"
-    root_p = parent_ctrl or (neck_tip + "_ctrl" if cmds.objExists(neck_tip + "_ctrl") else None)
+    root_p = parent_ctrl or _existing_joint_control(neck_tip)
 
+    head_ctrl = None
     if cmds.objExists(head_joint):
-        create_joint_controls(joint_list=[head_joint], control_shape="circle", root_parent=root_p)
-        head_ctrl = head_joint + "_ctrl"
+        controls = create_joint_controls(joint_list=[head_joint], control_shape="circle", root_parent=root_p)
+        head_ctrl = controls[0]["ctrl"]
         if cmds.objExists(head_ctrl):
             targets = [t for t in ["pelvis_ctrl", "origin_ctrl", root_p] if t and cmds.objExists(t)]
             if targets:
@@ -5614,7 +2757,7 @@ def rig_head_module(body_joint_map, face_joint_map=None, parent_ctrl=None):
                 create_space_switch(driven=head_ctrl, targets=targets, attr_name="space", constraint_type="orient",
                                     enum_names=enum_names)
     jaw_joint = _mapped_existing_joint(face_joint_map, "Jaw")
-    if jaw_joint and cmds.objExists(head_ctrl):
+    if jaw_joint and head_ctrl and cmds.objExists(head_ctrl):
         create_joint_controls(
             joint_list=[jaw_joint],
             control_shape="circle",
@@ -5637,343 +2780,6 @@ def remove_head_module(body_joint_map):
     return _delete_module_from_metadata("Head", [head_joint + "_ctrl_pad"], [head_joint + "_ctrl"])
 
 
-def _module_attr_name(module_id):
-    """
-        Normalise a module ID to a valid Maya attribute name.
-    :param module_id: unique module identifier
-    :return: str
-    """
-    name = module_id.replace(" ", "_").replace("(", "").replace(")", "")
-    name = name.replace("&", "and").replace("/", "_")
-    name = re.sub(r"[^A-Za-z0-9_]", "_", name)
-    return "module_" + name.lower()
-
-
-def save_module_metadata(module_id, data_dict):
-    """
-        Persist data_dict for module_id on the scene-level store node.
-    :param module_id: unique module identifier
-    :param data_dict: dictionary containing module properties
-    :return: None
-    """
-
-    data_dict = _prepare_module_metadata_for_save(module_id, data_dict)
-
-    if not cmds.objExists(MODULE_STORE_NODE):
-        cmds.createNode("network", name=MODULE_STORE_NODE)
-    attr = _module_attr_name(module_id)
-    if not cmds.attributeQuery(attr, node=MODULE_STORE_NODE, exists=True):
-        cmds.addAttr(MODULE_STORE_NODE, longName=attr, dataType="string")
-
-    # Merge with existing metadata to preserve other keys
-    existing = load_module_metadata(module_id)
-    merged = {}
-    if existing:
-        merged.update(existing)
-    merged.update(data_dict)
-
-    cmds.setAttr(f"{MODULE_STORE_NODE}.{attr}", json.dumps(merged), type="string")
-
-
-def load_module_metadata(module_id):
-    """
-        Return the stored dict for module_id, or {} if not found.
-    :param module_id: unique module identifier
-    :return: dict
-    """
-
-    if not cmds.objExists(MODULE_STORE_NODE):
-        return {}
-    attr = _module_attr_name(module_id)
-    if not cmds.attributeQuery(attr, node=MODULE_STORE_NODE, exists=True):
-        return {}
-    raw = cmds.getAttr(f"{MODULE_STORE_NODE}.{attr}") or "{}"
-    try:
-        return json.loads(raw)
-    except Exception:
-        return {}
-
-
-def get_all_module_metadata():
-    """
-        Return {module_id: data_dict} for every stored module.
-    :return: dict
-    """
-    if not cmds.objExists(MODULE_STORE_NODE):
-        return {}
-    attrs = cmds.listAttr(MODULE_STORE_NODE, userDefined=True) or []
-    result = {}
-    for attr in attrs:
-        if attr.startswith("module_"):
-            raw = cmds.getAttr(f"{MODULE_STORE_NODE}.{attr}") or "{}"
-            try:
-                result[attr[len("module_"):]] = json.loads(raw)
-            except Exception:
-                result[attr[len("module_"):]] = {}
-    return result
-
-
-def clear_module_metadata(module_id):
-    """
-        Mark a module as not built while keeping its joint/parent info.
-    :param module_id: unique module identifier
-    :return: None
-    """
-    data = load_module_metadata(module_id)
-    data["built"] = False
-    save_module_metadata(module_id, data)
-
-
-def store_rig_connections(controls_list, module_name):
-    """
-        Queries space switches, external constraints, and output connections for controls_list and stores them in GLOBAL_RIG_STORE[module_name].
-    :param controls_list: list of control nodes to query
-    :param module_name: name of the module
-    :return: None
-    """
-    if module_name not in GLOBAL_RIG_STORE:
-        GLOBAL_RIG_STORE[module_name] = {
-            "switches": [],
-            "constraints": [],
-            "connections": []
-        }
-
-    internal_nodes = set(controls_list)
-    for ctrl in controls_list:
-        internal_nodes.add(ctrl + "_sdk_pad")
-        internal_nodes.add(ctrl + "_pad")
-
-    data = GLOBAL_RIG_STORE[module_name]
-    # Clear existing stored data for this module to avoid duplicates
-    data["switches"] = []
-    data["constraints"] = []
-    data["connections"] = []
-
-    for ctrl in controls_list:
-        if not cmds.objExists(ctrl):
-            continue
-        if ctrl.endswith("_switch_ctrl"):
-            continue
-
-        sw = query_space_switches(ctrl)
-        if sw:
-            data["switches"].extend(sw)
-
-        conns = cmds.listConnections(ctrl, type="constraint") or []
-        for con in list(set(conns)):
-            if not cmds.objExists(con):
-                continue
-            con_type = cmds.objectType(con)
-            targets = []
-            if con_type == "parentConstraint":
-                targets = cmds.parentConstraint(con, q=True, tl=True) or []
-            elif con_type == "orientConstraint":
-                targets = cmds.orientConstraint(con, q=True, tl=True) or []
-            elif con_type == "pointConstraint":
-                targets = cmds.pointConstraint(con, q=True, tl=True) or []
-            elif con_type == "scaleConstraint":
-                targets = cmds.scaleConstraint(con, q=True, tl=True) or []
-
-            if ctrl in targets:
-                driven = cmds.listRelatives(con, parent=True)
-                if driven and driven[0] not in internal_nodes:
-                    data["constraints"].append({
-                        "constraint_type": con_type,
-                        "driver": ctrl,
-                        "driven": driven[0],
-                        "con_name": con
-                    })
-
-        plugs = cmds.listConnections(ctrl, source=True, destination=True, connections=True, plugs=True) or []
-        for i in range(0, len(plugs), 2):
-            src = plugs[i]
-            dst = plugs[i + 1]
-            if src.startswith(ctrl + "."):
-                dst_node = dst.split(".")[0]
-                if dst_node not in internal_nodes and "Constraint" not in cmds.objectType(dst_node):
-                    data["connections"].append({
-                        "src": src,
-                        "dst": dst
-                    })
-
-    return GLOBAL_RIG_STORE[module_name]
-
-
-def rebuild_all_space_switches():
-    """
-    Rebuilds all space switches in the scene using stored connections to ensure
-    they are perfectly aligned with newly oriented controls.
-    """
-    for module in list(GLOBAL_RIG_STORE.keys()):
-        restore_rig_connections(module)
-
-
-def _space_switch_targets_from_record(sw):
-    """
-        Space switch targets from record.
-    :param sw: sw
-    :return: result
-    """
-    target_enum_pairs = sw.get("target_enum_pairs", [])
-    if not target_enum_pairs and "targets" in sw:
-        target_enum_pairs = [[t, t] for t in sw["targets"]]
-    return [
-        [_short_node_name(target), display]
-        for target, display in target_enum_pairs
-        if target
-    ]
-
-
-def _space_switch_exists_in_scene(sw):
-    """
-        Space switch exists in scene.
-    :param sw: sw
-    :return: result
-    """
-    driven = sw.get("driven")
-    if not driven or not cmds.objExists(driven):
-        return False
-
-    expected = _space_switch_targets_from_record(sw)
-    for existing in query_space_switches(driven):
-        if existing.get("attr_name") != sw.get("attr_name"):
-            continue
-        if existing.get("constraint_type") != sw.get("constraint_type"):
-            continue
-        if _space_switch_targets_from_record(existing) == expected:
-            return True
-    return False
-
-
-def _constraint_exists(driver, driven, constraint_type):
-    """
-        Constraint exists.
-    :param driver: driver
-    :param driven: driven
-    :param constraint_type: constraint type
-    :return: result
-    """
-    if not cmds.objExists(driver) or not cmds.objExists(driven):
-        return False
-
-    constraints = cmds.listRelatives(driven, children=True, type=constraint_type) or []
-    for con in constraints:
-        try:
-            if constraint_type == "parentConstraint":
-                targets = cmds.parentConstraint(con, q=True, targetList=True) or []
-            elif constraint_type == "orientConstraint":
-                targets = cmds.orientConstraint(con, q=True, targetList=True) or []
-            elif constraint_type == "pointConstraint":
-                targets = cmds.pointConstraint(con, q=True, targetList=True) or []
-            elif constraint_type == "scaleConstraint":
-                targets = cmds.scaleConstraint(con, q=True, targetList=True) or []
-            else:
-                targets = []
-        except Exception:
-            targets = []
-
-        if _short_node_name(driver) in {_short_node_name(target) for target in targets}:
-            return True
-    return False
-
-
-def restore_rig_connections(module_name):
-    """
-        Restores space switches, constraints, and output connections stored for module_name.
-    :param module_name: name of the module
-    :return: int
-    """
-    # Keep legacy/open UI instances safe: they already call this function after
-    # a module build, even if their Python class predates the explicit identity
-    # hook in hik_ui.py. Because create_rig is reloaded by the UI, restoring
-    # here guarantees names/shapes/spaces are applied in that same session.
-    metadata = load_module_metadata(module_name) or {}
-    identity = metadata.get("rebuild_identity") or {}
-    if identity.get("controls") and not identity.get("applied"):
-        restore_module_rebuild_identity(module_name)
-
-    data = GLOBAL_RIG_STORE.get(module_name)
-    if not data:
-        return 0
-
-    restored_count = 0
-
-    for sw in data["switches"]:
-        driven = sw["driven"]
-        attr_name = sw["attr_name"]
-        ctype = sw["constraint_type"]
-
-        target_enum_pairs = sw.get("target_enum_pairs", [])
-        if not target_enum_pairs and "targets" in sw:
-            target_enum_pairs = [[t, t] for t in sw["targets"]]
-
-        if cmds.objExists(driven):
-            if _space_switch_exists_in_scene(sw):
-                continue
-
-            valid_targets = []
-            valid_enum_names = []
-            for t, disp in target_enum_pairs:
-                if t and cmds.objExists(t):
-                    valid_targets.append(t)
-                    valid_enum_names.append(disp)
-
-            if valid_targets:
-                try:
-                    create_space_switch(
-                        driven=driven,
-                        targets=valid_targets,
-                        attr_name=attr_name,
-                        constraint_type=ctype,
-                        enum_names=valid_enum_names
-                    )
-                    restored_count += 1
-                except Exception as e:
-                    print(f"[Warning] Failed to restore space switch on {driven}: {e}")
-
-    for con_data in data["constraints"]:
-        driver = con_data["driver"]
-        driven = con_data["driven"]
-        ctype = con_data["constraint_type"]
-        if cmds.objExists(driver) and cmds.objExists(driven):
-            try:
-                if _constraint_exists(driver, driven, ctype):
-                    continue
-                if ctype == "parentConstraint":
-                    cmds.parentConstraint(driver, driven, mo=True)
-                elif ctype == "orientConstraint":
-                    cmds.orientConstraint(driver, driven, mo=True)
-                elif ctype == "pointConstraint":
-                    cmds.pointConstraint(driver, driven, mo=True)
-                elif ctype == "scaleConstraint":
-                    cmds.scaleConstraint(driver, driven, mo=True)
-                restored_count += 1
-            except Exception as e:
-                print(f"[Warning] Failed to restore external constraint {ctype} from {driver} to {driven}: {e}")
-
-    for conn in data["connections"]:
-        src = conn["src"]
-        dst = conn["dst"]
-        src_node = src.split(".")[0]
-        dst_node = dst.split(".")[0]
-        if cmds.objExists(src_node) and cmds.objExists(dst_node):
-            try:
-                if cmds.isConnected(src, dst):
-                    continue
-                attr = src.split(".")[-1]
-                if not cmds.attributeQuery(attr, node=src_node, exists=True):
-                    cmds.addAttr(src_node, ln=attr, at="double", k=True)
-                _connect_attr_once(src, dst, force=True)
-                restored_count += 1
-            except Exception as e:
-                print(f"[Warning] Failed to restore connection from {src} to {dst}: {e}")
-
-    # Re-insert this module's controls into space switches on other modules
-    _restore_orphaned_space_switch_roles(module_name)
-
-    return restored_count
-
-
 def rig_clavicle_module(side, body_joint_map, parent_ctrl=None):
     """
         Builds the Clavicle control setup.
@@ -5993,7 +2799,7 @@ def rig_clavicle_module(side, body_joint_map, parent_ctrl=None):
     spine_tip = body_joint_map.get("Spine2", {}).get("joint") if body_joint_map else "spine5_Tip"
     if not spine_tip or not cmds.objExists(spine_tip):
         spine_tip = "spine5_Tip"
-    spine_tip_ctrl = parent_ctrl or (f"{spine_tip}_ctrl" if cmds.objExists(f"{spine_tip}_ctrl") else None)
+    spine_tip_ctrl = parent_ctrl or _existing_joint_control(spine_tip)
 
     clav_ctrl = f"{side}_clavicle_ctrl"
     if not cmds.objExists(clav_ctrl):

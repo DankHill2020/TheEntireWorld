@@ -78,7 +78,8 @@ def build_engine_runtime_experience_plan(
 
     backend_key = str(backend).strip().lower()
     if backend_key == "auto":
-        requested_backend = target_profile.preferred_backend
+        preference = str(getattr(getattr(world, "effect_system", None), "backend_preference", "auto") or "auto")
+        requested_backend = target_profile.preferred_backend if preference == "auto" else preference
     elif backend_key not in BACKENDS:
         supported_backends = ", ".join(sorted(BACKENDS.keys()))
         raise ValueError(
@@ -88,7 +89,8 @@ def build_engine_runtime_experience_plan(
         requested_backend = backend_key
     compiled = compile_simulation_world(world, profile=selected_quality, backend=requested_backend)
     domains = list(compiled.domains)
-    capabilities = _feature_capabilities(domains, target_profile, compiled.backend.backend_id)
+    planned_backend = compiled.metadata["planned_backend"]
+    capabilities = _feature_capabilities(domains, target_profile, planned_backend)
     fallback_count = sum(item["status"] == "fallback" for item in capabilities)
     blocked_count = sum(item["status"] == "blocked" for item in capabilities)
     controls = _adaptive_controls(domains)
@@ -102,7 +104,9 @@ def build_engine_runtime_experience_plan(
         "selection": {
             "quality": selected_quality,
             "backend_requested": requested_backend,
-            "backend_resolved": compiled.backend.backend_id,
+            "backend_resolved": planned_backend,
+            "backend_setting": backend_key,
+            "execution_state": "pending",
             "tick_rate": selected_tick_rate,
             "fixed_dt": 1.0 / selected_tick_rate,
             "frame_budget_ms": target_profile.frame_budget_ms,
@@ -124,7 +128,7 @@ def build_engine_runtime_experience_plan(
         "ready": blocked_count == 0,
         "production_ready": False,
         "qualification": "Simulation preview only; native platform and device acceptance are required for release.",
-        "summary": _summary(compiled.backend.backend_id, selected_quality, fallback_count, blocked_count),
+        "summary": _summary(planned_backend, selected_quality, fallback_count, blocked_count),
         "compiled_ir": compiled,
     }
 
@@ -140,15 +144,14 @@ def runtime_goal_options() -> list[dict[str, str]]:
 def _feature_capabilities(
     domains: list[str], target: EngineTargetProfile, resolved_backend: str
 ) -> list[dict[str, str]]:
-    backend = BACKENDS[resolved_backend]
     items: list[dict[str, str]] = []
     for domain in domains:
         status = "ready"
         path = "TC accelerated runtime" if resolved_backend != "reference_cpu" else "TC compatibility runtime"
-        detail = "Runs natively through the selected TC runtime executor."
+        detail = "The selected solver supports this simulation type. Play to verify the scene."
         if resolved_backend == "reference_cpu":
             status = "fallback"
-            detail = "Correctness runtime is active; install a native CPU/GPU executor for production performance."
+            detail = "Reference CPU preview planned. Choose a compatible accelerated solver for faster playback."
         if domain == "volume" and not target.supports_sparse_volumes:
             status, path = "fallback", "Baked volume/flipbook"
             detail = f"{target.label} disables live sparse volumes by default."

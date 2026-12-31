@@ -10,10 +10,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import time
 
+from tech_connector.benchmarks.live_host_process import stop_worker, wait_for_port
 from tech_connector.bridges.session_authorization import bridge_session_token
 from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 from tech_connector.services.action_planner_service import plan_prompt_to_action_graph
@@ -31,28 +31,11 @@ UNREAL_PORT = 12449
 
 
 def _port_ready(port: int, process: subprocess.Popen, seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and process.poll() is None:
-        with socket.socket() as sock:
-            sock.settimeout(0.2)
-            if sock.connect_ex(("127.0.0.1", port)) == 0:
-                return True
-        time.sleep(0.1)
-    return False
+    return wait_for_port(port, process, seconds)
 
 
 def _stop(process: subprocess.Popen, *, stop_file: Path | None = None) -> None:
-    if stop_file is not None:
-        stop_file.write_text("stop", encoding="utf-8")
-    try:
-        process.wait(timeout=8)
-    except subprocess.TimeoutExpired:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+    stop_worker(process, stop_file)
 
 
 def main() -> int:

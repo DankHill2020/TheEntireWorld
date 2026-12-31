@@ -591,79 +591,16 @@ class _ProjectEditAttemptSynthesizePhase:
 
         :return: None.
         """
+        self._run_generated_behavior_checks()
+        self._record_validation_outcome()
+        self._repair_generated_sources_from_evidence()
+        self._assess_symbol_repair_progress()
+        self._choose_repair_targets_from_failures()
+
+    def _run_generated_behavior_checks(self) -> None:
         if self.preview.ok and (not self.errors):
-            self.current_registered_contracts = tuple(dict.fromkeys((
-                *tuple(getattr(
-                    self,
-                    "independently_verified_registered_contracts",
-                    (),
-                ) or ()),
-                *tuple(getattr(self, "current_registered_contracts", ()) or ()),
-                *_deps._verify_registered_contract_repairs(
-                    self.generated_files,
-                    getattr(self, "registered_contract_repairs", {}),
-                    request_prompt=self.prompt,
-                ),
-                *_deps._verify_applicable_registered_contracts(
-                    self.generated_files,
-                    request_prompt=self.prompt,
-                ),
-            )))
-            if self.current_registered_contracts:
-                for self.requirement_id in (
-                    _deps._registered_contract_proven_requirement_ids(
-                        self.requirement_ledger,
-                        self.current_registered_contracts,
-                    )
-                ):
-                    self.semantic_proof_cache[self.requirement_id] = (
-                        _deps._requirement_source_hash(
-                            self.requirement_id,
-                            implementation_plan=self.implementation_plan,
-                            generated_files=self.generated_files,
-                        )
-                    )
             self.review_errors = self.final_review_cache.get(self.candidate)
             if self.review_errors is None:
-                if self.ephemeral_validation_path and self.harness_source:
-                    self.passed_bindings, self.binding_errors = (
-                        _deps._ephemeral_behavior_bindings(self.harness_source)
-                    )
-                    if not self.binding_errors:
-                        self.passed_behavior_ids = {
-                            _deps.re.sub("__owner_\\d+$", "", behavior_id)
-                            for behavior_ids in self.passed_bindings.values()
-                            for behavior_id in behavior_ids
-                        }
-                        self.proven_requirement_ids = {
-                            str(row.get("requirement_id") or "")
-                            for row in _deps._approved_behavior_contract_rows(
-                                self.implementation_plan
-                            )
-                            if str(row.get("behavior_id") or "")
-                            in self.passed_behavior_ids
-                            and str(row.get("requirement_id") or "")
-                        }
-                        if (
-                            self.proven_requirement_ids
-                            and getattr(self, "harness_preview", None) is not None
-                            and self.harness_preview.ok
-                            and not self.harness_preview.errors
-                        ):
-                            for self.requirement_id in self.proven_requirement_ids:
-                                self.semantic_proof_cache[self.requirement_id] = (
-                                    _deps._requirement_source_hash(
-                                        self.requirement_id,
-                                        implementation_plan=self.implementation_plan,
-                                        generated_files=self.generated_files,
-                                    )
-                                )
-                        if self.proven_requirement_ids and self.status_callback:
-                            self.status_callback(
-                                "Recorded executable runtime observations for "
-                                + ", ".join(sorted(self.proven_requirement_ids))
-                                + "; exact-owner passing assertions take precedence over weaker prose-only review."
-                            )
                 self.semantic_ledger = _deps._semantic_requirement_ledger(
                     self.requirement_ledger, generated_files=self.generated_files
                 )
@@ -696,56 +633,6 @@ class _ProjectEditAttemptSynthesizePhase:
                     }
                     for row in self.semantic_ledger
                 ]
-                self.counterexample_critic_required = bool(
-                    self.counterexamples_by_requirement
-                )
-                self.local_single_file_runtime_proven = bool(
-                    self.ephemeral_validation_path
-                    and len(self.generated_files) == 1
-                    and getattr(self, "harness_preview", None) is not None
-                    and self.harness_preview.ok
-                    and not self.harness_preview.errors
-                    and bool(getattr(self, "proven_requirement_ids", set()))
-                    and (
-                        not _deps.re.search(
-                            "\\b(?:unreal|maya(?:\\.cmds)?|cmds|bpy|pyfbsdk|PySide6|PySide2|PyQt6|PyQt5)(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\(",
-                            self.prompt,
-                        )
-                    )
-                )
-                self.has_requested_verification_chunk = any(
-                    (
-                        isinstance(chunk, dict)
-                        and any(
-                            (
-                                isinstance(requirement, dict)
-                                and str(requirement.get("semantic_role") or "")
-                                == "verification"
-                                for requirement in chunk.get("requirements") or []
-                            )
-                        )
-                        for chunk in self.implementation_plan.get("chunks") or []
-                    )
-                )
-                if self.local_single_file_runtime_proven and (
-                    not self.has_requested_verification_chunk
-                ) and not self.counterexample_critic_required:
-                    for self.row in self.semantic_ledger:
-                        self.requirement_id = str(
-                            self.row.get("id") or self.row.get("requirement_id") or ""
-                        )
-                        if self.requirement_id:
-                            self.semantic_proof_cache[self.requirement_id] = (
-                                _deps._requirement_source_hash(
-                                    self.requirement_id,
-                                    implementation_plan=self.implementation_plan,
-                                    generated_files=self.generated_files,
-                                )
-                            )
-                    if self.status_callback and self.semantic_ledger:
-                        self.status_callback(
-                            "Skipping redundant final LLM review: deterministic quality gates and the disposable single-file runtime proof cover all local semantic clauses."
-                        )
                 self.deterministic_quality_requirement_ids = (
                     _deps._deterministically_proven_quality_requirement_ids(
                         self.implementation_plan, self.semantic_ledger
@@ -774,24 +661,30 @@ class _ProjectEditAttemptSynthesizePhase:
                         )
                         + "; behavioral clauses remain independently reviewed."
                     )
-                # Counterexample expansion and verification-role normalization can
-                # refine the plan after the first registered-contract hash pass.
-                # Rebind the independently executed full-contract proof to the
-                # final materialized plan immediately before semantic filtering.
-                if self.current_registered_contracts:
-                    for self.requirement_id in (
-                        _deps._registered_contract_proven_requirement_ids(
-                            self.requirement_ledger,
-                            self.current_registered_contracts,
-                        )
-                    ):
-                        self.semantic_proof_cache[self.requirement_id] = (
-                            _deps._requirement_source_hash(
-                                self.requirement_id,
-                                implementation_plan=self.implementation_plan,
+                # Receipt bindings, file bytes and the plan revision must all
+                # match. Neither a test name nor a passing sibling is evidence.
+                from .project_edit_truth_service import verify_edit
+
+                evidence = verify_edit(
+                    self.preview.changes, self.preview.validation, project_root=self.root,
+                    plan=self.implementation_plan,
+                )
+                self.proven_requirement_ids = set()
+                if not evidence.errors:
+                    self.proven_requirement_ids = set(_deps._registered_contract_proven_requirement_ids(
+                        self.requirement_ledger, evidence,
+                    ))
+                    for requirement_id in self.proven_requirement_ids:
+                        if requirement_id not in self.counterexamples_by_requirement:
+                            self.semantic_proof_cache[requirement_id] = _deps._requirement_source_hash(
+                                requirement_id, implementation_plan=self.implementation_plan,
                                 generated_files=self.generated_files,
                             )
-                        )
+                if self.proven_requirement_ids and self.status_callback:
+                    self.status_callback(
+                        "Measured all required behaviors and owners for "
+                        + ", ".join(sorted(self.proven_requirement_ids))
+                    )
                 self.pending_semantic_ledger = [
                     row
                     for row in self.semantic_ledger
@@ -1204,6 +1097,8 @@ class _ProjectEditAttemptSynthesizePhase:
                             )
             self.errors.extend(self.review_errors)
             self.errors.extend(self.semantic_harness_proof_errors)
+
+    def _record_validation_outcome(self) -> None:
         if self.errors and self.status_callback:
             self.status_callback(
                 "Quality failure evidence: "
@@ -1266,6 +1161,9 @@ class _ProjectEditAttemptSynthesizePhase:
                 validate=True,
                 request_prompt=self.prompt,
                 behavioral_proof_satisfied=True,
+                implementation_plan=self.implementation_plan,
+                proof_rows=[row for row in self.preview.validation
+                            if row.get("check") == "disposable_unittest"],
             )
             if self.applied.ok:
                 _deps._clear_workflow_checkpoint(
@@ -1281,6 +1179,8 @@ class _ProjectEditAttemptSynthesizePhase:
                     timings=self.timings,
                 )
             )
+
+    def _repair_generated_sources_from_evidence(self) -> None:
         self.validation_snapshot_errors = list(self.errors)
         self.pre_deterministic_files = list(self.generated_files)
         self.pre_deterministic_candidate_fingerprint = (
@@ -1298,18 +1198,6 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.generated_files, [*self.validation_snapshot_errors, *self.errors]
             )
         )
-        self.generated_files, self.registered_contract_repairs = (
-            _deps._apply_registered_contract_repairs(
-                self.generated_files,
-                self.validation_snapshot_errors,
-                request_prompt=self.prompt,
-            )
-        )
-        self.registered_contract_repair_notes = [
-            note
-            for notes in self.registered_contract_repairs.values()
-            for note in notes
-        ]
         self.generated_files, self.contract_surface_repairs = (
             _deps._repair_requested_python_contract_surface(
                 self.generated_files,
@@ -1340,12 +1228,6 @@ class _ProjectEditAttemptSynthesizePhase:
         self.generated_files, self.host_result_repairs = (
             _deps._repair_host_result_contracts(
                 self.generated_files, self.validation_snapshot_errors
-            )
-        )
-        self.generated_files, self.asset_operation_repairs = (
-            _deps._repair_asset_operation_pipeline_contract(
-                self.generated_files,
-                request_prompt=self.prompt,
             )
         )
         self.generated_files, self.cross_file_delegation_repairs = (
@@ -1635,13 +1517,6 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.generated_files, self.validation_snapshot_errors
             )
         )
-        self.generated_files, self.dependency_batch_repairs = (
-            _deps._repair_dependency_execution_batches(
-                self.generated_files,
-                self.validation_snapshot_errors,
-                request_prompt=self.prompt,
-            )
-        )
         self.generated_files, self.constructor_state_repairs = (
             _deps._repair_missing_constructor_state(
                 self.generated_files,
@@ -1655,14 +1530,12 @@ class _ProjectEditAttemptSynthesizePhase:
         )
         self.deterministic_contract_repairs = [
             *self.local_quality_repairs,
-            *self.registered_contract_repair_notes,
             *self.contract_surface_repairs,
             *self.inferred_type_repairs,
             *self.stable_order_proof_repairs,
             *self.unreal_signature_repairs,
             *self.unreal_property_repairs,
             *self.host_result_repairs,
-            *self.asset_operation_repairs,
             *self.cross_file_delegation_repairs,
             *self.unreal_enum_repairs,
             *self.integer_progress_repairs,
@@ -1703,7 +1576,6 @@ class _ProjectEditAttemptSynthesizePhase:
             *self.pre_mutation_guard_repairs,
             *self.limit_boundary_repairs,
             *self.recursive_mapping_repairs,
-            *self.dependency_batch_repairs,
             *self.constructor_state_repairs,
             *self.final_cross_file_dependency_repairs,
         ]
@@ -1938,6 +1810,8 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.generated_files
             )
             raise _WorkflowContinue()
+
+    def _assess_symbol_repair_progress(self) -> None:
         if self.pending_symbol_progress_check is not None:
             (
                 self.pending_path,
@@ -2025,6 +1899,8 @@ class _ProjectEditAttemptSynthesizePhase:
                             f"Accepted strong-model repair for {self.pending_symbol} did not change its validation failure signature; marking that owner stalled and selecting a different causal owner."
                         )
             self.pending_symbol_progress_check = None
+
+    def _choose_repair_targets_from_failures(self) -> None:
         self.signature_repetitions[self.signature] = (
             self.signature_repetitions.get(self.signature, 0) + 1
         )

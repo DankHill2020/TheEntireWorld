@@ -43,6 +43,21 @@ class CapabilityDiscoveryService:
         ranked: list[CapabilitySuggestion] = []
         normalized_host = str(host).strip().lower()
         for spec in candidates:
+            if spec.category == "indexed_symbol":
+                from pathlib import Path
+                from .registry import is_indexable_source
+                source_path = Path(spec.entrypoint)
+                # A legacy index may survive a checkout or contain a different project's files.
+                if not spec.entrypoint or not is_indexable_source(source_path):
+                    continue
+                if self.registry.path.parent.parent.name == ".tech_connector":
+                    root = self.registry.path.parents[2].resolve()
+                    try:
+                        resolved = (root / source_path).resolve()
+                        if not resolved.is_relative_to(root) or not resolved.is_file():
+                            continue
+                    except (ValueError, RuntimeError, OSError):
+                        continue
             haystack = " ".join((spec.id, spec.name, spec.description, *spec.tags)).lower()
             matched = tuple(token for token in tokens if token in haystack)
             if tokens and not matched:
@@ -57,14 +72,15 @@ class CapabilityDiscoveryService:
                 score -= 0.25
             source = spec.provenance.source
             trust = (
-                "verified_internal"
+                "review_required" if spec.category == "indexed_symbol"
+                else "verified_internal"
                 if source in {"internal", "native_operation_catalog", "dcc_operation_registry"}
                 else "signed_external" if spec.provenance.source_digest else "review_required"
             )
             ranked.append(CapabilitySuggestion(
                 capability_id=spec.id, name=spec.name, description=spec.description,
                 score=round(score, 4), host=next(iter(spec.compatibility.hosts), "*"),
-                mutating=spec.mutating, requires_approval=bool(spec.mutating or spec.permissions),
+                mutating=spec.mutating, requires_approval=bool(spec.mutating or spec.permissions or spec.category == "indexed_symbol"),
                 trust=trust, creator_id=spec.provenance.creator_id, version=spec.version,
                 matched=matched,
             ))

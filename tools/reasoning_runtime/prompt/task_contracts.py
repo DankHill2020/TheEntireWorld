@@ -34,6 +34,7 @@ class StagedPromptContract:
     active_stage: PromptStage
     global_constraints: list[str]
     deferred_stages: list[PromptStage]
+    source_text: str = ""
 
     def render_for_llm(self) -> str:
         lines = [
@@ -42,20 +43,14 @@ class StagedPromptContract:
             f"Original chars: {self.original_chars}",
             "Synthesis rule: connect chunks into one coherent task model; preserve ordering, safety, validation, and active-stage scope.",
             "Do not treat chunks as separate unrelated requests.",
-            f"Goal: {_clip_instruction(self.user_goal or 'Understand and satisfy the user request.', limit=220)}",
-            "",
-            "Compact source chunks:",
+            f"Active stage: {self.active_stage.title}",
+            f"Source groups: {len(self.chunks)} in submission order",
         ]
-        for chunk in self.chunks:
-            lines.append(f"{chunk.title}:")
-            lines.extend(f"- {_clip_instruction(item, limit=125)}" for item in chunk.items[:1])
-            if len(chunk.items) > 1:
-                lines.append(f"- ...{len(chunk.items) - 1} more requirement(s)")
-        lines.extend(["", f"Active stage: {self.active_stage.title}"])
-        lines.extend(f"- {_clip_instruction(item, limit=145)}" for item in self.active_stage.instructions[:6])
-        if self.global_constraints:
-            lines.extend(["", "Global constraints:"])
-            lines.extend(f"- {_clip_instruction(item, limit=130)}" for item in self.global_constraints[:4])
+        if not self.source_text:
+            # Compatibility with staged contracts saved before source retention.
+            lines.extend(item for chunk in self.chunks for item in chunk.items)
+            lines.extend(self.global_constraints)
+            lines.extend(self.active_stage.instructions)
         if self.deferred_stages:
             lines.extend(["", "Deferred stages; do not execute yet:"])
             for stage in self.deferred_stages:
@@ -70,6 +65,8 @@ class StagedPromptContract:
                 "- If later stages are required, state the next stage instead of dropping it.",
             ]
         )
+        if self.source_text:
+            lines.extend(["", "Original request (all requirements and constraints):", self.source_text])
         return "\n".join(lines)
 
 

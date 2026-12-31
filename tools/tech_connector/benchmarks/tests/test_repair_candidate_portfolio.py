@@ -2,6 +2,7 @@ import unittest
 
 from tech_connector.services.project_edit_workflow_runner_attempt_finalize import (
     _bounded_repair_model_sequence,
+    _prepare_repair_retry,
     _repair_candidate_rank,
     _repair_portfolio_enabled,
     _retained_repair_alternatives,
@@ -28,6 +29,54 @@ class RepairCandidatePortfolioTests(unittest.TestCase):
                 ["local-code", "local-code"], one_shot=False
             ),
         )
+
+    def test_rejected_source_gives_the_same_worker_one_new_instruction(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from tech_connector.services.project_edit_agent_service import ProjectEditPromptStage
+
+        stage = ProjectEditPromptStage(
+            key="function_repair", label="Repair", system_prompt="Fix the function.",
+            user_prompt="Preserve calls.", metadata={"canonical_repair_contract": {
+                "source": "def convert(value): return value",
+                "all_validation_errors": ["Conversion is missing."],
+            }},
+        )
+        models = ["local-worker"]
+        source = "def convert(value): return transform(value)"
+        error = "The transform name is undefined."
+        route = "tech_connector.services.llm_router_service.current_llm_provider_route"
+        with patch(route, return_value=SimpleNamespace(cloud_active=True)):
+            _, cloud = _prepare_repair_retry(
+                stage, models, error, source, allow_retry=True, settings={},
+            )
+            self.assertEqual(cloud, models)
+        with patch(route, return_value=SimpleNamespace(cloud_active=False)):
+            updated, attempts = _prepare_repair_retry(
+                stage, models, error, source, allow_retry=True, settings={},
+            )
+        self.assertEqual(attempts, ["local-worker", "local-worker"])
+        self.assertIn(error, updated.user_prompt)
+        contract = updated.metadata["canonical_repair_contract"]
+        self.assertEqual(contract["rejected_source_under_repair"], source)
+        self.assertEqual(contract["source"], stage.metadata["canonical_repair_contract"]["source"])
+        self.assertNotIn(error, stage.user_prompt)
+
+        for original, slots, message, rejected, allow in (
+            (stage, models, "  ", source, True),
+            (stage, models, "Conversion is missing.", source, True),
+            (updated, models, error, source, True),
+            (updated, attempts, "A second distinct failure.", source, True),
+            (stage, models, error, "", True),
+            (stage, models, error, source, False),
+            (stage, ["first", "alternative"], error, source, True),
+        ):
+            with self.subTest(message=message, slots=slots, allow=allow):
+                _, planned = _prepare_repair_retry(
+                    original, slots, message, rejected, allow_retry=allow, settings={},
+                )
+                self.assertEqual(planned, slots)
 
     def test_only_complex_production_behavior_uses_portfolio(self):
         base = dict(

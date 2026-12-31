@@ -27,5 +27,44 @@ class LiveFbxSessionTests(unittest.TestCase):
     with self.assertRaisesRegex(RuntimeError,'import failed'):import_fbx(str(p))
    self.assertEqual('FBXImportMode -v "merge"',mel.eval.call_args.args[0])
  def test_scene_export_does_not_rebase_all_action_takes(self):
-  with patch.dict(sys.modules,{'bpy':Mock()}),patch('blender_tools.io.export_fbx_file',return_value=Path('out.fbx')) as exporter:
-   export_fbx('out.fbx');options=exporter.call_args.kwargs;self.assertTrue(options['bake_anim']);self.assertFalse(options['bake_anim_use_all_actions']);self.assertFalse(options['bake_anim_use_nla_strips']);self.assertFalse(options['add_leaf_bones'])
+  # Mock the host boundary only. Let export_fbx_file check the temporary
+  # artifact and let the production exporter publish and restore the scene.
+  bpy = Mock()
+  scene = bpy.context.scene
+  scene.frame_start, scene.frame_end = 10, 70
+  scene.frame_current, scene.frame_subframe = 16, 0.5
+  bpy.context.mode = 'OBJECT'
+  actor = Mock()
+  actor.name = 'Character'
+  actor.type = 'ARMATURE'
+  actor.parent = None
+  bpy.data.objects.get.return_value = actor
+  bpy.context.view_layer.objects.get.return_value = actor
+  from tech_connector.tests.test_blender_production_operations import _fbx_bytes
+  take = _fbx_bytes(['Character'], armatures=['Character'], bones=['pelvis', 'spine'])
+  bpy.context.selected_objects = [actor]
+  bpy.context.view_layer.objects.active = actor
+
+  def write_take(*, filepath, **options):
+   self.assertEqual((scene.frame_start, scene.frame_end), (10, 70))
+   Path(filepath).write_bytes(take)
+   return {'FINISHED'}
+
+  exporter = bpy.ops.export_scene.fbx
+  exporter.side_effect = write_take
+  with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules, {'bpy': bpy}):
+   target = Path(root) / 'out.fbx'
+   result = export_fbx(str(target))
+   self.assertEqual(target.read_bytes(), take)
+   self.assertEqual(list(target.parent.iterdir()), [target])
+  exporter.assert_called_once()
+  options = exporter.call_args.kwargs
+  self.assertTrue(options['bake_anim'])
+  self.assertFalse(options['bake_anim_use_all_actions'])
+  self.assertFalse(options['bake_anim_use_nla_strips'])
+  self.assertFalse(options['add_leaf_bones'])
+  self.assertTrue(options['use_selection'])
+  self.assertEqual(result['objects'], ['Character'])
+  self.assertEqual((scene.frame_current, scene.frame_subframe), (16, .5))
+  self.assertEqual((scene.frame_start, scene.frame_end), (10, 70))
+  scene.frame_set.assert_not_called()

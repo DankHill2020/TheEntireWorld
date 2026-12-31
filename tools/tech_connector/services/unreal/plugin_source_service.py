@@ -27,6 +27,7 @@ def plugin_implementation_paths(plugin_root: str | Path | None = None) -> tuple[
     private_root = root / "Source" / MODULE_NAME / "Private"
     main_path = private_root / "AIStudioBridgeLibrary.cpp"
     paths = [main_path] if main_path.is_file() else []
+    paths.extend(sorted(private_root.glob("AIStudioBridge*.cpp")))
     paths.extend(sorted(private_root.glob("AIStudioBridgeLibrary*.inl")))
     return tuple(dict.fromkeys(path.resolve() for path in paths if path.is_file()))
 

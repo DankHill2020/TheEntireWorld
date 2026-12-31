@@ -112,15 +112,6 @@ from tech_connector.ui.dcc_viewer.component_picker import (
     update_selection,
     vertices_in_rectangle,
 )
-from tech_connector.ui.dcc_viewer.component_picker import (
-    edges_in_rectangle,
-    faces_in_rectangle,
-    nearest_edge,
-    nearest_vertex_index,
-    unique_polygon_edges,
-    update_selection,
-    vertices_in_rectangle,
-)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -395,6 +386,13 @@ _BRUSH_ALPHA_PREVIEW_CACHE: dict[tuple[Any, ...], QImage] = {}
 _BRUSH_STAMP_IMAGE_CACHE: dict[tuple[Any, ...], QImage] = {}
 
 
+def _cache_brush_result(cache: dict, key, value, limit: int) -> None:
+    """Keep the same bounded cache on NumPy and scalar painting paths."""
+    if key not in cache and len(cache) >= limit:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
 def _load_brush_alpha_image(path: str) -> QImage | None:
     if not path:
         return None
@@ -405,7 +403,7 @@ def _load_brush_alpha_image(path: str) -> QImage | None:
     if image.isNull():
         return None
     image = image.convertToFormat(QImage.Format_ARGB32)
-    _BRUSH_ALPHA_IMAGE_CACHE[path] = image
+    _cache_brush_result(_BRUSH_ALPHA_IMAGE_CACHE, path, image, 48)
     return image
 
 
@@ -549,9 +547,7 @@ def _brush_alpha_array(profile: MeshBrushProfile, size: int, include_grain: bool
         noise = 0.65 + 0.35 * np.sin((x_pixels * 12.9898 + y_pixels * 78.233) * 0.075)
         alpha *= (1.0 - profile.grain) + profile.grain * noise
     alpha = np.clip(alpha, 0.0, 1.0).astype(np.float32)
-    if len(_BRUSH_ALPHA_ARRAY_CACHE) >= 48:
-        _BRUSH_ALPHA_ARRAY_CACHE.pop(next(iter(_BRUSH_ALPHA_ARRAY_CACHE)))
-    _BRUSH_ALPHA_ARRAY_CACHE[cache_key] = alpha
+    _cache_brush_result(_BRUSH_ALPHA_ARRAY_CACHE, cache_key, alpha, 48)
     return alpha
 
 
@@ -563,6 +559,92 @@ def _rgba_image_from_alpha(alpha: Any, color: QColor, opacity: float) -> QImage:
     rgba[:, :, 2] = color.blue()
     rgba[:, :, 3] = np.rint(np.clip(alpha * opacity, 0.0, 1.0) * 255.0).astype(np.uint8)
     return QImage(rgba.data, size, size, int(rgba.strides[0]), QImage.Format_RGBA8888).copy()
+
+
+def build_brush_alpha_preview(profile: MeshBrushProfile, size_px: int, tint: QColor) -> QImage:
+    size = max(8, int(size_px))
+    cache_key = (
+        size,
+        tint.red(),
+        tint.green(),
+        tint.blue(),
+        profile.radius_scale,
+        profile.opacity,
+        profile.hardness,
+        profile.scatter,
+        profile.grain,
+        profile.alpha_mask,
+        profile.alpha_path,
+    )
+    cached = _BRUSH_ALPHA_PREVIEW_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    alpha_array = _brush_alpha_array(profile, size)
+    if alpha_array is not None:
+        image = _rgba_image_from_alpha(alpha_array, tint, 96.0 / 255.0)
+    else:
+        image = QImage(size, size, QImage.Format_ARGB32)
+        image.fill(Qt.transparent)
+        for y in range(size):
+            ny = ((y + 0.5) / float(size)) * 2.0 - 1.0
+            for x in range(size):
+                nx = ((x + 0.5) / float(size)) * 2.0 - 1.0
+                alpha = brush_alpha_at(profile, nx, ny)
+                if alpha <= 0.001:
+                    continue
+                image.setPixelColor(x, y, QColor(tint.red(), tint.green(), tint.blue(), int(96 * alpha)))
+    _cache_brush_result(_BRUSH_ALPHA_PREVIEW_CACHE, cache_key, image, 48)
+    return image
+
+
+def build_brush_stamp_image(profile: MeshBrushProfile, radius_px: float, color: QColor) -> QImage:
+    radius = max(1.0, float(radius_px))
+    size = max(2, min(768, int(math.ceil(radius * 2.0))))
+    sample_size = size if profile.alpha_mask == "texture" else min(size, 256)
+    src = QColor(200, 205, 215, 255) if profile.blend_mode == "erase" else QColor(color)
+    opacity = max(0.0, min(1.0, profile.opacity)) * (color.alpha() / 255.0)
+    if profile.blend_mode == "glaze":
+        opacity *= 0.72
+    cache_key = (
+        size,
+        src.red(),
+        src.green(),
+        src.blue(),
+        src.alpha(),
+        round(opacity, 4),
+        profile.hardness,
+        profile.grain,
+        profile.blend_mode,
+        profile.alpha_mask,
+        profile.alpha_path,
+    )
+    cached = _BRUSH_STAMP_IMAGE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    alpha_array = _brush_alpha_array(profile, sample_size, include_grain=True)
+    if alpha_array is not None:
+        image = _rgba_image_from_alpha(alpha_array, src, opacity)
+    else:
+        image = QImage(sample_size, sample_size, QImage.Format_ARGB32)
+        image.fill(Qt.transparent)
+        for y in range(sample_size):
+            ny = ((y + 0.5) / float(sample_size)) * 2.0 - 1.0
+            for x in range(sample_size):
+                nx = ((x + 0.5) / float(sample_size)) * 2.0 - 1.0
+                mask_alpha = brush_alpha_at(profile, nx, ny)
+                if mask_alpha <= 0.001:
+                    continue
+                if profile.grain > 0.0:
+                    noise = 0.65 + 0.35 * math.sin((x * 12.9898 + y * 78.233) * 0.075)
+                    mask_alpha *= (1.0 - profile.grain) + profile.grain * noise
+                alpha = max(0.0, min(1.0, opacity * mask_alpha))
+                if alpha <= 0.001:
+                    continue
+                image.setPixelColor(x, y, QColor(src.red(), src.green(), src.blue(), int(255 * alpha)))
+    if sample_size != size:
+        image = image.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    _cache_brush_result(_BRUSH_STAMP_IMAGE_CACHE, cache_key, image, 96)
+    return image
 
 
 class _ProjectedMeshRaycaster:
@@ -719,102 +801,6 @@ class _ProjectedMeshRaycaster:
                     max(0.0, min(1.0, w1 * uv_v1 + w2 * uv_v2 + w3 * uv_v3)),
                 )
         return hit
-
-
-def build_brush_alpha_preview(profile: MeshBrushProfile, size_px: int, tint: QColor) -> QImage:
-    size = max(8, int(size_px))
-    cache_key = (
-        size,
-        tint.red(),
-        tint.green(),
-        tint.blue(),
-        profile.radius_scale,
-        profile.opacity,
-        profile.hardness,
-        profile.scatter,
-        profile.grain,
-        profile.alpha_mask,
-        profile.alpha_path,
-    )
-    cached = _BRUSH_ALPHA_PREVIEW_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    alpha_array = _brush_alpha_array(profile, size)
-    if alpha_array is not None:
-        image = _rgba_image_from_alpha(alpha_array, tint, 96.0 / 255.0)
-        if len(_BRUSH_ALPHA_PREVIEW_CACHE) >= 48:
-            _BRUSH_ALPHA_PREVIEW_CACHE.pop(next(iter(_BRUSH_ALPHA_PREVIEW_CACHE)))
-        _BRUSH_ALPHA_PREVIEW_CACHE[cache_key] = image
-        return image
-    image = QImage(size, size, QImage.Format_ARGB32)
-    image.fill(Qt.transparent)
-    for y in range(size):
-        ny = ((y + 0.5) / float(size)) * 2.0 - 1.0
-        for x in range(size):
-            nx = ((x + 0.5) / float(size)) * 2.0 - 1.0
-            alpha = brush_alpha_at(profile, nx, ny)
-            if alpha <= 0.001:
-                continue
-            image.setPixelColor(x, y, QColor(tint.red(), tint.green(), tint.blue(), int(96 * alpha)))
-    _BRUSH_ALPHA_PREVIEW_CACHE[cache_key] = image
-    return image
-
-
-def build_brush_stamp_image(profile: MeshBrushProfile, radius_px: float, color: QColor) -> QImage:
-    radius = max(1.0, float(radius_px))
-    size = max(2, min(768, int(math.ceil(radius * 2.0))))
-    sample_size = size if profile.alpha_mask == "texture" else min(size, 256)
-    src = QColor(200, 205, 215, 255) if profile.blend_mode == "erase" else QColor(color)
-    opacity = max(0.0, min(1.0, profile.opacity)) * (color.alpha() / 255.0)
-    if profile.blend_mode == "glaze":
-        opacity *= 0.72
-    cache_key = (
-        size,
-        src.red(),
-        src.green(),
-        src.blue(),
-        src.alpha(),
-        round(opacity, 4),
-        profile.hardness,
-        profile.grain,
-        profile.blend_mode,
-        profile.alpha_mask,
-        profile.alpha_path,
-    )
-    cached = _BRUSH_STAMP_IMAGE_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    alpha_array = _brush_alpha_array(profile, sample_size, include_grain=True)
-    if alpha_array is not None:
-        image = _rgba_image_from_alpha(alpha_array, src, opacity)
-        if sample_size != size:
-            image = image.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        if len(_BRUSH_STAMP_IMAGE_CACHE) > 96:
-            _BRUSH_STAMP_IMAGE_CACHE.pop(next(iter(_BRUSH_STAMP_IMAGE_CACHE)))
-        _BRUSH_STAMP_IMAGE_CACHE[cache_key] = image
-        return image
-    image = QImage(sample_size, sample_size, QImage.Format_ARGB32)
-    image.fill(Qt.transparent)
-    for y in range(sample_size):
-        ny = ((y + 0.5) / float(sample_size)) * 2.0 - 1.0
-        for x in range(sample_size):
-            nx = ((x + 0.5) / float(sample_size)) * 2.0 - 1.0
-            mask_alpha = brush_alpha_at(profile, nx, ny)
-            if mask_alpha <= 0.001:
-                continue
-            if profile.grain > 0.0:
-                noise = 0.65 + 0.35 * math.sin((x * 12.9898 + y * 78.233) * 0.075)
-                mask_alpha *= (1.0 - profile.grain) + profile.grain * noise
-            alpha = max(0.0, min(1.0, opacity * mask_alpha))
-            if alpha <= 0.001:
-                continue
-            image.setPixelColor(x, y, QColor(src.red(), src.green(), src.blue(), int(255 * alpha)))
-    if sample_size != size:
-        image = image.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-    if len(_BRUSH_STAMP_IMAGE_CACHE) > 96:
-        _BRUSH_STAMP_IMAGE_CACHE.pop(next(iter(_BRUSH_STAMP_IMAGE_CACHE)))
-    _BRUSH_STAMP_IMAGE_CACHE[cache_key] = image
-    return image
 
 
 class DesktopColorSamplerOverlay(QWidget):
@@ -1814,6 +1800,61 @@ class TCRigPoseWorker(QObject):
             self.finished.emit(False, {}, str(exc), (time.perf_counter() - started) * 1000.0)
 
 
+def runtime_mesh_uses_source_units(render: dict[str, Any]) -> bool:
+    """Character surfaces and assembled parts share one authored origin."""
+    return bool(
+        render.get("preserve_source_units") is True
+        or (render.get("skin_binding") and render.get("surface_role"))
+    )
+
+
+def software_character_preview(model: Any, scale: tuple[float, ...]) -> Any:
+    """Cluster skinned surface vertices in level units for the software canvas.
+
+    All layers use the same grid so small accessories stay at their authored
+    position. Keep a representative UV per cell and never modify the source.
+    """
+    if len(model.faces) <= 256:
+        return model
+    # Retain the outlines of small accessories rather than collapsing
+    # them to one point and then drawing every face of the original.
+    span = max(
+        (max(getattr(v, axis) for v in model.vertices) - min(getattr(v, axis) for v in model.vertices))
+        * abs(scale[index]) for index, axis in enumerate(("x", "y", "z"))
+    )
+    cell_size = min(0.04, max(1.0e-8, span * 0.25))
+    step = tuple(abs(value) / cell_size for value in scale)
+    cells = {}
+    remap = []
+    vertices = []
+    for vertex in model.vertices:
+        cell = (round(vertex.x * step[0]), round(vertex.y * step[1]), round(vertex.z * step[2]))
+        index = cells.setdefault(cell, len(vertices))
+        if index == len(vertices):
+            vertices.append(vertex)
+        remap.append(index)
+    faces = []
+    colors = []
+    seen = set()
+    for source_index, (i, j, k) in enumerate(model.faces):
+        a, b, c = remap[i], remap[j], remap[k]
+        if a == b or b == c or c == a:
+            continue
+        key = tuple(sorted((a, b, c)))
+        if key not in seen:
+            seen.add(key)
+            faces.append((a, b, c))
+            colors.append(model.face_colors[source_index])
+    if not faces:
+        return model
+    preview = copy.copy(model)
+    preview.vertices = vertices
+    preview.faces = faces
+    preview.face_colors = colors
+    preview.update_default_pose()
+    return preview
+
+
 class FederatedSceneLoadWorker(QObject):
     """Read and compile a saved Garden scene without blocking the desktop UI."""
 
@@ -1823,6 +1864,9 @@ class FederatedSceneLoadWorker(QObject):
     def __init__(self, path: str):
         super().__init__()
         self.path = str(path)
+        self.assemble_mesh: Callable | None = None
+        self.gpu_enabled = False
+        self.prepare_player: Callable | None = None
 
     @Slot()
     def run(self) -> None:
@@ -1830,6 +1874,17 @@ class FederatedSceneLoadWorker(QObject):
         try:
             self.progress.emit(3, "Reading scene archive")
             document, blobs = load_federated_scene(self.path)
+            runtime = dict(document.metadata.get("runtime_world") or {})
+            if self.prepare_player and runtime.get("entities") and (
+                isinstance(runtime.get("template_contract"), dict)
+                or (not document.sources and any(
+                    isinstance(actor, dict) and actor.get("camera") for actor in runtime["entities"]
+                ))
+            ):
+                # Compile the same revision before the many mesh allocations
+                # can starve the player's file reads. Its native process warms up
+                # in parallel with geometry assembly. Blob values are immutable.
+                self.prepare_player(copy.deepcopy(document), dict(blobs))
             self.progress.emit(12, "Validating rig and scene data")
             from tech_connector.game_engine.scene.tc_scene_conversion_service import (
                 promote_curve_parent_controls,
@@ -1837,33 +1892,39 @@ class FederatedSceneLoadWorker(QObject):
 
             promote_curve_parent_controls(document.rig_graph)
             payload: dict[str, Any] = {"document": document, "blobs": blobs}
-            runtime = dict(document.metadata.get("runtime_world") or {})
-            runtime_preview_models: dict[str, Any] = {}
-            preview_sources = []
+            # The same file may be a standalone playable mesh and a part
+            # sharing a common origin with its siblings. Never mix the two.
+            from tech_connector.ui.dcc_viewer.mesh_painter.geometry import FBXMeshModel
+
+            preview_sources: dict[tuple[str, bool], None] = {}
             for entity in runtime.get("entities") or ():
                 if not isinstance(entity, dict):
                     continue
                 render = dict(entity.get("render") or {})
                 source = str(render.get("mesh") or "")
-                if render.get("skin_binding") and Path(source).suffix.casefold() == ".obj" and Path(source).is_file():
-                    preview_sources.append(source)
-            for index, source in enumerate(dict.fromkeys(preview_sources)):
+                if Path(source).suffix.casefold() == ".obj":
+                    preview_sources[source, runtime_mesh_uses_source_units(render)] = None
+            for index, (source, preserve_units) in enumerate(preview_sources):
+                self.progress.emit(
+                    14 + int(4 * index / len(preview_sources)),
+                    f"Loading mesh {Path(source).name}",
+                )
                 try:
-                    self.progress.emit(
-                        14 + int(6 * index / max(1, len(preview_sources))),
-                        f"Loading playable asset {Path(source).name}",
-                    )
-                    stat = Path(source).stat()
-                    runtime_preview_models[source] = _cached_runtime_obj_preview(
-                        source, int(stat.st_mtime_ns), int(stat.st_size),
-                    )
-                except (OSError, ValueError, IndexError):
-                    # A corrupt optional preview must not make the authored
-                    # level impossible to open. The UI retains its bounded LOD
-                    # fallback and reports the source through normal asset QA.
-                    continue
-            if runtime_preview_models:
-                payload["runtime_preview_models"] = runtime_preview_models
+                    if preserve_units:
+                        from tech_connector.ui.dcc_viewer.mesh_painter import _mesh_loading
+
+                        model = _mesh_loading.from_obj(
+                            FBXMeshModel, source, normalize=False, for_assembly=self.assemble_mesh is not None,
+                        )
+                        payload.setdefault("runtime_source_models", {})[source] = model
+                    else:
+                        stat = Path(source).stat()
+                        model = _cached_runtime_obj_preview(source, int(stat.st_mtime_ns), int(stat.st_size))
+                        payload.setdefault("runtime_preview_models", {})[source] = model
+                except (OSError, ValueError, IndexError) as exc:
+                    # Keep the rest of the level usable without repeating a
+                    # failed or slow file read on the UI thread.
+                    payload.setdefault("runtime_preview_errors", {})[source, preserve_units] = str(exc)
             snapshot_blob = str(document.metadata.get("tc_native_scene_snapshot_blob") or "")
             if snapshot_blob:
                 self.progress.emit(18, "Reading embedded scene")
@@ -1893,6 +1954,9 @@ class FederatedSceneLoadWorker(QObject):
                     blobs,
                     provider_id="tech_connector",
                 )
+            if self.assemble_mesh is not None:
+                self.progress.emit(88, "Preparing editable geometry")
+                self.assemble_mesh(payload, self.path, self.gpu_enabled)
             self.progress.emit(92, "Scene compiled; applying to viewport")
             self.finished.emit(True, payload, "", (time.perf_counter() - started) * 1000.0)
         except Exception as exc:

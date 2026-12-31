@@ -14,6 +14,7 @@ from tech_connector.game_engine.integration.content_production_qualification_ser
 from tech_connector.game_engine.integration.unreal_parity_scorecard_service import (
     DEFAULT_UNREAL_REFERENCE, UNREAL_PARITY_EVIDENCE_SCHEMA,
 )
+from tech_connector.game_engine.runtime.player_renderer import DEFAULT_RENDERER, player_renderer
 from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
     summarize_renderer_visibility_profile, write_renderer_visibility_stress_manifest,
 )
@@ -42,9 +43,10 @@ def qualify_production_renderer_parity(
     source_root: str | Path, output_directory: str | Path,
     package_directory: str | Path, content_production_qualification: str | Path, *,
     visible_count: int = 10_000, culled_count: int = 10_000, frames: int = 90,
-    unreal_reference: str = DEFAULT_UNREAL_REFERENCE,
+    unreal_reference: str = DEFAULT_UNREAL_REFERENCE, renderer_backend: str = DEFAULT_RENDERER,
 ) -> dict[str, Any]:
-    """Run shader/content checks plus streamed 20k-object native D3D rendering."""
+    """Run shader/content checks plus streamed 20k-object native GPU rendering."""
+    backend = player_renderer(renderer_backend)
     source = Path(source_root).expanduser().resolve(); output = Path(output_directory).expanduser().resolve()
     package = Path(package_directory).expanduser().resolve(); content_path = Path(content_production_qualification).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -56,7 +58,7 @@ def qualify_production_renderer_parity(
     cell_count = append_streaming_cells(scene, entity_count=total)
     profile.unlink(missing_ok=True); screenshot.unlink(missing_ok=True)
     completed = subprocess.run(
-        [str(player), "--scene", str(scene), "--renderer", "d3d11", "--require-renderer",
+        [str(player), "--scene", str(scene), "--renderer", backend, "--require-renderer",
          "--frames", str(max(30, int(frames))), "--log", str(profile),
          "--screenshot", str(screenshot), "--screenshot-frame", "20"],
         cwd=package, capture_output=True, text=True, timeout=180, check=False,
@@ -64,6 +66,7 @@ def qualify_production_renderer_parity(
     renderer = summarize_renderer_visibility_profile(
         profile, screenshot_path=screenshot, minimum_frames=max(30, int(frames)),
         minimum_renderables=total, maximum_p95_preparation_ms=16.667,
+        required_backend=backend, require_hardware=True,
     )
     rows = []
     for line in profile.read_text(encoding="utf-8").splitlines() if profile.is_file() else ():

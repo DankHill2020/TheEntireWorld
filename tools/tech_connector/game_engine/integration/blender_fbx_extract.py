@@ -54,6 +54,19 @@ def _driver_endpoint_id(owner, data_path):
     return owner.name_full
 
 
+def _action_fcurves(action):
+    """Return F-curves from legacy and Blender 4.4+ layered Actions."""
+    legacy = getattr(action, "fcurves", None)
+    if legacy is not None:
+        return list(legacy)
+    curves = []
+    for layer in getattr(action, "layers", ()) or ():
+        for strip in getattr(layer, "strips", ()) or ():
+            for channelbag in getattr(strip, "channelbags", ()) or ():
+                curves.extend(list(getattr(channelbag, "fcurves", ()) or ()))
+    return curves
+
+
 def _driver_connections(scene_objects):
     rows = []
     for owner in scene_objects:
@@ -547,7 +560,7 @@ def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str
     actions = []
     for action in bpy.data.actions:
         channels = []
-        for curve in getattr(action, "fcurves", []) or []:
+        for curve in _action_fcurves(action):
             channels.append({
                 "data_path": curve.data_path,
                 "array_index": int(curve.array_index),

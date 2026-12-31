@@ -8,11 +8,18 @@ from pathlib import Path
 import re
 from typing import Callable, Iterable
 
+from .plan_review import (
+    _PLAN_PREFIX,
+    _PLAN_SUFFIX,
+    _plan_review_request,
+    _render_plan_review,
+)
 from .providers import ProjectSearchProvider, RequestProvider, default_providers
 from reasoning_runtime.engine.request_context import RequestContext
 from reasoning_runtime.engine.progress_events import ActivityEvent, EngineResult, ProgressEvent
 from reasoning_runtime.engine.runtime_request_engine import RuntimeRequestPreparation
 from tech_connector.services.reasoning.request_frame_service import analyze_request_frame
+from .unreal_requests import _resume_unreal_animation, _route_live_unreal
 
 ProgressCallback = Callable[[ProgressEvent], None]
 ActivityCallback = Callable[[ActivityEvent], None]
@@ -20,67 +27,8 @@ ActivityCallback = Callable[[ActivityEvent], None]
 
 def _requests_new_named_declaration(text: str) -> bool:
     """Return whether a symbol name describes requested output, not lookup input."""
-
-    return bool(re.search(
-        r"\b(?:add|create|define|implement|introduce|provide|write)\b"
-        r"[^.!?\n]{0,100}\b(?:new\s+)?(?:function|method|class)\b"
-        r"(?:\s+(?:named|called))?\s+[A-Za-z_]\w*\b|"
-        r"\b(?:i|we)\s+(?:need|want|require|would\s+like)\b"
-        r"[^.!?\n]{0,80}\bnew\s+(?:function|method|class)\b"
-        r"(?:\s+(?:named|called))?\s+[A-Za-z_]\w*\b",
-        str(text or ""),
-        flags=re.IGNORECASE,
-    ))
-
-
-def _is_explicit_plan_only_request(text: str) -> bool:
-    return bool(
-        re.search(
-            r"\b(?:plan|design|outline)\s+only\b|"
-            r"\b(?:do\s+not|don't|dont)\s+(?:edit|modify|change|execute|run|apply)\b",
-            str(text or ""),
-            re.IGNORECASE,
-        )
-    )
-
-
-def _render_verified_plan(planning_result: dict) -> str:
-    lines = [
-        "Verified plan",
-        "",
-        str(
-            planning_result.get("interpreted_request")
-            or planning_result.get("behavior")
-            or "Plan the requested work."
-        ),
-        "",
-        "Steps",
-    ]
-    for index, row in enumerate(planning_result.get("steps") or [], start=1):
-        step = dict(row or {})
-        objective = str(step.get("objective") or step.get("title") or step.get("action") or "Complete step")
-        success = str(step.get("success_condition") or "").strip()
-        lines.append(f"{index}. {objective}")
-        if success:
-            lines.append(f"   Proof: {success}")
-    references = dict(planning_result.get("resolved_references") or {})
-    if references:
-        lines.extend(["", "Resolved context"])
-        for name, value in references.items():
-            resolved = value.get("value") if isinstance(value, dict) else value
-            lines.append(f"- {name}: {resolved}")
-    verification = dict(planning_result.get("request_plan_verification") or {})
-    lines.extend(
-        [
-            "",
-            (
-                "Verification: request coverage passed."
-                if verification.get("matches_request")
-                else "Verification: request coverage still has unresolved items."
-            ),
-        ]
-    )
-    return "\n".join(lines)
+    from tech_connector.services.file_scope_requirement_service import requested_new_source_declarations
+    return bool(requested_new_source_declarations(text))
 
 
 class RequestEngine:
@@ -111,6 +59,69 @@ class RequestEngine:
 
     def emit(self, stage: str, message: str, current: int = 0, total: int = 0, detail: str = "") -> None:
         self.progress(ProgressEvent(stage=stage, message=message, current=current, total=total, detail=detail))
+
+    def _prepare_jira_task(self, context: RequestContext) -> tuple[RequestContext, EngineResult | None]:
+        """Read task context in the request worker before routing or approval resume."""
+        from tech_connector.services.jira_task_context_service import (
+            get_jira_task_context, jira_issue_references, normalize_issue_reference,
+        )
+        from tech_connector.services.atlassian_service import _base_url, _get_json
+
+        refs = jira_issue_references(context.text)
+        extras = dict(context.extras or {})
+        prior = dict(extras.get("jira_task_context") or {})
+        if not refs and not prior:
+            project = re.search(r"https://[^\s/]+\.atlassian\.net/[^\s]*?/projects/([A-Z][A-Z0-9_]*)", context.text)
+            if project and not re.search(r"\b(connect|configure|login|sign\s+in|setup|set\s+up)\b", context.text, re.I):
+                from urllib.parse import urlsplit
+                from tech_connector.services.atlassian_service import search_jira_issues
+                if not _base_url(self.settings):
+                    return context, EngineResult(action="answer",label="Connect Jira",
+                        text="Connect the Atlassian account in Tech Connector to read this project's real tasks. Choose a task before starting development.",
+                        metadata={"result_type":"jira_context_incomplete","open_connected_account":"atlassian"})
+                if urlsplit(project.group(0))[:2] != urlsplit(_base_url(self.settings))[:2]:
+                    return context, EngineResult(action="answer",label="Jira site mismatch",text="This project belongs to a different Jira site than the configured account.",metadata={"result_type":"jira_context_incomplete"})
+                ok, issues, message = search_jira_issues(self.settings, jql=f"project = {project.group(1)} ORDER BY priority DESC, updated DESC")
+                return context, EngineResult(action="answer",label="Jira project tasks",
+                    text=("Select a task to read its complete requirements before development.\n\n" + "\n".join(str(row['key']) + ": " + str(row['summary']) for row in issues)) if ok else message,
+                    metadata={"result_type":"jira_task_selection_required","issues":issues,"context_loaded":False,"ok":ok})
+            return context, None
+        if len(refs) > 1:
+            return context, EngineResult(action="answer", label="Choose Jira task",
+                text="Choose one Jira task to implement first; its linked issues will be read as context.",
+                metadata={"result_type": "jira_task_selection_required", "issues": refs})
+        key = refs[0] if refs else str(prior.get("issue_key") or "")
+        base = _base_url(self.settings)
+        for url in re.findall(r"https?://[^\s<>]+/browse/[A-Z][A-Z0-9_]*-[1-9][0-9]*", context.text) if base else []:
+            try:
+                normalize_issue_reference(url, base)
+            except ValueError as exc:
+                return context, EngineResult(action="answer", label="Jira site mismatch", text=str(exc),
+                    metadata={"result_type": "jira_context_incomplete", "issue_key": key})
+        self.emit("jira_context", f"Reading requirements and linked context for {key}…")
+        if prior and prior.get("issue_key") == key and prior.get("ready_for_execution"):
+            ok, latest, message = _get_json(self.settings, base + f"/rest/api/3/issue/{key}?fields=updated")
+            if not ok or not prior.get("revision") or latest.get("fields", {}).get("updated") != prior["revision"]:
+                return context, EngineResult(action="answer", label="Jira task changed",
+                    text="The Jira task changed or could not be refreshed. Replan from its current requirements before applying changes.",
+                    metadata={"result_type":"jira_context_changed", "issue_key":key, "error":"" if ok else message})
+            packet = prior
+        else:
+            packet = get_jira_task_context(self.settings, key)
+        if not packet.get("ready_for_execution"):
+            reasons = [str(row.get("reason") or "") for row in packet.get("missing_context") or []]
+            message = packet.get("error") or "More task context is needed before development can start."
+            return context, EngineResult(action="answer", label="Jira task context", text=str(message) + (
+                "\n\n" + "\n".join("- " + item for item in reasons) if reasons else ""),
+                metadata={"result_type":"jira_context_incomplete", "jira_task_context":packet,
+                          "open_connected_account":"atlassian" if packet.get("status") == "connection_required" else ""})
+        extras["jira_task_context"] = packet
+        if not prior:
+            # A UI preview prepared from only the ticket title/key cannot be
+            # used as an executable plan after the requirements arrive.
+            for field in ("prompt_route_decision", "prompt_execution_context", "understanding_validation"):
+                extras.pop(field, None)
+        return replace(context, extras=extras), None
 
     def _fast_source_review_candidates(self, context: RequestContext) -> EngineResult | None:
         """Ground a read-only review request without a broad index/model pass."""
@@ -171,7 +182,7 @@ class RequestEngine:
             "route_decision": dict(
                 (result.metadata or {}).get("route_decision") or route_decision
             ),
-            "preclassified_route": True,
+            "preclassified_route": not bool(route_decision.get("understanding_validation")),
         }
         return result
 
@@ -232,6 +243,15 @@ class RequestEngine:
         except Exception:
             return None
 
+    @staticmethod
+    def _stopped_request_trace(context, execution, status):
+        from tech_connector.services.route_diagnostics_service import build_routing_inspector
+
+        return build_routing_inspector(context.text, {
+            "route": status, "execution_route": "blocked", "execution_context": execution,
+            "operation_mode": "blocked", "mutation_scope": "read_only",
+        })
+
     def _clarification_result(
         self,
         context: RequestContext,
@@ -240,6 +260,7 @@ class RequestEngine:
         missing_fields: list[str] | None = None,
         route_decision: dict | None = None,
         execution_context: dict | None = None,
+        plan_only: bool = False,
     ) -> EngineResult:
         missing = list(missing_fields or ["requested_action"])
         slot_name = missing[0] if missing else "requested_action"
@@ -267,6 +288,8 @@ class RequestEngine:
             },
             "resumable": True,
         }
+        if plan_only:
+            pending["execution_request"]["plan_only"] = True
         return EngineResult(
             action="clarify",
             label="Request Understanding",
@@ -274,6 +297,9 @@ class RequestEngine:
             metadata={
                 "engine_path": "request_understanding",
                 "result_type": "understanding_clarification",
+                "routing_inspector": self._stopped_request_trace(
+                    context, execution_context or {}, "clarification_required"
+                ),
                 "pending_clarification": pending,
                 "clarification": {
                     "kind": "semantic",
@@ -470,7 +496,8 @@ class RequestEngine:
             return None
         match = re.search(
             r"\b(?:find|locate|where\s+is|show)\s+(?:the\s+)?"
-            r"(function|method|class)\s+([A-Za-z_][A-Za-z0-9_]*)(?![\w.])\s*(?:\(\s*\))?",
+            r"(function|method|class)\s+(?:(?:named|called)\s+)?"
+            r"([`'\"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?!\w|\.[A-Za-z_])\s*(?:\(\s*\))?",
             context.text or "", re.IGNORECASE,
         )
         plain_match = None if match else re.search(
@@ -483,7 +510,7 @@ class RequestEngine:
             explicit_name = _requested_function_name(context.text)
             if explicit_name:
                 plain_match = re.match(r"(.*)", explicit_name)
-        if (not match and not plain_match) or not context.project_roots:
+        if not match and not plain_match:
             return None
         frame = analyze_request_frame(context.text)
         if frame.wants_mutation or frame.wants_execution:
@@ -491,8 +518,14 @@ class RequestEngine:
         from tech_connector.services.symbol_lookup_service import find_symbols
 
         kind = match.group(1).lower() if match else "function"
-        name = match.group(2) if match else plain_match.group(1)
-        if name.casefold() in {"that", "which", "where", "whose", "for", "to", "used"}:
+        name = match.group(3) if match else plain_match.group(1)
+        if name.casefold() in {"that", "which", "where", "whose", "for", "to", "used", "named", "called"}:
+            return None
+        from tech_connector.services.file_scope_requirement_service import references_active_editor_file
+
+        if references_active_editor_file(context.text):
+            return self._lookup_symbol_in_submitted_file(context, name, kind)
+        if not context.project_roots:
             return None
         hits = []
         seen = set()
@@ -632,6 +665,45 @@ class RequestEngine:
             },
         )
 
+    def _lookup_symbol_in_submitted_file(self, context: RequestContext, name: str, kind: str) -> EngineResult | None:
+        """Honor an explicit file scope even when another file has an exact match."""
+        path = Path(context.current_file_path) if context.current_file_path else None
+        if path is None:
+            return EngineResult(action="clarify", label="Open the target file",
+                                text="Open the file to inspect in the Editor, then retry.")
+        if path.suffix.lower() != ".py":
+            return None
+        editor = (context.extras or {}).get("active_editor") or {}
+        same_editor = str(editor.get("path") or "").replace("\\", "/").casefold() == str(path).replace("\\", "/").casefold()
+        scope = "submitted editor buffer" if same_editor and "buffer_text" in editor else "current file"
+        try:
+            if scope == "submitted editor buffer":
+                if editor.get("buffer_truncated"):
+                    raise ValueError("Editor snapshot is incomplete")
+                source = str(editor["buffer_text"])
+            else:
+                source = path.read_text(encoding="utf-8-sig")
+            tree = ast.parse(source)
+        except (ValueError, OSError, SyntaxError):
+            return EngineResult(action="clarify", label="Symbol could not be verified",
+                text=f"I couldn’t verify `{name}` in the {scope} for `{path}`. I did not search or substitute another file.")
+        node_type = ast.ClassDef if kind == "class" else (ast.FunctionDef, ast.AsyncFunctionDef)
+        matches = [node for node in ast.walk(tree) if isinstance(node, node_type) and node.name == name]
+        metadata = {"result_type":"scoped_symbol_lookup", "selected_file":str(path), "symbol":name}
+        if len(matches) != 1:
+            lines = ", ".join(str(node.lineno) for node in matches)
+            message = (f"I found multiple definitions of `{name}` in `{path}` on lines {lines}. Which one do you mean?"
+                       if lines else f"I found no exact definition of `{name}` in the {scope} for `{path}`.")
+            return EngineResult(action="clarify", label="Scoped Symbol Lookup", text=message, metadata=metadata)
+        node = matches[0]
+        detail = ""
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            annotation = f" -> {ast.unparse(node.returns)}" if node.returns else ""
+            detail = f" Signature: `{prefix} {name}({ast.unparse(node.args)}){annotation}`."
+        return EngineResult(action="answer", label="Scoped Symbol Lookup",
+            text=f"Found `{name}` in `{path}:{node.lineno}` in the {scope}.{detail}", metadata=metadata)
+
     def _fast_contextual_symbol_inspection(self, context: RequestContext) -> EngineResult | None:
         """Resolve a read-only contextual symbol from the editor or prior result."""
         text = context.text or ""
@@ -706,10 +778,18 @@ class RequestEngine:
     def _fast_active_editor_guidance(self, context: RequestContext) -> EngineResult | None:
         """Bind deictic read-only prompts to visible editor evidence before search."""
 
+        from tech_connector.services.file_scope_requirement_service import (
+            references_active_editor_file, requests_source_explanation,
+        )
         editor = dict((context.extras or {}).get("active_editor") or {})
-        if not editor or analyze_request_frame(context.text).wants_mutation:
+        if not editor or (analyze_request_frame(context.text).wants_mutation and not requests_source_explanation(context.text)):
             return None
         lower = str(context.text or "").lower()
+        if not references_active_editor_file(lower) and not editor.get("explicitly_attached") and re.search(
+            r"\b(?:this|these|that|selected|current|active|our)\s+(?:(?:character|unreal)\s+)?"
+            r"(?:blueprints?|scene|level|rigs?|actors?|nodes?|meshes?|materials?|objects?)\b", lower
+        ):
+            return None
         if not re.search(
             r"\b(?:this|here|current|active|open|highlighted|selected|cursor|"
             r"diagnostics?|errors?|warnings?|traceback|stack\s+trace|console|"
@@ -848,186 +928,7 @@ class RequestEngine:
         context: RequestContext,
     ) -> EngineResult | None:
         """Resume bound animation research/download/retarget choices without rerouting."""
-        extras = dict(context.extras or {})
-        prior = dict(extras.get("prior_result_metadata") or {})
-        binding = dict(extras.get("clarification_binding") or {})
-        settings = dict(extras.get("settings") or {})
-        result_type = str(prior.get("result_type") or "")
-        if result_type == "unreal_animation_knowledge_continuation":
-            from tech_connector.services.unreal.animation_knowledge_continuation_service import (
-                resolve_animation_knowledge_next_action,
-            )
-            from tech_connector.services.unreal.open_animation_source_service import (
-                render_open_animation_candidate_research,
-                search_open_animation_candidates,
-            )
-
-            action = resolve_animation_knowledge_next_action(
-                context.text,
-                prior,
-                binding,
-            )
-            if not action:
-                return None
-            if action == "cancel":
-                return EngineResult(
-                    action="answer",
-                    label="Animation Research",
-                    text="Animation research was cancelled.",
-                    metadata={
-                        "result_type": "unreal_animation_research_cancelled",
-                        "completion_allowed": False,
-                    },
-                )
-            knowledge = dict(prior.get("knowledge_result") or {})
-            if action == "research_online":
-                research = search_open_animation_candidates(
-                    str(knowledge.get("request") or ""),
-                    list(knowledge.get("animation_roles") or []),
-                )
-                return EngineResult(
-                    action="clarify",
-                    label="Open Animation Research",
-                    text=render_open_animation_candidate_research(research),
-                    metadata={
-                        "result_type": "unreal_animation_candidate_research",
-                        "candidate_research": research,
-                        "knowledge_result": knowledge,
-                        "plan": dict(prior.get("plan") or {}),
-                        "completion_allowed": False,
-                        "ui_controls": [{
-                            "slot": "animation_candidate_action",
-                            "choices": [
-                                "download_recommended_open_matches",
-                                "continue_offline",
-                                "cancel",
-                            ],
-                            "recommended_choice": "download_recommended_open_matches",
-                        }],
-                    },
-                )
-            return None
-
-        if result_type == "unreal_animation_candidate_research":
-            from tech_connector.services.unreal.open_animation_source_service import (
-                discover_live_retarget_target_options,
-                download_recommended_open_animation_candidates,
-                render_open_animation_download,
-                resolve_open_animation_candidate_action,
-            )
-
-            action = resolve_open_animation_candidate_action(
-                context.text,
-                prior,
-                binding,
-            )
-            if not action:
-                return None
-            if action == "cancel":
-                return EngineResult(
-                    action="answer",
-                    label="Animation Download",
-                    text="Animation acquisition was cancelled.",
-                    metadata={
-                        "result_type": "unreal_animation_download_cancelled",
-                        "completion_allowed": False,
-                    },
-                )
-            if action != "download_recommended_open_matches":
-                return None
-            project_root = str(settings.get("active_project") or settings.get("project_root") or "")
-            if not project_root:
-                return EngineResult(
-                    action="error",
-                    label="Animation Download",
-                    text="Select an active project before downloading animation sources.",
-                    metadata={
-                        "result_type": "unreal_animation_download_blocked",
-                        "completion_allowed": False,
-                    },
-                )
-            research = dict(prior.get("candidate_research") or {})
-            download = download_recommended_open_animation_candidates(
-                research,
-                project_root,
-            )
-            knowledge = dict(prior.get("knowledge_result") or {})
-            target_options = discover_live_retarget_target_options(
-                preferred_skeleton=str(knowledge.get("target_skeleton") or ""),
-                preferred_mesh=str(knowledge.get("target_mesh") or ""),
-            )
-            recommended = str(target_options.get("default_target_skeleton") or "")
-            return EngineResult(
-                action="clarify",
-                label="Retarget Target",
-                text=render_open_animation_download(download),
-                metadata={
-                    "result_type": "unreal_animation_retarget_target_selection",
-                    "download_result": download,
-                    "target_options": target_options,
-                    "candidate_research": research,
-                    "knowledge_result": knowledge,
-                    "plan": dict(prior.get("plan") or {}),
-                    "completion_allowed": False,
-                    "ui_controls": [{
-                        "slot": "target_skeleton",
-                        "choices": [
-                            str(row.get("skeleton") or "")
-                            for row in target_options.get("options") or []
-                            if row.get("skeleton")
-                        ],
-                        "recommended_choice": recommended,
-                    }],
-                },
-            )
-
-        if result_type == "unreal_animation_retarget_target_selection":
-            from tech_connector.services.unreal.animation_asset_pipeline_service import (
-                execute_animation_retarget_import_handoff,
-                render_animation_retarget_import_handoff,
-                resolve_retarget_target_selection,
-            )
-
-            target_skeleton = resolve_retarget_target_selection(
-                context.text,
-                prior,
-                binding,
-            )
-            if not target_skeleton:
-                return None
-            project_root = str(settings.get("active_project") or settings.get("project_root") or "")
-            if not project_root:
-                return EngineResult(
-                    action="error",
-                    label="Animation Retarget",
-                    text="Select an active project before importing retargeted animation.",
-                    metadata={
-                        "result_type": "unreal_animation_retarget_blocked",
-                        "completion_allowed": False,
-                    },
-                )
-            handoff = execute_animation_retarget_import_handoff(
-                download_result=dict(prior.get("download_result") or {}),
-                target_options=dict(prior.get("target_options") or {}),
-                target_skeleton=target_skeleton,
-                project_root=project_root,
-                settings=settings,
-            )
-            return EngineResult(
-                action="answer" if handoff.get("ok") else "error",
-                label="Animation Retarget Import",
-                text=render_animation_retarget_import_handoff(handoff),
-                metadata={
-                    "result_type": (
-                        "unreal_animation_imported_pending_context"
-                        if handoff.get("ok")
-                        else "unreal_animation_retarget_failed"
-                    ),
-                    "handoff_result": handoff,
-                    "completion_allowed": False,
-                },
-            )
-        return None
+        return _resume_unreal_animation(context)
 
     def _fast_simple_project_index_lookup(self, context: RequestContext) -> EngineResult | None:
         """Answer simple project-index facts before semantic planning/model work."""
@@ -1292,281 +1193,18 @@ class RequestEngine:
 
     def _fast_live_unreal_request(self, context: RequestContext) -> EngineResult | None:
         """Run known read-only Unreal Python functions before semantic/model work."""
-        from tech_connector.services.unreal.feature_planning_service import (
-            build_live_unreal_feature_plan,
-            execute_approved_unreal_feature_plan,
-            inspect_live_unreal_blueprint,
-            is_approved_unreal_feature_execution_request,
-            is_direct_unreal_blueprint_inspection,
-            is_unreal_feature_plan_request,
-            render_unreal_feature_execution,
-            render_unreal_blueprint_inspection,
-            render_unreal_feature_plan,
-        )
-
-        prior_metadata = dict((context.extras or {}).get("prior_result_metadata") or {})
-        if is_approved_unreal_feature_execution_request(context.text, prior_metadata):
-            self.emit("approval", "Matched approval to the prior Unreal feature plan")
-            result = execute_approved_unreal_feature_plan(
-                dict(prior_metadata.get("plan") or {}),
-                progress=lambda message: self.emit("unreal_execution", message),
-            )
-            completed = result.get("status") == "completed"
-            return EngineResult(
-                action="answer" if completed else "error",
-                label="Unreal Feature Execution",
-                text=render_unreal_feature_execution(result),
-                metadata={
-                    "engine_path": "unreal_live_bridge_approved_execution",
-                    "result_type": "unreal_feature_execution_completed" if completed else "unreal_feature_execution_failed",
-                    "execution": result,
-                    "route_decision": {
-                        "route": "unreal_capability",
-                        "execution_route": "unreal.capability_pipeline",
-                        "host": "unreal",
-                        "intent_category": "approved_unreal_feature_execution",
-                        "operation_mode": "execute",
-                        "mutation_scope": "unreal_assets",
-                        "requires_dcc_connection": True,
-                        "requires_confirmation": False,
-                    },
-                },
-            )
-
-        if is_unreal_feature_plan_request(context.text):
-            self.emit("unreal_bridge", "Inspecting the named Blueprint through the live Unreal bridge")
-            plan = build_live_unreal_feature_plan(
-                context.text,
-                progress=lambda message: self.emit("unreal_bridge", message),
-            )
-            status = str(plan.get("status") or "")
-            plan_ready = status in {
-                "approval_ready",
-                "capability_acquisition_required",
-                "knowledge_choice_required",
-                "semantic_task_repair_required",
-                "implementation_spec_incomplete",
-            }
-            try:
-                from tech_connector.services.unreal.development_eval_service import record_unreal_development_eval
-
-                record_unreal_development_eval(
-                    case="prompt_to_unreal_feature_plan",
-                    stage="live_evidence_and_plan",
-                    status="passed" if plan_ready else "failed",
-                    issue="" if plan_ready else "Live Unreal evidence was insufficient.",
-                    evidence={
-                        "target_asset": plan.get("target_asset"),
-                        "bridge_seconds": plan.get("bridge_seconds"),
-                        "missing_capabilities": plan.get("missing_capabilities") or [],
-                    },
-                    remediation="Resolve live inspection errors before allowing asset mutation.",
-                )
-            except Exception:
-                pass
-            if status == "knowledge_choice_required":
-                self.emit("approval", "Partial sight requires a knowledge choice; no code or Unreal assets were changed")
-                return EngineResult(
-                    action="clarify",
-                    label="Unreal Knowledge Choice",
-                    text=render_unreal_feature_plan(plan),
-                    metadata={
-                        "engine_path": "unreal_live_bridge_knowledge_choice",
-                        "result_type": "unreal_feature_knowledge_choice",
-                        "plan": plan,
-                        "knowledge_choice": plan.get("knowledge_choice") or {},
-                        "confirmation_request": {
-                            "operation": "unreal_knowledge_choice",
-                            "risk_level": "none",
-                            "mutation_scope": "read_only",
-                            "recommended": dict(plan.get("knowledge_choice") or {}).get("recommended"),
-                            "options": list(dict(plan.get("knowledge_choice") or {}).get("options") or []),
-                        },
-                        "pending_clarification": {
-                            "unresolved_slots": [
-                                {
-                                    "name": "knowledge_strategy",
-                                    "choices": list(dict(plan.get("knowledge_choice") or {}).get("options") or []),
-                                }
-                            ]
-                        },
-                        "ui_controls": [
-                            {
-                                "type": "choice",
-                                "name": "knowledge_strategy",
-                                "recommended_choice": dict(plan.get("knowledge_choice") or {}).get("recommended"),
-                                "choices": list(dict(plan.get("knowledge_choice") or {}).get("options") or []),
-                            }
-                        ],
-                        "route_decision": {
-                            "route": "unreal_capability",
-                            "execution_route": "unreal.knowledge_choice",
-                            "host": "unreal",
-                            "intent_category": "unreal_partial_sight",
-                            "operation_mode": "plan",
-                            "mutation_scope": "read_only",
-                            "requires_dcc_connection": True,
-                            "requires_confirmation": True,
-                        },
-                    },
-                )
-            if status == "capability_acquisition_required":
-                self.emit("approval", "Capability acquisition plan is ready; no code or Unreal assets were changed")
-                return EngineResult(
-                    action="clarify",
-                    label="Unreal Capability Plan",
-                    text=render_unreal_feature_plan(plan),
-                    metadata={
-                        "engine_path": "unreal_live_bridge_capability_plan",
-                        "result_type": "unreal_feature_capability_plan_approval",
-                        "plan": plan,
-                        "confirmation_request": {
-                            "operation": "unreal_capability_acquisition_plan",
-                            "risk_level": "high",
-                            "mutation_scope": "bridge_code_then_unreal_assets",
-                            "target_asset": plan.get("target_asset"),
-                            "missing_capabilities": plan.get("missing_capabilities") or [],
-                        },
-                        "route_decision": {
-                            "route": "unreal_capability",
-                            "execution_route": "unreal.capability_acquisition_pipeline",
-                            "host": "unreal",
-                            "intent_category": "unreal_capability_acquisition_planning",
-                            "operation_mode": "plan",
-                            "mutation_scope": "read_only",
-                            "requires_dcc_connection": True,
-                            "requires_confirmation": True,
-                        },
-                    },
-                )
-            if status == "semantic_task_repair_required":
-                self.emit(
-                    "validation",
-                    "Focused task verification found repair work; no Unreal assets were changed",
-                )
-                return EngineResult(
-                    action="clarify",
-                    label="Unreal Task Repair",
-                    text=render_unreal_feature_plan(plan),
-                    metadata={
-                        "engine_path": "unreal_live_bridge_task_repair",
-                        "result_type": "unreal_feature_task_repair_required",
-                        "plan": plan,
-                        "route_decision": {
-                            "route": "unreal_capability",
-                            "execution_route": "unreal.task_repair",
-                            "host": "unreal",
-                            "intent_category": "unreal_task_alignment_repair",
-                            "operation_mode": "plan",
-                            "mutation_scope": "read_only",
-                            "requires_dcc_connection": True,
-                            "requires_confirmation": False,
-                        },
-                    },
-                )
-            if status == "implementation_spec_incomplete":
-                self.emit(
-                    "planning",
-                    "Detailed task plan is ready; project-specific inputs remain unresolved",
-                )
-                return EngineResult(
-                    action="clarify",
-                    label="Unreal Detailed Plan",
-                    text=render_unreal_feature_plan(plan),
-                    metadata={
-                        "engine_path": "unreal_live_bridge_detailed_plan",
-                        "result_type": "unreal_feature_plan_resolution_required",
-                        "plan": plan,
-                        "route_decision": {
-                            "route": "unreal_capability",
-                            "execution_route": "unreal.resolve_plan_inputs",
-                            "host": "unreal",
-                            "intent_category": "unreal_feature_input_resolution",
-                            "operation_mode": "plan",
-                            "mutation_scope": "read_only",
-                            "requires_dcc_connection": True,
-                            "requires_confirmation": False,
-                        },
-                    },
-                )
-            if status != "approval_ready":
-                return EngineResult(
-                    action="error",
-                    label="Unreal Feature Planning",
-                    text=render_unreal_feature_plan(plan),
-                    metadata={
-                        "engine_path": "unreal_live_bridge_fast_path",
-                        "result_type": "unreal_feature_plan_evidence_failed",
-                        "plan": plan,
-                    },
-                )
-            self.emit("approval", "Implementation plan is ready; no Unreal assets were changed")
-            return EngineResult(
-                action="clarify",
-                label="Unreal Feature Plan",
-                text=render_unreal_feature_plan(plan),
-                metadata={
-                    "engine_path": "unreal_live_bridge_fast_path",
-                    "result_type": "unreal_feature_plan_approval",
-                    "plan": plan,
-                    "confirmation_request": {
-                        "operation": "unreal_feature_plan",
-                        "risk_level": "high",
-                        "mutation_scope": "unreal_assets",
-                        "target_asset": plan.get("target_asset"),
-                        "affected_assets": plan.get("affected_assets") or [],
-                    },
-                    "route_decision": {
-                        "route": "unreal_capability",
-                        "execution_route": "unreal.capability_pipeline",
-                        "host": "unreal",
-                        "intent_category": "unreal_feature_planning",
-                        "operation_mode": "plan",
-                        "mutation_scope": "read_only",
-                        "requires_dcc_connection": True,
-                    },
-                },
-            )
-
-        if is_direct_unreal_blueprint_inspection(context.text):
-            self.emit("unreal_bridge", "Calling Blueprint inspection through the live Unreal bridge")
-            result = inspect_live_unreal_blueprint(context.text)
-            if not result.get("ok"):
-                return EngineResult(
-                    action="error",
-                    label="Unreal Blueprint Inspection",
-                    text="Live Unreal Blueprint inspection failed; no project assets were changed.",
-                    metadata={
-                        "engine_path": "unreal_live_bridge_fast_path",
-                        "result_type": "unreal_blueprint_inspection_failed",
-                        **result,
-                    },
-                )
-            return EngineResult(
-                action="answer",
-                label="Unreal Blueprint Inspection",
-                text=render_unreal_blueprint_inspection(
-                    dict(result.get("evidence") or {}),
-                    float(result.get("bridge_seconds") or 0.0),
-                ),
-                metadata={
-                    "engine_path": "unreal_live_bridge_fast_path",
-                    "result_type": "unreal_blueprint_inspection",
-                    **result,
-                },
-            )
-        return None
+        return _route_live_unreal(context, self.emit)
 
     def _fast_atlassian_url_setup(self, context: RequestContext) -> EngineResult | None:
-        """Auto-configure Atlassian site URL and Jira project key if prompt contains Atlassian links."""
-        text = str(context.text or "").strip()
-        if not ("atlassian.net" in text.lower() or "slack.com" in text.lower()):
+        """Handle a pasted tenant URL or an explicit Jira connection request."""
+        if (context.extras or {}).get("jira_task_context"):
             return None
-        from tech_connector.services.atlassian_service import parse_atlassian_input_url
-        res = parse_atlassian_input_url(text)
-        if not res.get("site_url"):
+        from tech_connector.services.atlassian_service import parse_atlassian_setup_prompt
+
+        res = parse_atlassian_setup_prompt(context.text)
+        if not res:
             return None
-            
+
         site = res["site_url"]
         proj = res.get("project_key") or "KAN"
         
@@ -1647,47 +1285,28 @@ class RequestEngine:
         )
 
     def _fast_confluence_doc_sourcing(self, context: RequestContext) -> EngineResult | None:
-        """Fetch & source live Confluence documentation pages when @confluence or @docs directives are used."""
+        """Read an exact Confluence page; never substitute example documents."""
         text = str(context.text or "")
-        match = re.search(r"@(confluence|docs)(?:[\.:]([A-Za-z0-9_\-]+))?", text, re.IGNORECASE)
-        if not match:
+        match = re.search(r"@(confluence|docs)(?:[\.:]([A-Za-z0-9_\-]+))?", text, re.I)
+        if not match or re.search(r"\b(create|write|build|make|implement|fix)\b", text, re.I):
             return None
-            
-        doc_ref = (match.group(2) or "DOCS").upper()
-        self.emit("confluence", f"Sourcing Confluence doc page: {doc_ref}")
-        
-        sample_docs = {
-            "DOCS": "Technical Architecture & Pipeline Spec: Overview of Tech Connector architecture, PySide6 Qt GUI components, and Reasoning Engine integration.",
-            "DOC-101": "Technical Architecture & Pipeline Spec: Overview of Tech Connector architecture, PySide6 Qt GUI components, and Reasoning Engine integration.",
-            "DOC-102": "Maya & Unreal Plugin API Reference: Detailed API specs for OpenMaya API 2.0 (om2), maya.cmds, C++ deformation plugins, FBX retargeting pipelines, and DCC IPC protocols.",
-            "DOC-103": "OAuth Keyless Authentication & SSO Guide: 100% keyless authentication flow using local browser SSO and native CLI tokens.",
-            "DOC-104": "Autodesk Maya OpenMaya API 2.0 (om2) & Viewport Guide: Complete OpenMaya API 2.0 (om2) guide for MFnMesh, MFnCamera, M3dView, DAG paths, and viewport rendering performance.",
-            "DOC-105": "Blender Python API (bpy) & Geometry Nodes Guide: Comprehensive Blender Python API (bpy.ops, bpy.context, bpy.data) guide for Mesh generation, Geometry Nodes, Shader graphs, and Cycles/Eevee rendering.",
-            "DOC-106": "SideFX Houdini Python API (hou) & HDA Engine Guide: Full SideFX Houdini Python API (hou.node, hou.parm, hou.Geometry) guide for procedural generation, VEX snippets, HDAs, and Karma rendering.",
-            "DOC-108": "Substance 3D Painter Python API & PBR Export Guide: Detailed Substance 3D Painter Python API (substance_painter.textureset, project, export) guide for layer stack automation and PBR map baking.",
-            "DOC-109": "Adobe Photoshop UXP & ExtendScript JSX Guide: Full Adobe Photoshop UXP & ExtendScript JSX guide for document automation, layer comps, and Swatches Panel palette transfers.",
-            "DOC-110": "GIMP Python-Fu Batch Texture Processing Guide: Complete GIMP Python-Fu & Script-Fu guide for batch texture format conversion, channel packing, and color palette extraction.",
-            "DOC-111": "Video Ingestion & Facial / Body Mocap Extraction Guide: Guide for ingesting video files (.mp4, .mov) and extracting 3D facial blendshapes (FLAME) and body skeletal animation (SMPL) for UE5 Live Link, FBX, and BVH.",
-            "DOC-112": "Autodesk ShotGrid Production Tracking & Review Guide: Guide for querying ShotGrid shots, assets, playlists, and syncing review notes to Jira and Tech Connector.",
-            "DOC-113": "SyncSketch Real-Time Frame Review & Markup Guide: Guide for frame-by-frame drawn markups, video review notes, and syncing SyncSketch feedback to DCC action items.",
-            "DOC-114": "Miro Visual Moodboard & Board Sync Guide: Guide for querying Miro infinite canvas moodboards, extracting sticky notes, and syncing color palette swatches.",
-        }
-        content = sample_docs.get(doc_ref, f"Confluence Doc [{doc_ref}]: Live documentation content for {doc_ref}.")
-        
-        msg = f"📚 **Sourced Confluence Context [@confluence.{doc_ref}]**\n\n{content}\n\n---\n*Sourced directly from Confluence Workspace for prompt execution.*"
-        
-        if any(w in text.lower() for w in ("show", "read", "view", "open", "inspect", "get", "fetch")) and not any(w in text.lower() for w in ("create", "write", "build", "make", "implement", "fix")):
-            return EngineResult(
-                action="answer",
-                label=f"Confluence Doc [{doc_ref}]",
-                text=msg,
-                metadata={
-                    "result_type": "confluence_doc_sourced",
-                    "doc_ref": doc_ref,
-                    "content": content,
-                },
-            )
-        return None
+        from tech_connector.services.atlassian_service import get_confluence_page
+        page_id = str(match.group(2) or "")
+        url_match = re.search(r"/pages/(\d+)", text)
+        if url_match:
+            page_id = url_match.group(1)
+        if not page_id.isdigit():
+            return EngineResult(action="answer", label="Confluence page",
+                text="Provide the Confluence page URL or numeric page ID so I can read the actual requirements.",
+                metadata={"result_type":"confluence_context_incomplete"})
+        ok, page, message = get_confluence_page(self.settings, page_id)
+        if not ok:
+            return EngineResult(action="answer", label="Confluence page unavailable", text=message,
+                metadata={"result_type":"confluence_context_incomplete", "page_id":page_id})
+        content = str((page.get("body") or {}).get("storage", {}).get("value") or "")
+        return EngineResult(action="answer", label=str(page.get("title") or "Confluence page"),
+            text=content, metadata={"result_type":"confluence_doc_sourced", "page_id":page_id,
+                                   "source":"confluence_rest_api", "content":content})
 
     def _fast_art_visual_intelligence_request(self, context: RequestContext) -> EngineResult | None:
         """Process visual art/lighting/camera/shadow queries through VisualArtIntelligenceService."""
@@ -2119,7 +1738,192 @@ class RequestEngine:
     from tech_connector.services.llm_router_service import lock_llm_provider_for_prompt
 
     @lock_llm_provider_for_prompt
+    def _build_execution_context(self, context: RequestContext, extras: dict):
+        from reasoning_runtime.models import current_model_provider_route
+        from tech_connector.services.prompt.prompt_execution_context_service import build_prompt_execution_context
+
+        memory = extras.get("operation_memory") or extras.get("active_operation_memory") or {}
+        workspace = extras.get(
+            "conversation_workspace", memory.get("conversation_workspace") if isinstance(memory, dict) else {}
+        )
+        roots = list(context.project_roots or [])
+        selection = dict(extras.get("application_selection") or {})
+        native_selection = str(selection.get("application") or selection.get("host") or "").lower()
+        selected_root = selection.get("project_root") if native_selection == "tech_connector" else None
+        decision_facts = {
+            "project_roots": roots,
+            "project_root": str(selected_root or (roots[0] if len(roots) == 1 else "")),
+            "active_path": context.current_file_path,
+            "conversation_workspace": workspace or {},
+            "conversation_workspace_cleared": "conversation_workspace" in extras and not workspace,
+            **{key: extras[key] for key in ("selected_files", "primary_file") if key in extras},
+            "operation_memory": memory or {},
+            "prior_result_metadata": extras.get("prior_result_metadata") or {},
+            "conversation_turn_context": extras.get("conversation_turn_context") or {},
+            "clarification_binding": extras.get("clarification_binding") or {},
+            "settings": {**dict(self.settings or {}), **dict(extras.get("settings") or {})},
+            "request_language_contract": extras.get("request_language_contract") or {},
+            "application_context": extras.get("application_context") or {},
+            "application_selection": selection,
+            "active_editor": extras.get("active_editor") or {},
+            "edit_safety": extras.get("edit_safety") or {},
+            "code_prompt_profile": extras.get("code_prompt_profile") or {},
+            "jira_task_context": extras.get("jira_task_context") or {},
+            "explicit_plan_review": extras.get("explicit_plan_review") is True,
+            "attached_images": list(context.attached_images or extras.get("attached_images") or []),
+            "attached_files": extras.get("attached_files") or [],
+            "attachments": extras.get("attachments") or [],
+        }
+        from tech_connector.engine.request_context import development_context
+        from tech_connector.services.universal_dcc_api_service import normalize_host
+        from dataclasses import replace
+        selected_host = normalize_host(extras.get("host_hint") or native_selection)
+        # Explicit application names can be resolved later, during intent analysis.
+        # Keep request constraints even when no app has been selected in the UI.
+        development = development_context(
+            replace(context, extras={**context.extras, **extras}), selected_host, workspace_bound=bool(
+                (selected_host == "tech_connector" and decision_facts["project_root"])
+                or (normalize_host(native_selection) == selected_host and selection.get("session_id") and selection.get("port"))))
+        if development:
+            decision_facts["development_context"] = development
+        # The planner chooses a local transport from the model prefix. Carry
+        # the selected server alias into its settings unless a planner was pinned.
+        route = current_model_provider_route()
+        if route and route.provider == "llamacpp" and not decision_facts["settings"].get("planning_model"):
+            decision_facts["settings"]["planning_model"] = f"llamacpp:{route.model}"
+        return build_prompt_execution_context(
+            context.text,
+            host_hint=str(extras.get("host_hint") or ""),
+            decision_facts=decision_facts,
+        )
+
+    def _review_request_plan(self, original: RequestContext, task: str) -> EngineResult:
+        from tech_connector.services.prompt.prompt_execution_context_service import validate_prompt_understanding
+        from tech_connector.services.prompt.prompt_plan_verification_service import (
+            plan_review_structure_blocker, planning_block_reason,
+        )
+        from tech_connector.services.prompt.request_language_contract_service import compile_request_language_contract
+
+        if not task:
+            return self._clarification_result(original, "What outcome should I plan for?", plan_only=True)
+        extras = dict(original.extras or {})
+        self.emit("planning", "I’ll identify the intended result, then check which steps cover each requirement.")
+        try:
+            contract = compile_request_language_contract(task, host_hint=str(extras.get("host_hint") or ""))
+            execution_context = self._build_execution_context(
+                replace(original, text=task), {**extras, "request_language_contract": contract.to_dict(),
+                                               "explicit_plan_review": True}
+            )
+            validation = validate_prompt_understanding(execution_context)
+            plan = dict(execution_context.planning_result or {})
+            plan.setdefault("interpreted_request", task)
+            blocker = planning_block_reason(plan) or plan_review_structure_blocker(plan)
+            verification = plan.get("request_plan_verification") or {}
+            verified = bool(validation.valid and not blocker and verification.get("matches_request") is True
+                            and (plan.get("steps") or plan.get("function_calls")))
+            if validation.clarification_required:
+                return self._clarification_result(
+                    replace(original, text=task),
+                    f"What I understood\n{plan.get('interpreted_request') or task}\n\n"
+                    f"{validation.clarification_question} No changes were applied.",
+                    missing_fields=validation.missing_fields,
+                    execution_context=execution_context.to_dict(),
+                    plan_only=True,
+                )
+            return EngineResult(
+                action="answer",
+                label="Verified Plan" if verified else "Draft Plan",
+                text=_render_plan_review(
+                    plan, execution_context.resolved_references, verified=verified, blocker=blocker,
+                    host_evidence=execution_context.context_candidates,
+                ),
+                metadata={
+                    "engine_path": "verified_plan_only" if verified else "draft_plan_only",
+                    "result_type": "verified_plan" if verified else "draft_plan",
+                    "plan_only": True,
+                    "plan_verified": verified,
+                    "understanding_confirmed": bool(validation.valid and verification.get("matches_request") is True
+                                                 and not blocker),
+                    "execution_performed": False,
+                    "prompt_execution_context": execution_context.to_dict(),
+                    "understanding_validation": validation.to_dict(),
+                },
+            )
+        except Exception as exc:
+            return EngineResult(
+                action="error", label="Planning Unavailable",
+                text=f"I couldn't finish reviewing the plan. No changes were applied. {exc}",
+                metadata={"result_type": "plan_review_failed", "plan_only": True, "execution_performed": False},
+            )
+
+    def _suggest_development_project(self, context: RequestContext, *, plan_only: bool = False) -> EngineResult:
+        from tech_connector.services.development_project_service import render_development_project
+
+        extras = dict(context.extras or {})
+        from tech_connector.services.development_project_service import DevelopmentProjectService
+        root = str((extras.get("application_selection") or {}).get("project_root") or next(iter(context.project_roots), ""))
+        if not root:
+            return EngineResult(action="answer", label="Development Plan",
+                text="Choose a local project workspace so I can save the plan and progress before building.")
+        host = str(extras.get("host_hint") or "tech_connector")
+        explicit = re.search(r"\b(?:in|inside|using|with)\s+(?:the\s+)?(unreal|blender|maya|houdini|garden|tech connector)\b", context.text, re.IGNORECASE)
+        if explicit:
+            host = explicit.group(1).lower()
+            if host in {"garden", "tech connector"}:
+                host = "tech_connector"
+        self.emit("planning", "Breaking the game into parts with dependencies and result checks…")
+        task = extras.get("jira_task_context") or {}
+        brief = context.text + ("\n" + task["planning_text"] if task else "")
+        planner = DevelopmentProjectService(root)
+        from tech_connector.engine.request_context import development_context
+        inputs = {"active_file": context.current_file_name, "jira_task_context": task,
+                  "development_context": development_context(context, host, workspace_bound=True)}
+        result = planner.suggest(brief, host=host, settings=self.settings, context=inputs, persist=not plan_only)
+        if plan_only:
+            text = render_development_project(result["project"]) if result.get("ok") else result.get("error")
+            return EngineResult(action="answer", label="Suggested Development Plan",
+                text=f"{text}\n\nNo plan was saved and no changes were applied.",
+                metadata={"plan_only": True, "plan_verified": False, "execution_performed": False,
+                          "result_type": "development_plan_preview", "suggestion": result.get("project")})
+        return EngineResult(action="development_project_plan" if result.get("ok") else "answer",
+            label="Suggested Development Plan", text=render_development_project(result["project"]) if result.get("ok") else result.get("error"),
+            metadata={"development_project":result.get("project"),"result_type":"development_project_plan"})
+
     def process(self, context: RequestContext) -> EngineResult:
+        from tech_connector.services.prompt.planning_progress import planning_updates
+        from copy import deepcopy
+        from tech_connector.engine.request_context import review_signature
+
+        with planning_updates(self.emit):
+            result = self._process_with_progress(context)
+            metadata = dict(result.metadata or {})
+            if metadata.get("pending_clarification"):
+                from tech_connector.services.chat_continuation_service import context_signature
+                metadata["continuation_context"] = context_signature(context)
+                metadata["continuation_prompt"] = context.text
+                result.metadata = metadata
+            if metadata.get("result_type") == "project_changes":
+                result.metadata = {**metadata, "diff_request": {
+                    "prompt": context.text,
+                    "project_root": next(iter(context.project_roots or ()), ""),
+                }}
+                return result
+            if result.action == "action_plan":
+                payload = {"reviewed_action_graph": metadata.get("plan")}
+            elif metadata.get("result_type") == "capability_program_preview":
+                from uuid import uuid4
+                program = deepcopy(metadata.get("capability_program") or {})
+                lock = (metadata.get("capability_experience") or {}).get("target_lock")
+                program["metadata"] = {**dict(program.get("metadata") or {}), "target_lock": str(lock or "")}
+                metadata.update(capability_program=program, review_id=uuid4().hex)
+                payload = {"capability_program": program}
+            else:
+                return result
+            result.metadata = {**metadata, "review_signature": review_signature(context, payload)}
+            result.prompt = context.text
+            return result
+
+    def _process_with_progress(self, context: RequestContext) -> EngineResult:
         self.emit("intent", "Understanding your request...")
         self.activity(ActivityEvent("intent", "Request received", context.text, status="info"))
         # A caller-supplied route is authoritative continuation state.  In
@@ -2128,6 +1932,114 @@ class RequestEngine:
         # reinterpreted as a brand-new, unapproved request and loop back to the
         # same confirmation card.
         extras = dict(context.extras or {})
+        if "review_signature" in extras:
+            from copy import deepcopy
+            from tech_connector.engine.request_context import review_signature
+
+            field = "reviewed_action_graph" if "reviewed_action_graph" in extras else "capability_program"
+            payload = deepcopy(extras.get(field))
+            if (not isinstance(payload, dict) or not payload
+                    or extras["review_signature"] != review_signature(context, {field: payload})):
+                return EngineResult(
+                    action="clarify", label="Review changes",
+                    text="The plan or its target changed. Preview it again before applying.",
+                    metadata={"result_type": "reviewed_plan_changed"},
+                )
+            extras[field] = payload
+            context = replace(context, extras=extras)
+            if field == "capability_program":
+                return self._dispatch_preclassified({
+                    "route": "capability_program", "provider": "capability_platform",
+                    "execution_route": "capability.program",
+                    "handler_id": "DeterministicCapabilityProgramHandler",
+                    "operation_mode": "execute", "can_execute_directly": True,
+                }, context)
+        from tech_connector.services.development_project_service import requires_development_parts
+        plan_task = _plan_review_request(context.text)
+        if (plan_task and not extras.get("plan_only") and not _PLAN_PREFIX.match(context.text)
+                and re.search(r"\b(?:Unreal|UE[45])\b", plan_task, re.I)
+                and re.search(r"\b(?:do not|don['’]t)\s+(?:edit|modify|change)\b[^.!?]*[.!?]?\s*$", context.text, re.I)):
+            from tech_connector.services.prompt.prompt_route_rules import _is_unreal_blueprint_read_query
+
+            if _is_unreal_blueprint_read_query(plan_task.casefold()):
+                # A no-edit guard on an inventory confirms read intent. It
+                # does not turn a factual host query into plan review.
+                plan_task = None
+        if extras.get("plan_only") is True and plan_task is None:
+            plan_task = context.text.strip()
+        if plan_task is not None:
+            # Even an attached continuation cannot authorize execution when
+            # this turn explicitly asks to inspect the plan.
+            context, jira_result = self._prepare_jira_task(context)
+            if jira_result is not None:
+                return jira_result
+            if requires_development_parts(plan_task):
+                return self._suggest_development_project(replace(context, text=plan_task), plan_only=True)
+            return self._review_request_plan(context, plan_task)
+
+        next_project = extras.get("development_next_project_id")
+        prior_metadata = extras.get("prior_result_metadata") or {}
+        prior_project = prior_metadata.get("development_project") or (prior_metadata.get("report") or {}).get("development_project") or {}
+        if not next_project and not extras.get("reviewed_action_graph") and prior_project.get("id") and re.fullmatch(
+            r"\s*(?:yes|go ahead|start|continue|(?:plan|work on|start)\s+(?:the\s+)?(?:first|next)\s+part)[.!]?\s*", context.text, re.IGNORECASE):
+            candidate = str(prior_project.get("project_root") or "")
+            roots = list(context.project_roots)
+            selected = (extras.get("application_selection") or {}).get("project_root")
+            if selected:
+                roots.append(str(selected))
+            if candidate and any(Path(candidate).resolve() == Path(root).resolve() or Path(root).resolve() in Path(candidate).resolve().parents for root in roots):
+                context = replace(context,project_roots=(candidate,*[root for root in context.project_roots if root != candidate]))
+                next_project = prior_project["id"]
+        if next_project:
+            from tech_connector.api import TechConnectorHeadlessAPI
+            api = TechConnectorHeadlessAPI(settings=self.settings, project_root=next(iter(context.project_roots), ""))
+            part = api.plan_development_part(str(next_project))
+            if not part.get("ok"):
+                return EngineResult(action="answer", label="Development Plan",
+                    text=part.get("error") or "No dependency-ready part remains.", metadata={"development_project":part.get("project")})
+            return EngineResult(action="action_plan", label="Development Part", text="",
+                metadata={"plan":part["graph"], "development_project":part["project"]})
+        reviewed_graph = extras.get("reviewed_action_graph")
+        if isinstance(reviewed_graph, dict) and reviewed_graph:
+            # Approval resumes execute the exact reviewed graph on this worker;
+            # neither UI-thread bridge waits nor another planning pass is needed.
+            from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext, InMemoryWorkflowRuntime, CancellationToken
+
+            part_root = (reviewed_graph.get("development_part") or {}).get("project_root")
+            if part_root and extras.get("review_signature"):
+                root = Path(part_root).resolve()
+                context = replace(context, project_roots=(str(root), *[
+                    value for value in context.project_roots if Path(value).resolve() != root]))
+            from tech_connector.services.state_inspection import controller_review
+            services = extras.get("services") or {}
+            report = ActionExecutionEngine().execute_plan(reviewed_graph, ExecutionContext(
+                project_root=next(iter(context.project_roots), ""),
+                project_roots=list(context.project_roots), active_file=context.current_file_path,
+                services={"active_editor": extras.get("active_editor") or {},
+                          "state_readers": services.get("state_readers") or {},
+                          "condition_review": services.get("condition_review"),
+                          "branch_recovery": services.get("branch_recovery")},
+                approved=extras.get("action_graph_approval_granted") is True,
+                workflow=InMemoryWorkflowRuntime(goal=reviewed_graph.get("goal") or ""),
+                policy={**controller_review(services),
+                        "goal": reviewed_graph.get("goal") or "", "original_prompt": context.text,
+                        "submission_id":extras.get("submission_id"),
+                        "defer_editor_navigation": True,
+                        "pipeline_live_preflight": "required", "settings": dict(extras.get("settings") or {})},
+                cancellation_token=extras.get("action_cancellation_token") or CancellationToken(),
+                event_sink=lambda event: self.emit("action_execution", event.summary),
+            ))
+            return EngineResult(action="action_graph_execution", label="Action Graph", text="",
+                                metadata={"plan": reviewed_graph, "report": report})
+        # Reviewed graphs carry their original Jira snapshot; execute_plan
+        # revalidates it before edits. Do not refetch every comment/attachment
+        # merely to resume an already-reviewed graph.
+        context, jira_result = self._prepare_jira_task(context)
+        if jira_result is not None:
+            return jira_result
+        extras = dict(context.extras or {})
+        if requires_development_parts(context.text):
+            return self._suggest_development_project(context)
         supplied_route = dict(extras.get("prompt_route_decision") or {})
         if supplied_route:
             try:
@@ -2168,6 +2080,22 @@ class RequestEngine:
             "request_language_contract": request_language_contract.to_dict(),
         }
         context = replace(context, extras=extras)
+        from tech_connector.services.dcc_literal_request_service import host_planning_hint
+        shared_host_plan = host_planning_hint(context.text, str(extras.get("host_hint") or ""), {
+            **extras, "settings": {**dict(self.settings or {}), **dict(extras.get("settings") or {})}})
+        from tech_connector.services.prompt.request_language_contract_service import (
+            request_destination, source_and_host_stages,
+        )
+        destination = request_destination(context.text, str(extras.get("host_hint") or ""))
+        mixed_work = source_and_host_stages(context.text, destination.host)
+        # Only unresolved requests may use a shortcut for another kind of work.
+        # A complete literal operation still needs its session-bound review.
+        from tech_connector.services.prompt.planning_defaults import _needs_scoped_discovery
+        if shared_host_plan and _needs_scoped_discovery(context.text, shared_host_plan):
+            shared_host_plan = {}
+        needs_context = bool(mixed_work or destination.kind or
+                             request_language_contract.source == "verified_literal_operation" or
+                             shared_host_plan and shared_host_plan.get("action") in {"generate", "modify", "execute"})
         # Explicit repository ingestion already has a complete source contract.
         # Do not reinterpret its URL as a missing DCC callable during generic
         # model preparation. Execution still goes through normal approval.
@@ -2216,6 +2144,25 @@ class RequestEngine:
                     },
                 )
 
+        # Preflight checks share one classification for an unchanged request.
+        # The final decision below uses validated context and must stay independent.
+        previous_inputs = None
+        previous_route = None
+
+        def preliminary_route():
+            nonlocal previous_inputs, previous_route
+            inputs = (context.text, tuple(context.project_roots or ()), context.current_file_path)
+            if previous_route is None or inputs != previous_inputs:
+                from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+                previous_route = classify_prompt_route(
+                    context.text,
+                    project_roots=list(context.project_roots or []),
+                    active_path=context.current_file_path,
+                ).to_dict()
+                previous_inputs = inputs
+            return previous_route
+
         # Graph construction has a deterministic route and its own bounded
         # semantic check. Running generic request preparation first can spend
         # a full local-model turn and misread "existing functions" as search.
@@ -2223,13 +2170,7 @@ class RequestEngine:
             _is_explicit_pipeline_build_request,
         )
         if _is_explicit_pipeline_build_request(context.text.lower()):
-            from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
-
-            pipeline_route = classify_prompt_route(
-                context.text,
-                project_roots=list(context.project_roots or []),
-                active_path=context.current_file_path,
-            ).to_dict()
+            pipeline_route = preliminary_route()
             if (
                 pipeline_route.get("route") == "pipeline_graph"
                 and not pipeline_route.get("capability_gaps")
@@ -2242,16 +2183,14 @@ class RequestEngine:
                     },
                 )
                 return self._dispatch_preclassified(pipeline_route, routed_context)
-        if _requests_new_named_declaration(context.text):
-            from tech_connector.services.prompt.prompt_route_service import (
-                classify_prompt_route,
-            )
-
-            declaration_route = classify_prompt_route(
-                context.text,
-                project_roots=list(context.project_roots or []),
-                active_path=context.current_file_path,
-            ).to_dict()
+        from tech_connector.services.file_scope_requirement_service import (
+            is_context_bound_code_edit_request,
+            references_active_editor_file,
+        )
+        wants_declaration = _requests_new_named_declaration(context.text)
+        active_file_edit = is_context_bound_code_edit_request(context.text, active_path=context.current_file_path)
+        if not needs_context and (wants_declaration or active_file_edit):
+            declaration_route = preliminary_route()
             if declaration_route.get("route") == "target_discovery":
                 routed_context = replace(
                     context,
@@ -2264,34 +2203,40 @@ class RequestEngine:
                     declaration_route,
                     routed_context,
                 )
+            if (wants_declaration and not context.current_file_path and references_active_editor_file(context.text)
+                    and declaration_route.get("intent_category") == "missing_active_editor_file"):
+                return EngineResult(action="clarify", label="Open the target file",
+                    text="Open the file you want edited in the Editor, or name its exact path, then retry. No files were changed.",
+                    metadata={"result_type":"missing_active_editor_file", "route_decision":declaration_route})
         # Exact symbol and high-confidence project lookups do not benefit from
         # constructing the full code-understanding packet first. Keeping these
         # deterministic fast paths ahead of runtime preparation avoids a large
         # symbol/context scan on the user's most common read-only questions.
-        review_candidates = self._fast_source_review_candidates(context)
-        if review_candidates is not None:
-            return review_candidates
-        fast_symbol = self._fast_explicit_symbol_inspection(context)
-        if fast_symbol is not None:
-            return fast_symbol
-        contextual_symbol = self._fast_contextual_symbol_inspection(context)
-        if contextual_symbol is not None:
-            return contextual_symbol
-        active_editor_guidance = self._fast_active_editor_guidance(context)
-        if active_editor_guidance is not None:
-            return active_editor_guidance
-        named_symbol = self._fast_named_symbol_lookup(context)
-        if named_symbol is not None:
-            return named_symbol
-        fast_simple_lookup = self._fast_simple_project_index_lookup(context)
-        if fast_simple_lookup is not None:
-            return fast_simple_lookup
-        fast_general_chat = self._fast_general_chat_passthrough(context)
-        if fast_general_chat is not None:
-            return fast_general_chat
-        fast_lookup = self._fast_semantic_project_lookup(context)
-        if fast_lookup is not None:
-            return fast_lookup
+        if not needs_context:
+            review_candidates = self._fast_source_review_candidates(context)
+            if review_candidates is not None:
+                return review_candidates
+            fast_symbol = self._fast_explicit_symbol_inspection(context)
+            if fast_symbol is not None:
+                return fast_symbol
+            contextual_symbol = self._fast_contextual_symbol_inspection(context)
+            if contextual_symbol is not None:
+                return contextual_symbol
+            named_symbol = self._fast_named_symbol_lookup(context)
+            if named_symbol is not None:
+                return named_symbol
+            active_editor_guidance = self._fast_active_editor_guidance(context)
+            if active_editor_guidance is not None:
+                return active_editor_guidance
+            fast_simple_lookup = self._fast_simple_project_index_lookup(context)
+            if fast_simple_lookup is not None:
+                return fast_simple_lookup
+            fast_general_chat = self._fast_general_chat_passthrough(context)
+            if fast_general_chat is not None:
+                return fast_general_chat
+            fast_lookup = self._fast_semantic_project_lookup(context)
+            if fast_lookup is not None:
+                return fast_lookup
         fast_atlassian_setup = self._fast_atlassian_setup_request(context)
         if fast_atlassian_setup is not None:
             return fast_atlassian_setup
@@ -2303,18 +2248,28 @@ class RequestEngine:
         # packet first: that work adds seconds of unrelated project/context
         # preparation to selection, scene, and connection checks.
         try:
-            from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
-
-            live_query_route = classify_prompt_route(
-                context.text,
-                project_roots=list(context.project_roots or []),
-                active_path=context.current_file_path,
-            ).to_dict()
+            live_query_route = preliminary_route()
             direct_read_only = (
                 live_query_route.get("model_tier") == "none_deterministic"
-                and live_query_route.get("route") in {
+                and (live_query_route.get("route") in {
                     "project_search", "dcc_query", "connection_status",
-                }
+                } or (live_query_route.get("route") == "unreal_capability"
+                      and live_query_route.get("operation_mode") == "query"
+                      and live_query_route.get("mutation_scope") == "read_only"
+                      and live_query_route.get("target_identifier") in {"blueprint.assess_features", "blueprint.scan"}))
+            )
+            # A complete prerequisite graph already carries its checks,
+            # conditional actions and approval requirements. Send it to
+            # the plan reviewer before generic preparation can replace it
+            # with a single operation or an unrelated model proposal.
+            review_prerequisites = (
+                live_query_route.get("route") == "action_graph"
+                and live_query_route.get("execution_route") == "engine.action_graph"
+                and live_query_route.get("model_tier") == "none_deterministic"
+                and live_query_route.get("compound_kind") == "prerequisite_chain"
+                and live_query_route.get("requires_plan")
+                and not live_query_route.get("can_execute_directly")
+                and bool(live_query_route.get("operations"))
             )
             direct_target_edit = (
                 live_query_route.get("route") == "target_discovery"
@@ -2324,7 +2279,8 @@ class RequestEngine:
                 in {"generate", "edit", "write"}
             )
             if (
-                (direct_read_only or direct_target_edit)
+                (review_prerequisites or not needs_context and (direct_read_only or direct_target_edit))
+                and request_language_contract.source != "verified_literal_operation"
                 and not live_query_route.get("capability_gaps")
             ):
                 routed_context = replace(
@@ -2341,33 +2297,33 @@ class RequestEngine:
         fast_conf = self._fast_confluence_doc_sourcing(context)
         if fast_conf is not None:
             return fast_conf
-        fast_art = self._fast_art_visual_intelligence_request_v2(context)
-        if fast_art is not None:
-            return fast_art
-        fast_tut = self._fast_tutorial_mode_request_v2(context)
-        if fast_tut is not None:
-            return fast_tut
-        continuation = self._fast_unreal_animation_continuation(context)
-        if continuation is not None:
-            return continuation
-        # Domain-specific feature requests must win over incidental nouns such
-        # as "invulnerability window" or "animation popup".
-        fast_unreal = self._fast_live_unreal_request(context)
-        if fast_unreal is not None:
-            return fast_unreal
-        fast_windows = self._fast_desktop_window_request(context)
-        if fast_windows is not None:
-            return fast_windows
+        if not needs_context:
+            fast_art = self._fast_art_visual_intelligence_request_v2(context)
+            if fast_art is not None:
+                return fast_art
+            fast_tut = self._fast_tutorial_mode_request_v2(context)
+            if fast_tut is not None:
+                return fast_tut
+            continuation = self._fast_unreal_animation_continuation(context)
+            if continuation is not None:
+                return continuation
+            # Domain-specific feature requests must win over incidental nouns such
+            # as "invulnerability window" or "animation popup".
+            fast_unreal = None if shared_host_plan else self._fast_live_unreal_request(context)
+            if fast_unreal is not None:
+                return fast_unreal
+            fast_windows = self._fast_desktop_window_request(context)
+            if fast_windows is not None:
+                return fast_windows
         try:
-            from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
-
-            deterministic_route = classify_prompt_route(
-                context.text,
-                project_roots=list(context.project_roots or []),
-                active_path=context.current_file_path,
-            ).to_dict()
+            deterministic_route = preliminary_route()
             if (
                 deterministic_route.get("model_tier") == "none_deterministic"
+                # The literal proof still needs live target binding, a complete
+                # inspected graph and the normal review. A bare operation match
+                # must not bypass that canonical planning contract.
+                and request_language_contract.source != "verified_literal_operation"
+                and not needs_context and not shared_host_plan
                 and deterministic_route.get("route")
                 in {
                     "action_graph",
@@ -2392,7 +2348,7 @@ class RequestEngine:
             # Fast-path: explicit 'add a <class/function> in <module>' requests
             # route directly to TargetDiscoveryEditProvider — no planning needed.
             if (
-                deterministic_route.get("route") == "target_discovery"
+                not needs_context and deterministic_route.get("route") == "target_discovery"
                 and str(deterministic_route.get("mutation_scope") or "").lower() in {"file_mutation", "file_modification"}
                 and str(deterministic_route.get("operation_mode") or "").lower() in {"generate", "edit", "write"}
             ):
@@ -2413,7 +2369,6 @@ class RequestEngine:
         execution_context = None
         try:
             from tech_connector.services.prompt.prompt_execution_context_service import (
-                build_prompt_execution_context,
                 execution_context_from_dict,
                 validate_prompt_understanding,
             )
@@ -2423,33 +2378,21 @@ class RequestEngine:
             if supplied_context and extras.get("understanding_validation"):
                 execution_context = execution_context_from_dict(supplied_context)
             else:
-                memory = extras.get("operation_memory") or extras.get("active_operation_memory") or {}
-                workspace = extras.get("conversation_workspace") or (
-                    memory.get("conversation_workspace") if isinstance(memory, dict) else {}
-                )
-                decision_facts = {
-                    "project_roots": list(context.project_roots or []),
-                    "active_path": context.current_file_path,
-                    "conversation_workspace": workspace or {},
-                    "operation_memory": memory or {},
-                    "prior_result_metadata": extras.get("prior_result_metadata") or {},
-                    "conversation_turn_context": extras.get("conversation_turn_context") or {},
-                    "clarification_binding": extras.get("clarification_binding") or {},
-                    "settings": extras.get("settings") or {},
-                    "request_language_contract": extras.get("request_language_contract") or {},
-                    "application_context": extras.get("application_context") or {},
-                    "application_selection": extras.get("application_selection") or {},
-                    "active_editor": extras.get("active_editor") or {},
-                    "edit_safety": extras.get("edit_safety") or {},
-                    "code_prompt_profile": extras.get("code_prompt_profile") or {},
-                }
-                execution_context = build_prompt_execution_context(
-                    context.text,
-                    host_hint=str(extras.get("host_hint") or ""),
-                    decision_facts=decision_facts,
-                )
+                execution_context = self._build_execution_context(context, extras)
             from tech_connector.services.llm_router_service import assert_llm_provider_healthy
 
+            if execution_context.planning_result.get("planning_failure"):
+                return EngineResult(
+                    action="answer", label="Development planning incomplete",
+                    text=str(execution_context.planning_result["planning_failure"]),
+                    metadata={
+                        "result_type": "dcc_planning_incomplete",
+                        "planning_result": execution_context.planning_result,
+                        "routing_inspector": self._stopped_request_trace(
+                            context, execution_context.to_dict(), "planning_incomplete"
+                        ),
+                    },
+                )
             assert_llm_provider_healthy()
 
             validation = validate_prompt_understanding(execution_context)
@@ -2489,6 +2432,7 @@ class RequestEngine:
                     execution_context=execution_context.to_dict(),
                 )
             if not validation.valid:
+                invalid_context = execution_context.to_dict()
                 return EngineResult(
                     action="error",
                     label="Request Understanding",
@@ -2496,41 +2440,20 @@ class RequestEngine:
                     metadata={
                         "result_type": "invalid_understanding",
                         "understanding_validation": validation.to_dict(),
-                        "prompt_execution_context": execution_context.to_dict(),
+                        "prompt_execution_context": invalid_context,
+                        "routing_inspector": self._stopped_request_trace(
+                            context, invalid_context, "invalid_understanding"
+                        ),
                     },
                 )
-            if _is_explicit_plan_only_request(context.text):
-                verification = dict(
-                    execution_context.planning_result.get("request_plan_verification") or {}
-                )
-                if verification.get("matches_request"):
-                    return EngineResult(
-                        action="answer",
-                        label="Verified Plan",
-                        text=_render_verified_plan(execution_context.planning_result),
-                        metadata={
-                            "engine_path": "verified_plan_only",
-                            "result_type": "verified_plan",
-                            "prompt_execution_context": execution_context.to_dict(),
-                            "understanding_validation": validation.to_dict(),
-                            "answer_review": {
-                                "adequate": True,
-                                "score": float(verification.get("confidence") or 1.0),
-                                "failures": [],
-                                "reviewer": "verified_plan_alignment",
-                            },
-                        },
-                    )
-
+            plan = execution_context.planning_result
+            # Host entities, operation keys and symbols are never editor paths.
+            resolved_target = str(validation.repaired_fields.get("resolved_target_file")
+                                  or (plan.get("target") if plan.get("scope") == "exact_file" else "") or "")
             decision = classify_prompt_route(
                 execution_context.normalized_prompt,
                 project_roots=list(context.project_roots or []),
-                active_path=str(
-                    validation.repaired_fields.get("resolved_target_file")
-                    or execution_context.planning_result.get("target")
-                    or context.current_file_path
-                    or ""
-                ),
+                active_path=resolved_target or context.current_file_path or "",
                 execution_context=execution_context,
             )
             execution_context.attach_execution_decision(decision)
@@ -2540,15 +2463,10 @@ class RequestEngine:
             route_decision["understanding_validation"] = validation.to_dict()
             route_decision["planning_result"] = dict(execution_context.planning_result)
             route_decision["resolved_references"] = dict(execution_context.resolved_references)
-            resolved_target = str(
-                validation.repaired_fields.get("resolved_target_file")
-                or execution_context.planning_result.get("target")
-                or ""
-            )
             if resolved_target:
                 route_decision["resolved_target_file"] = resolved_target
                 route_decision["target_file"] = resolved_target
-            if execution_context.planning_result.get("scope") == "exact_file":
+            if resolved_target and plan.get("scope") == "exact_file":
                 route_decision["reference_scope_locked"] = True
                 route_decision.setdefault("index_filters", {})["scope"] = "active"
                 route_decision["index_filters"]["target_file"] = resolved_target
@@ -2586,7 +2504,6 @@ class RequestEngine:
             )
         if route_decision:
             try:
-                from tech_connector.services.prompt.prompt_dispatch_service import PromptDispatchService
                 from tech_connector.services.prompt.prompt_progress_service import build_prompt_progress_plan
                 from tech_connector.services.route_diagnostics_service import build_route_diagnostic_report
 
@@ -2626,7 +2543,6 @@ class RequestEngine:
                             metadata={"stage": stage, "route": route_decision.get("route")},
                         )
                     )
-                self.emit("route", f"Routing through {route_decision.get('execution_route') or route_decision.get('route')}")
                 self.activity(
                     ActivityEvent(
                         "route",
@@ -2636,99 +2552,25 @@ class RequestEngine:
                         metadata=route_decision,
                     )
                 )
-                result = PromptDispatchService().dispatch(
-                    route_decision,
-                    context,
-                    self.progress,
-                    self.activity,
-                )
+                # Both paths have a complete route now. Use one dispatch seam
+                # and still perform the post-dispatch review below.
+                result = self._dispatch_preclassified(route_decision, context)
                 result.metadata = {
                     **dict(result.metadata or {}),
-                    "reasoning_runtime": dict((context.extras or {}).get("reasoning_runtime") or {}),
-                    "route_decision": dict((result.metadata or {}).get("route_decision") or route_decision),
                     "prompt_execution_context": execution_context.to_dict() if execution_context is not None else {},
                     "understanding_validation": dict(route_decision.get("understanding_validation") or {}),
                 }
-                if result.action == "answer" and execution_context is not None:
-                    from tech_connector.services.prompt.prompt_execution_context_service import (
-                        continue_answer_search,
-                        review_prompt_answer,
-                    )
+                if (result.action == "answer" and execution_context is not None
+                        and not (result.metadata.get("result_type") == "action_plan"
+                                 and result.metadata.get("preview_only") is True)):
+                    from tech_connector.services.prompt.prompt_execution_context_service import apply_answer_review
 
-                    repaired_text = ""
-                    review = review_prompt_answer(execution_context, route_decision, result)
-                    trusted_deterministic = review.get("reviewer") == "trusted_deterministic_result"
-                    if not review.get("adequate") and not trusted_deterministic:
-                        self.emit("validation", "Answer needs stronger evidence; continuing search")
-                        repaired_text, review = continue_answer_search(
-                            execution_context,
-                            route_decision,
-                            result,
-                            review,
-                            facts={
-                                "active_path": context.current_file_path,
-                                "project_roots": list(context.project_roots or []),
-                            },
-                        )
-                        if review.get("adequate"):
-                            result.text = repaired_text
-                    elif not review.get("adequate"):
-                        result.metadata["answer_review_incomplete"] = True
-                    result.metadata["answer_review"] = review
-                    if review.get("adequate"):
-                        facts = list(review.get("validated_facts") or [])
-                        selected_file = str(
-                            result.metadata.get("selected_file")
-                            or result.metadata.get("resolved_target_file")
-                            or route_decision.get("resolved_target_file")
-                            or ""
-                        )
-                        if selected_file:
-                            facts.append(
-                                {
-                                    "kind": "file",
-                                    "subject": str(execution_context.planning_result.get("behavior") or execution_context.normalized_prompt),
-                                    "relation": "resolved_primary_file",
-                                    "value": selected_file,
-                                    "confidence": max(0.85, float(review.get("score") or 0.0)),
-                                    "validated": True,
-                                    "source": "answer_review",
-                                }
-                            )
-                            seen_functions: set[str] = set()
-                            for function_name in re.findall(
-                                r"`([A-Za-z_][A-Za-z0-9_]*)\s*\([^`]*\)`",
-                                str(result.text or ""),
-                            ):
-                                if function_name in seen_functions:
-                                    continue
-                                seen_functions.add(function_name)
-                                facts.append(
-                                    {
-                                        "kind": "function",
-                                        "subject": str(
-                                            execution_context.planning_result.get("behavior")
-                                            or execution_context.normalized_prompt
-                                        ),
-                                        "relation": "confirmed_in_file",
-                                        "value": function_name,
-                                        "confidence": max(0.85, float(review.get("score") or 0.0)),
-                                        "validated": True,
-                                        "source": "answer_review",
-                                        "metadata": {"file": selected_file},
-                                    }
-                                )
-                                if len(seen_functions) >= 12:
-                                    break
-                        result.metadata["contextual_knowledge_update"] = facts
-                    else:
-                        # Intent and missing user decisions are resolved before
-                        # dispatch. A weak answer is an internal quality failure,
-                        # not permission to reinterpret a clear request and ask
-                        # an unrelated clarification question.
-                        if str(repaired_text or "").strip():
-                            result.text = repaired_text
-                        result.metadata["answer_review_incomplete"] = True
+                    apply_answer_review(
+                        execution_context, route_decision, result, emit=self.emit,
+                        facts={"active_path": context.current_file_path,
+                               "active_editor": (context.extras or {}).get("active_editor") or {},
+                               "project_roots": list(context.project_roots or [])},
+                    )
                 return result
             except Exception as exc:
                 from tech_connector.services.llm_router_service import LLMCloudProviderError

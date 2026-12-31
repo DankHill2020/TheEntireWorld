@@ -6,10 +6,10 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from tech_connector.game_engine.runtime.tc_effect_system_service import (
@@ -53,12 +53,12 @@ MODULE_LIBRARY: dict[str, tuple[tuple[str, ...], int, int, bool, str]] = {
     "point_attractor": (("particle_update",), 10, 0, True, "Attraction or repulsion around a point."),
     "vector_field": (("particle_update",), 12, 1, True, "Sample a vector-field texture or volume."),
     "collision": (("particle_update",), 24, 2, True, "Depth, distance-field, or analytic collision."),
-    "surface_interaction": (("particle_update",), 24, 2, True, "Collide, slide, stick, or bounce against surfaces."),
+    "surface_interaction": (("particle_update", "particle_spawn"), 24, 2, True, "Collide, slide, stick, or bounce against surfaces."),
     "kill_volume": (("particle_update",), 4, 0, True, "Kill particles inside or outside a volume."),
     "color_over_life": (("particle_update",), 4, 1, True, "Evaluate an HDR color gradient over normalized age."),
     "size_over_life": (("particle_update",), 3, 1, True, "Evaluate scale curves over normalized age."),
     "rotation_over_life": (("particle_update",), 3, 0, True, "Integrate angular velocity."),
-    "rotation": (("particle_update",), 3, 0, True, "Integrate particle rotation."),
+    "rotation": (("particle_update", "particle_spawn"), 3, 0, True, "Integrate particle rotation."),
     "camera_offset": (("particle_update",), 4, 0, True, "Camera-facing depth offset."),
     "event_generator": (("event_handler",), 8, 0, False, "Publish spawn, death, collision, or custom events."),
     "event_receiver": (("event_handler",), 8, 0, False, "Consume events from another emitter."),
@@ -147,8 +147,48 @@ def normalize_effect_properties(properties: Mapping[str, Any]) -> dict[str, Any]
     }
     defaults.update(values)
     defaults["effect_version"] = 2
-    defaults["emitters"] = [_normalize_emitter(row, index) for index, row in enumerate(values.get("emitters") or [])]
+    defaults["emitters"] = [
+        _normalize_emitter(row, index, system_duration=defaults["duration"], system_loop=defaults["loop"])
+        for index, row in enumerate(values.get("emitters") or [])
+    ]
     return defaults
+
+
+def emission_schedule(row: Mapping[str, Any]) -> tuple[float, list[dict[str, Any]]]:
+    """Resolve additive spawn modules once for either an authored or cooked emitter."""
+    def amount(value: Any, field: str) -> float:
+        if (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+            raise ValueError(f"{field} must be a finite, nonnegative number.")
+        return float(value)
+
+    rate = amount(row.get("spawn_rate", 0), "Spawn rate")
+    events = list(row.get("bursts") or ())
+    modules = row.get("modules")
+    if modules is None:
+        modules = (mod for stack in row.get("module_stacks", {}).values() for mod in stack)
+    for mod in modules:
+        if not mod.get("enabled", True):
+            continue
+        kind = mod.get("type")
+        params = mod.get("parameters", {})
+        if kind == "spawn_rate":
+            rate += amount(params.get("rate", params.get("spawn_rate")), "Spawn module rate")
+        elif kind == "spawn_burst":
+            events.append(params)
+    if not math.isfinite(rate):
+        raise ValueError("Combined spawn rate must be finite.")
+    result = []
+    for burst in events:
+        if not isinstance(burst, Mapping):
+            raise ValueError("A burst requires a time and a particle count.")
+        time = amount(burst.get("time", 0), "Burst time")
+        count = amount(burst.get("count", burst.get("burst_count")), "Burst count")
+        if not count.is_integer():
+            raise ValueError("Burst count must be a whole number.")
+        if "duration" in row and time > float(row["duration"]):
+            raise ValueError("Burst time exceeds the emitter duration.")
+        result.append({"time": time, "count": int(count)})
+    return rate, sorted(result, key=lambda burst: burst["time"])
 
 
 def effect_world_from_properties(
@@ -170,19 +210,13 @@ def effect_world_from_properties(
         quality = "high"
     simulation = dict(values.get("simulation") or {})
     seed = int(simulation.get("seed", 1) or 1)
-    duration = max(0.001, float(values.get("duration", 5.0) or 5.0))
-    loop_system = bool(values.get("loop", True))
-
-    phase_aliases = {
-        "system_spawn": "spawn",
-        "emitter_spawn": "spawn",
-        "particle_spawn": "spawn",
-        "system_update": "update",
-        "emitter_update": "update",
-        "particle_update": "update",
-        "event_handler": "event",
-        "render": "render",
-    }
+    errors = [issue.message for issue in validate_effect_properties(values, quality=quality)
+              if issue.severity == "error"]
+    if errors:
+        raise ValueError("Cannot preview invalid effect. " + " ".join(errors))
+    # The compact runtime's historic particle aliases are one-to-one. Keep
+    # system, emitter, event and render phases distinct from particle phases.
+    phase_aliases = {"particle_spawn": "spawn", "particle_update": "update"}
     emitters: list[EffectEmitter] = []
     for index, authored in enumerate(values.get("emitters") or []):
         row = dict(authored)
@@ -200,29 +234,26 @@ def effect_world_from_properties(
             for item in row.get("modules") or []
             if isinstance(item, Mapping)
         ]
-        renderer_rows = [dict(item) for item in row.get("renderers") or [] if isinstance(item, Mapping)]
-        renderer = deepcopy(renderer_rows[0] if renderer_rows else {"type": "sprite", "blend_mode": "additive"})
-        if "blend_mode" in renderer and "blend" not in renderer:
-            renderer["blend"] = renderer["blend_mode"]
-        bursts = [dict(item) for item in row.get("bursts") or [] if isinstance(item, Mapping)]
-        initial_burst = sum(
-            max(0, int(item.get("count", 0) or 0))
-            for item in bursts
-            if float(item.get("time", 0.0) or 0.0) <= 1.0e-6
-        )
+        renderer_rows = [dict(item) for item in row["renderers"]]
+        for renderer in renderer_rows:
+            if "blend_mode" in renderer and "blend" not in renderer:
+                renderer["blend"] = renderer["blend_mode"]
+        rate, bursts = emission_schedule(row)
         emitters.append(EffectEmitter(
             emitter_id=emitter_id,
             name=str(row.get("name") or f"Emitter {index + 1}"),
-            spawn_rate=max(0.0, float(row.get("spawn_rate", 0.0) or 0.0)),
-            burst_count=initial_burst,
+            spawn_rate=rate,
+            burst_count=sum(item["count"] for item in bursts if item["time"] == 0.),
+            timed_bursts=tuple((item["time"], item["count"]) for item in bursts if item["time"] > 0.),
             max_particles=max(1, int(row.get("capacity", 1024) or 1024)),
             update_rate_divisor=max(1, int(row.get("update_rate_divisor", 1) or 1)),
-            duration=duration,
-            looping=bool(row.get("loop", loop_system)),
+            duration=row["duration"],
+            looping=row["loop"],
             event_only=bool(row.get("event_only", False)),
             spawn_shape=deepcopy(dict(row.get("spawn_shape") or {"type": "point"})),
             modules=modules,
-            renderer=renderer,
+            renderer=renderer_rows[0] if renderer_rows else {},
+            extra_renderers=tuple(renderer_rows[1:]),
             enabled=bool(row.get("enabled", True)),
         ))
 
@@ -294,18 +325,21 @@ class EffectAssetService:
         return receipt
 
     def apply_preset(self, asset_id: str, preset: str, *, preserve_parameters: bool = True) -> dict[str, Any]:
-        _record, authored = self._load(asset_id)
+        state, document = self._read_for_edit(asset_id)
+        authored = normalize_effect_properties(document.get("properties") or {})
         values = effect_system_defaults(preset=preset, quality=str(authored.get("scalability") or "high"), seed=int(dict(authored.get("simulation") or {}).get("seed", 1)))
         if preserve_parameters: values["parameters"] = deepcopy(dict(authored.get("parameters") or {}))
-        self._save(asset_id, values)
+        self._replace_graph(state, document, values)
         return self.properties(asset_id)
 
     def properties(self, asset_id: str) -> dict[str, Any]:
         return self._load(asset_id)[1]
 
     def update(self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False) -> dict[str, Any]:
-        _record, current = self._load(asset_id); authored = {} if replace else current
-        authored.update(deepcopy(dict(values or {}))); self._save(asset_id, authored)
+        state, document = self._read_for_edit(asset_id)
+        authored = {} if replace else normalize_effect_properties(document.get("properties") or {})
+        authored.update(deepcopy(dict(values or {})))
+        self._replace_graph(state, document, authored)
         return self.properties(asset_id)
 
     def validate(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> list[EffectIssue]:
@@ -326,20 +360,8 @@ class EffectAssetService:
         return self._convert("unity", payload, folder)
 
     def _convert(self, provider: str, payload: Mapping[str, Any], folder: str | Path) -> EffectConversionReceipt:
-        provider = str(provider).casefold(); diagnostics: list[EffectIssue] = []
-        if provider == "unreal": rows, version = _convert_unreal_effects(payload, diagnostics)
-        elif provider == "unity": rows, version = _convert_unity_effects(payload, diagnostics)
-        else: raise ValueError(f"Unsupported effect provider: {provider}")
-        created: list[str] = []; mapping: dict[str, str] = {}
-        target_folder = self.project_root / Path(folder)
-        for row in rows:
-            base = _safe_effect_name(str(row.get("name") or "ConvertedEffect")); name = base; suffix = 2
-            while (target_folder / f"{name}.tcfx").exists(): name, suffix = f"{base}_{suffix}", suffix + 1
-            receipt = self.operations.create_asset("tc.effect_system", name, folder=folder)
-            values = normalize_effect_properties(dict(row.get("properties") or {})); values["source_extensions"] = deepcopy(list(row.get("source_extensions") or []))
-            self._save(receipt.asset_id, values); created.append(receipt.asset_id)
-            mapping[str(row.get("source_id") or name)] = receipt.asset_id
-        return EffectConversionReceipt(provider, version, tuple(created), tuple(diagnostics), mapping)
+        from .asset_batch_readback import publish_conversion
+        return publish_conversion(self, f"convert_{provider.casefold()}_effects", payload, folder)
 
     def _load(self, asset_id: str):
         record = self.database.asset(asset_id)
@@ -349,21 +371,34 @@ class EffectAssetService:
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc: raise ValueError(f"Effect source is unreadable: {record.source_path}") from exc
         return record, normalize_effect_properties(dict(payload.get("properties") or {}))
 
-    def _save(self, asset_id: str, properties: Mapping[str, Any]) -> None:
-        record = self.database.asset(asset_id)
-        if record is None: raise KeyError(f"Unknown effect asset: {asset_id}")
+    def _read_for_edit(self, asset_id):
+        from .asset_operations_service import _read_asset_document
+
+        if self.database.asset(asset_id) is None:
+            raise KeyError(f"Unknown effect asset: {asset_id}")
+        return _read_asset_document(self.database, self.project_root, asset_id, "tc.effect_system")
+
+    def _replace_graph(self, state, document, properties):
+        from .effect_edit_service import publish_graph
+
         values = normalize_effect_properties(properties)
-        payload = json.loads(record.source_path.read_text(encoding="utf-8")); payload["schema"] = EFFECT_SYSTEM_SCHEMA; payload["properties"] = values
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, record.source_path)
-        references = _effect_references(values)
-        edges = [(value, kind) for value, kind in references if self.database.asset(value) is not None and value != asset_id]
-        self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata, dependencies=edges)
+        # Preserve unrelated project links. Replacing the last effect reference
+        # must explicitly clear both sides of that edge in the same transaction.
+        edges = set(state.dependencies[0]) - _effect_references(document.get("properties") or {})
+        edges.update((key, kind) for key, kind in _effect_references(values)
+                     if key != state.record.asset_id and self.database.asset(key) is not None)
+        output = {**document, "schema": EFFECT_SYSTEM_SCHEMA, "properties": values}
+        publish_graph(self, state, output, sorted(edges))
+
+    def _save(self, asset_id: str, properties: Mapping[str, Any]) -> None:
+        self._replace_graph(*self._read_for_edit(asset_id), properties)
 
 
 def validate_effect_properties(properties: Mapping[str, Any], *, platform: str = "desktop", quality: str = "high") -> list[EffectIssue]:
     values = normalize_effect_properties(properties); issues: list[EffectIssue] = []
-    if float(values.get("duration", 0.0) or 0.0) <= 0: issues.append(EffectIssue("error", "invalid_duration", "Effect duration must be greater than zero.", "duration"))
+    duration = float(values.get("duration") or 0.)
+    if not math.isfinite(duration) or duration <= 0.:
+        issues.append(EffectIssue("error", "invalid_duration", "Use a finite, positive effect duration.", "duration"))
     emitters = [dict(row) for row in values.get("emitters") or []]; ids = [str(row.get("id") or "") for row in emitters]
     if not emitters: issues.append(EffectIssue("warning", "no_emitters", "Effect System has no emitters.", "emitters", "Add an emitter or apply a preset."))
     if len(ids) != len(set(ids)): issues.append(EffectIssue("error", "duplicate_emitter_id", "Emitter IDs must be unique.", "emitters"))
@@ -371,7 +406,14 @@ def validate_effect_properties(properties: Mapping[str, Any], *, platform: str =
         subject = str(emitter.get("name") or f"Emitter {index + 1}"); target = str(emitter.get("simulation_target") or "auto")
         if target not in SIMULATION_TARGETS: issues.append(EffectIssue("error", "invalid_simulation_target", f"{subject} has an invalid simulation target.", subject))
         if int(emitter.get("capacity", 0) or 0) <= 0: issues.append(EffectIssue("error", "invalid_capacity", f"{subject} capacity must be greater than zero.", subject))
-        if float(emitter.get("spawn_rate", 0.0) or 0.0) < 0: issues.append(EffectIssue("error", "negative_spawn_rate", f"{subject} spawn rate cannot be negative.", subject))
+        if not math.isfinite(emitter["duration"]) or emitter["duration"] <= 0.:
+            issues.append(EffectIssue("error", "invalid_emitter_duration", "Use a finite, positive emitter duration.", subject))
+        if emitter["update_rate_divisor"] <= 0:
+            issues.append(EffectIssue("error", "invalid_update_rate", "Update rate divisor must be positive.", subject))
+        try:
+            emission_schedule(emitter)
+        except (ValueError, TypeError, OverflowError) as exc:
+            issues.append(EffectIssue("error", "invalid_emission_schedule", str(exc), subject))
         modules = [dict(row) for row in emitter.get("modules") or []]
         if not modules: issues.append(EffectIssue("error", "missing_modules", f"{subject} has no executable modules.", subject))
         for module_index, module in enumerate(modules):
@@ -390,6 +432,8 @@ def validate_effect_properties(properties: Mapping[str, Any], *, platform: str =
         if source not in known or target not in known: issues.append(EffectIssue("error", "invalid_event_binding", "Event binding references an unknown emitter.", f"{source} -> {target}"))
         source_row = next((item for item in emitters if str(item.get("id")) == source), {})
         if str(source_row.get("simulation_target") or "auto") == "gpu": issues.append(EffectIssue("error", "gpu_cpu_event", "CPU event bindings cannot originate from a GPU emitter.", source, "Use a GPU data channel/event path or switch the source emitter to CPU."))
+    if any(issue.severity == "error" for issue in issues):
+        return issues
     estimate = estimate_effect_cost(values, quality=quality)
     if estimate.status == "over_budget": issues.append(EffectIssue("warning", "over_budget", "Estimated effect cost exceeds the selected quality budget.", quality, "Reduce capacity/spawn rate, consolidate emitters, or add quality overrides."))
     if str(platform).casefold() in {"mobile", "android", "ios"} and any(str(row.get("simulation_target")) == "gpu" and any(str(item.get("type")) == "volume" for item in row.get("renderers") or []) for row in emitters):
@@ -402,7 +446,8 @@ def estimate_effect_cost(properties: Mapping[str, Any], *, quality: str = "high"
     particles = 0; alu = 0; textures = 0; memory = 0; cpu_events = 0
     for emitter in values.get("emitters") or []:
         row = dict(emitter); capacity = max(0, int(row.get("capacity", 0) or 0)); lifetime = max(0.01, float(row.get("lifetime", row.get("duration", 1.0)) or 1.0))
-        live = min(capacity, round(max(0.0, float(row.get("spawn_rate", 0.0))) * lifetime + sum(int(item.get("count", 0)) for item in row.get("bursts") or [])))
+        rate, bursts = emission_schedule(row)
+        live = min(capacity, round(rate * lifetime + sum(item["count"] for item in bursts)))
         particles += live; memory += capacity * 96
         for module in row.get("modules") or []:
             spec = MODULE_LIBRARY.get(str(dict(module).get("type") or ""))
@@ -457,7 +502,10 @@ def _unreal_emitter(value: Mapping[str, Any], index: int, diagnostics: list[Effe
     for module_index, item in enumerate(row.get("modules") or row.get("stack") or []):
         source = dict(item); kind = str(source.get("type") or source.get("name") or "module"); normalized = kind.casefold().replace(" ", "_")
         aliases = {"initialize_particle": "initialize", "add_velocity": "add_velocity", "solve_forces_and_velocity": "velocity", "gravity_force": "gravity", "collision": "collision", "color": "color_over_life", "scale_sprite_size": "size_over_life", "generate_location_event": "event_generator"}
-        opcode = aliases.get(normalized, normalized); phase = group_aliases.get(str(source.get("group") or source.get("phase") or "particle_update").casefold().replace(" ", "_"), "particle_update")
+        opcode = aliases.get(normalized, normalized)
+        inferred = MODULE_LIBRARY.get(opcode, (("particle_update",),))[0][0]
+        requested = str(source.get("group") or source.get("phase") or inferred).casefold().replace(" ", "_")
+        phase = group_aliases.get(requested, requested)
         extension = []
         if opcode not in MODULE_LIBRARY:
             extension.append(deepcopy(source)); diagnostics.append(EffectIssue("warning", "unsupported_niagara_module", f"Niagara module '{kind}' was preserved and needs a native replacement.", str(row.get("name") or f"Emitter {index + 1}")))
@@ -503,31 +551,88 @@ def _unity_system(value: Mapping[str, Any], index: int, diagnostics: list[Effect
     return {"id": str(row.get("id") or row.get("name") or f"system_{index}"), "name": str(row.get("name") or f"System {index + 1}"), "simulation_target": str(row.get("simulation_target") or "gpu").casefold(), "capacity": capacity, "spawn_rate": float(row.get("spawn_rate") or 0.0), "lifetime": float(row.get("lifetime") or 1.0), "modules": modules, "renderers": renderers}
 
 
-def _normalize_emitter(value: Mapping[str, Any], index: int) -> dict[str, Any]:
-    row = deepcopy(dict(value or {})); identifier = str(row.get("id") or row.get("emitter_id") or f"emitter_{index}")
-    target = str(row.get("simulation_target") or "auto").casefold(); target = target if target in SIMULATION_TARGETS else "auto"
+def _normalize_emitter(
+    value: Mapping[str, Any], index: int, *, system_duration: float = 5.0, system_loop: bool = False,
+) -> dict[str, Any]:
+    row = deepcopy(dict(value or {}))
+    identifier = str(row.get("id") or row.get("emitter_id") or f"emitter_{index}")
     modules = []
     for item_index, item in enumerate(row.get("modules") or []):
-        if isinstance(item, Mapping):
-            module = deepcopy(dict(item)); module_type = str(module.get("type") or module.get("module_type") or "module")
-            phase = str(module.get("phase") or "update"); parameters = deepcopy(dict(module.get("parameters") or {})); enabled = bool(module.get("enabled", True))
-        else:
-            module_type = str(item); phase = "update"; parameters = {}; enabled = True
-        aliases = {"forces": "gravity", "render": "color_over_life"}; module_type = aliases.get(module_type, module_type)
-        phase_aliases = {"spawn": "particle_spawn", "update": "particle_update", "render": "render"}; phase = phase_aliases.get(phase, phase)
-        if module_type in MODULE_LIBRARY and phase not in MODULE_LIBRARY[module_type][0]: phase = MODULE_LIBRARY[module_type][0][0]
-        modules.append({"id": str(module.get("id") if isinstance(item, Mapping) else "" or f"{identifier}_module_{item_index}"), "type": module_type, "phase": phase, "enabled": enabled, "parameters": parameters, "version": int(module.get("version", 1) if isinstance(item, Mapping) else 1), "source_extensions": deepcopy(list(module.get("source_extensions") or [])) if isinstance(item, Mapping) else []})
-    renderer = deepcopy(dict(row.get("renderer") or {})); renderers = deepcopy(list(row.get("renderers") or ([renderer] if renderer else [])))
-    if not renderers: renderers = [{"id": f"{identifier}_renderer", "type": "sprite", "material_asset_id": "", "blend_mode": "additive", "sort_mode": "view_depth", "motion_vectors": False}]
+        source = item if isinstance(item, Mapping) else {"type": str(item)}
+        kind = str(source.get("type") or source.get("module_type") or "module")
+        kind = {"forces": "gravity", "render": "color_over_life"}.get(kind, kind)
+        allowed = MODULE_LIBRARY.get(kind, (("particle_update",),))[0]
+        # Only infer an omitted phase. Moving an explicitly placed module can
+        # change how often it runs or make a user error invisible.
+        phase = str(source.get("phase") or allowed[0])
+        phase = {"spawn": "particle_spawn", "update": "particle_update", "event": "event_handler"}.get(phase, phase)
+        modules.append({
+            "id": str(source.get("id") or f"{identifier}_module_{item_index}"),
+            "type": kind, "phase": phase, "enabled": bool(source.get("enabled", True)),
+            "parameters": dict(source.get("parameters") or {}), "version": int(source.get("version", 1)),
+            "source_extensions": list(source.get("source_extensions") or []),
+        })
+    if "renderers" in row:
+        renderers = list(row["renderers"] or [])
+    elif row.get("renderer"):
+        renderers = [row["renderer"]]
+    else:
+        renderers = [{"id": f"{identifier}_renderer", "type": "sprite", "material_asset_id": "",
+                      "blend_mode": "additive", "sort_mode": "view_depth", "motion_vectors": False}]
     for renderer_index, item in enumerate(renderers):
-        item.setdefault("id", f"{identifier}_renderer_{renderer_index}"); item.setdefault("type", "sprite")
-        if "blend" in item and "blend_mode" not in item: item["blend_mode"] = item.pop("blend")
-    capacity = int(row.get("capacity") or row.get("max_particles") or max(128, math.ceil(float(row.get("spawn_rate", 0.0)) * max(1.0, float(row.get("duration", 1.0))))))
-    return {"id": identifier, "name": str(row.get("name") or f"Emitter {index + 1}"), "enabled": bool(row.get("enabled", True)), "simulation_target": target, "local_space": bool(row.get("local_space", False)), "capacity": max(1, capacity), "spawn_rate": max(0.0, float(row.get("spawn_rate", 0.0))), "bursts": deepcopy(list(row.get("bursts") or ([{"time": 0.0, "count": int(row.get("burst_count", 0))}] if int(row.get("burst_count", 0)) else []))), "lifetime": float(row.get("lifetime") or row.get("duration") or 1.0), "loop": bool(row.get("loop", row.get("looping", False))), "event_only": bool(row.get("event_only", False)), "persistent_ids": bool(row.get("persistent_ids", False)), "spawn_shape": deepcopy(dict(row.get("spawn_shape") or {"type": "point"})), "modules": modules, "renderers": renderers, "bounds": deepcopy(dict(row.get("bounds") or {})), "scalability": deepcopy(dict(row.get("scalability") or {})), "source_extensions": deepcopy(list(row.get("source_extensions") or []))}
+        item.setdefault("id", f"{identifier}_renderer_{renderer_index}")
+        item.setdefault("type", "sprite")
+        if "blend" in item and "blend_mode" not in item:
+            item["blend_mode"] = item.pop("blend")
+    duration = float(row.get("duration", system_duration))
+    rate = row.get("spawn_rate", 0.)
+    capacity = row.get("capacity", row.get("max_particles"))
+    bursts = row.get("bursts")
+    if bursts is None:
+        bursts = [{"time": 0., "count": row["burst_count"]}] if row.get("burst_count") else []
+    if capacity is None or ("capacity" not in row and capacity == 0):
+        # Derive defaults from all spawn sources. Preserve explicit artist budgets.
+        try:
+            count_rate, schedule = emission_schedule({
+                "duration": duration, "spawn_rate": rate, "bursts": bursts, "modules": modules,
+            })
+            estimate = count_rate * max(1.0, duration) + sum(item["count"] for item in schedule)
+        except (ValueError, OverflowError):
+            # Leave malformed inputs intact for the field-specific validation report.
+            estimate = 0
+        capacity = max(128, math.ceil(estimate)) if math.isfinite(estimate) else 128
+    return {
+        "id": identifier, "name": str(row.get("name") or f"Emitter {index + 1}"),
+        "enabled": bool(row.get("enabled", True)),
+        "simulation_target": str(row.get("simulation_target") or "auto").casefold(),
+        "local_space": bool(row.get("local_space", False)), "capacity": int(capacity),
+        "spawn_rate": rate, "bursts": list(bursts), "duration": duration,
+        "update_rate_divisor": int(row.get("update_rate_divisor", 1)),
+        "lifetime": float(row.get("lifetime") or row.get("duration") or 1.0),
+        "loop": bool(row.get("loop", row.get("looping", system_loop))),
+        "event_only": bool(row.get("event_only", False)), "persistent_ids": bool(row.get("persistent_ids", False)),
+        "spawn_shape": dict(row.get("spawn_shape") or {"type": "point"}), "modules": modules, "renderers": renderers,
+        "bounds": dict(row.get("bounds") or {}), "scalability": dict(row.get("scalability") or {}),
+        "source_extensions": list(row.get("source_extensions") or []),
+    }
 
 
 def _default_quality_overrides() -> dict[str, Any]:
     return {"low": {"spawn_scale": 0.3, "capacity_scale": 0.35, "disabled_emitters": []}, "medium": {"spawn_scale": 0.6, "capacity_scale": 0.65, "disabled_emitters": []}, "high": {"spawn_scale": 1.0, "capacity_scale": 1.0, "disabled_emitters": []}, "cinematic": {"spawn_scale": 1.5, "capacity_scale": 1.75, "disabled_emitters": []}, "mobile": {"spawn_scale": 0.3, "capacity_scale": 0.35, "disabled_emitters": []}}
+
+
+def _plan_conversion(plan, payload):
+    diagnostics = []
+    translate = _convert_unreal_effects if plan.provider == "unreal" else _convert_unity_effects
+    rows, version = translate(payload, diagnostics)
+    paths = [plan.reserve("tc.effect_system", _safe_effect_name(row["name"]), row["source_id"], suffix=True)
+             for row in rows]
+    plan.bind()
+    for path, row in zip(paths, rows):
+        values = normalize_effect_properties(row["properties"])
+        values["source_extensions"] = deepcopy(row["source_extensions"])
+        plan.document(path, EFFECT_SYSTEM_SCHEMA, values, _effect_references(values))
+    return EffectConversionReceipt(plan.provider, version, tuple(plan.ids.values()), tuple(diagnostics), plan.mapping)
 
 
 def _effect_references(values: Mapping[str, Any]) -> set[tuple[str, str]]:

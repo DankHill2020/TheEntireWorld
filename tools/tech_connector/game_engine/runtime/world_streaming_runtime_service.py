@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass, field
 import math
 from typing import Any, Mapping, Sequence
@@ -103,19 +104,35 @@ class WorldStreamingRuntime:
     def tick(self, sources: Sequence[StreamingSource], *, delta_seconds: float = 1 / 60) -> StreamingFrameReceipt:
         self.frame += 1
         ranked: list[tuple[int, float, str]] = []
+        forecasts = []
+        for source in sources:
+            if source.loading_range < 0 or not all(
+                math.isfinite(value) for value in (*source.position, *source.velocity, source.loading_range)
+            ):
+                continue
+            # Match native streaming. A jump beyond the loading radius in one
+            # frame invalidates the velocity estimate for that frame.
+            travel = math.hypot(*source.velocity) * delta_seconds
+            lead = self.preload_seconds if 0 <= travel <= source.loading_range else 0.0
+            predicted = (source.position[0] + source.velocity[0] * lead,
+                         source.position[1] + source.velocity[1] * lead)
+            forecasts.append((source, predicted))
         for cell in self.cells.values():
             cell.layers_loaded = all(self.data_layers.get(layer) in {"loaded", "activated"} for layer in cell.data_layers)
             if not cell.layers_loaded:
                 cell.requested = False
                 continue
             best: tuple[int, float] | None = None
-            for source in sources:
-                predicted = (source.position[0] + source.velocity[0] * self.preload_seconds,
-                             source.position[1] + source.velocity[1] * self.preload_seconds)
+            for source, predicted in forecasts:
                 distance = _distance_to_bounds(predicted, cell.bounds)
-                if distance <= source.loading_range:
-                    candidate = (-int(source.priority), distance)
-                    if best is None or candidate < best: best = candidate
+                if distance > source.loading_range:
+                    if (predicted == source.position or
+                            _distance_to_bounds(source.position, cell.bounds) > source.loading_range):
+                        continue
+                    distance = source.loading_range
+                candidate = (-int(source.priority), distance)
+                if best is None or candidate < best:
+                    best = candidate
             cell.requested = best is not None
             if best is not None:
                 cell.last_required_frame = self.frame
@@ -129,14 +146,46 @@ class WorldStreamingRuntime:
             selected.append(cell_id); selected_memory += cell.memory_mb
         selected_set = set(selected)
         loaded: list[str] = []; unloaded: list[str] = []
+        residents = [cell for cell in self.cells.values() if cell.resident]
+        resident_count = len(residents)
+        resident_memory = sum(cell.memory_mb for cell in residents)
+        eviction = sorted((cell for cell in residents if cell.cell_id not in selected_set),
+                          key=lambda cell: (cell.last_required_frame, cell.cell_id))
+
+        def evict(cell: StreamingCellState) -> None:
+            nonlocal resident_count, resident_memory
+            cell.resident = False
+            resident_count -= 1
+            resident_memory -= cell.memory_mb
+            unloaded.append(cell.cell_id)
+
+        # Keep hysteresis when there is room. A handoff may never exceed
+        # these hard residency budgets just to keep an older cell warm.
+        retained = []
+        for cell in eviction:
+            if self.frame - cell.last_required_frame > self.unload_hysteresis_frames:
+                evict(cell)
+            else:
+                retained.append(cell)
+        candidates = deque(retained)
+        while candidates and (resident_count > self.maximum_loaded_cells or resident_memory > self.memory_budget_mb):
+            evict(candidates.popleft())
         request_budget = self.maximum_requests
         for cell_id in selected:
             cell = self.cells[cell_id]
-            if not cell.resident and request_budget > 0:
-                cell.resident = True; loaded.append(cell_id); request_budget -= 1
-        for cell in self.cells.values():
-            if cell.resident and cell.cell_id not in selected_set and self.frame - cell.last_required_frame > self.unload_hysteresis_frames:
-                cell.resident = False; unloaded.append(cell.cell_id)
+            if cell.resident or request_budget <= 0:
+                continue
+            while (resident_count >= self.maximum_loaded_cells
+                   or resident_memory + cell.memory_mb > self.memory_budget_mb):
+                if not candidates:
+                    break
+                evict(candidates.popleft())
+            if resident_count < self.maximum_loaded_cells and resident_memory + cell.memory_mb <= self.memory_budget_mb:
+                cell.resident = True
+                resident_count += 1
+                resident_memory += cell.memory_mb
+                loaded.append(cell_id)
+                request_budget -= 1
         activated: list[str] = []; deactivated: list[str] = []
         for cell in self.cells.values():
             next_active = cell.resident and all(self.data_layers.get(layer) == "activated" for layer in cell.data_layers)

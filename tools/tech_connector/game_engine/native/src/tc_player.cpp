@@ -24,6 +24,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -34,6 +35,7 @@
 #include <mmsystem.h>
 #include <psapi.h>
 #include <shellapi.h>
+#include "tc_editor_preview.h"
 #elif defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__)
 #include <arpa/inet.h>
 #include <cerrno>
@@ -83,18 +85,25 @@ struct RootMotionClientEndpoint {
 
 struct Options {
     std::filesystem::path scene;
+    std::filesystem::path preview_frame;
+    std::string preview_stream;
     std::filesystem::path screenshot;
     std::filesystem::path log;
     std::filesystem::path verify_save_roundtrip;
     std::filesystem::path debug_snapshot;
+    std::filesystem::path vehicle_trace;
     std::filesystem::path debug_paused_screenshot;
     std::filesystem::path input_profile;
+    std::filesystem::path input_replay;
     std::filesystem::path audio_profile;
     std::filesystem::path save_dir;
     int frames{0};
     double soak_seconds{0.0};
     int screenshot_frame{2};
     int capture_every{0};
+    bool mesh_contacts{false};
+    bool all_mesh_frames{false};
+    mutable std::uint64_t logged_ground_track{};
     std::filesystem::path capture_directory;
     int break_frame{-1};
     std::optional<double> break_player_x;
@@ -186,8 +195,33 @@ Options parse_options(const std::vector<std::string>& args) {
                 options.option_error = "--soak-seconds requires a finite non-negative number.";
             }
         }
+        else if (value == "--preview-stream") {
+#if defined(_WIN32)
+            if(index+1<args.size())options.preview_stream=args[++index];
+            const auto& name=options.preview_stream;
+            constexpr std::string_view prefix="Local\\GardenPreview_";
+            if(!name.starts_with(prefix)||name.size()<=prefix.size()||name.size()>128||
+               name.find_first_not_of("0123456789abcdefABCDEF-",prefix.size())!=std::string::npos)
+                options.option_error="Invalid editor preview mapping.";
+#else
+            options.option_error="Live editor preview requires the Windows player.";
+#endif
+        }
+        else if (value == "--preview-frame") {
+#if defined(_WIN32)
+            if (index + 1 < args.size()) options.preview_frame = argument_path(args[++index]);
+            if (options.preview_frame.extension() != L".bmp")
+                options.option_error = "--preview-frame requires a .bmp output path.";
+#else
+            options.option_error = "Native frame preview requires the Windows renderer.";
+#endif
+        }
         else if (value == "--screenshot" && index + 1 < args.size()) options.screenshot = argument_path(args[++index]);
         else if (value == "--screenshot-frame" && index + 1 < args.size()) options.screenshot_frame = std::max(1, std::stoi(args[++index]));
+        else if (value == "--mesh-contacts" || value == "--mesh-contacts-all") {
+            options.mesh_contacts = true;
+            options.all_mesh_frames = value == "--mesh-contacts-all";
+        }
         else if (value == "--capture-every" && index + 1 < args.size()) options.capture_every = std::max(0,std::stoi(args[++index]));
         else if (value == "--capture-dir" && index + 1 < args.size()) options.capture_directory = argument_path(args[++index]);
         else if (value == "--break-frame" && index + 1 < args.size()) options.break_frame = std::max(1, std::stoi(args[++index]));
@@ -261,12 +295,14 @@ Options parse_options(const std::vector<std::string>& args) {
             options.log = tc::runtime::save_io_path(argument_path(args[++index]));
         else if (value == "--verify-save-roundtrip" && index + 1 < args.size())
             options.verify_save_roundtrip = tc::runtime::save_io_path(argument_path(args[++index]));
+        else if (value == "--vehicle-trace" && index + 1 < args.size()) options.vehicle_trace = argument_path(args[++index]);
         else if (value == "--debug-snapshot" && index + 1 < args.size()) options.debug_snapshot = argument_path(args[++index]);
         else if (value == "--debug-paused-screenshot" && index + 1 < args.size()) options.debug_paused_screenshot = argument_path(args[++index]);
         else if (value == "--input-profile" && index + 1 < args.size()) options.input_profile = argument_path(args[++index]);
         else if (value == "--audio-profile" && index + 1 < args.size()) options.audio_profile = argument_path(args[++index]);
         else if (value == "--save-dir" && index + 1 < args.size()) options.save_dir = argument_path(args[++index]);
         else if (value == "--headless") options.headless = true;
+        else if (value == "--input-replay" && index + 1 < args.size()) options.input_replay = argument_path(args[++index]);
         else if (value == "--scripted-input") options.scripted_input = true;
         else if (value == "--scripted-template-tasks") options.scripted_template_tasks = true;
         else if (value == "--scripted-ragdoll") options.scripted_ragdoll = true;
@@ -324,12 +360,28 @@ Options parse_options(const std::vector<std::string>& args) {
         else if (options.scene.empty() && !value.starts_with("--")) options.scene = argument_path(value);
         else if (value.starts_with("--")) options.option_error = "Unknown option '" + value + "'.";
     }
-    if(options.capture_every>0&&(options.capture_directory.empty()||options.headless))
-        options.option_error="Periodic frame capture requires a rendered player and --capture-dir.";
+    if(!options.preview_stream.empty() &&
+       (!options.preview_frame.empty()||options.window_width!=1280||options.window_height!=720))
+        options.option_error="The live preview requires a 1280 x 720 target and no screenshot output.";
+    if ((!options.preview_frame.empty()||!options.preview_stream.empty()) &&
+        (options.scene.empty() || options.pie || options.headless || options.renderer_capabilities ||
+         !options.screenshot.empty() || options.capture_every || options.frames || options.soak_seconds))
+        options.option_error = "Use --preview-frame <output.bmp> with --scene and no other run mode.";
+    if (options.mesh_contacts && (options.capture_every <= 0 || options.log.empty()))
+        options.option_error = "Mesh contact profiling requires --capture-every and --log.";
+    if (options.capture_every > 0 && (options.capture_directory.empty() ||
+        (options.headless && options.input_replay.empty())))
+        options.option_error = "Frame capture requires --capture-dir and a windowed player or input replay.";
+#if !defined(_WIN32)
+    if (options.headless && options.capture_every > 0)
+        options.option_error = "Offscreen rendered replays require the Windows player.";
+#endif
     if (options.benchmark_unsynced && (options.frames <= 0 || options.headless))
         options.option_error = "--benchmark-unsynced requires a finite windowed --frames run.";
     if (options.cpu_skinning_diagnostic && (options.frames <= 0 || options.headless))
         options.option_error = "--cpu-skinning-diagnostic requires a finite windowed --frames run.";
+    if (!options.input_replay.empty() && (!options.headless || options.soak_seconds > 0.0 || options.frames > 0))
+        options.option_error = "--input-replay requires --headless and defines its own frame count.";
     if (options.scripted_audio_restart && (options.frames < 3 || options.headless || options.log.empty()))
         options.option_error = "--scripted-audio-restart requires a windowed --frames run of at least 3 frames and --log.";
     if (options.scripted_dpi_change && (!options.scripted_input || options.headless || options.frames < 8))
@@ -446,6 +498,11 @@ void print_usage() {
         << "TC Player\n"
         << "Usage: tc_player --scene <file.tcruntime> [options]\n\n"
         << "  --headless                     Run without a window.\n"
+#if defined(_WIN32)
+        << "  --preview-stream <mapping>     Serve the live Garden viewport using shared memory and stdin.\n"
+        << "  --preview-frame <output.bmp>   Render the game camera without HUD, input, sound or a visible window.\n"
+#endif
+        << "  --input-replay <path>          Headless rows: frames x y jump interact [actions...] [aim_x=N aim_y=N].\n"
         << "  --frames <count>               Stop after a fixed number of frames.\n"
         << "  --soak-seconds <seconds>       Stop a windowed stability run after real elapsed time.\n"
         << "  --log <path>                   Write frame profiles and diagnostics.\n"
@@ -456,6 +513,7 @@ void print_usage() {
         << "  --save-dir <path>              Override the user save-game directory.\n"
         << "  --scripted-save-load           Exercise F5 save and F6 load in the window.\n"
         << "  --scripted-load-only           Exercise F6 load in a fresh player process.\n"
+        << "  --vehicle-trace <path>        Stream chassis, wheel and mesh measurements per headless tick.\n"
         << "  --debug-snapshot <path>       Write an F9 world-inspection JSON snapshot.\n"
         << "  --debug-paused-screenshot <path> Capture the paused in-app inspector.\n"
         << "  --scripted-input               Drive the windowed Player for acceptance testing.\n"
@@ -464,7 +522,8 @@ void print_usage() {
         << "  --scripted-dpi-change          Simulate a DPI change during scripted input.\n"
         << "  --scripted-load-then-save      Load an existing save, then save the restored state.\n"
         << "  --scripted-animation-baseline  Exercise all default locomotion directions and jump phases.\n"
-        << "  --capture-every N --capture-dir <path> Capture rendered BMP frames for animation review.\n"
+        << "  --mesh-contacts              Include skinned vertex distances to floor and box tops in --log on captures.\n"
+        << "  --capture-every N --capture-dir <path> Capture gameplay BMPs, including Windows headless input replays.\n"
         << "  --scripted-motion-demo         Exercise traversal, jump, and extended reverse travel.\n"
         << "  --scripted-reverse-into-canopy Probe reverse collision after the motion demo.\n"
         << "  --scripted-motion-soak         Repeat bounded movement and stance actions after the motion demo.\n"
@@ -548,6 +607,9 @@ bool socket_would_block() { return errno == EWOULDBLOCK || errno == EAGAIN; }
 #endif
 
 struct RootMotionNetworkProbe {
+    static constexpr std::size_t max_datagram = 4095U;
+    bool snapshot_failed{false};
+    bool trace_snapshots{false};
     TcSocket socket{tc_invalid_socket};
     bool socket_runtime_started{false};
     sockaddr_in target{};
@@ -715,7 +777,46 @@ struct RootMotionNetworkProbe {
                      static_cast<double>(transform.scale.y), static_cast<double>(transform.scale.z)})
                 mix_double(value);
         }
+        if (!world.fractures.pieces.empty()) {
+            std::ostringstream snapshot;
+            if (!tc::runtime::fracture::write_snapshot(world, snapshot)) return 0U;
+            for (const unsigned char byte : snapshot.str()) mix(byte);
+        }
         return hash;
+    }
+
+    bool configure_fractures(tc::runtime::World& world, const Options& options) {
+        if (world.fractures.pieces.empty() || socket == tc_invalid_socket) return true;
+        // The fracture stream owns its bindings and state. Relevancy despawns,
+        // scalar RPCs and scripted test mutations must never overwrite them.
+        if (session_token.empty() || !world.find_entity("Player") || !options.network_travel_scene.empty())
+            return false;
+        for (const auto& name : options.replicated_variables)
+            if (name.starts_with("fracture:")) return false;
+        for (const auto& [id, piece] : world.fractures.pieces) {
+            const auto name = world.name(id);
+            if (name == "Player" ||
+                std::find(options.replicated_entities.begin(), options.replicated_entities.end(), name) !=
+                    options.replicated_entities.end()) return false;
+        }
+        std::ostringstream initial;
+        if (!tc::runtime::fracture::write_snapshot(world, initial)) return false;
+        world.fractures.remote_authority = !server;
+        trace_snapshots = options.trace_graph;
+        return true;
+    }
+
+    void trace_fractures(const tc::runtime::World& world, int frame) const {
+        if (!trace_snapshots || world.fractures.pieces.empty()) return;
+        std::size_t released = 0, moving = 0;
+        for (const auto& [id, piece] : world.fractures.pieces) {
+            if (!piece.released) continue;
+            ++released;
+            const auto& v = world.rigid_bodies.at(id).velocity;
+            if (std::hypot(v.x, v.y, v.z) > 1.e-4) ++moving;
+        }
+        std::cout << "TC_FRACTURE_STATE frame=" << frame << " released=" << released << " moving=" << moving
+                  << " hash=" << replicated_state_hash(world, {}, {}) << '\n';
     }
 
     bool initialize(const Options& options, std::string& error) {
@@ -834,8 +935,16 @@ struct RootMotionNetworkProbe {
                     << entity_transform.scale.x << ' ' << entity_transform.scale.y << ' '
                     << entity_transform.scale.z;
         }
+        if (!tc::runtime::fracture::write_snapshot(world, payload)) {
+            snapshot_failed = true;
+            return;
+        }
         const auto text = authenticated_payload(payload.str());
-        if (text.empty()) return;
+        if (text.empty() || text.size() > max_datagram) {
+            snapshot_failed = true;
+            return;
+        }
+        trace_fractures(world, frame);
         for (const auto& endpoint : server_targets) {
             if (sendto(socket, text.data(), static_cast<int>(text.size()), 0,
                        reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != tc_socket_error)
@@ -847,7 +956,7 @@ struct RootMotionNetworkProbe {
                    const std::vector<std::string>& variable_names,
                    const std::vector<std::string>& entity_names) {
         if (server || socket == tc_invalid_socket) return;
-        std::array<char, 4096> buffer{};
+        std::array<char, max_datagram + 2> buffer{};
         while (true) {
             sockaddr_in source{};
             TcSocketLength source_length = sizeof(source);
@@ -858,14 +967,13 @@ struct RootMotionNetworkProbe {
                 if (socket_would_block()) break;
                 break;
             }
+            if (static_cast<std::size_t>(received) > max_datagram) continue;
             buffer[static_cast<std::size_t>(received)] = '\0';
             std::string authenticated;
             if (!unwrap_authenticated(
                     std::string_view(buffer.data(), static_cast<std::size_t>(received)),
                     authenticated))
                 continue;
-            peer = source;
-            peer_known = true;
             {
                 std::istringstream acknowledgement(authenticated);
                 std::string acknowledgement_schema;
@@ -900,6 +1008,7 @@ struct RootMotionNetworkProbe {
                 frame <= latest_frame || variable_count > 16U ||
                 !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
             if (received_travel_generation > applied_travel_generation) {
+                if (!world.fractures.pieces.empty()) continue;
                 pending_travel_generation = received_travel_generation;
                 pending_travel_scene_id = received_scene_id;
                 continue;
@@ -907,7 +1016,8 @@ struct RootMotionNetworkProbe {
             if (received_scene_id != world.scene_id) continue;
             std::vector<std::pair<std::string, double>> received_variables;
             received_variables.reserve(variable_count);
-            bool variables_valid = variable_count == variable_names.size();
+            if (variable_count != variable_names.size()) continue;
+            bool variables_valid = true;
             for (std::size_t index = 0U; index < variable_count; ++index) {
                 std::string name;
                 double value = 0.0;
@@ -963,7 +1073,11 @@ struct RootMotionNetworkProbe {
                 }
                 received_entities.push_back(std::move(snapshot));
             }
-            if (!entities_valid || received_entities.size() != entity_count) continue;
+            if (!entities_valid || received_entities.size() != entity_count ||
+                !tc::runtime::fracture::apply_snapshot(world, packet, latest_frame < 0)) continue;
+            peer = source;
+            peer_known = true;
+            trace_fractures(world, frame);
             const double dx = transform.position.x - x;
             const double dy = transform.position.y - y;
             const double dz = transform.position.z - z;
@@ -1176,6 +1290,93 @@ int print_renderer_capabilities(const Options& options) {
     return capabilities.available ? 0 : 4;
 }
 
+void append_mesh_contact(std::ostream& stream, const tc::runtime::MeshContactSummary& sample) {
+    stream << ",\"mesh_contact\":{\"sections\":" << sample.sections
+           << ",\"vertices\":" << sample.vertices << ",\"supported_vertices\":" << sample.supported_vertices
+           << ",\"contact_vertices\":" << sample.contact_vertices
+           << ",\"penetrating_vertices\":" << sample.penetrating_vertices
+           << ",\"tolerance_m\":" << sample.tolerance_m;
+    if (sample.supported_vertices) {
+        const auto& p = sample.worst_point;
+        const auto& origin = sample.support_position;
+        stream << ",\"min_clearance_m\":" << sample.min_clearance_m
+               << ",\"max_penetration_m\":" << std::max(0.0, -sample.min_clearance_m)
+               << ",\"support_id\":" << sample.support_id
+               << ",\"support_position\":[" << origin.x << ',' << origin.y << ',' << origin.z << ']'
+               << ",\"worst_point\":[" << p.x << ',' << p.y << ',' << p.z << ']';
+    } else {
+        stream << ",\"min_clearance_m\":null,\"max_penetration_m\":null,"
+                  "\"support_id\":null,\"support_position\":null,\"worst_point\":null";
+    }
+    stream << ",\"worst_joint\":";
+    append_json_string(stream, sample.worst_joint);
+    stream << ",\"joint_min_m\":{";
+    bool first = true;
+    for (const auto& [joint, distance] : sample.joint_min_m) {
+        if (!first) stream << ',';
+        first = false;
+        append_json_string(stream, joint);
+        stream << ':' << distance;
+    }
+    stream << "}}";
+}
+
+void append_ground_tracks(std::ostream& out, const Options& options, const tc::runtime::World& world) {
+    if (world.ground_surfaces.empty() && world.ground_tracks.empty()) return;
+    if (world.ground_track_sequence < options.logged_ground_track) options.logged_ground_track = 0;
+    out << ",\"ground_track_count\":" << world.ground_tracks.size()
+        << ",\"ground_track_sequence\":" << world.ground_track_sequence << ",\"new_ground_tracks\":[";
+    constexpr const char* kinds[]{"dry", "mud", "dirt", "snow", "ice", "wet_paint", "sand"};
+    constexpr const char* shapes[]{"left_foot", "right_foot", "tire"};
+    bool first = true;
+    auto it = world.ground_tracks.end();
+    while (it != world.ground_tracks.begin() && std::prev(it)->sequence > options.logged_ground_track) --it;
+    for (; it != world.ground_tracks.end(); ++it) {
+        const auto& mark = *it;
+        if (!first) out << ',';
+        first = false;
+        out << "{\"sequence\":" << mark.sequence << ",\"source\":" << mark.source
+            << ",\"receiver\":" << mark.receiver << ",\"surface\":\"" << kinds[static_cast<unsigned>(mark.kind)]
+            << "\",\"shape\":\"" << shapes[static_cast<unsigned>(mark.shape)] << "\",\"transfer\":"
+            << (mark.transfer ? "true" : "false") << ",\"receiver_name\":";
+        append_json_string(out, world.name(mark.receiver));
+        out << ",\"center\":[" << mark.center.x << ',' << mark.center.y << ',' << mark.center.z
+            << "],\"normal\":[" << mark.normal.x << ',' << mark.normal.y << ',' << mark.normal.z
+            << "],\"forward\":[" << mark.forward.x << ',' << mark.forward.y << ',' << mark.forward.z
+            << "],\"width\":" << mark.width << ",\"length\":" << mark.length
+            << ",\"depth_m\":" << mark.depth_m << ",\"opacity\":" << mark.opacity
+            << ",\"lifetime\":" << mark.lifetime << ",\"slip\":" << mark.slip << '}';
+    }
+    out << ']';
+    options.logged_ground_track = world.ground_track_sequence;
+}
+
+void record_water(std::ostream& out, const Runtime& runtime, int frame, bool profile) {
+    bool first=true;
+    for (const auto& water:runtime.water_contacts()) {
+        const auto& world=runtime.world();
+        const auto pose=world.transforms.find(water.body);
+        if (pose==world.transforms.end()) continue;
+        const auto waves=world.water_ripples.find(water.surface);
+        const auto& position=pose->second.position;
+        if(profile) out << (first?",\"water_contacts\":[":",");
+        else out << "TC_WATER ";
+        first=false;
+        out << "{\"frame\":" << frame+1 << ",\"seconds\":" << world.environment_seconds
+                  << ",\"body\":";
+        append_json_string(out,world.name(water.body));
+        out << ",\"surface\":";
+        append_json_string(out,world.name(water.surface));
+        out << ",\"position\":[" << position.x << ',' << position.y << ',' << position.z
+                  << "],\"surface_y\":" << water.surface_y << ",\"submerged\":" << water.submerged
+                  << ",\"displaced_m3\":" << water.displaced_m3 << ",\"lift_newtons\":" << water.lift_newtons
+                  << ",\"relative_speed_m_s\":" << water.relative_speed << ",\"wake_count\":"
+                  << (waves==world.water_ripples.end()?0:waves->second.size()) << '}';
+        if(!profile) out << '\n';
+    }
+    if(profile && !first) out << ']';
+}
+
 void append_profile(const Options& options, const Runtime& runtime, int frame,
                     const tc::runtime::GpuRenderer* gpu = nullptr, double frame_interval_ms = 0.0,
                     double simulation_delta_seconds = 0.0, double render_wall_ms = 0.0) {
@@ -1209,6 +1410,7 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
            << ",\"physics_collision_ms\":" << profile.physics_collision_ms
            << ",\"physics_joint_iterations\":" << profile.physics_joint_iterations
            << ",\"maximum_joint_position_error\":" << profile.maximum_joint_position_error
+           << ",\"meters_per_world_unit\":" << runtime.world().simulation_settings.meters_per_world_unit
            << ",\"entities\":" << profile.entities
            << ",\"draw_calls\":" << profile.draw_calls
            << ",\"broadphase_pairs\":" << profile.broadphase_pairs
@@ -1247,17 +1449,32 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
             const auto skeleton = runtime.world().skeletons.find(active->second.skeleton_id);
             if (skeleton != runtime.world().skeletons.end()) {
                 stream << ",\"ankle_model_positions\":{";
+                // Imported rigs can namespace the same canonical joint. Don't
+                // silently sample a different limb when names are ambiguous.
+                const auto& joints = skeleton->second.joints;
+                const auto find_joint = [&](std::string_view name) {
+                    auto match = joints.end();
+                    for (auto it = joints.begin(); it != joints.end(); ++it) {
+                        std::string_view leaf = it->name;
+                        const auto split = leaf.find_last_of(":|");
+                        if (split != std::string_view::npos) leaf.remove_prefix(split + 1);
+                        if (leaf.substr(0, 3) == "tc_") leaf.remove_prefix(3);
+                        if (leaf != name) continue;
+                        if (match != joints.end()) return joints.end();
+                        match = it;
+                    }
+                    return match;
+                };
                 bool first_ankle = true;
                 for (const auto name : {"l_ankle", "r_ankle"}) {
-                    const auto joint = std::find_if(skeleton->second.joints.begin(), skeleton->second.joints.end(),
-                        [name](const auto& item) { return item.name == name || item.name == std::string("tc_")+name; });
-                    if (joint == skeleton->second.joints.end()) continue;
+                    const auto joint = find_joint(name);
+                    if (joint == joints.end()) continue;
                     if (!first_ankle) stream << ',';
                     first_ankle = false;
                     append_json_string(stream, name);
                     stream << ":[" << joint->world[12] << ',' << joint->world[13] << ',' << joint->world[14] << ']';
                 }
-                const auto hips=std::find_if(skeleton->second.joints.begin(),skeleton->second.joints.end(),[](const auto& item){return item.name=="tc_hips";});
+                const auto hips = find_joint("hips");
                 stream << '}';
                 if(hips!=skeleton->second.joints.end())stream << ",\"pelvis_world_y\":" << hips->world[13]*found->second.scale.y+found->second.position.y;
                 stream << ",\"player_visual_scale\":[" << found->second.scale.x << ','
@@ -1276,11 +1493,181 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
     stream << ",\"locomotion_world_heading_degrees\":" << runtime.locomotion_heading_degrees();
     stream << ",\"animation_time_seconds\":" << runtime.animation_time_seconds()
            << ",\"animation_playback_speed\":" << runtime.animation_playback_speed();
+    const tc::runtime::MeshContactReport* contacts = nullptr;
+#if defined(_WIN32)
+    if (gpu && options.mesh_contacts) contacts = gpu->mesh_contacts();
+#endif
+    if (contacts) stream << ",\"mesh_contact_ms\":" << contacts->elapsed_ms;
+    stream << ",\"character_motion\":[";
+    bool first_actor = true;
+    for (const auto& actor : runtime.character_playback()) {
+        if (!first_actor) stream << ',';
+        first_actor = false;
+        stream << "{\"actor_id\":" << actor.actor_id << ",\"clip\":";
+        append_json_string(stream, actor.clip);
+        stream << ",\"pose\":";
+        append_json_string(stream, actor.skeleton_id);
+        if (contacts) {
+            const auto pose = contacts->poses.find(actor.skeleton_id);
+            if (pose != contacts->poses.end()) append_mesh_contact(stream, pose->second);
+        }
+        const auto& world = runtime.world();
+        if (const auto face = world.facial_poses.find(actor.skeleton_id);
+            face != world.facial_poses.end() && face->second.actor == actor.actor_id) {
+            stream << ",\"face_lod\":" << face->second.lod_level << ",\"face_controls\":[";
+            const auto& controls = face->second.controls;
+            for (std::size_t i = 0; i < controls.size() && i < world.facial_controls.size(); ++i) {
+                if (i) stream << ',';
+                stream << '[';
+                append_json_string(stream, world.facial_controls[i].rig_id);
+                stream << ',';
+                append_json_string(stream, world.facial_controls[i].id);
+                stream << ',' << controls[i] << ']';
+            }
+            stream << ']';
+        }
+        if (const auto* walk = runtime.crowd_navigation(actor.actor_id)) {
+            const auto origin = world.transforms.find(actor.actor_id);
+            const auto target = world.transforms.find(walk->target);
+            if (origin != world.transforms.end() && target != world.transforms.end()) {
+                const auto& p = origin->second.position;
+                const auto& g = walk->goal_position;
+                stream << ",\"navigation\":{\"position\":[" << p.x << ',' << p.z
+                       << "],\"goal\":[" << g.x << ',' << g.z << "],\"radius\":" << walk->radius
+                       << ",\"height\":" << p.y << ",\"goal_height\":" << g.y
+                       << ",\"follows_terrain\":" << (walk->follows_terrain ? "true" : "false")
+                       << ",\"ground_height\":" << walk->ground_height
+                       << ",\"ground_offset\":" << walk->ground_offset
+                       << ",\"slope_degrees\":" << walk->slope_degrees
+                       << ",\"agent_height\":" << walk->agent_height;
+                if (walk->follows_terrain) {
+                    const auto xyz = [&](const auto& v){ stream << '[' << v.x << ',' << v.y << ',' << v.z << ']'; };
+                    stream << ",\"support_id\":" << walk->support_id << ",\"support\":";
+                    append_json_string(stream, walk->support_id ? world.name(walk->support_id) : "");
+                    stream << ",\"carried_distance\":" << walk->carried_distance << ",\"support_local_position\":";
+                    xyz(walk->support_local_position);
+                    if (walk->waiting_for_deck) stream << ",\"waiting_for_deck\":true";
+                    if (walk->moving_ground_goal)
+                        stream << ",\"terrain_goal_height\":" << walk->authored_height;
+                    if (walk->support_id && world.rigid_bodies.contains(walk->support_id) &&
+                        world.rigid_bodies.at(walk->support_id).shuttle) {
+                        stream << ",\"shuttle_position\":";
+                        xyz(world.transforms.at(walk->support_id).position);
+                    }
+                    if (walk->goal_platform && world.transforms.contains(walk->goal_platform)) {
+                        const auto& platform=world.transforms.at(walk->goal_platform);
+                        stream << ",\"goal_platform\":";
+                        append_json_string(stream,world.name(walk->goal_platform));
+                        stream << ",\"goal_local_position\":";
+                        xyz(walk->goal_local_position);
+                        stream << ",\"initial_platform_position\":";
+                        xyz(walk->initial_platform.position);
+                        stream << ",\"initial_platform_yaw\":" << walk->initial_platform.rotation.y
+                               << ",\"platform_yaw\":" << platform.rotation.y << ",\"platform_position\":";
+                        xyz(platform.position);
+                        stream << ",\"platform_rotation\":";
+                        xyz(platform.rotation);
+                        stream << ",\"initial_platform_rotation\":";
+                        xyz(walk->initial_platform.rotation);
+                    }
+                }
+                stream << ",\"plans\":" << walk->path_plans
+                       << ",\"avoidance_steps\":" << walk->avoidance_steps
+                       << ",\"arrived\":" << (walk->arrived ? "true" : "false")
+                       << ",\"failed\":" << (walk->failed ? "true" : "false") << '}';
+            }
+        }
+        if (const auto* body = runtime.ragdoll_diagnostic(actor.skeleton_id, actor.actor_id)) {
+            using Phase = tc::runtime::RagdollPhase;
+            const char* phase = "unknown";
+            switch (body->phase) {
+            case Phase::active: phase = "active"; break;
+            case Phase::entering: phase = "entering"; break;
+            case Phase::ragdoll: phase = "ragdoll"; break;
+            case Phase::recovering: phase = "recovering"; break;
+            case Phase::getting_up: phase = "getting_up"; break;
+            }
+            stream << ",\"ragdoll\":{\"phase\":\"" << phase << "\",\"blend\":" << body->effective_physics_blend
+                   << ",\"locked\":" << (body->movement_locked ? "true" : "false")
+                   << ",\"face_up\":" << (body->face_up ? "true" : "false")
+                   << ",\"procedural\":" << (body->procedural_get_up ? "true" : "false");
+            if (!body->selected_get_up_clip.empty()) {
+                stream << ",\"get_up_clip\":";
+                append_json_string(stream, body->selected_get_up_clip);
+            }
+            if (const auto height = runtime.stand_up_height_ratio(*body))
+                stream << ",\"standing_height_ratio\":" << *height;
+            stream << '}';
+        }
+        if (actor.terrain_controller)
+            stream << ",\"grounded\":" << (actor.grounded ? "true" : "false")
+                   << ",\"soles_fitted\":" << (actor.soles_fitted ? "true" : "false");
+        stream << ",\"time_seconds\":" << actor.time_seconds
+               << ",\"playback_speed\":" << (actor.playing ? actor.playback_speed : 0.0)
+               << ",\"playing\":" << (actor.playing ? "true" : "false") << ",\"markers\":[";
+        for (std::size_t i = 0; i < actor.markers.size(); ++i) {
+            if (i) stream << ',';
+            append_json_string(stream, actor.markers[i]);
+        }
+        stream << "]}";
+    }
+    stream << ']';
+    append_ground_tracks(stream, options, runtime.world());
+    const auto& fx = runtime.world().fx_stats;
+    if (fx.systems) {
+        stream << ",\"effects\":{\"systems\":" << fx.systems << ",\"active\":" << fx.active
+               << ",\"accepted\":" << fx.accepted << ",\"rejected\":" << fx.rejected
+               << ",\"spawned\":" << fx.spawned << ",\"dropped\":" << fx.dropped
+               << ",\"render_overflow\":" << fx.render_overflow << ",\"live\":" << fx.live
+               << ",\"buffer_bytes\":" << fx.bytes << ",\"simulation_ms\":" << fx.simulation_ms
+               << ",\"render_entries\":" << runtime.world().fx_particles.size();
+        if (!runtime.world().fx_particles.empty()) {
+            const auto& first = runtime.world().fx_particles.front();
+            stream << ",\"sample_instance\":" << first.instance
+                   << ",\"sample_position\":[" << first.position.x << ',' << first.position.y
+                   << ',' << first.position.z << ']';
+        }
+        stream << ",\"traces\":[";
+        bool comma = false;
+        for (const auto& trace : runtime.world().fx_traces) {
+            if (comma) stream << ',';
+            comma = true;
+            const auto& ev = trace.event;
+            stream << "{\"event\":"; append_json_string(stream, ev.id);
+            stream << ",\"source\":"; append_json_string(stream, ev.source);
+            stream << ",\"target\":"; append_json_string(stream, ev.target);
+            stream << ",\"surface\":"; append_json_string(stream, ev.surface);
+            stream << ",\"material\":"; append_json_string(stream, ev.material);
+            stream << ",\"system\":"; append_json_string(stream, trace.system);
+            stream << ",\"result\":"; append_json_string(stream, trace.result);
+            stream << ",\"point\":[" << ev.point.x << ',' << ev.point.y << ',' << ev.point.z
+                   << "],\"normal\":[" << ev.normal.x << ',' << ev.normal.y << ',' << ev.normal.z
+                   << "],\"impulse\":" << ev.impulse << ",\"tick\":" << trace.tick
+                   << ",\"seed\":" << trace.seed << ",\"instance\":" << trace.instance
+                   << ",\"spawned\":" << trace.spawned << ",\"dropped\":" << trace.dropped
+                   << ",\"submitted\":" << trace.submitted << '}';
+        }
+        stream << "]}";
+    }
     stream << ",\"sole_contacts\":[";
     bool first_sole=true;
     for(const auto& sole:runtime.foot_contacts()){
         if(!first_sole)stream << ',';first_sole=false;
         stream << "{\"side\":";append_json_string(stream,sole.side);
+        stream << ",\"actor_id\":" << sole.actor_id << ",\"plant_serial\":" << sole.plant_serial;
+        if (sole.support_id || sole.support_static) {
+            stream << ",\"support_id\":" << sole.support_id
+                   << ",\"support_static\":" << (sole.support_static ? "true" : "false");
+        }
+        if (sole.support_deforming) {
+            stream << ",\"support_deforming\":true";
+            if (sole.support_deformation_y)
+                stream << ",\"support_deformation_y\":" << *sole.support_deformation_y;
+        }
+        if (sole.support_local_center) {
+            const auto& center = *sole.support_local_center;
+            stream << ",\"support_local_center\":[" << center.x << ',' << center.y << ',' << center.z << ']';
+        }
         stream << ",\"vertices\":" << sole.sole_vertices << ",\"center\":[" << sole.sole_center.x << ',' << sole.sole_center.y << ',' << sole.sole_center.z << ']'
                << ",\"minimum_gap\":" << sole.minimum_gap << ",\"maximum_gap\":" << sole.maximum_gap << ",\"planted\":" << (sole.planted?"true":"false") << ",\"maximum_penetration\":" << sole.maximum_penetration << ",\"maximum_vertex_speed\":" << sole.maximum_vertex_speed << ",\"reach_limit\":" << sole.reach_limit << ",\"pelvis_drop\":" << sole.pelvis_drop << ",\"ik_correction\":" << sole.correction << '}';
     }
@@ -1294,6 +1681,7 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
     }
     stream << ']';
     if (gpu && gpu->ready()) {
+        if(options.trace_graph) record_water(stream,runtime,frame,true);
         const auto render = gpu->profile();
         const auto adapter = gpu->adapter_info();
         const auto backend = gpu->backend();
@@ -1304,7 +1692,8 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
             : backend == tc::runtime::RenderBackend::null_backend ? "null" : "automatic";
         stream << ",\"renderer_backend\":";
         append_json_string(stream, backend_name);
-        stream << ",\"gpu_ms\":" << render.gpu_ms
+        stream << ",\"fx_draws\":" << render.fx_draws << ",\"fx_particles\":" << render.fx_particles
+               << ",\"gpu_ms\":" << render.gpu_ms
                << ",\"present_wall_ms\":" << render.present_wall_ms
                << ",\"cpu_skin_wall_ms\":" << render.cpu_skin_wall_ms
                << ",\"shadow_wall_ms\":" << render.shadow_wall_ms
@@ -1333,6 +1722,10 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
                << ",\"cpu_skinned_draws\":" << render.cpu_skinned_draws
                << ",\"gpu_skin_stream_sets\":" << render.gpu_skin_stream_sets
                << ",\"gpu_skin_palette_sets\":" << render.gpu_skin_palette_sets
+               << ",\"fiber_instances\":" << render.fiber_instances
+               << ",\"fiber_fallbacks\":" << render.fiber_fallbacks
+               << ",\"fiber_culled\":" << render.fiber_culled
+               << ",\"fiber_uploads\":" << render.fiber_uploads
                << ",\"submitted_geometry_draws\":" << render.submitted_geometry_draws
                << ",\"submitted_shadow_draws\":" << render.submitted_shadow_draws
                << ",\"transparent_draws\":" << render.transparent_draws
@@ -1379,7 +1772,239 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
     stream << "}\n";
 }
 
-bool write_debug_snapshot(const Options& options, const Runtime& runtime, int frame) {
+// Optional measurements for headless input replays only. The first sample
+// is frame zero before input. Every subsequent sample follows a world tick.
+// The runtime periodically prunes old events. Keep absolute sequence numbers
+// for the replay, trace and live player so a trim never silences later events.
+std::size_t event_count(const Runtime& runtime) {
+    return runtime.profile().event_log_pruned + runtime.world().events.size();
+}
+
+const std::string* next_player_event(const Runtime& runtime, std::size_t& cursor) {
+    const auto start = runtime.profile().event_log_pruned;
+    const auto end = event_count(runtime);
+    if (cursor < start || cursor > end) cursor = start;
+    if (cursor == end) return nullptr;
+    return &runtime.world().events[cursor++ - start];
+}
+
+// Stream only on request. A long take with many vehicles should not retain
+// wheel histories in the player. Measure the driven mesh separately from the solver.
+void write_vehicle_sample(std::ostream& out, const Runtime& runtime, EntityId id, int frame) {
+    const auto& world = runtime.world();
+    const auto& transform = world.transforms.at(id);
+    const auto vector = [&out](const auto& v) {
+        out << '[' << v.x << ',' << v.y << ',' << v.z << ']';
+    };
+    const auto previous_precision = out.precision();
+    out << std::setprecision(16) << "{\"frame\":" << frame << ",\"chassis\":";
+    append_json_string(out, world.name(id));
+    out << ",\"position\":";
+    vector(transform.position);
+    out << ",\"rotation\":";
+    vector(transform.rotation);
+    const auto& rig = world.vehicle_rigs.at(id);
+    if (rig.linkage) out << ",\"steering\":" << rig.steering;
+    if (rig.drivetrain) {
+        out << ",\"throttle\":" << rig.throttle << ",\"brake\":" << rig.brake
+            << ",\"handbrake\":" << rig.handbrake << ",\"step_seconds\":" << rig.step_seconds
+            << ",\"gearbox\":{"
+            << "\"gear\":" << rig.gearbox.gear
+            << ",\"rpm\":" << rig.gearbox.rpm
+            << ",\"shift_remaining\":" << rig.gearbox.shift_remaining
+            << ",\"mean_omega\":" << rig.gearbox.mean_omega
+            << ",\"output_torque\":" << rig.gearbox.output_torque
+            << ",\"raw_output_torque\":" << rig.gearbox.raw_output_torque
+            << ",\"traction_before\":" << rig.gearbox.traction_before
+            << ",\"traction_multiplier\":" << rig.gearbox.traction_multiplier
+            << ",\"traction_slip\":" << rig.gearbox.traction_slip << '}';
+    }
+    const auto mesh_state = [&](EntityId entity) {
+        const auto& mesh = world.transforms.at(entity);
+        out << "\"mesh_binding\":";
+        append_json_string(out, world.name(entity));
+        out << ",\"mesh_position\":";
+        vector(mesh.position);
+        out << ",\"mesh_rotation\":";
+        vector(mesh.rotation);
+        out << ",\"mesh_scale\":";
+        vector(mesh.scale);
+    };
+    out << ",\"wheels\":[";
+    bool first = true;
+    for (const auto& wheel : rig.wheels) {
+        if (!first) out << ',';
+        first = false;
+        out << "{\"wheel_id\":";
+        append_json_string(out, wheel.wheel_id);
+        out << ",\"mount_world\":";
+        vector(wheel.mount_world);
+        out << ",\"center_world\":";
+        vector(wheel.center_world);
+        out << ",\"grounded\":" << (wheel.grounded ? "true" : "false")
+            << ",\"contact_entity\":" << wheel.contact_entity << ",\"contact_point\":";
+        vector(wheel.contact_point);
+        out << ",\"contact_normal\":";
+        vector(wheel.contact_normal);
+        out << ",\"radius\":" << wheel.radius << ",\"suspension_length\":" << wheel.suspension_length
+            << ",\"compression\":" << wheel.compression << ",\"suspension_force\":" << wheel.suspension_force
+            << ",\"drive_force\":" << wheel.drive_force << ",\"brake_force\":" << wheel.brake_force
+            << ",\"steering_angle\":" << wheel.steering_angle << ",\"spin_angle\":" << wheel.spin_angle
+            << ",\"angular_velocity\":" << wheel.angular_velocity;
+        if (wheel.radial_stiffness > 0.)
+            out << ",\"deflection\":" << wheel.deflection << ",\"force_radius\":" << wheel.force_radius;
+        if (!world.ground_surfaces.empty()) {
+            out << ",\"ground_grip\":" << wheel.ground_grip << ",\"force_surface\":";
+            append_json_string(out, wheel.force_ground ? world.name(wheel.force_ground) : "");
+        }
+        if (wheel.pressure_kpa > 0.)
+            out << ",\"pressure_kpa\":" << wheel.pressure_kpa
+                << ",\"force_load_n\":" << wheel.footprint.load
+                << ",\"patch_hits\":" << wheel.patch_hits << ",\"force_patch_hits\":" << wheel.force_patch_hits
+                << ",\"patch_width_m\":" << wheel.footprint.width << ",\"patch_length_m\":" << wheel.footprint.length
+                << ",\"patch_area_m2\":" << wheel.footprint.area;
+        if (rig.abs) out << ",\"abs_pressure\":" << wheel.abs_pressure
+                         << ",\"abs_input_pressure\":" << wheel.abs_input_pressure;
+        if (rig.linkage) out << ",\"camber\":" << wheel.camber;
+        if (rig.drivetrain) {
+            out << ",\"tire\":{"
+                << "\"input_omega\":" << wheel.tire.input_omega
+                << ",\"omega\":" << wheel.tire.omega
+                << ",\"free_omega\":" << wheel.tire.free_omega
+                << ",\"lock_torque\":" << wheel.tire.lock_torque
+                << ",\"drive_torque\":" << wheel.tire.drive_torque
+                << ",\"brake_torque\":" << wheel.tire.brake_torque
+                << ",\"slip_ratio\":" << wheel.tire.slip_ratio
+                << ",\"slip_angle\":" << wheel.tire.slip_angle
+                << ",\"longitudinal_force\":" << wheel.tire.longitudinal_force
+                << ",\"lateral_force\":" << wheel.tire.lateral_force
+                << ",\"longitudinal_speed\":" << wheel.tire.longitudinal_speed
+                << ",\"lateral_speed\":" << wheel.tire.lateral_speed
+                << ",\"normal_load\":" << wheel.tire.normal_load
+                << ",\"camber\":" << wheel.tire.camber << '}';
+        }
+        if (wheel.mesh_entity) {
+            out << ',';
+            mesh_state(wheel.mesh_entity);
+        }
+        if (rig.linkage) {
+            out << ",\"rack_offset\":" << wheel.rack_offset << ",\"links\":{";
+            bool first_link = true;
+            for (const auto& link : wheel.links) {
+                if (!link.mesh_entity) continue;
+                if (!first_link) out << ',';
+                first_link = false;
+                append_json_string(out, tc::runtime::VehicleLink::names[link.kind]);
+                out << ":{";
+                mesh_state(link.mesh_entity);
+                out << '}';
+            }
+            out << '}';
+        }
+        out << '}';
+    }
+    out << "]}" << std::setprecision(previous_precision);
+}
+
+struct ReplayTracks {
+    struct Sample {
+        tc::runtime::WorldVector3 position;
+        float yaw;
+        EntityId support;
+    };
+    struct Track {
+        EntityId entity;
+        std::vector<Sample> samples;
+    };
+    std::vector<Track> tracks;
+    std::vector<std::size_t> event_counts;
+    bool complete{true};
+
+    void begin(const Runtime& runtime, int frames) {
+        // The input parser bounds replay duration, including five-minute matches. Never grow
+        // the sample buffer with the number of actors in a large level.
+        const auto& world = runtime.world();
+        for (const auto id : world.entities()) {
+            const auto role = world.roles.find(id);
+            const bool player = role != world.roles.end() &&
+                (role->second == "player" || role->second == "player_vehicle");
+            const auto camera = world.cameras.find(id);
+            if (!player && (camera == world.cameras.end() || !camera->second.active)) continue;
+            if (tracks.size() >= 8U) { complete = false; break; }
+            tracks.push_back({id, {}});
+            tracks.back().samples.reserve(frames + 1);
+        }
+        event_counts.reserve(frames + 1);
+        capture(runtime);
+    }
+
+    void capture(const Runtime& runtime) {
+        event_counts.push_back(event_count(runtime));
+        for (auto& track : tracks) {
+            const auto id = track.entity;
+            const auto it = runtime.world().transforms.find(id);
+            if (it == runtime.world().transforms.end()) { complete = false; continue; }
+            EntityId support = 0;
+            for (const auto& hit : runtime.physics_contacts()) {
+                if (hit.trigger) continue;
+                // Normals point from first to second, as in character support.
+                if (hit.first == id && hit.normal.y < -0.45) { support = hit.second; break; }
+                if (hit.second == id && hit.normal.y > 0.45) { support = hit.first; break; }
+            }
+            // The terrain controller can settle exactly on the surface,
+            // leaving no penetration to report in the final physics step.
+            const auto collider = runtime.world().colliders.find(id);
+            if (!support && collider != runtime.world().colliders.end() &&
+                collider->second.shape == tc::runtime::ColliderShape::capsule &&
+                (collider->second.world_up || (it->second.rotation.x == 0 && it->second.rotation.z == 0))) {
+                const auto& c = collider->second;
+                const auto& scale = it->second.scale;
+                auto foot = it->second.position;
+                const double vertical_scale = c.world_up ? 1.0 : std::abs(scale.y);
+                const double radial_scale = c.world_up ? 1.0 : std::max(std::abs(scale.x), std::abs(scale.z));
+                foot.y += (c.center_offset.y - c.half_height) * vertical_scale - c.radius * radial_scale;
+                foot.y += 0.02;
+                tc::runtime::PhysicsRayHit hit{};
+                if (c.center_offset.x == 0 && c.center_offset.z == 0 &&
+                    runtime.raycast(foot, {0, -1, 0}, 0.05, hit, c.mask, id, true) && hit.normal.y > 0.45)
+                    support = hit.entity;
+            }
+            track.samples.push_back({it->second.position, it->second.rotation.y, support});
+        }
+    }
+
+    void write(std::ostream& stream) const {
+        if (event_counts.empty()) return;
+        stream << ",\"replay\":{\"complete\":" << (complete ? "true" : "false")
+               << ",\"fields\":[\"x\",\"y\",\"z\",\"yaw\",\"support_id\"],\"event_counts\":[";
+        bool first = true;
+        for (const auto count : event_counts) {
+            if (!first) stream << ',';
+            first = false;
+            stream << count;
+        }
+        stream << "],\"tracks\":[";
+        first = true;
+        for (const auto& track : tracks) {
+            if (!first) stream << ',';
+            first = false;
+            stream << "{\"id\":" << track.entity << ",\"samples\":[";
+            bool first_point = true;
+            for (const auto& sample : track.samples) {
+                if (!first_point) stream << ',';
+                first_point = false;
+                const auto& p = sample.position;
+                stream << '[' << p.x << ',' << p.y << ',' << p.z << ','
+                       << sample.yaw << ',' << sample.support << ']';
+            }
+            stream << "]}";
+        }
+        stream << "]}";
+    }
+};
+
+bool write_debug_snapshot(const Options& options, const Runtime& runtime, int frame,
+                          const ReplayTracks* replay = nullptr) {
     const auto path = options.debug_snapshot.empty() ? options.scene.parent_path() / "debug-snapshot.json" : options.debug_snapshot;
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output) return false;
@@ -1422,11 +2047,32 @@ bool write_debug_snapshot(const Options& options, const Runtime& runtime, int fr
         append_json_string(output, runtime.world().name(entity));
         if (const auto found = runtime.world().transforms.find(entity); found != runtime.world().transforms.end()) {
             output << ",\"position\":[" << found->second.position.x << ',' << found->second.position.y
-                   << ',' << found->second.position.z << ']';
+                   << ',' << found->second.position.z << ']'
+                   << ",\"rotation\":[" << found->second.rotation.x << ',' << found->second.rotation.y
+                   << ',' << found->second.rotation.z << ']';
+        }
+        if (runtime.world().vehicle_rigs.contains(entity)) {
+            output << ",\"vehicle\":";
+            write_vehicle_sample(output, runtime, entity, frame);
         }
         output << '}';
     }
-    output << "]}\n";
+    output << "],\"hud_text\":";
+    append_json_string(output, runtime.world().hud_text);
+    output << ",\"hud_widgets\":[";
+    first = true;
+    for (const auto& widget : runtime.world().ui_widgets) {
+        if (!first) output << ',';
+        first = false;
+        output << "{\"id\":";
+        append_json_string(output, widget.id);
+        output << ",\"text\":";
+        append_json_string(output, widget.text);
+        output << '}';
+    }
+    output << ']';
+    if (replay) replay->write(output);
+    output << "}\n";
     return bool(output);
 }
 
@@ -1473,7 +2119,104 @@ void append_audio_restart_result(const Options& options, std::string_view phase,
            << "}\n";
 }
 
+#if defined(_WIN32)
+// No activation or desktop input. Destroy the renderer before its target.
+struct HiddenTarget {
+    HWND window;
+    HiddenTarget(int width, int height, HINSTANCE instance)
+        : window(CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
+                                 0, 0, width, height, nullptr, nullptr, instance, nullptr)) {}
+    ~HiddenTarget() { if (window) DestroyWindow(window); }
+    HiddenTarget(const HiddenTarget&) = delete;
+    HiddenTarget& operator=(const HiddenTarget&) = delete;
+};
+
+std::filesystem::path capture_path_for_frame(const Options& options, int frame) {
+    std::ostringstream name;
+    name << "frame_" << std::setw(6) << std::setfill('0') << frame << ".bmp";
+    return options.capture_directory / name.str();
+}
+#endif
+
 int run_headless(const Options& options) {
+    // Keep the original five columns. Optional controls use the same runtime
+    // setters as windowed play. Never accept state assignments in a recording.
+    struct ReplaySegment {
+        int frames, jump, interact;
+        float x, y, aim_x{}, aim_y{};
+        int group{};
+        std::unordered_set<std::string> actions;
+        bool held(const char* key) const { return actions.contains(key); }
+        bool add(std::string action) {
+            static const std::unordered_set<std::string> buttons = {
+                "attack", "sprint", "reload", "aim", "guard", "throw", "melee",
+                "walk", "flashlight", "target_lock", "dodge", "dash", "drop_through",
+                "handbrake", "headlights", "reset_vehicle", "reverse", "teleport", "grab",
+                "place_object", "reset_ar_session", "assign", "secondary"
+            };
+            if (action == "restart") action = "reload";
+            const auto pos = action.find('=');
+            if (pos == std::string::npos)
+                return buttons.contains(action) && actions.insert(action).second;
+            const auto key = action.substr(0, pos);
+            if (!actions.insert(key).second) return false;
+            std::istringstream value(action.substr(pos + 1));
+            if (key == "group")
+                return (value >> group) && value.eof() && group >= 1 && group <= 9;
+            if (key != "aim_x" && key != "aim_y") return false;
+            auto& axis = key == "aim_x" ? aim_x : aim_y;
+            return (value >> axis) && value.eof() && std::isfinite(axis) && std::abs(axis) <= 1;
+        }
+        void apply(Runtime& runtime) const {
+            runtime.set_input_axis(x, y);
+            runtime.set_jump_pressed(jump != 0);
+            runtime.set_interaction_actions(held("flashlight"), interact != 0);
+            runtime.set_combat_actions(held("attack"), held("reload"), held("aim"));
+            runtime.set_fighting_actions(held("attack"), held("guard"), held("throw"));
+            runtime.set_gait_pressed(held("walk"), held("sprint"));
+            runtime.set_melee_pressed(held("melee"));
+            runtime.set_combat_mobility_actions(held("target_lock"), held("dodge"));
+            runtime.set_platforming_actions(held("dash"), held("drop_through"));
+            runtime.set_strategy_actions(held("secondary"));
+            runtime.set_strategy_control_group(group, held("assign"));
+            runtime.set_aim_axis(aim_x, aim_y);
+            runtime.set_vehicle_controls(held("reverse") ? -1.0F : std::max(0.0F, y), std::max(0.0F, -y), x);
+            runtime.set_vehicle_actions(held("handbrake"), held("headlights"), held("reset_vehicle"));
+            runtime.set_xr_actions(held("teleport"), held("grab"));
+            runtime.set_ar_actions(held("place_object"), held("reset_ar_session"));
+        }
+    };
+    std::vector<ReplaySegment> replay;
+    int replay_frames = 0;
+    if (!options.input_replay.empty()) {
+        std::error_code file_error;
+        if (std::filesystem::file_size(options.input_replay, file_error) > 65536 || file_error) return 4;
+        std::ifstream stream(options.input_replay);
+        if (!stream) return 4;
+        for (std::string line; std::getline(stream, line);) {
+            ReplaySegment row{};
+            std::string action;
+            std::istringstream input(line);
+            if (line.size() > 512 || replay.size() >= 512 ||
+                !(input >> row.frames >> row.x >> row.y >> row.jump >> row.interact) ||
+                row.frames < 1 || row.frames > 21600 - replay_frames ||
+                !std::isfinite(row.x) || !std::isfinite(row.y) ||
+                std::abs(row.x) > 1 || std::abs(row.y) > 1 || row.jump < 0 || row.jump > 1 ||
+                row.interact < 0 || row.interact > 1) {
+                std::cerr << "error: invalid native player input replay row\n";
+                return 4;
+            }
+            while (input >> action) {
+                if (!row.add(action)) {
+                    std::cerr << "error: invalid or repeated native player input replay action\n";
+                    return 4;
+                }
+            }
+            replay_frames += row.frames;
+            replay.push_back(row);
+        }
+        if (!replay_frames) return 4;
+    }
     if (!options.log.empty()) {
         std::ofstream log_probe(options.log, std::ios::app);
         if (!log_probe) {
@@ -1502,6 +2245,12 @@ int run_headless(const Options& options) {
         std::cerr << "error: " << error << '\n';
         return 6;
     }
+    if (!root_motion_network.configure_fractures(runtime.world(), options)) {
+        std::cerr << "error: fracture replication requires authenticated play, Player, up to 8 fixed pieces, "
+                     "no overlapping replicated entities or variables and no scene travel.\n";
+        return 6;
+    }
+    root_motion_network.trace_fractures(runtime.world(), -1);
     const auto apply_network_travel = [&](const std::filesystem::path& scene_path,
                                           const std::string& expected_scene_id) {
         std::unordered_map<std::string, double> preserved_variables;
@@ -1510,6 +2259,10 @@ int run_headless(const Options& options) {
             preserved_variables[name] = found == runtime.world().variables.end() ? 0.0 : found->second;
         }
         if (!runtime.load_manifest(scene_path, error)) return false;
+        if (!runtime.world().fractures.pieces.empty()) {
+            error = "Travel into a replicated fracture scene requires a fresh session.";
+            return false;
+        }
         if (!expected_scene_id.empty() && runtime.world().scene_id != expected_scene_id) {
             error = "Network travel destination scene identity did not match authority.";
             return false;
@@ -1528,19 +2281,56 @@ int run_headless(const Options& options) {
 #endif
     std::size_t consumed_traces = 0;
     std::size_t consumed_events = 0;
-    const int requested_frame_count = options.frames > 0 ? options.frames : 120;
+    const int requested_frame_count = replay_frames ? replay_frames : (options.frames > 0 ? options.frames : 120);
     const bool timed_soak = options.soak_seconds > 0.0;
     const auto started = Clock::now();
     int completed_frames = 0;
+    std::size_t replay_index = 0;
+    int segment_end_frame = replay.empty() ? 0 : replay.front().frames;
+    ReplayTracks tracks;
+    const bool sample_replay = replay_frames > 0 && options.trace_graph && !options.debug_snapshot.empty();
+    if (sample_replay) tracks.begin(runtime, replay_frames);
+    std::ofstream vehicle_trace;
+    if (!options.vehicle_trace.empty()) {
+        if (runtime.world().vehicle_rigs.empty() || std::filesystem::exists(options.vehicle_trace)) {
+            std::cerr << "Vehicle capture requires a physical vehicle rig and a new output path.\n";
+            return 4;
+        }
+        vehicle_trace.open(options.vehicle_trace, std::ios::binary);
+        if (!vehicle_trace) return 4;
+    }
+#if defined(_WIN32)
+    std::optional<HiddenTarget> target;
+    std::optional<tc::runtime::GpuRenderer> replay_renderer;
+    if (options.capture_every > 0) {
+        std::error_code ec;
+        std::filesystem::create_directories(options.capture_directory, ec);
+        if (ec) { std::cerr << "Cannot create replay capture directory: " << ec.message() << '\n'; return 4; }
+        const int width = options.window_width, height = options.window_height;
+        target.emplace(width, height, GetModuleHandleW(nullptr));
+        replay_renderer.emplace(options.renderer);
+        replay_renderer->set_vsync(false);
+        replay_renderer->set_mesh_contact_diagnostic(options.mesh_contacts, options.all_mesh_frames);
+        if (!target->window || !replay_renderer->initialize(target->window, width, height, error)) {
+            std::cerr << "Cannot initialize replay renderer: " << error << '\n';
+            return 4;
+        }
+    }
+#endif
     while (timed_soak
                ? std::chrono::duration<double>(Clock::now() - started).count() < options.soak_seconds
                : completed_frames < requested_frame_count) {
         const int frame = completed_frames;
-        runtime.set_input_axis(
+        if (!replay.empty()) {
+            if (frame == segment_end_frame) segment_end_frame += replay[++replay_index].frames;
+            replay[replay_index].apply(runtime);
+        } else {
+            runtime.set_input_axis(
             timed_soak ? ((frame / 120) % 2 == 0 ? 1.0F : 0.0F)
                        : (frame < requested_frame_count / 2 ? 1.0F : 0.0F),
             0.0F);
-        runtime.set_jump_pressed(false);
+            runtime.set_jump_pressed(false);
+        }
 #if defined(TC_UDP_NETWORK_SUPPORTED)
         if (options.root_motion_server_target_port > 0 && options.network_travel_frame >= 0 &&
             frame == options.network_travel_frame) {
@@ -1613,6 +2403,10 @@ int run_headless(const Options& options) {
                 frame, runtime.world().transforms.at(player), runtime.world(),
                 options.replicated_variables, options.replicated_entities,
                 options.replication_relevancy_radius, diagnostic);
+            if (root_motion_network.snapshot_failed) {
+                std::cerr << "error: invalid authoritative snapshot or datagram larger than 4095 bytes.\n";
+                return 6;
+            }
             root_motion_network.receive_client_rpcs(
                 frame, runtime.world(), options.allowed_client_variable_adds,
                 options.client_owned_entities);
@@ -1639,17 +2433,51 @@ int run_headless(const Options& options) {
                     frame, options.allowed_client_variable_adds, options.client_owned_entities);
         }
 #endif
-        append_profile(options, runtime, frame, nullptr, 0.0, 1.0 / 60.0);
+        if (sample_replay) tracks.capture(runtime);
+        if (vehicle_trace.is_open()) {
+            for (const auto& entry : runtime.world().vehicle_rigs) {
+                write_vehicle_sample(vehicle_trace, runtime, entry.first, frame + 1);
+                vehicle_trace << '\n';
+            }
+            if (!vehicle_trace) return 4;
+        }
+        // Render every simulated tick so history, camera, HUD, FX and skinning
+        // follow the same sequence as play. Only requested samples read back.
+        const tc::runtime::GpuRenderer* rendered = nullptr;
+        double render_ms = 0.0;
+#if defined(_WIN32)
+        if (replay_renderer) {
+            const bool capture = (frame + 1) % options.capture_every == 0 || frame + 1 == replay_frames;
+            std::filesystem::path path;
+            if (capture) path = capture_path_for_frame(options, frame + 1);
+            const auto before_render = Clock::now();
+            if (IsWindowVisible(target->window) ||
+                !replay_renderer->render(runtime.world(), error, capture ? &path : nullptr)) {
+                std::cerr << "Render failed at replay frame " << frame + 1 << ": " << error << '\n';
+                return 4;
+            }
+            render_ms = std::chrono::duration<double, std::milli>(Clock::now() - before_render).count();
+            rendered = &*replay_renderer;
+        }
+#endif
+        append_profile(options, runtime, frame, rendered, 0.0, 1.0 / 60.0, render_ms);
         append_traces(options, runtime, consumed_traces);
         if (options.trace_graph) {
-            while (consumed_events < runtime.world().events.size())
-                std::cout << "TC_EVENT " << runtime.world().events[consumed_events++] << '\n';
+            record_water(std::cout,runtime,frame,false);
+            while (const auto* event = next_player_event(runtime, consumed_events))
+                std::cout << "TC_EVENT " << *event << '\n';
         }
         if (options.network_frame_pacing_ms > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(options.network_frame_pacing_ms));
         ++completed_frames;
     }
     const double elapsed_seconds = std::chrono::duration<double>(Clock::now() - started).count();
+    if (vehicle_trace.is_open()) {
+        vehicle_trace.close();
+        if (!vehicle_trace) return 4;
+    }
+    if (!options.debug_snapshot.empty() && !write_debug_snapshot(options, runtime, completed_frames, &tracks))
+        return 4;
 #if defined(TC_UDP_NETWORK_SUPPORTED)
     if (options.root_motion_server_target_port > 0) {
         std::cout << "TC_ROOT_MOTION_SERVER_OK packets=" << root_motion_network.packets
@@ -2708,8 +3536,9 @@ ViewProjection active_view(const tc::runtime::World& world, int width, int heigh
         break;
     }
     const Vec3 forward = normalize(subtract(target, camera));
-    const Vec3 right = normalize(cross(forward, {0.0F, 1.0F, 0.0F}));
-    const Vec3 up = normalize(cross(right, forward));
+    // Keep the software fallback aligned with the D3D player's XMMatrixLookAtLH.
+    const Vec3 right = normalize(cross({0.0F, 1.0F, 0.0F}, forward));
+    const Vec3 up = normalize(cross(forward, right));
     const float radians = std::clamp(field_of_view, 10.0F, 150.0F) * 3.14159265F / 180.0F;
     return {camera, right, up, forward, static_cast<float>(height) * 0.5F / std::tan(radians * 0.5F), width, height};
 }
@@ -2949,6 +3778,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             static_cast<float>(dpi == 0 ? 96U : dpi) / 96.0F, 0.75F, 10.0F);
         created_state->gpu.set_ui_scale(created_state->ui_scale);
         created_state->gpu.set_cpu_skinning_diagnostic(created_state->options.cpu_skinning_diagnostic);
+        created_state->gpu.set_mesh_contact_diagnostic(created_state->options.mesh_contacts, created_state->options.all_mesh_frames);
         const bool per_monitor_v2 = AreDpiAwarenessContextsEqual(
             GetWindowDpiAwarenessContext(window), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         std::cout << "TC_DPI_INITIAL dpi=" << dpi << " ui_scale=" << created_state->ui_scale
@@ -3369,7 +4199,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 state->camera_yaw_degrees = std::remainder(
                     state->camera_yaw_degrees + gamepad.aim_x * 120.0F * delta, 360.0F);
                 state->camera_pitch_degrees = std::clamp(
-                    state->camera_pitch_degrees + gamepad.aim_y * 90.0F * delta, -60.0F, 60.0F);
+                    state->camera_pitch_degrees - gamepad.aim_y * 90.0F * delta, -60.0F, 60.0F);
                 state->runtime.set_camera_orbit(
                     state->camera_yaw_degrees, state->camera_pitch_degrees);
             }
@@ -3460,6 +4290,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             state->runtime.set_fighting_opponent_controls(0.0F, false, false, false, false, false);
         }
         state->runtime.set_vehicle_controls(
+            !ui_active && bindings.contains("reverse") && held(bound_key("reverse")) ? -1.0F :
             !ui_active ? std::max(gamepad.right_trigger, held(bound_key("move_forward")) ? 1.0F : 0.0F) : 0.0F,
             !ui_active ? std::max(gamepad.left_trigger, held(bound_key("move_backward")) ? 1.0F : 0.0F) : 0.0F,
             !ui_active ? x : 0.0F);
@@ -3474,7 +4305,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             !ui_active && (held(bound_key("place_object")) || gamepad.face_south),
             !ui_active && (held(bound_key("reset_ar_session")) || gamepad.face_north));
         state->runtime.set_combat_actions(
-            !ui_active && (state->primary_action_pressed || gamepad.primary_action),
+            !ui_active && (state->primary_action_pressed || gamepad.primary_action ||
+                           held(bound_key("attack")) || held(bound_key("fire"))),
             !ui_active && (held(bound_key("reload")) || gamepad.face_west),
             !ui_active && (state->secondary_action_pressed || gamepad.secondary_action));
         int weapon_switch_direction = state->mouse_wheel_delta > 0.0F ? 1 :
@@ -3572,8 +4404,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         }
         append_traces(state->options, state->runtime, state->logged_traces);
         capture_stage("event_trace_complete");
-        while (state->played_events < state->runtime.world().events.size()) {
-            const auto& event = state->runtime.world().events[state->played_events++];
+        while (const auto* pending = next_player_event(state->runtime, state->played_events)) {
+            const auto& event = *pending;
             if (event.starts_with("Audio:")) {
                 std::string source = event.substr(6);
                 if (const auto asset = state->runtime.world().assets.find(source); asset != state->runtime.world().assets.end()) {
@@ -3618,8 +4450,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 std::error_code directory_error;
                 std::filesystem::create_directories(state->options.capture_directory,directory_error);
                 if(directory_error){state->render_failed=true;DestroyWindow(window);return 0;}
-                std::ostringstream name;name<<"frame_"<<std::setw(6)<<std::setfill('0')<<state->frame<<".bmp";
-                periodic_capture=state->options.capture_directory/name.str();capture_path=&periodic_capture;
+                periodic_capture = capture_path_for_frame(state->options, state->frame);
+                capture_path = &periodic_capture;
             }
             bool rendered = false;
             try {
@@ -3804,7 +4636,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         state->mouse_last_x = x;
         state->mouse_last_y = y;
         state->camera_yaw_degrees = std::remainder(state->camera_yaw_degrees + 0.18F * dx, 360.0F);
-        state->camera_pitch_degrees = std::clamp(state->camera_pitch_degrees - 0.18F * dy, -60.0F, 60.0F);
+        state->camera_pitch_degrees = std::clamp(state->camera_pitch_degrees + 0.18F * dy, -60.0F, 60.0F);
         state->runtime.set_camera_orbit(state->camera_yaw_degrees, state->camera_pitch_degrees);
         return 0;
     }
@@ -4113,6 +4945,61 @@ int run_windowed(const Options& options, HINSTANCE instance) {
     return state.render_failed ? 4 : 0;
 }
 
+// The editor uses a separate process and a non-activating render target. Do
+// not initialize the normal player's input, audio, settings or save profiles.
+int render_preview_frame(const Options& options, HINSTANCE instance) {
+    try {
+        std::string error;
+        const int width = options.window_width, height = options.window_height;
+        HiddenTarget target(width, height, instance);
+        if (!target.window) throw std::runtime_error("Could not create the preview render target.");
+        tc::runtime::GpuRenderer renderer(options.renderer);
+        renderer.set_vsync(false);
+        if (!renderer.initialize(target.window, width, height, error)) throw std::runtime_error(error);
+        if (options.require_renderer) {
+            // Report the initialized device, rather than repeating the requested backend.
+            using tc::runtime::RenderBackend;
+            const auto backend = renderer.backend();
+            const auto adapter = renderer.adapter_info();
+            if (adapter.software || (options.renderer != RenderBackend::automatic && options.renderer != backend))
+                throw std::runtime_error("Could not start the requested hardware renderer.");
+            const char* api = backend == RenderBackend::d3d11 ? "d3d11"
+                : backend == RenderBackend::d3d12 ? "d3d12"
+                : backend == RenderBackend::vulkan ? "vulkan"
+                : backend == RenderBackend::metal ? "metal" : "unknown";
+            std::cout << "TC_PREVIEW_DEVICE {\"renderer_backend\":\"" << api << "\",\"gpu_adapter_name\":";
+            append_json_string(std::cout, adapter.name);
+            std::cout << ",\"gpu_software_adapter\":false}\n" << std::flush;
+        }
+        if(!options.preview_stream.empty()){
+            tc::runtime::EditorPreview preview(renderer,options.preview_stream,options.screenshot_frame);
+            preview.serve(options.scene);
+            return 0;
+        }
+        Runtime runtime;
+        if (!runtime.load_manifest(options.scene, error)) throw std::runtime_error(error);
+        runtime.begin_play();
+        // Fixed frame stepping makes successive lighting edits comparable and
+        // lets temporal effects accumulate history before capture.
+        for (int frame = 0; frame < options.screenshot_frame; ++frame) {
+            runtime.tick(1.0F / 60.0F);
+            const auto* capture = frame + 1 == options.screenshot_frame ? &options.preview_frame : nullptr;
+            if (IsWindowVisible(target.window)) throw std::runtime_error("Preview window became visible.");
+            auto& world = runtime.world();
+            auto overlay = std::exchange(world.ui_widgets, {});
+            const auto focus = std::exchange(world.hud_focus, EntityId{});
+            if (!renderer.render(world, error, capture)) throw std::runtime_error(error);
+            world.ui_widgets = std::move(overlay);
+            world.hud_focus = focus;
+        }
+        std::cout << "TC_PREVIEW_FRAME_OK " << width << "x" << height << '\n';
+        return 0;
+    } catch (const std::exception& exc) {
+        std::cerr << "Preview failed: " << exc.what() << '\n';
+        return 4;
+    }
+}
+
 std::vector<std::string> windows_arguments() {
     int count = 0;
     LPWSTR* values = CommandLineToArgvW(GetCommandLineW(), &count);
@@ -4144,6 +5031,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             MessageBoxW(nullptr, L"Pass --scene <file.tcruntime>.", L"TC Player", MB_ICONINFORMATION | MB_OK);
         return 1;
     }
+    if (!options.preview_frame.empty() || !options.preview_stream.empty()) return render_preview_frame(options, instance);
     return options.headless ? run_headless(options) : run_windowed(options, instance);
 }
 

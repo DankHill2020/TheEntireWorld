@@ -75,7 +75,11 @@ def qualify_dcc_prompt_surfaces() -> dict[str, Any]:
                 contract_errors.append("missing_label")
             if not str(operation.description or "").strip():
                 contract_errors.append("missing_description")
+            from tech_connector.services.dcc_argument_schema_service import wrapper_contract_status
+            wrapper = wrapper_contract_status(operation)
+            contract_errors.extend(wrapper["findings"])
             row = {
+                "wrapper_binding": wrapper["status"],
                 "host": host,
                 "operation": key,
                 "function": callable_path,

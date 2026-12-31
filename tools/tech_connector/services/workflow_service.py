@@ -64,15 +64,20 @@ def extract_python_code(text: str) -> str:
 
 
 def first_function_name(code: str) -> str:
-    tree = ast.parse(code)
-    first_function = ""
+    return _workflow_entry(ast.parse(code)).name
+
+
+def _workflow_entry(tree: ast.Module) -> Union[ast.FunctionDef, ast.AsyncFunctionDef]:
+    """Prefer the first public function over private bridge and conversion helpers."""
+    first = None
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            first_function = first_function or node.name
             if not node.name.startswith("_"):
-                return node.name
-    if first_function:
-        return first_function
+                return node
+            if first is None:
+                first = node
+    if first is not None:
+        return first
     raise ValueError("Workflow code must define at least one function.")
 
 
@@ -85,14 +90,11 @@ def github_ingest_function_name(name: str) -> str:
 
 def rename_first_function(code: str, new_name: str) -> str:
     tree = ast.parse(code)
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name == new_name:
-                return code
-            node.name = new_name
-            ast.fix_missing_locations(tree)
-            return ast.unparse(tree)
-    raise ValueError("Workflow code must define at least one function.")
+    entry = _workflow_entry(tree)
+    if entry.name == new_name:
+        return code
+    entry.name = new_name
+    return ast.unparse(tree)
 
 
 def infer_host(goal: str, selected_items: Optional[list[dict]] = None) -> str:
@@ -204,9 +206,7 @@ def save_composed_workflow(
     root = resolve_project_root(project_root)
 
     code = extract_python_code(composed_code)
-    original_function_name = first_function_name(code)
-    function_name = original_function_name
-    code = rename_first_function(code, function_name)
+    function_name = first_function_name(code)
     resolved_host = host or infer_host(goal, selected_items=selected_items)
     slug = slugify(function_name or goal)
 
@@ -232,7 +232,7 @@ def save_composed_workflow(
                 "source": "github_ingest_composer",
                 "naming": {
                     "function_suffix": GITHUB_INGEST_FUNCTION_SUFFIX,
-                    "original_function": original_function_name,
+                    "original_function": function_name,
                 },
                 "host": resolved_host,
                 "goal": goal,
@@ -1127,36 +1127,32 @@ def _prompt_without_scope_references(prompt: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _scope_path_candidates(token: str, roots: list[str]) -> list[Path]:
+    """Prefer explicit Python paths, then search by basename only as a fallback."""
+    reference = token.lstrip("@")
+    raw = Path(reference)
+    if raw.suffix and raw.suffix.lower() != ".py" and not raw.is_dir():
+        return []
+    if raw.is_absolute():
+        return [raw]
+
+    normalized = reference.replace("\\", "/").strip("/")
+    candidates = [Path(root) / normalized for root in roots]
+    if any(candidate.exists() for candidate in candidates):
+        return candidates
+    basename = Path(normalized).name
+    wanted = basename.lower()
+    for root in roots:
+        candidates.extend(
+            path for path in Path(root).rglob(basename) if path.name.lower() == wanted
+        )
+    return candidates
+
+
 def _resolve_scope_paths(prompt: str, roots: list[str]) -> list[Path]:
     resolved: list[Path] = []
     for token in _scope_reference_tokens(prompt):
-        normalized = token.lstrip("@").replace("\\", "/").strip("/")
-        candidates: list[Path] = []
-        raw = Path(token.lstrip("@"))
-        # File references in prompts are often FBX, scene, or output assets.
-        # Only Python source files can narrow the callable symbol search.
-        if raw.suffix and raw.suffix.lower() != ".py" and not raw.is_dir():
-            continue
-        if raw.is_absolute():
-            candidates.append(raw)
-        else:
-            # An absolute asset/output path is not a project symbol scope.
-            # Recursively searching every project root for its basename made
-            # ordinary FBX/texture prompts block the UI for many seconds.
-            direct_candidates = [Path(root_text) / normalized for root_text in roots]
-            candidates.extend(direct_candidates)
-            # The overwhelmingly common explicit @path case should never pay
-            # for a repository-wide basename search. Retain the fallback only
-            # when no direct project-relative path exists.
-            if not any(candidate.exists() for candidate in direct_candidates):
-                wanted_name = Path(normalized).name.lower()
-                for root_text in roots:
-                    root = Path(root_text)
-                    candidates.extend(
-                        path for path in root.rglob(Path(normalized).name)
-                        if path.name.lower() == wanted_name
-                    )
-        for candidate in candidates:
+        for candidate in _scope_path_candidates(token, roots):
             try:
                 candidate = candidate.resolve()
             except Exception:
@@ -1172,19 +1168,25 @@ def _scope_symbol_pools(symbols: list[dict[str, Any]], scope_paths: list[Path]) 
         return symbols, symbols
     target_symbols: list[dict[str, Any]] = []
     dependency_symbols: list[dict[str, Any]] = []
-    dependency_roots: list[Path] = []
+    # Classify the scopes once rather than querying the filesystem per symbol.
+    files: set[Path] = set()
+    directories: set[Path] = set()
+    dependency_roots: set[Path] = set()
     for scope in scope_paths:
         if scope.is_file():
-            dependency_roots.append(scope.parent)
+            files.add(scope)
+            dependency_roots.add(scope.parent)
         else:
-            dependency_roots.append(scope)
+            dependency_roots.add(scope)
+            if scope.is_dir():
+                directories.add(scope)
     for symbol in symbols:
         try:
             path = Path(str(symbol.get("file_path") or "")).resolve()
         except Exception:
             continue
-        in_target = any((scope.is_file() and path == scope) or (scope.is_dir() and (path == scope or scope in path.parents)) for scope in scope_paths)
-        in_dependency = any(path == root or root in path.parents for root in dependency_roots)
+        in_target = path in files or path in directories or any(parent in directories for parent in path.parents)
+        in_dependency = path in dependency_roots or any(parent in dependency_roots for parent in path.parents)
         if in_target:
             target_symbols.append(symbol)
         if in_dependency:

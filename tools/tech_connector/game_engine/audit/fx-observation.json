@@ -1,0 +1,37 @@
+{
+  "status": {
+    "backend_id": "gpu_compute",
+    "available": true,
+    "executor_installed": true,
+    "execution_device": "gpu",
+    "domains": [
+      "particle",
+      "effect",
+      "fluid",
+      "granular",
+      "softbody",
+      "volume"
+    ],
+    "deterministic": true,
+    "topology_changes": false,
+    "sparse_volumes": false,
+    "max_particles": 20000000,
+    "reason": ""
+  },
+  "particles": 0,
+  "world_supported": [
+    true,
+    []
+  ],
+  "compile": {
+    "execution_backend": "gpu_compute",
+    "requested_backend": "gpu_compute",
+    "gpu_resident": true
+  },
+  "after_one_step": {
+    "execution_backend": "gpu_compute",
+    "requested_backend": "gpu_compute",
+    "gpu_resident": false
+  },
+  "warnings": []
+}

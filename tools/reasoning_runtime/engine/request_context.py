@@ -8,6 +8,42 @@ import re
 from typing import Any
 
 
+_SENSITIVE_ASSIGNMENT = re.compile(
+    r"(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)\b"
+    r"\s*[:=]\s*)(?:[\"'][^\"'\r\n]+[\"']|[^\s,;]+)"
+)
+_SENSITIVE_BEARER = re.compile(r"(?i)\b(bearer\s+)[a-z0-9._~+/=-]{12,}")
+_SENSITIVE_PROVIDER_TOKEN = re.compile(
+    r"\b(?:sk|xox[baprs]|gh[pousr]|glpat)-[A-Za-z0-9_-]{12,}\b"
+)
+
+
+def redact_sensitive_text(value: str) -> tuple[str, int]:
+    """Remove common credential forms before any payload is provider-visible."""
+
+    count = 0
+
+    def assignment(match: re.Match[str]) -> str:
+        nonlocal count
+        count += 1
+        return match.group(1) + "[REDACTED]"
+
+    def bearer(match: re.Match[str]) -> str:
+        nonlocal count
+        count += 1
+        return match.group(1) + "[REDACTED]"
+
+    text = _SENSITIVE_ASSIGNMENT.sub(assignment, str(value or ""))
+    text = _SENSITIVE_BEARER.sub(bearer, text)
+
+    def provider_token(_match: re.Match[str]) -> str:
+        nonlocal count
+        count += 1
+        return "[REDACTED]"
+
+    return _SENSITIVE_PROVIDER_TOKEN.sub(provider_token, text), count
+
+
 _SENSITIVE_CONTEXT_KEY = re.compile(
     r"(?:^|_)(?:api_?key|access_?key|secret|token|password|credential|"
     r"authorization|cookie|private_?key)(?:$|_)",

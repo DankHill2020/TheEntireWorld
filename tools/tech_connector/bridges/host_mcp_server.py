@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import sys
 from pathlib import Path
@@ -70,6 +71,53 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
     def offline_api_qualification() -> str:
         """Test official API, typed schema, safety, and workflow contracts without the app."""
         return json.dumps(facade.offline_api_qualification(), indent=2, default=str)
+
+    def official_api_catalog(query: str = "", limit: int = 50) -> str:
+        """Search the bundled official vendor API index without a live application."""
+        return json.dumps(facade.official_api_catalog(query, limit=limit), indent=2, default=str)
+
+    def resolve_api_request(request: str, limit_per_stage: int = 8) -> str:
+        """Resolve a request across typed tools, wrappers, vendor APIs, and live discovery."""
+        return json.dumps(
+            facade.resolve_api_request(request, limit_per_stage=limit_per_stage),
+            indent=2,
+            default=str,
+        )
+
+    def api_gateway(
+        operation: str,
+        request: str = "",
+        tool: str = "",
+        params: dict | None = None,
+        steps: list[dict] | None = None,
+        approved: bool = False,
+        timeout: float = 120.0,
+    ) -> str:
+        """Search, describe, or execute any addressable host API through one compact tool.
+
+        Compose every stage when requires_workflow_composition is true. Steps
+        follow run_native_transaction: expect postconditions and rollback
+        actions are needed to verify outcomes and recover native call effects.
+        """
+        return json.dumps(
+            facade.api_gateway(
+                operation,
+                request=request,
+                tool=tool,
+                params=params,
+                steps=steps,
+                approved=approved,
+                timeout=timeout,
+            ),
+            indent=2,
+            default=str,
+        )
+
+    def plan_operation(operation_key: str, prompt: str, fields: list[str], context: dict | None = None,
+                       constraints: dict | None = None) -> str:
+        """Propose arguments for one typed operation using existing scene evidence."""
+        return json.dumps(facade.plan_operation(operation_key, prompt, fields=fields, context=context,
+                                                constraints=constraints), default=str)
 
     def validate_operation(operation_key: str, params: dict | None = None) -> str:
         """Validate a typed operation and its parameters without executing it."""
@@ -139,6 +187,14 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         """Inspect one live native API callable's exact signature and documentation."""
         return json.dumps(facade.native_api_schema(path, timeout=timeout), indent=2, default=str)
 
+    def project_context(query: str = "", refresh: bool = False, stop: bool = False) -> str:
+        """Maintain bounded background inventory; exact edit preflight is still required."""
+        return json.dumps(facade.project_context(query, refresh=refresh, stop=stop), default=str)
+
+    def native_api_schemas(paths: list[str], timeout: float = 20.0) -> str:
+        """Inspect up to 256 native signatures in ordered pages on one bound host session."""
+        return json.dumps(facade.native_api_schemas(paths, timeout=timeout), indent=2, default=str)
+
     def run_native_api(
         path: str,
         args: list | None = None,
@@ -159,24 +215,55 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
             default=str,
         )
 
+    def run_native_transaction(
+        steps: list[dict] | None = None,
+        approved: bool = False,
+        timeout: float = 120.0,
+    ) -> str:
+        """Run calls, methods, property reads/writes, and retained objects in one host transaction.
+
+        Step actions: call, call_method, get, set, check. Retain an object with
+        id and reuse it with target_ref or {"$ref": "earlier_id"} inside values.
+        Add expect={"op": "equals", "value": ...} to verify a result. Other ops:
+        not_equals, is_none, not_none, truthy, falsy, contains, length, approx
+        (with optional numeric tolerance). Check uses value and expect.
+        Set steps snapshot prior property values for reverse recovery. Calls
+        need explicit rollback=[steps] for their side effects; they are not
+        automatically atomic. Stop on first failure and inspect failed_step,
+        verification, and recovery. executed_unverified is not outcome proof.
+        Photoshop uses batch_play descriptors instead of Python steps.
+        """
+        return json.dumps(
+            facade.run_native_transaction(list(steps or []), approved=approved, timeout=timeout),
+            indent=2,
+            default=str,
+        )
+
     read_only_tools = {
         "status", "sessions", "operation_catalog", "capability_manifest",
-        "workflow_catalog", "offline_api_qualification", "validate_operation",
+        "workflow_catalog", "offline_api_qualification", "plan_operation", "validate_operation",
+        "official_api_catalog", "resolve_api_request",
         "indexed_tool_catalog", "indexed_tool_schema",
-        "native_api_catalog", "native_api_schema",
+        "native_api_catalog", "native_api_schema", "native_api_schemas", "project_context",
     }
     for name, function in (
         ("status", status), ("sessions", sessions), ("select_session", select_session),
         ("operation_catalog", operation_catalog), ("capability_manifest", capability_manifest),
         ("workflow_catalog", workflow_catalog), ("offline_api_qualification", offline_api_qualification),
-        ("validate_operation", validate_operation),
+        ("official_api_catalog", official_api_catalog),
+        ("resolve_api_request", resolve_api_request),
+        ("api_gateway", api_gateway),
+        ("plan_operation", plan_operation), ("validate_operation", validate_operation),
         ("run_operation", run_operation), ("execute_python", execute_python),
         ("indexed_tool_catalog", indexed_tool_catalog),
         ("indexed_tool_schema", indexed_tool_schema),
         ("run_indexed_tool", run_indexed_tool),
         ("native_api_catalog", native_api_catalog),
         ("native_api_schema", native_api_schema),
+        ("project_context", project_context),
+        ("native_api_schemas", native_api_schemas),
         ("run_native_api", run_native_api),
+        ("run_native_transaction", run_native_transaction),
     ):
         register(name, function, read_only=name in read_only_tools)
 
@@ -196,7 +283,10 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         invoke.__doc__ = description or f"Run the registered {operation_key} operation."
         return invoke
 
-    for operation_key, operation in sorted(dcc_operation_registry(facade.host).items()):
+    tool_profile = str(os.environ.get("TECH_CONNECTOR_MCP_TOOL_PROFILE", "search")).strip().casefold()
+    for operation_key, operation in (
+        sorted(dcc_operation_registry(facade.host).items()) if tool_profile in {"full", "all", "legacy"} else ()
+    ):
         safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", operation_key).strip("_")
         register(
             f"operation_{safe_name}",

@@ -59,6 +59,85 @@ class CodexCloudPreviewTests(unittest.TestCase):
             stderr="",
         )
 
+    def test_reference_is_available_but_never_an_edit_target(self) -> None:
+        helper = self.owner.with_name("units.py")
+        helper.write_bytes(b"LIMIT = 2\r\n")
+        self.workflow.user_prompt += ". Read blender_tools/units.py for context."
+        other = self.owner.with_name("private.py")
+        other.write_text("DO_NOT_STAGE = True", encoding="utf-8")
+
+        def turn(command, **kwargs):
+            staged = kwargs["cwd"] / "blender_tools"
+            self.assertEqual((staged / helper.name).read_bytes(), helper.read_bytes())
+            self.assertFalse((staged / other.name).exists())
+            self.assertIn("Read-only project references", kwargs["input"])
+            result = self._fake_run(command, **kwargs)
+            if mode == "agent":
+                (staged / helper.name).write_bytes(b"LIMIT = 4")
+            elif mode == "editor":
+                helper.write_bytes(b"LIMIT = 5")
+            elif mode == "target":
+                self.owner.write_bytes(b"# Concurrent edit")
+            return result
+
+        for mode in ("clean", "agent", "editor", "target"):
+            with self.subTest(mode=mode), \
+                 patch.object(service, "resolve_provider_executable", return_value=str(self.executable)), \
+                 patch.object(service, "_provider_environment", return_value={"CODEX_HOME": "C:/codex-profile"}), \
+                 patch.object(service.subprocess, "run", side_effect=turn):
+                result = service.try_codex_cloud_preview(self.workflow)
+                if mode == "clean":
+                    self.assertTrue(result.ok)
+                    self.assertEqual(len(result.preview.changes), 1)
+                    self.assertEqual(result.timings[-1]["read_only_file_count"], 1)
+                else:
+                    self.assertIsNone(result)
+                    reason = "read_only_dependency_changed" if mode == "agent" else "project_source_changed"
+                    self.assertEqual(self.workflow.timings[-1]["failure_reason"], reason)
+
+    def test_missing_or_conflicting_reference_does_not_start_turn(self) -> None:
+        for path in ("blender_tools/missing.py", "blender_tools/mesh.py"):
+            self.workflow.user_prompt = "Read-only: " + path + ". Update the count."
+            with patch.object(service, "resolve_provider_executable", return_value=str(self.executable)), \
+                 patch.object(service.subprocess, "run") as turn:
+                self.assertIsNone(service.try_codex_cloud_preview(self.workflow))
+                turn.assert_not_called()
+                self.assertEqual(self.workflow.timings[-1]["failure_reason"], "invalid_read_only_dependency")
+
+    def test_no_authorization_or_implicit_read_access(self) -> None:
+        from tech_connector.services.read_only_dependency_evidence_service import read_only_project_sources
+        for text in ("Do not read blender_tools/mesh.py", "Read ../blender_tools/mesh.py",
+                     "Read C:/blender_tools/mesh.py", "Read blender_tools/mesh.py.bak",
+                     "The module is blender_tools/mesh.py"):
+            self.assertEqual(read_only_project_sources(self.root, text, set(), max_bytes=200), {})
+        self.workflow.approval_id = self.workflow.approved_plan_id = ""
+        with patch.object(service.subprocess, "run") as turn:
+            self.assertIsNone(service.try_codex_cloud_preview(self.workflow))
+            turn.assert_not_called()
+
+    def test_validate_project_imports_without_loading_the_project(self) -> None:
+        import ast
+        import sys
+        from tech_connector.services.project_edit.validation.hosts import _imported_call_api_contracts
+
+        package = self.root / "meshes"
+        package.mkdir()
+        (package / "__init__.py").write_text(
+            "from .formats import encode as dump\n", encoding="utf-8")
+        (package / "formats.py").write_text(
+            "raise RuntimeError('host only')\ndef encode(*, model): pass\nlimit = 2\n",
+            encoding="utf-8")
+        before = list(sys.path)
+        source = ("from .formats import encode as save, missing, limit\n"
+                  "from meshes import dump\n"
+                  "save(model=None)\ndump(model=None)\nmissing()\nlimit()\n")
+        errors, missing = _imported_call_api_contracts(
+            ast.parse(source), current_module="meshes.output",
+            candidate_module_trees={}, project_root=str(self.root))
+        self.assertEqual(errors, ["meshes.formats.limit", "meshes.formats.missing"])
+        self.assertEqual(missing, [])
+        self.assertEqual(before, sys.path)
+
     def test_one_staged_turn_yields_reviewable_preview(self) -> None:
         with patch.object(service, "resolve_provider_executable", return_value=str(self.executable)), \
              patch.object(service, "_provider_environment", return_value={"CODEX_HOME": "C:/codex-profile"}), \
@@ -188,6 +267,30 @@ class CodexCloudPreviewTests(unittest.TestCase):
         self.assertEqual(self.owner.read_text(encoding="utf-8"), "def count():\n    return 1\n")
 
     def test_disposable_proof_is_run_and_excluded_from_patch(self) -> None:
+        original_run = service.subprocess.run
+        def run(command, **kwargs):
+            if command[0] == sys.executable:
+                return original_run(command, **kwargs)
+            result = self._fake_run(command, **kwargs)
+            folder = Path(kwargs['cwd']) / '_tc_validation'
+            folder.mkdir()
+            (folder / 'test_count.py').write_text(
+                'import unittest\nfrom blender_tools.mesh import count\n'
+                'class Proof(unittest.TestCase):\n'
+                '    def test_count(self): self.assertEqual(count(), 2)\n', encoding='utf-8')
+            return result
+        with patch.object(service, '_provider_environment', return_value={'CODEX_HOME': 'C:/codex-profile'}), \
+             patch.object(service, 'resolve_provider_executable', return_value=str(self.executable)), \
+             patch.object(service.subprocess, 'run', side_effect=run):
+            result = service.try_codex_cloud_preview(self.workflow)
+        self.assertTrue(result.ok)
+        self.assertTrue(result.timings[-1]['disposable_proof_passed'])
+        self.assertNotIn('_tc_validation', result.candidate)
+        receipt = result.preview.validation[-1]['test_run']
+        self.assertEqual(receipt['passed'], 1)
+        self.assertTrue(receipt.verifies(result.preview.changes))
+
+    def test_printed_unittest_summary_is_not_a_proof(self) -> None:
         def run(command, **kwargs):
             if command[0] == sys.executable:
                 return SimpleNamespace(returncode=0, stdout='', stderr='Ran 2 tests in 0.01s\nOK')
@@ -199,10 +302,8 @@ class CodexCloudPreviewTests(unittest.TestCase):
         with patch.object(service, '_provider_environment', return_value={'CODEX_HOME': 'C:/codex-profile'}), \
              patch.object(service, 'resolve_provider_executable', return_value=str(self.executable)), \
              patch.object(service.subprocess, 'run', side_effect=run):
-            result = service.try_codex_cloud_preview(self.workflow)
-        self.assertTrue(result.ok)
-        self.assertTrue(result.timings[-1]['disposable_proof_passed'])
-        self.assertNotIn('_tc_validation', result.candidate)
+            self.assertIsNone(service.try_codex_cloud_preview(self.workflow))
+        self.assertEqual(self.workflow.timings[-1]['failure_reason'], 'disposable_proof_failed')
 
     def test_non_codex_route_never_launches_agent(self) -> None:
         self.workflow.resolved_route.transport = "api_key"

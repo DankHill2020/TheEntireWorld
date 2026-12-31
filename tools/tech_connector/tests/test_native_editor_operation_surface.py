@@ -18,6 +18,15 @@ from tech_connector.services.prompt.prompt_route_service import classify_prompt_
 from tech_connector.services.choice_provider_service import ChoiceProviderRequest, default_choice_providers
 
 
+def _open_test_database(project_root):
+    return AssetDatabase(project_root / ".tech_connector" / "assets.sqlite3")
+
+
+def _open_test_editor(project_root):
+    database = _open_test_database(project_root)
+    return database, TCEditorAPI(project_root, database=database)
+
+
 def test_every_native_editor_api_method_has_an_exact_prompt_route_and_safety_contract():
     catalog = native_editor_operation_catalog()
 
@@ -68,7 +77,7 @@ def test_natural_native_editor_prompts_choose_unique_typed_operations():
 
 
 def test_native_editor_operation_preview_confirmation_execution_and_active_asset_context(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     dispatcher = PromptDispatchService()
     create_prompt = (
         'In our engine, run native.create_material with '
@@ -132,7 +141,7 @@ def test_direct_unreal_native_editor_parity_map_references_routable_operations()
 
 
 def test_native_editor_operation_restores_locked_asset_when_execution_fails(tmp_path, monkeypatch):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     material = TCEditorAPI(tmp_path, database=database).create_material("M_Rollback")
     record = database.asset(material.asset_id)
     before = record.source_path.read_bytes()
@@ -158,7 +167,7 @@ def test_native_editor_operation_restores_locked_asset_when_execution_fails(tmp_
 
 
 def test_native_editor_operations_persist_undo_across_api_instances(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
 
     created = execute_native_editor_operation(
         str(tmp_path),
@@ -172,9 +181,7 @@ def test_native_editor_operations_persist_undo_across_api_instances(tmp_path):
     assert token
     assert database.asset(asset_id) is not None
 
-    reopened_database = AssetDatabase(
-        tmp_path / ".tech_connector" / "assets.sqlite3"
-    )
+    reopened_database = _open_test_database(tmp_path)
     undone = execute_native_editor_operation(
         str(tmp_path),
         reopened_database,
@@ -199,7 +206,7 @@ def test_native_editor_operations_persist_undo_across_api_instances(tmp_path):
 
 
 def test_native_editor_undo_restores_modified_asset_bytes(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     material = TCEditorAPI(tmp_path, database=database).create_material(
         "M_RestoreBytes"
     )
@@ -234,7 +241,7 @@ def test_native_editor_undo_restores_modified_asset_bytes(tmp_path):
 
 
 def test_natural_native_undo_prompt_requires_confirmation_and_executes(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     created = execute_native_editor_operation(
         str(tmp_path), database, "native.create_material", {"name": "M_UndoPrompt"}
     )
@@ -268,8 +275,7 @@ def test_natural_native_undo_prompt_requires_confirmation_and_executes(tmp_path)
 
 
 def test_native_confirmation_locks_asset_when_active_tab_changes(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     first = api.create_material("M_FirstTab")
     second = api.create_material("M_SecondTab")
     first_path = database.asset(first.asset_id).source_path
@@ -318,7 +324,7 @@ def test_native_confirmation_locks_asset_when_active_tab_changes(tmp_path):
 
 
 def test_native_operation_sequence_confirms_once_carries_outputs_and_rolls_back_failure(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     dispatcher = PromptDispatchService()
     success_prompt = (
         'In our engine run {"operations":['
@@ -366,7 +372,7 @@ def test_native_operation_sequence_confirms_once_carries_outputs_and_rolls_back_
     assert database.asset(created_id) is None
 
     failure_root = tmp_path / "failure"
-    failure_database = AssetDatabase(failure_root / ".tech_connector" / "assets.sqlite3")
+    failure_database = _open_test_database(failure_root)
     failure_prompt = (
         'In our engine run {"operations":['
         '{"operation":"native.create_material","kwargs":{"name":"M_WillRollback"}},'
@@ -390,8 +396,7 @@ def test_native_operation_sequence_confirms_once_carries_outputs_and_rolls_back_
 
 
 def test_native_animation_controller_prompt_operations_cover_state_machine_authoring(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     controller = api.create_animation_controller("HeroController")
     clip = api.create_animation_clip("Run")
 
@@ -434,8 +439,7 @@ def test_native_animation_controller_prompt_operations_cover_state_machine_autho
 
 
 def test_native_physics_prompt_operations_author_bodies_constraints_and_profiles(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     skeleton = api.create_skeleton(
         "HeroSkeleton", bones=[{"name": "pelvis"}, {"name": "spine", "parent": "pelvis"}],
     )
@@ -478,8 +482,7 @@ def test_native_physics_prompt_operations_author_bodies_constraints_and_profiles
 
 
 def test_typed_unreal_inspect_parity_operations_return_domain_specific_context(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     bones = [{"name": "root"}, {"name": "hand", "parent": "root"}]
     skeleton = api.create_skeleton(
         "HeroSkeleton", bones=bones,
@@ -548,7 +551,7 @@ def test_typed_unreal_inspect_parity_operations_return_domain_specific_context(t
 
 
 def test_native_play_prompt_operations_start_inject_inspect_validate_and_stop(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     gameplay_class = TCEditorAPI(tmp_path, database=database).create_gameplay_class("PlayableHero")
 
     begun = execute_native_editor_operation(
@@ -584,8 +587,7 @@ def test_native_play_prompt_operations_start_inject_inspect_validate_and_stop(tm
 
 
 def test_native_control_rig_prompt_operations_author_hierarchy_graph_and_defaults(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     skeleton = api.create_skeleton("RigSkeleton", bones=[{"name": "root"}])
     rig = api.create_control_rig("HeroControlRig", skeleton_id=skeleton.asset_id)
 
@@ -624,8 +626,7 @@ def test_native_control_rig_prompt_operations_author_hierarchy_graph_and_default
 
 
 def test_native_animation_prompt_operations_cover_events_slots_and_compatibility(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     skeleton = api.create_skeleton("AnimSkeleton", bones=[{"name": "root"}])
     clip = api.create_animation_clip(
         "Attack", skeleton_id=skeleton.asset_id, duration_seconds=2.0,
@@ -654,8 +655,7 @@ def test_native_animation_prompt_operations_cover_events_slots_and_compatibility
 
 
 def test_native_retarget_prompt_operations_author_chains_mappings_profiles_and_root_settings(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     bones = [{"name": "root"}, {"name": "foot", "parent": "root"}]
     source_skeleton = api.create_skeleton("SourceSkeleton", bones=bones)
     target_skeleton = api.create_skeleton("TargetSkeleton", bones=bones)
@@ -694,8 +694,7 @@ def test_native_retarget_prompt_operations_author_chains_mappings_profiles_and_r
 
 
 def test_semantic_rig_and_asset_listing_parity_uses_dedicated_native_operations(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     bones = [
         {"name": "root"},
         {"name": "spine", "parent": "root"},
@@ -770,7 +769,7 @@ def test_semantic_rig_and_asset_listing_parity_uses_dedicated_native_operations(
 
 
 def test_native_effect_prompt_operations_author_emitters_modules_renderers_and_parameters(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     effect = TCEditorAPI(tmp_path, database=database).create_effect_system("TimeField", preset="sparks")
 
     emitter = execute_native_editor_operation(
@@ -814,7 +813,7 @@ def test_native_effect_prompt_operations_author_emitters_modules_renderers_and_p
 
 
 def test_native_gameplay_prompt_operations_cover_components_graph_specs_replication_and_actions(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     gameplay_class = TCEditorAPI(tmp_path, database=database).create_gameplay_class("PromptActor")
 
     component = execute_native_editor_operation(
@@ -848,7 +847,7 @@ def test_native_gameplay_prompt_operations_cover_components_graph_specs_replicat
 
 
 def test_native_procedural_audio_prompt_operations_create_validated_sound_graphs(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     sine = execute_native_editor_operation(
         str(tmp_path), database, "native.create_sine_tone_source",
         {"name": "A440", "frequency_hz": 440.0, "duration_seconds": 2.0},
@@ -872,8 +871,7 @@ def test_native_procedural_audio_prompt_operations_create_validated_sound_graphs
 
 
 def test_native_motion_matching_prompt_operations_cover_schema_database_membership_and_tags(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     skeleton = api.create_skeleton("MotionSkeleton", bones=[{"name": "root"}, {"name": "foot_l", "parent": "root"}])
     idle = api.create_animation_clip("Idle", skeleton_id=skeleton.asset_id)
     run = api.create_animation_clip("Run", skeleton_id=skeleton.asset_id)
@@ -925,7 +923,7 @@ def test_native_motion_matching_prompt_operations_cover_schema_database_membersh
 
 
 def test_native_gameplay_feature_prompt_operations_create_integrate_and_validate_stamina(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database = _open_test_database(tmp_path)
     ability = execute_native_editor_operation(
         str(tmp_path), database, "native.create_gameplay_ability",
         {"ability_name": "TemporalDash", "activation_tags": ["ability.time"]},
@@ -964,8 +962,7 @@ def test_native_gameplay_feature_prompt_operations_create_integrate_and_validate
 
 
 def test_native_project_context_prompt_operations_find_rename_debug_snapshot_and_logs(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     gameplay_class = api.create_gameplay_class(
         "ReferenceActor", variables=[{"name": "OldSymbol", "type": "float", "default": 1.0, "replication": "local"}],
     )
@@ -1001,8 +998,7 @@ def test_native_project_context_prompt_operations_find_rename_debug_snapshot_and
 
 
 def test_native_level_context_prompts_select_collide_and_place_editable_effects(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     level = api.create_asset("tc.level", "PromptLevel")
     effect = api.create_effect_system("CharacterTimeFX", preset="sparks")
 
@@ -1046,8 +1042,7 @@ def test_native_level_context_prompts_select_collide_and_place_editable_effects(
 
 
 def test_native_validation_world_creates_isolated_level_with_actor_and_test_evidence(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
 
     result = api.create_validation_world(
         "AbilityValidation",
@@ -1064,8 +1059,7 @@ def test_native_validation_world_creates_isolated_level_with_actor_and_test_evid
 
 
 def test_native_level_actor_placement_and_snapped_multi_transform_are_shared_prompt_operations(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     level = api.create_asset("tc.level", "ViewportLevel")
 
     first_receipt = execute_native_editor_operation(
@@ -1108,8 +1102,7 @@ def test_native_level_actor_placement_and_snapped_multi_transform_are_shared_pro
 
 
 def test_native_level_grid_snap_rounds_final_world_position(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     level = api.create_asset("tc.level", "GridLevel")
     actor_id = api.create_level_actor(
         level.asset_id, location=[13.0, 27.0, 0.0], select_created=False,
@@ -1123,8 +1116,7 @@ def test_native_level_grid_snap_rounds_final_world_position(tmp_path):
 
 
 def test_native_asset_array_reference_prompts_preserve_identity_and_dependencies(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     collection = api.create_asset("tc.data", "AbilityCollection", properties={"ability_ids": []})
     first = api.create_asset("tc.data", "TimeStop")
     second = api.create_asset("tc.data", "TimeDash")
@@ -1151,8 +1143,7 @@ def test_native_asset_array_reference_prompts_preserve_identity_and_dependencies
 
 
 def test_native_sequence_camera_cut_prompt_authors_bindings_tracks_keys_and_validation(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     sequence = api.create_level_sequence("TimeAbilityTrailer", duration_frames=30)
     closeup = api.create_asset("tc.cinematic_camera", "CloseupCamera")
     wide = api.create_asset("tc.cinematic_camera", "WideCamera")
@@ -1177,8 +1168,7 @@ def test_native_sequence_camera_cut_prompt_authors_bindings_tracks_keys_and_vali
 
 
 def test_native_level_sequence_interchange_preflights_and_imports_without_partial_writes(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     document = {
         "level_sequences": [{
             "name": "PromptDrivenTrailer",
@@ -1217,8 +1207,7 @@ def test_native_level_sequence_interchange_preflights_and_imports_without_partia
 
 
 def test_native_level_sequence_retry_imports_only_previously_failed_rows(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     document = {"level_sequences": [
         {"id": "shot_a", "name": "ShotA", "display_rate": 30, "playback_end": 60},
         {"id": "shot_b", "name": "ShotB", "display_rate": 30, "playback_end": 90},
@@ -1236,8 +1225,7 @@ def test_native_level_sequence_retry_imports_only_previously_failed_rows(tmp_pat
 
 
 def test_native_imported_animation_pipeline_inspects_retargets_only_mismatches_and_reports(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     source_skeleton = api.create_skeleton("SourceSkeleton", bones=[{"name": "root"}])
     target_skeleton = api.create_skeleton("TargetSkeleton", bones=[{"name": "root"}])
     compatible = api.create_animation_clip(
@@ -1281,8 +1269,7 @@ def test_native_imported_animation_pipeline_inspects_retargets_only_mismatches_a
 
 
 def test_native_animation_target_resolution_links_mesh_skeleton_and_controller(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     skeleton = api.create_skeleton("HeroSkeleton", bones=[{"name": "root"}])
     mesh = api.create_skeletal_mesh_asset("HeroMesh", skeleton_id=skeleton.asset_id, bones=["root"])
     controller = api.create_animation_controller("HeroController", skeleton_id=skeleton.asset_id)
@@ -1295,8 +1282,7 @@ def test_native_animation_target_resolution_links_mesh_skeleton_and_controller(t
 
 
 def test_native_behavior_tree_prompts_author_wait_and_blackboard_task_graphs(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     tree = api.create_gameplay_system_asset("tc.behavior_tree", "GuardBehavior")
     blackboard = api.create_gameplay_system_asset(
         "tc.blackboard", "GuardBlackboard",
@@ -1326,8 +1312,7 @@ def test_native_behavior_tree_prompts_author_wait_and_blackboard_task_graphs(tmp
 
 
 def test_native_network_and_runtime_prompts_observe_authority_peers_and_montages(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     character = api.create_gameplay_class(
         "NetworkHero", class_kind="character",
         variables=[{"name": "Health", "type": "float", "default": 100.0, "replication": "replicated"}],
@@ -1376,8 +1361,7 @@ def test_native_network_and_runtime_prompts_observe_authority_peers_and_montages
 def test_native_editor_navigation_prompts_queue_verified_live_workspace_handoffs(tmp_path):
     from tech_connector.game_engine.integration.editor_navigation_request_service import EditorNavigationRequestService
 
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     level = api.create_asset("tc.level", "NavigationLevel")
     gameplay_class = api.create_gameplay_class("NavigationHero")
     api.gameplay_classes.update(gameplay_class.asset_id, {
@@ -1404,8 +1388,7 @@ def test_native_editor_navigation_prompts_queue_verified_live_workspace_handoffs
 
 
 def test_native_navigation_bounds_prompt_places_validated_level_volume(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     level = api.create_asset("tc.level", "NavBoundsLevel")
     result = execute_native_editor_operation(
         str(tmp_path), database, "native.add_level_navigation_bounds",
@@ -1418,8 +1401,7 @@ def test_native_navigation_bounds_prompt_places_validated_level_volume(tmp_path)
 
 
 def test_semantic_material_prompts_create_verified_native_graphs(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
 
     pbr = api.create_parameterized_pbr_material(
         "PromptPBR", base_color=[0.1, 0.2, 0.3], roughness=0.35, metallic=0.75,
@@ -1440,8 +1422,7 @@ def test_semantic_material_prompts_create_verified_native_graphs(tmp_path):
 
 
 def test_semantic_input_prompts_create_actions_and_idempotent_bindings(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     input_map = api.create_asset("tc.input_map", "PlayerInput")
     api.set_properties(input_map.asset_id, {"contexts": ["Gameplay"], "actions": {}}, replace=True)
 
@@ -1457,8 +1438,7 @@ def test_semantic_input_prompts_create_actions_and_idempotent_bindings(tmp_path)
 
 
 def test_semantic_blueprint_prompts_add_events_and_imported_curve_variables(tmp_path):
-    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
-    api = TCEditorAPI(tmp_path, database=database)
+    database, api = _open_test_editor(tmp_path)
     gameplay_class = api.create_gameplay_class("PromptCharacter", class_kind="character")
 
     events = api.add_gameplay_custom_events(gameplay_class.asset_id, ["StartAbility", "StopAbility"])

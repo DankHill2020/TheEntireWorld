@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import pytest
+
 from tech_connector.game_engine.runtime.graph_execution_service import (
     GraphExecutionContext,
     create_default_graph_operation_registry,
 )
+from tech_connector.game_engine.runtime.player_graph_arguments import _graph_arguments
 from tech_connector.game_engine.runtime.tc_player_build_service import (
     SUPPORTED_RUNTIME_GRAPH_OPERATIONS,
     _blend_shape_records,
@@ -123,3 +126,31 @@ def test_facial_look_at_uses_canonical_binocular_solve_and_bounded_state():
     assert controls["eye_look_up_L"] > 0.0
     assert len(context.metadata["facial_gaze"]) == 1
     assert len(context.metadata["facial_gaze"]["hero_face"]["controls"]) <= 8
+
+
+def test_actor_face_controls_and_gaze_keep_the_same_ownership_in_preview_and_build():
+    registry = create_default_graph_operation_registry()
+    context = GraphExecutionContext(actors={"A": {}, "B": {}})
+    values = {"rig": "expressions", "control": "smile", "value": 0.8, "actor": "B"}
+    gaze = {
+        "rig": "expressions", "actor": "A",
+        "left_x": -0.03, "left_y": 1.5, "left_z": 0,
+        "right_x": 0.03, "right_y": 1.5, "right_z": 0,
+        "target_x": 0.4, "target_y": 1.8, "target_z": 1,
+    }
+    for operation, args in (("facial.set_control", values), ("facial.look_at", gaze)):
+        handler = registry.resolve(operation)
+        handler(context=context, **args)
+        with pytest.raises(ValueError, match="target does not exist"):
+            handler(context=context, **dict(args, actor="Absent"))
+        inputs = {key: {"literal": value} for key, value in args.items()}
+        row = _graph_arguments(operation, {"inputs": inputs})
+        if operation == "facial.look_at":
+            assert row[10:] == [38.0, 28.0, "A"]
+        else:
+            assert row == ["expressions", "smile", 0.8, "B"]
+    assert context.metadata == {}
+    assert context.actors["B"] == {"facial_controls": {"expressions": {"smile": 0.8}}}
+    assert context.actors["A"]["facial_controls"]["expressions"]["eye_look_in_L"] > 0
+    assert "smile" not in context.actors["A"]["facial_controls"]["expressions"]
+    assert "expressions" in context.actors["A"]["facial_gaze"]

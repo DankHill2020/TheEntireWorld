@@ -261,9 +261,10 @@ def build_fx_workflow_plan(
     )
 
 
-def audit_fx_world(world: Any) -> FxAuditReport:
+def audit_fx_world(world: Any, *, backend_order: tuple[str, ...] | None = None) -> FxAuditReport:
     """Audit solver readiness and budgets without changing the simulation."""
     from tech_connector.game_engine.runtime.tc_simulation_ir_service import (
+        BACKENDS,
         EXECUTION_PROFILES,
         compile_simulation_world,
         effect_system_is_stateless,
@@ -281,12 +282,12 @@ def audit_fx_world(world: Any) -> FxAuditReport:
     particles = sum(1 for particle in getattr(world, "particles", ()) or () if getattr(particle, "alive", True))
     volume_cells = sum(len(volume.cells) for volume in (getattr(world, "volumes", {}) or {}).values())
     requested = str(getattr(system, "backend_preference", "auto") or "auto")
-    backend_id = "gpu_compute" if requested == "auto" else requested
-    backend = simulation_backend_status(backend_id)
     profile = str(getattr(system, "quality", "realtime") or "realtime")
     profile = profile if profile in EXECUTION_PROFILES else "realtime"
-    compiled = compile_simulation_world(world, profile=profile, backend=backend_id)
-    effective_backend = str(compiled.metadata.get("execution_backend") or "reference_cpu")
+    compiled = compile_simulation_world(world, profile=profile, backend_order=backend_order)
+    backend_id = compiled.metadata["backend_order"][0]
+    backend = simulation_backend_status(backend_id) if backend_id in BACKENDS else {"available": False, "domains": []}
+    effective_backend = compiled.metadata["planned_backend"]
     fallback_active = effective_backend != backend_id
     diagnostics: list[dict[str, Any]] = []
     recommendations: list[str] = []
@@ -294,7 +295,7 @@ def audit_fx_world(world: Any) -> FxAuditReport:
         reasons = "; ".join(str(item.get("message") or "") for item in compiled.diagnostics)
         diagnostics.append({
             "severity": "warning", "code": "backend_fallback",
-            "message": f"{backend_id} cannot execute this complete FX domain; {effective_backend} preview will be used."
+            "message": f"Preview will use {effective_backend} because {backend_id} cannot run this effect."
                        + (f" {reasons}" if reasons else ""),
         })
         recommendations.append("Install or qualify a backend that covers every compiled FX domain, or approve the explicit fallback.")
@@ -324,7 +325,9 @@ def audit_fx_world(world: Any) -> FxAuditReport:
         "emitters": len(getattr(system, "emitters", ()) or ()),
         "stateless_compatible": stateless,
         "requested_backend": requested,
+        "backend_order": compiled.metadata["backend_order"],
         "effective_preview_backend": effective_backend,
+        "execution_state": "pending",
         "backend_available": backend["available"],
         "backend_domains": list(backend["domains"]),
         "compiled_domains": list(compiled.domains),

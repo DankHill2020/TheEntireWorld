@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from tech_connector.services.blueprint_graph_codegen_engine import BlueprintGraphCodegenEngine
+from tech_connector.services.unreal.blueprint_graph_codegen_engine import BlueprintGraphCodegenEngine
 from utilities.unreal.http_bridge import send_unreal_http_command
 
 

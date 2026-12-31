@@ -31,15 +31,22 @@ def inspect_animation_range(objects: Iterable[str] | None = None) -> dict[str, A
         )})
     else:
         curves = cmds.ls(type="animCurve") or []
-    if not curves:
-        raise ValueError("Maya scene has no animation curves in the requested scope")
-    times = cmds.keyframe(curves, query=True, timeChange=True) or []
+    times = (cmds.keyframe(curves, query=True, timeChange=True) or []) if curves else []
     if not times:
-        raise ValueError("Maya animation curves contain no keys to determine a frame range")
+        # Empty is an observed state. Never substitute the playback range for
+        # missing keys or turn a failed lookup into an empty observation.
+        return {
+            "ok": True, "has_keys": False,
+            "start_frame": None, "end_frame": None,
+            "curve_count": len(curves), "key_count": 0,
+            "source": "scoped_animation_curves" if scope else "scene_animation_curves",
+            "scope_count": len(scope),
+            "message": "No animation keys were found in the requested scope.",
+        }
     start = min(float(value) for value in times)
     end = max(float(value) for value in times)
     return {
-        "ok": True,
+        "ok": True, "has_keys": True,
         "start_frame": start,
         "end_frame": end,
         "curve_count": len(curves),

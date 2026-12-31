@@ -17,20 +17,27 @@ from typing import Any
 
 
 def has_explicit_no_project_edit_guard(text: str) -> bool:
-    """Return whether the user globally forbids project/source edits.
+    """Return whether the user globally forbids project/source or host edits.
 
     Negative implementation constraints (for example, ``do not mutate inputs``
     or ``do not change DEFAULT_LIMIT``) are deliberately not treated as global
     read-only instructions when the same request explicitly asks for a repair.
+    Explicit host edits can likewise protect other objects or forbid saving
+    the scene without canceling the requested in-memory work.
     """
     lower = (text or "").strip().lower()
+    from .request_language_contract_service import _affirmative_action_prose
     source_edit = bool(
         re.search(r"\b[A-Za-z_][A-Za-z0-9_./\\-]*\.(?:py|pyi|cpp|cc|c|h|hpp|cs|qml|ui)\b", text or "", re.I)
-        and re.search(r"\b(?:fix|repair|repir|reapir|repiar|patch|implement|refactor|update|edit|modify|change)\b", lower)
+        and re.search(r"\b(?:fix|repair|repir|reapir|repiar|patch|implement|refactor|update|edit|modify|change)\b", _affirmative_action_prose(lower))
     )
+    scene_edit = False
+    if re.search(r'\b(?:maya|blender|unreal|houdini|motionbuilder|substance|unity|godot|gimp|photoshop)\b', lower):
+        from tech_connector.game_engine.integration.dcc_operation_service import dcc_request_requires_change
+        scene_edit = dcc_request_requires_change(text)
     negative = re.compile(
         r"\b(?:do not|don't|dont|never|without)\s+"
-        r"(?P<verb>edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|writ(?:e|ing)|"
+        r"(?P<verb>mak(?:e|ing)\s+(?:any\s+)?(?:edits?|changes?)|edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|writ(?:e|ing)|"
         r"sav(?:e|ing)|apply(?:ing)?|creat(?:e|ing)|add(?:ing)?|insert(?:ing)?|mutat(?:e|ing))\b"
     )
     for match in negative.finditer(lower):
@@ -41,6 +48,13 @@ def has_explicit_no_project_edit_guard(text: str) -> bool:
         )[0].strip()
         if not tail:
             return True
+        if scene_edit and match.group('verb') in {'save', 'saving'} and re.match(
+            r'^(?:(?:the|this|current|original)\s+)?(?:scene|project)\b', tail
+        ):
+            # In-memory host development may explicitly forbid persisting the
+            # scene/project. Source-file and export-write prohibitions remain
+            # independent boundaries.
+            continue
         if re.match(
             r"^(?:any\s+)?(?:files?|project|code|source|repository|repo|workspace|"
             r"anything|it|them|the\s+implementation)\b",
@@ -50,6 +64,10 @@ def has_explicit_no_project_edit_guard(text: str) -> bool:
         if source_edit:
             # The object of the negative clause is a scoped preservation
             # contract within an otherwise explicit code-edit request.
+            continue
+        if scene_edit and re.match(r'^(?:the\s+)?(?:other|unrelated|unselected|existing)\b', tail):
+            # Protecting other scene objects/namespaces is a scoped contract,
+            # not a cancellation of the explicitly requested host operation.
             continue
         return True
     return bool(re.search(
@@ -162,6 +180,8 @@ class RequestUnderstanding:
     model_name: str = ""
     reasons: list[str] = field(default_factory=list)
     semantic_execution_contract: dict[str, Any] = field(default_factory=dict)
+    requirement_roles: dict[str, str] = field(default_factory=dict)
+    requirement_units: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -247,6 +267,11 @@ def _target_from_host_state_query(lower: str) -> str:
 
 
 def _detect_prompt_host(lower: str) -> str:
+    # An explicit source takes priority over the destination of an export.
+    from .request_language_contract_service import foreground_instruction
+    primary, _ = foreground_instruction(lower)
+    if primary:
+        return primary
     aliases = {
         "tech_connector": r"\b(?:tech connector engine|tc engine|our engine|native engine)\b",
         "maya": r"\bmaya\b",
@@ -324,6 +349,41 @@ def _host_state_query_kind(lower: str, host: str) -> str:
     return ""
 
 
+_MAYA_SCENE_SCOPE = re.compile(
+    r"(?:use|using|in|with)\s+(?:the\s+)?(?P<name>[^,;\r\n]+?)\s+(?:file|scene)(?:\s+in\s+maya)?\b",
+    re.I,
+)
+
+
+def resolve_maya_control_action(text: str) -> tuple[str, str]:
+    """Identify one scoped control action for review. Never collapse a second operation."""
+    from tech_connector.game_engine.integration.dcc_operation_service import (
+        DCC_CHANGE_REQUEST_VERBS,
+        dcc_prompt_to_operation,
+        dcc_request_stages,
+    )
+
+    stages = dcc_request_stages(text, host="maya")
+    if len(stages) < 2:
+        return "", text
+    # Scope is a restriction, not an instruction to load a file.
+    if _MAYA_SCENE_SCOPE.fullmatch(stages[0]):
+        stages.pop(0)
+    action, *instructions = stages
+    for instruction in instructions:
+        if not (re.match(r"(?:ask|request|wait|report|explain|describe|outline)\b", instruction, re.I)
+                and re.search(r"\b(?:prerequisites?|approval|permission|confirmation)\b", instruction, re.I)):
+            return "", text
+        if DCC_CHANGE_REQUEST_VERBS.intersection(re.findall(r"\w+", instruction.lower())):
+            return "", text
+    operation = dcc_prompt_to_operation(
+        "maya", action, problem_formulation={"action_mode": "execute", "deliverables": []},
+    )
+    if operation not in {"scene.move", "scene.select", "navigation.frame_selection"}:
+        return "", text
+    return operation, action
+
+
 def _registered_host_operation_for_prompt(host: str, text: str) -> tuple[str, Any | None]:
     if host == "unreal":
         return "", None
@@ -338,6 +398,10 @@ def _registered_host_operation_for_prompt(host: str, text: str) -> tuple[str, An
             text,
             problem_formulation={"action_mode": "execute", "deliverables": []},
         )
+        if not operation and host == "maya" and not re.search(
+            r"\b(?:do not|don't|dont|never|without|only|just|explain|preview|plan)\b", text, re.I
+        ):
+            operation, _ = resolve_maya_control_action(text)
         return operation or "", registered_dcc_operation(host, operation or "")
     except Exception:
         return "", None
@@ -398,24 +462,27 @@ def _bounded_semantic_conversation_context(context: dict[str, Any]) -> dict[str,
     or tool result payload.  This keeps local-model latency and context usage
     predictable while retaining prior turns, selected entities, and outcomes.
     """
-    workspace = dict(context.get("conversation_workspace") or {})
-    memory = dict(context.get("operation_memory") or {})
-    prior = dict(context.get("prior_result_metadata") or {})
+    from .context_candidates import _reference_inputs
+    workspace, memory, prior, blocked_file = _reference_inputs(context)
+    cleared = set(workspace.get("cleared_selections") or [])
+    if blocked_file:
+        cleared.add("file")
     turn = dict(context.get("conversation_turn_context") or {})
     entities = dict(workspace.get("entities") or {})
-    primary_ids = set(str(value) for value in dict(workspace.get("primary_entities") or {}).values())
-    selected_ids = {
-        str(value)
-        for values in dict(workspace.get("selected_entity_sets") or {}).values()
-        for value in (values if isinstance(values, list) else [])
-    }
-    wanted_ids = primary_ids | selected_ids
+    # Selection order and primary identity are part of the request and cache
+    # key. Hash-set iteration used to discard both and drop arbitrary targets.
+    primary = {str(key): str(value) for key, value in
+               dict(workspace.get("primary_entities") or {}).items() if value and key not in cleared}
+    selected = {str(key): [str(v) for v in values] for key, values in
+                dict(workspace.get("selected_entity_sets") or {}).items()
+                if isinstance(values, list) and key not in cleared}
+    wanted_ids = list(dict.fromkeys([v for ids in selected.values() for v in ids] + list(primary.values())))
     if not wanted_ids:
-        wanted_ids = set(list(entities)[-12:])
+        wanted_ids = list(entities)[-12:]
     bounded_entities = []
-    for entity_id in list(wanted_ids)[:16]:
+    for entity_id in wanted_ids:
         entity = dict(entities.get(entity_id) or {})
-        if not entity:
+        if not entity or entity.get("kind") in cleared:
             continue
         bounded_entities.append(
             {
@@ -439,7 +506,7 @@ def _bounded_semantic_conversation_context(context: dict[str, Any]) -> dict[str,
     return {
         "active_path": context.get("active_path") or "",
         "primary_file": context.get("primary_file") or "",
-        "selected_files": list(context.get("selected_files") or [])[:12],
+        "selected_files": list(context.get("selected_files") or []),
         "previous_turn": {
             "previous_user_message": str(turn.get("previous_user_message") or "")[-2000:],
             "previous_assistant_message": str(turn.get("previous_assistant_message") or "")[-3000:],
@@ -447,6 +514,9 @@ def _bounded_semantic_conversation_context(context: dict[str, Any]) -> dict[str,
         },
         "workspace": {
             "entities": bounded_entities,
+            **({"selected_entity_sets": selected} if selected else {}),
+            **({"primary_entities": primary} if primary else {}),
+            **({"cleared_selections": sorted(cleared)} if cleared else {}),
             "recent_results": recent_frames,
         },
         "operation": {
@@ -483,12 +553,17 @@ def understand_prompt_request(
     try:
         from tech_connector.services.prompt.prompt_task_splitter_service import normalize_prompt_text, split_prompt_clauses
         normalized_source = normalize_prompt_text(text)
-        clause_plan = split_prompt_clauses(normalized_source)
-        raw = re.sub(r"\s+", " ", normalized_source).strip()
+        clause_plan = split_prompt_clauses(text)
+        raw = normalized_source
     except Exception:
         clause_plan = None
-        raw = re.sub(r"\s+", " ", text or "").strip()
-    context = dict(context or {})
+        raw = str(text or "").strip()
+    from .request_evidence import bind_edit_evidence, normalize_editor_context
+    from tech_connector.services.llm_router_service import current_llm_provider_route
+    import hashlib
+    context = normalize_editor_context(context)
+    editor = context.get("active_editor") or {}
+    route = current_llm_provider_route()
     semantic_conversation_context = _bounded_semantic_conversation_context(context)
     context_key = json.dumps(
         {
@@ -496,11 +571,15 @@ def understand_prompt_request(
             "primary_file": context.get("primary_file") or "",
             "selected_files": list(context.get("selected_files") or []),
             "conversation": semantic_conversation_context,
+            "provider": getattr(route, "provider", ""),
+            "model": getattr(route, "model", "") or (context.get("settings") or {}).get("semantic_intent_model"),
+            "editor_revision": editor.get("revision"),
+            "buffer_digest": hashlib.sha256(str(editor.get("buffer_text") or "").encode("utf8")).hexdigest(),
         },
         sort_keys=True,
         default=str,
     )
-    cache_key = (raw, host or "", context_key)
+    cache_key = (str(text or ""), host or "", context_key)
     with _CACHE_LOCK:
         cached = _CACHE.get(cache_key)
     if cached is not None:
@@ -518,10 +597,17 @@ def understand_prompt_request(
         resolve_request_language_semantics,
     )
 
+    attempted_language = False
+
+    def interpret(prompt, evidence):
+        nonlocal attempted_language
+        attempted_language = True
+        return resolve_request_language_semantics(prompt, evidence)
+
     language_contract = compile_request_language_contract(
-        raw,
+        text,
         host_hint=host,
-        semantic_resolver=resolve_request_language_semantics,
+        semantic_resolver=interpret,
         conversation_context=semantic_conversation_context,
     )
     deterministic_facts = _apply_request_language_contract(
@@ -534,12 +620,11 @@ def understand_prompt_request(
     # to the context-aware planning model instead of paying for a duplicate
     # interpretation pass.
     model_result = None
-    if (
-        language_contract.source != "semantic"
-        and _needs_semantic_model(raw, deterministic_facts)
-    ):
+    attempted_intent = (language_contract.source not in {"semantic", "verified_literal_operation"}
+                        and _needs_semantic_model(text, deterministic_facts))
+    if attempted_intent:
         model_result = _model_understanding(
-            raw,
+            text,
             host=host,
             baseline=deterministic_facts,
             context=context,
@@ -559,6 +644,12 @@ def understand_prompt_request(
     # context builder attaches the one authoritative contract downstream.
     result.semantic_execution_contract = {}
 
+    result.requirement_roles = dict(language_contract.requirement_roles)
+    if result.requirement_roles:
+        from .request_evidence import request_evidence
+        result.requirement_units = {
+            f"c{i}": unit for i, unit in enumerate(request_evidence(text).units, 1)
+        }
     if clause_plan is not None:
         result = _apply_clause_plan_to_understanding(
             result,
@@ -566,8 +657,23 @@ def understand_prompt_request(
             host=host,
         )
 
-    with _CACHE_LOCK:
-        _CACHE[cache_key] = result
+    if (result.primary_route == "target_discovery" and result.primary_action == "modify"
+            and result.mutation_requested and not result.read_only_requested
+            and not any(task.action == "modify_code" for task in result.tasks)
+            and language_contract.scope == "active_editor_file"
+            and not result.workflow_requested and not result.live_host_execution_requested):
+        # A semantic reclassification can leave the provisional route's tasks behind.
+        result.tasks = _build_default_tasks(result.primary_route, result.target_file,
+                                            result.requested_artifact, raw, result.host, result.goal_type)
+        result.estimated_steps = len(result.tasks)
+    result = bind_edit_evidence(result, text, context)
+    if (attempted_language or attempted_intent) and language_contract.source != "semantic" and model_result is None:
+        result.reasons.append("Semantic interpretation unavailable. Using uncached deterministic evidence.")
+    elif not result.requires_clarification and (getattr(route, "model", "") or not (attempted_language or attempted_intent)):
+        with _CACHE_LOCK:
+            if len(_CACHE) >= 128:
+                _CACHE.pop(next(iter(_CACHE)))
+            _CACHE[cache_key] = result
     return _copy_request_understanding(result)
 
 
@@ -581,6 +687,20 @@ def _apply_request_language_contract(
         return baseline
     action = str(data.get("action") or "").strip().lower()
     route = str(data.get("route_hint") or "").strip()
+    baseline.constraints = list(dict.fromkeys([
+        *baseline.constraints,
+        *[str(value) for value in data.get("constraints") or []],
+    ]))
+    # A verb found anywhere in the text is a fallback. Retain the governing
+    # action, target, tasks and permissions together when already resolved.
+    # A model may refine an ambiguous reading, never escalate a scoped read.
+    source = data.get("source")
+    if source != "verified_literal_operation" and (
+        source == "deterministic" and baseline.primary_intent != "general_chat" and baseline.confidence >= 0.78
+        or baseline.read_only_requested and baseline.confidence >= 0.9
+        and (data.get("mutation_requested") or data.get("live_execution_requested"))
+    ):
+        return baseline
     valid_routes = {
         "project_search", "target_discovery", "dcc_query", "dcc_execute",
         "pipeline_graph", "action_graph", "chat",
@@ -600,7 +720,9 @@ def _apply_request_language_contract(
         "compose": "workflow_pipeline",
         "respond": "general_chat",
     }
-    baseline.primary_intent = intent_map.get(action, baseline.primary_intent)
+    baseline.primary_intent = {
+        "dcc_execute": "dcc_execution", "dcc_query": "dcc_query",
+    }.get(route, intent_map.get(action, baseline.primary_intent))
     baseline.primary_action = action or baseline.primary_action
     baseline.normalized_goal = str(data.get("normalized_goal") or baseline.normalized_goal)
     baseline.primary_goal = baseline.normalized_goal
@@ -619,12 +741,13 @@ def _apply_request_language_contract(
             baseline.target_file = reference
         else:
             baseline.target_symbol = reference
-    baseline.constraints = list(dict.fromkeys([
-        *baseline.constraints,
-        *[str(value) for value in data.get("constraints") or []],
+    baseline.ambiguity_reasons = list(dict.fromkeys([
+        *baseline.ambiguity_reasons, *(str(value) for value in data.get("ambiguity_reasons") or []),
     ]))
-    baseline.ambiguity_reasons = [str(value) for value in data.get("ambiguity_reasons") or []]
-    baseline.requires_clarification = bool(baseline.ambiguity_reasons)
+    baseline.requires_clarification = baseline.requires_clarification or bool(baseline.ambiguity_reasons)
+    if baseline.read_only_requested and any(not task.read_only for task in baseline.tasks):
+        baseline.tasks = []
+        baseline.estimated_steps = 0
     baseline.requires_graph = baseline.workflow_requested
     baseline.requires_generation = action in {"generate", "modify"}
     baseline.requires_validation = action == "validate"
@@ -654,11 +777,11 @@ def understand_prompt_request_deterministic(
         from tech_connector.services.prompt.prompt_task_splitter_service import normalize_prompt_text, split_prompt_clauses
 
         normalized_source = normalize_prompt_text(text)
-        clause_plan = split_prompt_clauses(normalized_source)
-        raw = re.sub(r"\s+", " ", normalized_source).strip()
+        clause_plan = split_prompt_clauses(text)
+        raw = normalized_source
     except Exception:
         clause_plan = None
-        raw = re.sub(r"\s+", " ", text or "").strip()
+        raw = str(text or "").strip()
 
     result = _deterministic_understanding(raw, host=host)
     result.semantic_execution_contract = {}
@@ -744,6 +867,41 @@ def _tasks_from_semantic_contract(
         )
     return tasks
 
+
+_SELECTED_ASSET_COMPILE = re.compile(
+    r"\b(?:compile|cook|build)\s+(?:this|that|the|my|our|current|active|selected)\s+"
+    r"(?:(?:current|active|selected)\s+)?"
+    r"(?:asset|class|graph|character|material|effect|animation)\b",
+    re.IGNORECASE,
+)
+
+
+def mentions_selected_asset_compile(text: str) -> bool:
+    """Reserve selected-asset phrases before single-word Editor API label matching."""
+    return bool(_SELECTED_ASSET_COMPILE.search(text))
+
+
+def requests_native_asset_compile(text: str) -> bool:
+    """Only a positive command can turn an asset build mention into a write."""
+    from .request_evidence import action_prose, mask_literals
+
+    prose = action_prose(mask_literals(text)).strip().lower()
+    target = _SELECTED_ASSET_COMPILE.search(prose)
+    if not target or re.search(
+        r"\b(?:preview|plan|explain|inspect|review|read[ -]only|dry[ -]run|"
+        r"status|errors?|diagnostics?|example|not|no|don['’]?t|never|avoid|skip|"
+        r"without|from scratch)\b",
+        prose,
+    ):
+        return False
+    prefix = prose[:target.start()].rstrip()
+    return not prefix or bool(re.search(
+        r"(?:[,;:]|\b(?:please|could you|can you|would you|need you to|want you to|"
+        r"(?:in|using|inside) (?:our |the )?(?:engine|garden|tech connector)))$",
+        prefix,
+    ))
+
+
 def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstanding:
     lower = text.lower()
     host = host or _detect_prompt_host(lower)
@@ -779,14 +937,8 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
     symbol_match = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)", text)
     target_symbol = explicit_qualified_symbol or (symbol_match.group(1) if symbol_match else "")
     if not target_symbol:
-        execution_symbol_match = re.search(
-            r"\b(?:run|execute|call|launch|perform)\s+"
-            r"(?:the\s+)?([A-Za-z_][A-Za-z0-9_.]*)\b",
-            text,
-            re.IGNORECASE,
-        )
-        if execution_symbol_match and execution_symbol_match.group(1).lower() not in {"a", "an", "the", "this", "that"}:
-            target_symbol = execution_symbol_match.group(1)
+        from .request_evidence import execution_reference
+        target_symbol = execution_reference(text)
     explicit_read_only = has_explicit_no_project_edit_guard(text)
     location_query = _is_project_symbol_location_query(lower)
     symbol_operations = _symbol_code_operations(lower)
@@ -803,8 +955,11 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         or re.search(r"\btest\s+that\b", lower)
         or implied_code_artifact_creation
     ) and not explicit_read_only and not location_query
-    execution_requested = bool(host and re.search(r"\b(run|execute|call|launch|perform|apply)\b", lower))
-    workflow_requested = bool(re.search(r"\b(workflow|pipeline|action graph|node graph|multi[- ]step|sequence|compose)\b", lower))
+    from .request_evidence import action_prose
+    execution_requested = bool(host and re.search(
+        r"\b(run|execute|call|launch|perform|apply)\b", action_prose(lower)))
+    workflow_requested = bool(re.search(
+        r"\b(workflow|pipeline|action graph|node graph|multi[- ]step|sequence|compose)\b", action_prose(lower)))
     named_hosts = [
         name for name, pattern in (
             ("maya", r"\bmaya\b"), ("blender", r"\bblender\b"),
@@ -939,6 +1094,20 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         mutation_requested = False
         confidence = 0.96
         reasons = [f"The request asks to inspect current {host or 'DCC'} host state without mutation."]
+    elif (
+        host == "tech_connector" and not explicit_read_only and not files
+        and not (search_primary or explanation_or_example or comparison_request)
+        and requests_native_asset_compile(lower)
+    ):
+        primary_route = "native_engine_capability"
+        primary_intent = "native_asset_compile"
+        primary_action = "execute"
+        requested_artifact = "derived_data"
+        behavior = "asset.compile"
+        mutation_requested = True
+        execution_requested = True
+        confidence = 0.94
+        reasons = ["The user requested a derived asset build requiring confirmation."]
     elif registered_host_operation[0]:
         operation_key, operation_spec = registered_host_operation
         primary_route = (
@@ -1118,7 +1287,11 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         behavior = _read_only_behavior_phrase(lower)
         confidence = 0.94
         reasons = ["The request asks whether an implementation exists in an explicitly named source file."]
-    elif search_primary or re.search(
+    elif search_primary or (
+        not mutation_requested
+        and (files or explicit_module_reference or re.search(r"(?<!\w)@\s*[a-z_]", lower))
+        and re.search(r"\b(?:explain|describe|open)\b", lower)
+    ) or re.search(
         r"\b(list|show|where is|which function|find the|locate the|inspect the|review the|analy[sz]e the)\b",
         lower,
     ):
@@ -1235,17 +1408,14 @@ def _apply_clause_plan_to_understanding(
     host: str = "",
 ) -> RequestUnderstanding:
     """Use deterministic clause structure when a request has multiple actions."""
-    if (
-        understanding.read_only_requested
-        and not understanding.mutation_requested
-        and understanding.primary_intent in {
-            "code_generation_guidance",
-            "project_search",
-            "code_understanding",
-            "read_only_code_planning",
-        }
-    ):
-        return understanding
+    # A syntactic splitter may refine steps but cannot grant new authority
+    # or resolve a user-owned ambiguity. Preserve the semantic governing goal.
+    interpreted = understanding.source in {"semantic", "model_verified", "verified_literal_operation"}
+    preserve_route = interpreted or (
+        understanding.read_only_requested and not understanding.mutation_requested
+    )
+    if understanding.ambiguity_reasons:
+        understanding.requires_clarification = True
 
     clauses = [
         dict(item)
@@ -1259,10 +1429,20 @@ def _apply_clause_plan_to_understanding(
     ]
     if len(meaningful) <= 1:
         return understanding
+    if preserve_route and understanding.read_only_requested and any(
+        not c.get("read_only", c["action"] not in {"modify_code", "execute", "generate"})
+        for c in meaningful
+    ):
+        return understanding
+    if interpreted and understanding.requirement_roles:
+        # Behavioral clauses describe the requested action, not extra user
+        # commands. Keep default tasks when no second instruction was found.
+        if list(understanding.requirement_roles.values()).count("requested_action") < 2:
+            return understanding
 
     tasks: list[RequestTask] = []
     clause_to_task: dict[str, str] = {}
-    latest_output = ""
+    task_ids: set[str] = set()
 
     for index, clause in enumerate(meaningful, start=1):
         clause_id = str(clause.get("clause_id") or f"clause_{index}")
@@ -1273,8 +1453,12 @@ def _apply_clause_plan_to_understanding(
             or f"goal_{index}",
             fallback=f"goal_{index}",
         )
-        if task_id in clause_to_task.values():
-            task_id = f"{task_id}_{index}"
+        base_id = task_id
+        suffix = index
+        while task_id in task_ids:
+            task_id = f"{base_id}_{suffix}"
+            suffix += 1
+        task_ids.add(task_id)
         clause_to_task[clause_id] = task_id
 
         task_action, goal_type, capability, read_only = _task_semantics_for_clause(
@@ -1283,8 +1467,6 @@ def _apply_clause_plan_to_understanding(
             host=host,
         )
         produces = [_output_name_for_goal(task_id, task_action)]
-        required_inputs = [latest_output] if latest_output else []
-        latest_output = produces[0]
 
         tasks.append(
             RequestTask(
@@ -1306,12 +1488,7 @@ def _apply_clause_plan_to_understanding(
                     action,
                     clause,
                 ),
-                required_inputs=required_inputs,
-                conditional_on=str(
-                    clause.get("conditional_on")
-                    or clause.get("condition_kind")
-                    or ""
-                ),
+                conditional_on=str(clause.get("conditional_on") or ""),
                 requires_reasoning=task_action in {
                     "design",
                     "generate",
@@ -1357,33 +1534,24 @@ def _apply_clause_plan_to_understanding(
             dependency_id = str(dependency)
             if dependency_id in clause_to_task:
                 resolved.append(clause_to_task[dependency_id])
+            elif dependency_id not in by_clause:
+                resolved.append(dependency_id)
             else:
                 resolved.extend(resolved_task_dependencies(dependency_id, seen))
         return list(dict.fromkeys(resolved))
-    for task in tasks:
-        source_clause_id = str(task.metadata.get("source_clause_id") or "")
-        clause = by_clause.get(source_clause_id, {})
-        task.depends_on = resolved_task_dependencies(source_clause_id)
-        task.required_inputs = [
-            _output_name_for_goal(dependency, "")
-            for dependency in task.depends_on
-        ]
 
-    # Approval clauses are gates. Mutation after a gate must depend on it.
-    approval_ids = [
-        task.task_id
-        for task in tasks
-        if task.action == "approval"
-    ]
-    if approval_ids:
-        latest_gate = approval_ids[-1]
-        gate_index = next(
-            i for i, task in enumerate(tasks)
-            if task.task_id == latest_gate
-        )
-        for task in tasks[gate_index + 1:]:
-            if not task.read_only and latest_gate not in task.depends_on:
-                task.depends_on.append(latest_gate)
+    outputs = {task.task_id: task.produces for task in tasks}
+    latest_gate = ""
+    for task in tasks:
+        task.depends_on = resolved_task_dependencies(task.metadata["source_clause_id"])
+        task.conditional_on = clause_to_task.get(task.conditional_on, task.conditional_on)
+        if task.action == "approval":
+            latest_gate = task.task_id
+        elif latest_gate and not task.read_only and latest_gate not in task.depends_on:
+            task.depends_on.append(latest_gate)
+        task.required_inputs = list(dict.fromkeys(
+            output for dep in task.depends_on for output in outputs.get(dep, ())
+        ))
 
     terminal = _terminal_task(tasks)
     if terminal:
@@ -1391,6 +1559,8 @@ def _apply_clause_plan_to_understanding(
 
     understanding.tasks = tasks
     understanding.estimated_steps = len(tasks)
+    if preserve_route:
+        return understanding
     understanding.requires_project_search = any(
         task.capability == "project_index"
         for task in tasks
@@ -1421,7 +1591,6 @@ def _apply_clause_plan_to_understanding(
         or len(tasks) >= 4
         and any(task.action in {"modify_code", "execute"} for task in tasks)
     )
-    understanding.requires_clarification = False
     understanding.requires_reuse_search = any(
         task.action in {"search", "inspect"}
         for task in tasks
@@ -1435,11 +1604,9 @@ def _apply_clause_plan_to_understanding(
             if value
         ],
     ]))
-    understanding.primary_goal = (
-        terminal.objective
-        if terminal
-        else understanding.primary_goal
-    )
+    # Terminal tasks describe the final step, not the objective of the chain.
+    understanding.primary_goal = (clause_plan.get("normalized_text") or understanding.primary_goal
+                                  or understanding.normalized_goal)
     understanding.goal_type = (
         terminal.goal_type
         if terminal
@@ -1611,6 +1778,9 @@ def _is_project_symbol_location_query(lower: str) -> bool:
         What function creates the rig?
         Locate the rig-building function.
     """
+    from .request_language_contract_service import requested_source_lookup
+    if requested_source_lookup(lower):
+        return True
     existence_query = bool(re.search(
         r"^\s*(?:do\s+(?:we|i)\s+have|are\s+there|is\s+there|"
         r"what\s+(?:class|function|method|helper|file)|which\s+(?:class|function|method|helper|file))\b",
@@ -1684,7 +1854,8 @@ def _project_symbol_kind(text: str) -> str:
         str(text or "").lower(),
     )
     if not match:
-        return ""
+        from .request_language_contract_service import requested_source_lookup
+        return requested_source_lookup(text)
     value = match.group(1)
     return {
         "classes": "class",
@@ -1725,8 +1896,32 @@ def _read_only_behavior_phrase(lower: str) -> str:
 
 def _needs_semantic_model(text: str, baseline: RequestUnderstanding) -> bool:
     lower = text.lower()
-    # High-confidence deterministic interpretations must remain instant. The
-    # model is for grammatical ambiguity, not ordinary explicit-file lookups.
+    from .request_language_contract_service import requires_semantic_review
+    if baseline.requires_clarification or baseline.ambiguity_reasons:
+        return True
+    if requires_semantic_review(text):
+        # A single scoped question can mention an action as its subject.
+        # Keep the cheap read-only interpretation only when the subject and
+        # purpose are both bound and no follow-up instruction is present.
+        from .request_evidence import mask_literals, request_units
+        resolved_question = (
+            baseline.read_only_requested and not baseline.mutation_requested
+            and not baseline.requires_execution and not baseline.workflow_requested
+            and baseline.confidence >= 0.90
+            and baseline.primary_route in {"project_search", "chat"}
+            and (baseline.target_file or baseline.target_symbol)
+            and len(text) <= 1400 and len(tuple(request_units(text))) == 1
+            and re.search(r"\b(?:what|how|why|where|which)\b", lower)
+            and not re.search(
+                r"\b(?:then|unless|otherwise|until|before|after|except|only|without|never|"
+                r"previous|again|instead|must|do not|don['’]t)\b|"
+                r"(?:\band\b|\balso\b|[,;])\s*(?!(?:what|how|why|where|which)\b)\S",
+                mask_literals(lower),
+            )
+        )
+        if not resolved_question:
+            return True
+    # Use route confidence only for a single, unambiguous instruction.
     high_confidence_guidance = (
         baseline.primary_route == "chat"
         and baseline.primary_intent in {"code_generation_guidance", "comparison"}
@@ -1740,8 +1935,6 @@ def _needs_semantic_model(text: str, baseline: RequestUnderstanding) -> bool:
         or high_confidence_guidance
     ):
         return False
-    if len(text) > 1400:
-        return True
     mixed_verbs = bool(re.search(r"\b(make|create|add|implement|build|modify|fix)\b", lower) and re.search(r"\b(find|search|inspect|identify|locate|check)\b", lower))
     multiple_actions = len(re.findall(r"\b(find|search|inspect|create|add|implement|modify|run|execute|validate|test|report|connect|import|export)\b", lower)) >= 3
     ambiguous_find = bool(re.search(r"\b(?:helper|function|method|tool)\s+(?:to|that|which)\s+find", lower))
@@ -1878,22 +2071,32 @@ JSON schema:
     from tech_connector.services.llm_router_service import current_llm_provider_route
     semantic_route = current_llm_provider_route()
     semantic_cloud = bool(semantic_route and semantic_route.cloud_active)
+    from .request_language_contract_service import semantic_response_timeout
     if semantic_cloud:
         semantic_options["reasoning_effort"] = "low"
     try:
         from tech_connector.services.llm_router_service import generate_llm_response
-        raw_text = generate_llm_response(
-            model=model_name,
-            prompt=prompt,
-            system=system,
-            response_format="json",
-            options=semantic_options,
-            # Request interpretation is an interactive classifier, not the
-            # long-form planning turn.  Keep it bounded so unclear wording can
-            # never stall the UI for roughly a minute.
-            timeout=min(10 if semantic_cloud else 5, int(semantic_budget.timeout_seconds))
-        ).strip()
-        parsed = _parse_json_object(raw_text)
+        models = [model_name]
+        if (not semantic_route and not semantic_cloud and len(text) <= 500 and settings.get("local_model_policy", "hardware_aware") == "hardware_aware"
+                and model_name in {"qwen3.5:4b", "qwen3:4b-instruct", "ministral-3:3b"}):
+            from tech_connector.services.ollama_service import short_task_models
+            models = short_task_models("intent") or models
+        parsed = None
+        for candidate in models:
+            try:
+                raw_text = generate_llm_response(
+                    model=candidate, prompt=prompt, system=system, response_format="json",
+                    options=semantic_options,
+                    timeout=semantic_response_timeout(
+                        semantic_route, min(5, int(semantic_budget.timeout_seconds))
+                    ),
+                ).strip()
+                parsed = _parse_json_object(raw_text)
+                if parsed:
+                    break
+            except (RuntimeError, OSError, ValueError):
+                if semantic_cloud:
+                    raise
         if not parsed:
             return None
         goal_rows = parsed.get("goals") or parsed.get("tasks") or []
@@ -1974,6 +2177,11 @@ JSON schema:
 
 def _merge_and_verify(baseline: RequestUnderstanding, model: RequestUnderstanding, text: str) -> RequestUnderstanding:
     valid_routes = {"project_search", "target_discovery", "dcc_query", "dcc_execute", "pipeline_graph", "action_graph", "chat"}
+    if baseline.read_only_requested and (
+        model.mutation_requested or model.live_host_execution_requested or any(not task.read_only for task in model.tasks)
+    ):
+        baseline.reasons.append("Kept the read-only scope during interpretation.")
+        return baseline
     if model.primary_route not in valid_routes:
         model.primary_route = baseline.primary_route
     # Explicit source files are factual and must not be discarded by the model.
@@ -2057,6 +2265,10 @@ def _merge_and_verify(baseline: RequestUnderstanding, model: RequestUnderstandin
         # interpretation, tasks, and uncertainty.
         model.normalized_goal = baseline.normalized_goal
         model.primary_goal = baseline.normalized_goal
+    model.ambiguity_reasons = list(dict.fromkeys([*baseline.ambiguity_reasons, *model.ambiguity_reasons]))
+    model.requires_clarification = bool(
+        baseline.requires_clarification or model.requires_clarification or model.ambiguity_reasons
+    )
     model.source = "model_verified"
     return model
 
@@ -2351,6 +2563,23 @@ def _build_default_tasks(
                 success_condition="The requested file, symbol, relationship, or confirmed absence is reported.",
                 estimated_complexity=1, terminal=True,
             )
+        ]
+    if route == "native_engine_capability" and behavior == "asset.compile":
+        return [
+            RequestTask(
+                "resolve_asset", "inspect", "Identify the source asset and compile target.",
+                host, "asset_database", [], ["asset_identity"], True,
+                title="Identify the asset", goal_type="locate",
+                success_condition="The asset and requested compile target are known.",
+                estimated_complexity=1,
+            ),
+            RequestTask(
+                "compile_asset", "execute", "Compile derived data after confirmation.",
+                host, "native_engine_capability", ["resolve_asset"], ["derived_artifact"], False,
+                title="Compile the asset", goal_type="execute",
+                success_condition="The derived artifact exists and the source is unchanged.",
+                estimated_complexity=2, terminal=True,
+            ),
         ]
     if route == "dcc_execute":
         return [

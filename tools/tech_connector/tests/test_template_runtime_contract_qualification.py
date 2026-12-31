@@ -17,7 +17,9 @@ def test_all_template_runtime_contracts_are_native_and_resolvable(tmp_path):
     assert result["metrics"]["passed_template_count"] == 20
     assert result["metrics"]["device_execution_pending_count"] == 2
     assert result["metrics"]["representative_vertical_slice_count"] == 5
-    assert result["metrics"]["catalog_vertical_slice_count"] == 20
+    assert result["metrics"]["catalog_vertical_slice_count"] == 5
+    assert result["metrics"]["minimum_viable_template_count"] == 20
+    assert result["metrics"]["completed_minimum_viable_template_count"] == 20
     assert result["metrics"]["representative_map_count"] == 5
     assert result["metrics"]["catalog_map_count"] == 20
     assert Path(result["report_path"]).is_file()
@@ -25,6 +27,7 @@ def test_all_template_runtime_contracts_are_native_and_resolvable(tmp_path):
     assert all(row["unsupported_operations"] == [] for row in result["templates"])
     assert all(row["dangling_targets"] == [] for row in result["templates"])
     assert result["checks"]["all_first_play_experiences_complete"] is True
+    assert result["checks"]["all_minimum_viable_templates_complete"] is True
     assert result["checks"]["all_representative_vertical_slices_complete"] is True
     assert result["checks"]["all_representative_maps_complete"] is True
     assert result["checks"]["all_representative_materials_wired"] is True
@@ -32,6 +35,7 @@ def test_all_template_runtime_contracts_are_native_and_resolvable(tmp_path):
     assert result["checks"]["all_playable_spawns_supported"] is True
     assert all(row["checks"]["first_play_experience_declared"] for row in result["templates"])
     assert all(row["checks"]["first_play_controls_match_runtime"] for row in result["templates"])
+    assert all(row["checks"]["minimum_viable_template_complete"] for row in result["templates"])
     assert all(row["checks"]["representative_map_complete"] for row in result["templates"])
     assert all(row["checks"]["representative_materials_wired"] for row in result["templates"])
     assert all(row["checks"]["representative_presentation_assets_complete"] for row in result["templates"])

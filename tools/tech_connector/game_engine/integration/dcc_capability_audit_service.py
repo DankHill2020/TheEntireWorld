@@ -64,7 +64,9 @@ def audit_dcc_capabilities(hosts: tuple[str, ...] = AUDITED_HOSTS) -> dict[str, 
         "hosts": [report.to_dict() for report in reports],
         "summary": {
             "host_count": len(reports),
-            "operational_hosts": sum(report.status in {"native", "translated", "partial"} for report in reports),
+            "operational_hosts": sum(report.status in {
+                "native", "translated", "translated_with_user_handoffs", "partial"
+            } and report.executable_operation_count > 0 for report in reports),
             "unsupported_hosts": [report.host for report in reports if report.status == "unsupported"],
             "declared_operations": sum(report.declared_operation_count for report in reports),
             "structurally_executable_operations": sum(report.executable_operation_count for report in reports),
@@ -102,15 +104,25 @@ def audit_dcc_host(host: str) -> DccHostAudit:
         )
     missing_count = sum(len(row.missing_operations) for row in evidence)
     delegated_count = sum(len(row.delegated_operations) for row in evidence)
+    # A delegated placeholder without instructions is still a gap, even when
+    # Python can bind its parameters. Never count it as an executable wrapper.
+    incomplete_handoffs = []
+    for department in evidence:
+        for name in department.delegated_operations:
+            handoff = getattr(registry[name], "delegation", None) or {}
+            if not all(handoff.get(field) for field in ("surface", "action", "verification")):
+                incomplete_handoffs.append(name)
     full = bool(evidence) and missing_count == 0 and delegated_count == 0
     status = (
         "translated" if full else
-        "translated_with_user_handoffs" if evidence and missing_count == 0 else
+        "translated_with_user_handoffs" if evidence and missing_count == 0 and not incomplete_handoffs else
         "partial"
     )
     limitations = (
         "Registered bridge operations are structurally callable but require a live-host integration test for release qualification.",
     )
+    if incomplete_handoffs:
+        limitations += ("Incomplete manual handoff instructions for " + ", ".join(incomplete_handoffs),)
     return DccHostAudit(
         key, status, evidence, declared, executable,
         limitations=limitations,
@@ -136,6 +148,90 @@ def _audit_tc_native() -> DccHostAudit:
     )
 
 
+_RIGGING_ADAPTER_PATHS = {
+    "blender": "blender_tools/Rigging/rigging_host_adapter.py",
+    "3dsmax": "max_tools/Rigging/rigging_host_adapter.py",
+    "maya": "maya_tools/Rigging/rigging_host_adapter.py",
+    "houdini": "houdini_tools/Rigging/rigging_host_adapter.py",
+    "motionbuilder": "motionbuilder_tools/Rigging/rigging_host_adapter.py",
+    "tech_connector": "tech_connector/game_engine/authoring/tc_rigging_host_adapter.py",
+}
+
+
+def _rigging_dispatches_payload(node: ast.FunctionDef) -> bool:
+    """Check the operation lookup and call, independent of local variable names."""
+    names = set()
+    handlers = set()
+    for stmt in node.body:
+        if not isinstance(stmt, ast.Assign):
+            continue
+        value = stmt.value
+        has_prefix = any(isinstance(n, ast.Constant) and n.value == "_op_" for n in ast.walk(value))
+        if has_prefix:
+            names.update(_assigned_names(stmt))
+        if not isinstance(value, ast.Call):
+            continue
+        lookup = (isinstance(value.func, ast.Name) and value.func.id == "getattr") or (
+            isinstance(value.func, ast.Attribute) and value.func.attr == "get"
+        )
+        if lookup and (has_prefix or any(isinstance(a, ast.Name) and a.id in names for a in value.args)):
+            handlers.update(_assigned_names(stmt))
+    return any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+               and c.func.id in handlers and len(c.args) == 1 for c in ast.walk(node))
+
+
+def _returns_operation_result(node: ast.AST) -> bool:
+    """Ignore constants, bare returns and returns inside nested helper definitions."""
+    if isinstance(node, ast.Return):
+        return node.value is not None and not isinstance(node.value, ast.Constant)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return False
+    return any(_returns_operation_result(child) for child in ast.iter_child_nodes(node))
+
+
+def _rigging_handler_locations(host: str) -> dict[str, int]:
+    """Find concrete adapter entry points without importing embedded DCC SDKs."""
+    path = _workspace_root() / _RIGGING_ADAPTER_PATHS[host]
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+    except (OSError, SyntaxError, UnicodeError):
+        return {}
+    scope = tree.body
+    native = host == "tech_connector"
+    if native:
+        scope = next((cls.body for cls in scope if isinstance(cls, ast.ClassDef)
+                      and cls.name == "TCRiggingHostAdapter"), [])
+
+    # execute() dispatches exactly one positional payload to _op_<key>.
+    # Maya and MotionBuilder also bind some operations to earlier functions.
+    functions: dict[str, int] = {}
+    for node in scope:
+        if isinstance(node, ast.FunctionDef):
+            functions.pop(node.name, None)
+            args = node.args
+            arity = len(args.posonlyargs) + len(args.args)
+            supplied = int(native) + (2 if node.name == "execute" else 1)
+            if (arity - len(args.defaults) > supplied or (arity < supplied and not args.vararg)
+                    or None in args.kw_defaults):
+                continue
+            # The workspace contract requires an operation result. A pass,
+            # raise, ellipsis or constant return is not evidence of one.
+            if not any(_returns_operation_result(stmt) for stmt in node.body):
+                continue
+            if node.name == "execute" and not _rigging_dispatches_payload(node):
+                continue
+            functions[node.name] = node.lineno
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            line = functions.get(node.value.id) if isinstance(node.value, ast.Name) else None
+            for name in _assigned_names(node):
+                functions.pop(name, None)
+                if line is not None:
+                    functions[name] = line
+    if "execute" not in functions:
+        return {}
+    return {name: line for name, line in functions.items() if name.startswith("_op_")}
+
+
 def _bridged_rigging_evidence(host: str) -> DccDepartmentEvidence | None:
     statuses = {
         "blender": BLENDER_CAPABILITY_STATUS,
@@ -148,20 +244,13 @@ def _bridged_rigging_evidence(host: str) -> DccDepartmentEvidence | None:
         return None
     out_of_scope = tuple(sorted(key for key, status in statuses.items() if status == "unsupported"))
     declared = tuple(sorted(key for key, status in statuses.items() if status != "unsupported"))
-    executable = tuple(sorted(key for key, status in statuses.items() if status == "translated"))
-    missing = tuple(sorted(key for key in declared if statuses.get(key) != "translated"))
-    module = {
-        "blender": "blender_tools/Rigging/rigging_host_adapter.py",
-        "3dsmax": "max_tools/Rigging/rigging_host_adapter.py",
-        "maya": "maya_tools/Rigging/rigging_host_adapter.py",
-        "houdini": "houdini_tools/Rigging/rigging_host_adapter.py",
-        "motionbuilder": "motionbuilder_tools/Rigging/rigging_host_adapter.py",
-    }[host]
-    module_exists = (_workspace_root() / module).is_file()
-    status = "translated" if module_exists and not missing else "partial"
-    if not module_exists:
-        executable = ()
-        missing = declared
+    locations = _rigging_handler_locations(host)
+    executable = tuple(
+        key for key in declared if statuses[key] == "translated"
+        and "_op_" + key.replace(".", "_") in locations
+    )
+    missing = tuple(sorted(set(declared) - set(executable)))
+    status = "partial" if missing else "translated"
     return DccDepartmentEvidence(
         department="rigging",
         status=status,
@@ -169,8 +258,8 @@ def _bridged_rigging_evidence(host: str) -> DccDepartmentEvidence | None:
         executable_operations=executable,
         missing_operations=missing,
         note=(
-            "Host-profile adapter is present; live host readback is still required."
-            if module_exists else "The declared host adapter module is missing."
+            "Adapter dispatch and handler definitions found. Live host readback is still required."
+            if not missing else "Check adapter source, dispatch, operation signatures and profile declarations."
         ),
         out_of_scope_operations=out_of_scope,
     )
@@ -221,6 +310,17 @@ def _callable_contract_exists(function: str, *, host: str = "") -> bool:
         return False
     if host == "unreal" and path.startswith("unreal.AIStudioBridgeLibrary."):
         return path.rsplit(".", 1)[-1] in _unreal_bridge_callable_contracts()
+    if path in {"bridge.session_info", "bridge.get_scene_snapshot"}:
+        from inspect import signature
+        from .dcc_host_qualification_service import bridge_for_host
+        from .dcc_operation_service import dcc_operation_registry
+        try:
+            operation = next(op for op in dcc_operation_registry(host).values() if op.function == path)
+            method = getattr(bridge_for_host(host), path.partition(".")[2])
+            signature(method).bind(port=1, timeout=1, **operation.optional)
+            return callable(method) and not operation.mutates_project and not operation.required
+        except (AttributeError, ImportError, TypeError, ValueError, StopIteration):
+            return False
     if path.startswith("ai_studio."):
         return host in {"maya", "blender"}
     if path.startswith(("photoshop.command.", "gimp.command.", "unity.command.", "godot.command.")):

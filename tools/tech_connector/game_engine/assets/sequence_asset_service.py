@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from fractions import Fraction
 import json
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -11,6 +12,7 @@ import uuid
 
 from .asset_database_service import AssetDatabase, AssetRecord
 from .asset_operations_service import AssetOperationsService
+from .sequence_edit_readback import new_id as _new_timeline_id, publish as _publish_sequence
 
 
 SEQUENCE_SCHEMA = "tech_connector.level_sequence.v1"
@@ -94,7 +96,7 @@ def new_binding(
     socket_name: str = "", skeleton_asset_id: str = "",
 ) -> dict[str, Any]:
     return {
-        "id": f"binding_{uuid.uuid4().hex[:12]}", "name": str(name or "Binding"),
+        "id": _new_timeline_id("binding"), "name": str(name or "Binding"),
         "type": str(binding_type or "possessable"), "object_id": str(object_id), "tags": [],
         "parent_binding_id": str(parent_binding_id), "component_path": str(component_path),
         "bone_name": str(bone_name), "socket_name": str(socket_name),
@@ -117,7 +119,7 @@ def new_track(
         raise ValueError(f"Unsupported sequence track type: {track_type}")
     label = str(name or kind.replace("_", " ").title())
     return {
-        "id": f"track_{uuid.uuid4().hex[:12]}", "name": label, "type": kind,
+        "id": _new_timeline_id("track"), "name": label, "type": kind,
         "binding_id": str(binding_id), "parent_id": str(parent_id),
         "target_path": "", "evaluation_priority": 0,
         "muted": False, "locked": False, "solo": False, "sections": [],
@@ -131,7 +133,7 @@ def new_section(
     if end <= start:
         raise ValueError("Sequence section end must be after its start.")
     return {
-        "id": f"section_{uuid.uuid4().hex[:12]}", "name": str(name or "Section"),
+        "id": _new_timeline_id("section"), "name": str(name or "Section"),
         "start_frame": start, "end_frame": end, "row": max(0, int(row)),
         "asset_id": str(asset_id), "source_offset": 0.0, "time_scale": 1.0,
         "blend_type": "absolute", "ease_in": 0, "ease_out": 0, "pre_roll": 0,
@@ -215,7 +217,7 @@ def transform_channel_keys(
 
 def duplicate_section(section: Mapping[str, Any], *, frame_offset: int = 0, row_offset: int = 0) -> dict[str, Any]:
     result = deepcopy(dict(section))
-    result["id"] = f"section_{uuid.uuid4().hex[:12]}"
+    result["id"] = _new_timeline_id("section")
     result["name"] = f"{result.get('name') or 'Section'} Copy"
     result["start_frame"] = int(result.get("start_frame") or 0) + int(frame_offset)
     result["end_frame"] = int(result.get("end_frame") or 0) + int(frame_offset)
@@ -229,7 +231,7 @@ def split_section(section: Mapping[str, Any], frame: int) -> tuple[dict[str, Any
     if not start < cut < end: raise ValueError("Split frame must be inside the section range.")
     left, right = deepcopy(source), deepcopy(source)
     left["end_frame"] = cut
-    right["id"] = f"section_{uuid.uuid4().hex[:12]}"; right["name"] = f"{source.get('name') or 'Section'} B"
+    right["id"] = _new_timeline_id("section"); right["name"] = f"{source.get('name') or 'Section'} B"
     right["start_frame"] = cut
     right["source_offset"] = float(source.get("source_offset") or 0.0) + (cut - start) * float(source.get("time_scale") or 1.0)
     return left, right
@@ -272,6 +274,8 @@ def validate_sequence(values: Mapping[str, Any] | None) -> tuple[SequenceIssue, 
             issues.append(SequenceIssue("error", "unresolved_skeletal_attachment", "Bone or socket bindings require a skeleton, parent binding, or bound object.", path))
         if binding.get("component_path") and not (parent_id or binding.get("object_id")):
             issues.append(SequenceIssue("error", "unresolved_component", "Component bindings require a parent binding or bound object.", path))
+    if _has_parent_cycle({str(item.get("id") or ""): str(item.get("parent_binding_id") or "") for item in bindings}):
+        issues.append(SequenceIssue("error", "recursive_binding_hierarchy", "Sequence bindings cannot contain a parent cycle.", "bindings"))
     folders = [dict(item) for item in data.get("folders") or () if isinstance(item, Mapping)]
     folder_ids = {str(item.get("id") or "") for item in folders}
     if "" in folder_ids or len(folder_ids) != len(folders):
@@ -309,6 +313,9 @@ def validate_sequence(values: Mapping[str, Any] | None) -> tuple[SequenceIssue, 
             if not section_id or section_id in section_ids:
                 issues.append(SequenceIssue("error", "invalid_section_id", "Section IDs must be present and unique.", section_path))
             section_ids.add(section_id)
+            if kind == "camera_cut" and section.get("asset_id") and section["asset_id"] not in binding_ids:
+                issues.append(SequenceIssue("error", "missing_camera_binding",
+                                            f"Camera cut references missing binding '{section['asset_id']}'.", section_path))
             section_start = int(section.get("start_frame") or 0)
             section_end = int(section.get("end_frame") or 0)
             if section_end <= section_start:
@@ -474,14 +481,50 @@ def build_render_jobs(values: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
 
 
 def unreal_level_sequence_to_native(source: Mapping[str, Any]) -> dict[str, Any]:
-    result = sequence_defaults(duration_frames=int(source.get("playback_end") or 300), fps=int(source.get("display_rate") or 30))
+    """Keep foreign timeline references intact and give anonymous rows stable local IDs."""
+    result = sequence_defaults(duration_frames=int(source.get("playback_end") or 300))
+    display = source.get("display_rate", 30)
+    if isinstance(display, Mapping):
+        pair = display.get("numerator"), display.get("denominator")
+        if any(type(part) is not int or part <= 0 for part in pair):
+            raise ValueError("Display rate requires two positive integers.")
+        rate = Fraction(*pair)
+    else:
+        try:
+            rate = Fraction(str(display))
+        except ZeroDivisionError as exc:
+            raise ValueError("Invalid display rate.") from exc
+        # A numeric interchange export may be the float rendering of a broadcast rate.
+        if isinstance(display, float):
+            simplified = rate.limit_denominator(1_000_000)
+            if float(simplified) == display:
+                rate = simplified
+    result["display_rate"] = {"numerator": rate.numerator, "denominator": rate.denominator}
+    result["tick_resolution"] = int(source.get("tick_resolution", 24_000))
     result["playback_range"]["start"] = int(source.get("playback_start") or 0)
-    result["bindings"] = [new_binding(str(item.get("name") or "Binding"), object_id=str(item.get("object_path") or "")) for item in source.get("bindings") or ()]
-    result["tracks"] = []
-    for raw in source.get("tracks") or ():
-        item = deepcopy(dict(raw)); item["type"] = _canonical_track_type(str(item.get("type") or item.get("class") or "property"))
-        item.setdefault("id", f"track_{uuid.uuid4().hex[:12]}"); item.setdefault("name", TRACK_DEFINITIONS[item["type"]]["label"]); item.setdefault("sections", [])
+    for index, raw in enumerate(source.get("bindings") or ()):
+        item = deepcopy(dict(raw))
+        binding = new_binding(str(item.get("name") or "Binding"),
+                              object_id=str(item.get("object_id") or item.get("object_path") or ""))
+        binding.update({key: item[key] for key in binding if key in item and key not in {"id", "object_id"}})
+        binding["id"] = str(item.get("id") or f"binding_import_{index}")
+        result["bindings"].append(binding)
+    for index, raw in enumerate(source.get("tracks") or ()):
+        item = deepcopy(dict(raw))
+        item["type"] = _canonical_track_type(str(item.get("type") or item.get("class") or "property"))
+        item.setdefault("id", f"track_import_{index}")
+        item.setdefault("name", TRACK_DEFINITIONS[item["type"]]["label"])
+        item.setdefault("sections", [])
+        if item["type"] == "camera_cut" and item.get("binding_id"):
+            for section in item["sections"]:
+                if not section.get("asset_id"):
+                    section["asset_id"] = item["binding_id"]
         result["tracks"].append(item)
+    for field in ("markers", "folders"):
+        if field in source:
+            result[field] = deepcopy(source[field])
+    if source.get("render_settings"):
+        result["render_settings"].update(deepcopy(source["render_settings"]))
     result["source_extensions"] = [{"engine": "unreal", "payload": deepcopy(dict(source))}]
     return result
 
@@ -518,6 +561,8 @@ def native_to_unreal_level_sequence(values: Mapping[str, Any]) -> dict[str, Any]
         "bindings": deepcopy(list(values.get("bindings") or ())),
         "tracks": deepcopy(list(values.get("tracks") or ())),
         "markers": deepcopy(list(values.get("markers") or ())),
+        "folders": deepcopy(list(values.get("folders") or ())),
+        "render_settings": deepcopy(dict(values.get("render_settings") or {})),
         "source_extensions": deepcopy(list(values.get("source_extensions") or ())),
     }
 
@@ -563,8 +608,13 @@ class SequenceAssetService:
         self.database = database
         self.operations = AssetOperationsService(self.project_root, database)
 
-    def create(self, name: str, *, folder: str | Path = "Assets/Cinematics", duration_frames: int = 300, fps: int = 30):
-        return self.operations.create_asset("tc.level_sequence", name, folder=folder, properties=sequence_defaults(duration_frames=duration_frames, fps=fps))
+    def create(self, name: str, *, folder: str | Path = "Assets/Cinematics",
+               duration_frames: int = 300, fps: int = 30, frame_handles: int = 0):
+        if type(frame_handles) is not int or frame_handles < 0:
+            raise ValueError("frame_handles must be a nonnegative whole number of frames per end.")
+        values = sequence_defaults(duration_frames=duration_frames, fps=fps)
+        values["render_settings"]["frame_handles"] = frame_handles
+        return self.operations.create_asset("tc.level_sequence", name, folder=folder, properties=values)
 
     def properties(self, asset_id: str) -> dict[str, Any]:
         record = self._require(asset_id)
@@ -573,9 +623,7 @@ class SequenceAssetService:
 
     def update(self, asset_id: str, values: Mapping[str, Any]) -> AssetRecord:
         record = self._require(asset_id)
-        payload = json.loads(record.source_path.read_text(encoding="utf-8"))
-        payload["properties"] = deepcopy(dict(values))
-        record.source_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        _publish_sequence(self, record, deepcopy(dict(values)))
         dependencies = [(value, "sequence_reference") for value in _asset_references(values)]
         return self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata, dependencies=dependencies)
 
@@ -589,14 +637,11 @@ class SequenceAssetService:
                 elif record.asset_type != "tc.skeleton": issues.append(SequenceIssue("error", "wrong_skeleton_asset_type", f"Bone binding requires tc.skeleton, not {record.asset_type}.", f"bindings[{binding_index}]"))
         for track_index, track in enumerate(values.get("tracks") or ()):
             allowed = tuple(TRACK_DEFINITIONS.get(str(track.get("type") or ""), {}).get("asset_types") or ())
-            binding_ids = {str(item.get("id") or "") for item in values.get("bindings") or () if isinstance(item, Mapping)}
             for section_index, section in enumerate(track.get("sections") or ()):
                 reference = str(section.get("asset_id") or "")
                 if not reference: continue
                 path = f"tracks[{track_index}].sections[{section_index}]"
                 if track.get("type") == "camera_cut":
-                    if reference not in binding_ids:
-                        issues.append(SequenceIssue("error", "missing_camera_binding", f"Camera cut references missing binding '{reference}'.", path))
                     continue
                 if reference == asset_id and track.get("type") == "sub_sequence":
                     issues.append(SequenceIssue("error", "recursive_sub_sequence", "A sequence cannot contain itself as a sub-sequence.", path)); continue
@@ -796,16 +841,18 @@ def _value_type(value: Any) -> str:
 
 
 def _canonical_track_type(value: str) -> str:
-    text = str(value or "").casefold().replace(" ", "_")
+    text = str(value or "").strip().casefold().replace(" ", "_")
+    if text in TRACK_DEFINITIONS:
+        return text
     aliases = (
         (("camera_cut", "cameracut"), "camera_cut"), (("cinecamera", "camera"), "camera"),
         (("subscene", "controltrack", "sub_sequence"), "sub_sequence"),
         (("animation", "animationtrack", "skeletal"), "animation"),
         (("transform", "3dtransform"), "transform"), (("translation",), "translation"),
         (("audio",), "audio"), (("signal", "event"), "event"),
-        (("activation", "visibility"), "visibility"), (("controlrig", "control_rig"), "control_rig"),
         (("levelvisibility", "level_visibility"), "level_visibility"), (("levelblend", "level_blend"), "level_blend"),
+        (("activation", "visibility"), "visibility"), (("controlrig", "control_rig"), "control_rig"),
     )
     for needles, result in aliases:
         if any(needle in text for needle in needles): return result
-    return text if text in TRACK_DEFINITIONS else "property"
+    return "property"

@@ -30,7 +30,9 @@ def preview_fx_media_generation(
     resolution: int = 256, frame_count: int = 16,
 ) -> dict[str, Any]:
     """Plan referenced native media without writing any files or assets."""
-    request = " ".join(str(prompt or "").split())
+    if not isinstance(prompt, str) or any(type(v) is not int for v in (seed, resolution, frame_count)):
+        raise ValueError("Provide text and integer seed, resolution and frame count.")
+    request = " ".join(prompt.split())
     if not request: raise ValueError("Describe the FX media to generate.")
     size = max(64, min(1024, int(resolution))); frames = max(4, min(64, int(frame_count)))
     lower = request.casefold(); kinds = []
@@ -50,7 +52,8 @@ def preview_fx_media_generation(
         })
     return {
         "schema": AI_FX_MEDIA_SCHEMA, "proposal_id": str(uuid.uuid4()), "prompt": request,
-        "seed": int(seed), "source_fingerprint": effect_fingerprint(effect_properties),
+        "resolution": size, "frame_count": frames,
+        "seed": seed, "source_fingerprint": effect_fingerprint(effect_properties),
         "artifacts": plan, "estimated_disk_bytes": _estimate_bytes(plan),
         "provenance": {"generator": "tech_connector.local_procedural_fx.v1", "model": "none", "source": "user_prompt", "seed": int(seed)},
         "safe_to_generate": True,
@@ -62,41 +65,17 @@ def generate_and_wire_fx_media(
     asset_id: str, proposal: Mapping[str, Any], *, folder: str | Path = "Assets/Effects/Generated",
 ) -> dict[str, Any]:
     """Generate real source media, import it, and wire asset IDs into the effect."""
-    row = deepcopy(dict(proposal or {}))
-    if row.get("schema") != AI_FX_MEDIA_SCHEMA or not row.get("safe_to_generate"):
-        raise ValueError("FX media proposal is invalid or was not approved for generation.")
-    current = effects.properties(asset_id)
-    if effect_fingerprint(current) != str(row.get("source_fingerprint") or ""):
-        raise RuntimeError("The effect changed after media preview. Generate a fresh media proposal.")
-    root = Path(project_root).expanduser().resolve(); source_root = root / ".tech_connector" / "generated_fx_sources" / str(row["proposal_id"])
-    source_root.mkdir(parents=True, exist_ok=True)
-    operations = AssetOperationsService(root, database); materials = MaterialService(root, database)
-    created: list[dict[str, Any]] = []; texture_id = ""; flipbook_id = ""; mesh_id = ""; material_id = ""; audio_id = ""
-    prompt, seed = str(row.get("prompt") or ""), int(row.get("seed", 1))
-    for artifact in row.get("artifacts") or ():
-        kind = str(artifact.get("kind") or "")
-        if kind == "flipbook":
-            path = source_root / "AI_Flipbook.png"; _generate_flipbook(path, prompt, seed, int(artifact.get("resolution", [256])[0]), int(artifact.get("frame_count", 16)))
-            receipt = operations.import_asset(path, folder=folder, type_id="tc.texture", importer_settings={"texture_group": "effects", "srgb": True, "flipbook_frames": int(artifact.get("frame_count", 16))})
-            flipbook_id = receipt.asset_id; created.append(_receipt(kind, path, receipt))
-        elif kind == "texture":
-            path = source_root / "AI_FlowNoise.png"; _generate_noise_texture(path, prompt, seed, int(artifact.get("resolution", [256])[0]))
-            receipt = operations.import_asset(path, folder=folder, type_id="tc.texture", importer_settings={"texture_group": "effects", "srgb": False})
-            texture_id = receipt.asset_id; created.append(_receipt(kind, path, receipt))
-        elif kind == "mesh":
-            path = source_root / "AI_FxMesh.obj"; _generate_fx_mesh(path, prompt)
-            receipt = operations.import_asset(path, folder=folder, type_id="tc.static_mesh", importer_settings={"collision": "none", "purpose": "fx_particle"})
-            mesh_id = receipt.asset_id; created.append(_receipt(kind, path, receipt))
-        elif kind == "audio":
-            path = source_root / "AI_FxAudio.wav"; _generate_fx_audio(path, prompt, seed)
-            receipt = operations.import_asset(path, folder=folder, type_id="tc.audio_clip", importer_settings={"streaming": False, "purpose": "fx_one_shot"})
-            audio_id = receipt.asset_id; created.append(_receipt(kind, path, receipt))
-        elif kind == "material":
-            receipt = materials.create_material(f"M_AI_FX_{str(row['proposal_id'])[:8]}", preset="unlit", blend_mode="additive", folder=folder)
-            material_id = receipt.asset_id
-            materials.update_properties(material_id, {"domain": "surface", "shading_model": "unlit", "blend_mode": "additive", "two_sided": True, "ai_generated": True, "generation_prompt": prompt, "provenance": row.get("provenance")})
-            created.append({"kind": kind, "asset_id": material_id, "source_path": str(receipt.destination_path)})
-    before = deepcopy(current); wired = deepcopy(current)
+    from ..assets.effect_media_publication import edit
+
+    if database.database_path != effects.database.database_path or Path(project_root).resolve() != effects.project_root:
+        raise ValueError("Effect media must use the selected project and its registry.")
+    return edit(effects, asset_id, proposal=proposal, folder=folder)
+
+
+def _wire_media(current, row, ids):
+    wired = deepcopy(current)
+    texture_id, flipbook_id = ids.get("texture"), ids.get("flipbook")
+    mesh_id, material_id, audio_id = ids.get("mesh"), ids.get("material"), ids.get("audio")
     for emitter in wired.get("emitters") or []:
         for renderer in emitter.get("renderers") or []:
             if material_id: renderer["material_asset_id"] = material_id
@@ -107,19 +86,13 @@ def generate_and_wire_fx_media(
         if audio_id:
             emitter.setdefault("modules", []).append({"id": f"{emitter['id']}_generated_audio", "type": "event_generator", "phase": "event_handler", "enabled": True, "parameters": {"event": "spawn_audio", "audio_asset_id": audio_id}, "version": 1, "source_extensions": []})
             if emitter.get("simulation_target") == "gpu": emitter["simulation_target"] = "cpu"
-    try:
-        after = effects.update(asset_id, wired, replace=True)
-        errors = [issue for issue in effects.validate(asset_id) if issue.severity == "error"]
-        if errors: raise ValueError("Generated FX media wiring is invalid: " + " ".join(issue.message for issue in errors))
-    except Exception:
-        effects.update(asset_id, before, replace=True); raise
-    return {"schema": "tech_connector.ai.fx_media_receipt.v1", "asset_id": asset_id, "proposal_id": row["proposal_id"], "created_assets": created, "before": before, "after_fingerprint": effect_fingerprint(after), "properties": after, "source_directory": str(source_root)}
+    return wired
 
 
 def undo_fx_media_wiring(effects: EffectAssetService, asset_id: str, receipt: Mapping[str, Any]) -> dict[str, Any]:
-    if receipt.get("schema") != "tech_connector.ai.fx_media_receipt.v1" or str(receipt.get("asset_id")) != str(asset_id): raise ValueError("FX media receipt does not belong to this effect.")
-    if effect_fingerprint(effects.properties(asset_id)) != str(receipt.get("after_fingerprint") or ""): raise RuntimeError("The effect has newer edits; generated media wiring was not undone.")
-    return effects.update(asset_id, dict(receipt.get("before") or {}), replace=True)
+    from ..assets.effect_media_publication import edit
+
+    return edit(effects, asset_id, receipt=receipt)
 
 
 def _generate_flipbook(path: Path, prompt: str, seed: int, resolution: int, frames: int) -> None:

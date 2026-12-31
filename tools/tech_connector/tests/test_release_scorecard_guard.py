@@ -163,3 +163,27 @@ def test_scorecard_guard_cli_can_import_project_when_run_as_a_script():
     )
     assert completed.returncode == 0, completed.stderr
     assert "--source-root" in completed.stdout
+
+
+def test_windows_evaluation_keeps_desktop_gates_and_production_decision_separate():
+    from tech_connector.scripts.check_release_scorecard_regression import windows_evaluation_blockers
+
+    baseline = json.loads((Path(__file__).parents[1] / "packaging" /
+                           "release_scorecard_baseline.json").read_bytes())
+    required = set(baseline["required_passing_gates"]) - {"prompt.multistep_recovery"}
+    metrics = dict(baseline["minimum_metrics"])
+    metrics.update({"domain.platforms_shipping": 40, "domain.game_runtime": 75,
+                    "domain.production_qualification": 70})
+    snapshot = {"metrics": metrics, "stale_source_evidence": [], "passing_gates": sorted(required)}
+    windows = dict(windows_package_executed=True, windows_renderer_qualified=True,
+                   native_tests_passed=True, staged_packages_verified=True)
+    assert windows_evaluation_blockers(snapshot, baseline, windows) == []
+    assert compare_release_scorecard(snapshot, baseline)["status"] == "blocked"
+    for gate in required:
+        incomplete = dict(snapshot, passing_gates=sorted(required - {gate}))
+        assert gate in windows_evaluation_blockers(incomplete, baseline, windows)
+    for name in windows:
+        assert name in windows_evaluation_blockers(snapshot, baseline, {**windows, name: False})
+    assert windows_evaluation_blockers(dict(snapshot, stale_source_evidence=["fx"]), baseline, windows)
+    weaker = dict(snapshot, metrics={**metrics, "domain.fx_simulation": 81})
+    assert "domain.fx_simulation" in windows_evaluation_blockers(weaker, baseline, windows)

@@ -14,6 +14,27 @@ from typing import Any
 _SUBMODULES = frozenset({"authoring", "deformation", "integration", "runtime", "scene"})
 
 
+def _resolve_legacy_export(
+    package: str,
+    name: str,
+    modules: tuple[str, ...],
+    owners: dict[str, str],
+) -> Any:
+    """Resolve a compatibility name in the package's declared module order."""
+    owner = owners.get(name)
+    if owner is not None:
+        return getattr(import_module(f"{package}.{owner}"), name)
+    for module_name in modules:
+        module = import_module(f"{package}.{module_name}")
+        try:
+            value = getattr(module, name)
+        except AttributeError:
+            continue
+        owners[name] = module_name
+        return value
+    raise AttributeError(f"module {package!r} has no attribute {name!r}")
+
+
 def __getattr__(name: str) -> Any:
     if name in _SUBMODULES:
         module = import_module(f"{__name__}.{name}")

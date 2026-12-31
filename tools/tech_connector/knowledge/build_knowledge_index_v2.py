@@ -30,6 +30,7 @@ try:
         begin_capability_batch,
         end_capability_batch,
         register_from_symbol,
+        remove_old_symbol_locations,
     )
 
     _CAP_REGISTRY_AVAILABLE = True
@@ -73,11 +74,11 @@ DEFAULT_ROOTS = [
 TEXT_EXTS = {
     ".py", ".md", ".txt", ".json", ".yaml", ".yml",
     ".ini", ".cfg", ".bat", ".ps1", ".mel", ".cpp", ".h", ".hpp", ".cs",
-    ".uproject", ".uplugin"
+    ".uproject", ".uplugin", ".usf", ".ush", ".hlsl", ".hlsli", ".glsl", ".vert", ".frag", ".comp",
 }
 
 ASSET_EXTS = {
-    ".uasset", ".umap", ".fbx", ".ma", ".mb", ".blend", ".spp", ".exr", ".tga", ".png"
+    ".uasset", ".umap", ".fbx", ".ma", ".mb", ".blend", ".spp", ".exr", ".tga", ".png", ".qsb",
 }
 
 # Unreal Blueprint / asset metadata patterns (text-scan of serialised exports)
@@ -425,6 +426,17 @@ def _root_for_path(path: Path, roots: list[Path]) -> Path:
     return roots[0] if roots else resolved.parent
 
 
+def _index_source_root(root: Path) -> Path:
+    """Keep one module namespace when the app and its parent share an index.
+
+    The scan still visits only the requested roots. A package-only refresh
+    must use the same relative source paths as the full tools project.
+    """
+    if root == APP_ROOT and root.parent == TOOLS_ROOT:
+        return TOOLS_ROOT
+    return root
+
+
 def stale_file_plan(
     conn: sqlite3.Connection,
     roots: list[Path],
@@ -479,10 +491,13 @@ def stale_file_plan(
             stat = path.stat()
             size_changed = int(row[4] or 0) != int(stat.st_size)
             mtime_changed = abs(float(stat.st_mtime) - float(row[5] or 0)) > 1.0
-            metadata_changed = classify_source_scope(_root_for_path(path, roots), path) != (row[7] or SOURCE_PROJECT)
+            root = _index_source_root(_root_for_path(path, resolved_roots))
+            metadata_changed = (
+                Path(row[0] or "") != root
+                or classify_source_scope(root, path) != (row[7] or SOURCE_PROJECT)
+            )
             bootstrap_incomplete = str(row[6] or "").startswith("bootstrap:")
             if size_changed or mtime_changed or metadata_changed or bootstrap_incomplete:
-                root = Path(row[0]) if row[0] else _root_for_path(path, roots)
                 key = str(path)
                 if key not in seen_changed:
                     changed.append((root, path))
@@ -880,11 +895,20 @@ def extract_signature(node: ast.AST) -> str:
 
 
 def extract_python_symbols(text: str) -> list[PythonSymbol]:
+    symbols, _ = _read_python_symbols_and_imports(text)
+    return symbols
+
+
+def _read_python_symbols_and_imports(text: str, *, strict=False) -> tuple[list[PythonSymbol], list[PythonImport]]:
+    """Read both from one parse, even when the file has no declarations."""
+    text = text.removeprefix("\ufeff")
     lines = text.splitlines()
     try:
         tree = ast.parse(text)
-    except Exception:
-        return []
+    except (SyntaxError, ValueError, RecursionError):
+        if strict:
+            raise
+        return [], []
 
     file_import_records = extract_import_records(tree)
     file_imports = sorted({item.import_name for item in file_import_records})
@@ -1006,7 +1030,7 @@ def extract_python_symbols(text: str) -> list[PythonSymbol]:
             return_provenance=extract_return_provenance(tree),
             data_flows=extract_data_flows(tree),
         ))
-    return symbols
+    return symbols, file_import_records
 
 
 # ---------------------------------------------------------------------------
@@ -1046,6 +1070,20 @@ def index_plugin_deps(text: str, path: Path) -> list:
 # ---------------------------------------------------------------------------
 # Database initialisation
 # ---------------------------------------------------------------------------
+
+def ensure_snapshot_indexes(conn: sqlite3.Connection) -> None:
+    """Install lookup keys on the writer, including previously built databases.
+
+    The expressions must match FileIndexService's slash-normalized lookups.
+    Rowid supplies the final id ordering for equal line numbers.
+    """
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_files_snapshot_path "
+                 "ON files(REPLACE(path, char(92), '/') COLLATE NOCASE)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_files_snapshot_relative "
+                 "ON files(REPLACE(rel_path, char(92), '/') COLLATE NOCASE)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_symbols_file_line ON symbols(file_id, start_line)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_imports_file_line ON imports(file_id, lineno)")
+
 
 def init_db(conn: sqlite3.Connection):
     cur = conn.cursor()
@@ -1250,6 +1288,13 @@ def init_db(conn: sqlite3.Connection):
             cur.execute(f"ALTER TABLE imports ADD COLUMN {col_name} {col_type}")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_imports_module ON imports(module)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_imports_name ON imports(name)")
+    # Both dependency analysis and stale-file checks read one file in chunk order.
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_chunks_file_order ON chunks(file_id, chunk_index)")
+    ensure_snapshot_indexes(conn)
+    # Older releases left derived asset rows behind when a source was
+    # reindexed. Remove only orphans before SQLite can reuse their file IDs.
+    cur.execute("DELETE FROM unreal_assets WHERE NOT EXISTS "
+                "(SELECT 1 FROM files WHERE files.id = unreal_assets.file_id)")
 
     cur.execute("PRAGMA table_info(symbol_calls)")
     call_columns = {row[1] for row in cur.fetchall()}
@@ -1323,12 +1368,24 @@ def clear_file(conn: sqlite3.Connection, path: Path, *, commit: bool = True):
     cur.execute("DELETE FROM imports WHERE file_id = ?", (file_id,))
     cur.execute("DELETE FROM file_dependencies WHERE source_file_id = ? OR target_file_id = ?", (file_id, file_id))
     cur.execute("DELETE FROM module_resolution_errors WHERE source_file_id = ?", (file_id,))
+    cur.execute("DELETE FROM unreal_assets WHERE file_id = ?", (file_id,))
     cur.execute("DELETE FROM chunks WHERE file_id = ?", (file_id,))
     cur.execute("DELETE FROM symbol_lookup WHERE symbol_id IN (SELECT id FROM symbols WHERE file_id = ?)", (file_id,))
     cur.execute("DELETE FROM symbols WHERE file_id = ?", (file_id,))
     cur.execute("DELETE FROM files WHERE id = ?", (file_id,))
     if commit:
         conn.commit()
+
+
+def _forget_old_definitions(path: str, locations: list[tuple], *, declared_names=None) -> None:
+    """Keep the optional registry in sync with file removals and moves."""
+    if not _CAP_REGISTRY_AVAILABLE or (not locations and declared_names is None):
+        return
+    try:
+        remove_old_symbol_locations(path, locations, declared_names=declared_names)
+    except sqlite3.Error as exc:
+        import sys
+        print(f"[capability-index warning] {path}: {exc}", file=sys.stderr)
 
 
 def clear_files(conn: sqlite3.Connection, paths: list[Path]) -> int:
@@ -1344,6 +1401,14 @@ def clear_files(conn: sqlite3.Connection, paths: list[Path]) -> int:
         values,
     )
     count = int(cur.execute("SELECT COUNT(*) FROM stale_file_ids").fetchone()[0])
+    retired: dict[str, list[tuple]] = {}
+    if count and _CAP_REGISTRY_AVAILABLE:
+        for path, name, line, signature in cur.execute(
+            "SELECT f.path, s.qualname, s.start_line, s.signature FROM stale_file_ids old "
+            "JOIN files f ON f.id = old.id JOIN symbols s ON s.file_id = old.id "
+            "WHERE f.ext = '.py' AND s.kind IN ('function', 'method', 'class')"
+        ):
+            retired.setdefault(path, []).append((name, line, signature))
     cur.execute(
         "DELETE FROM symbol_calls WHERE symbol_id IN "
         "(SELECT id FROM symbols WHERE file_id IN (SELECT id FROM stale_file_ids))"
@@ -1354,6 +1419,7 @@ def clear_files(conn: sqlite3.Connection, paths: list[Path]) -> int:
         "OR target_file_id IN (SELECT id FROM stale_file_ids)"
     )
     cur.execute("DELETE FROM module_resolution_errors WHERE source_file_id IN (SELECT id FROM stale_file_ids)")
+    cur.execute("DELETE FROM unreal_assets WHERE file_id IN (SELECT id FROM stale_file_ids)")
     cur.execute("DELETE FROM chunks WHERE file_id IN (SELECT id FROM stale_file_ids)")
     cur.execute(
         "DELETE FROM symbol_lookup WHERE symbol_id IN "
@@ -1363,6 +1429,8 @@ def clear_files(conn: sqlite3.Connection, paths: list[Path]) -> int:
     cur.execute("DELETE FROM files WHERE id IN (SELECT id FROM stale_file_ids)")
     cur.execute("DELETE FROM stale_file_ids")
     conn.commit()
+    for path, locations in retired.items():
+        _forget_old_definitions(path, locations)
     return count
 
 
@@ -1383,11 +1451,14 @@ def index_file(
     symbols_only: bool = False,
     commit: bool = True,
 ) -> bool:
+    root = _index_source_root(root)
     ext = path.suffix.lower()
     stat = path.stat()
     try:
         raw = path.read_bytes()
-        text = raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS]
+        # Keep device bytecode out of search snippets and context retrieval.
+        text = (f"Qt shader bundle {path.name} compiled from {path.stem}" if ext == ".qsb"
+                else raw.decode("utf-8-sig", errors="replace")[:MAX_FILE_CHARS])
     except Exception:
         raw = None
         if ext in ASSET_EXTS:
@@ -1432,6 +1503,13 @@ def index_file(
             )
             return False
 
+    previous_locations = []
+    if row and ext == ".py" and _CAP_REGISTRY_AVAILABLE:
+        previous_locations = cur.execute(
+            "SELECT qualname, start_line, signature FROM symbols "
+            "WHERE file_id = ? AND kind IN ('function', 'method', 'class')",
+            (row[0],),
+        ).fetchall()
     clear_file(conn, path, commit=False)
 
     cur.execute("""
@@ -1457,31 +1535,16 @@ def index_file(
         # Keep chunks bounded for retrieval, but parse the full Python source
         # for AST symbols. Truncating at MAX_FILE_CHARS can cut large modules
         # inside a function body and make ast.parse silently return no symbols.
-        symbol_text = raw.decode("utf-8", errors="replace") if raw is not None else text
-        symbols = extract_python_symbols(symbol_text)
-
-        file_import_records: list[PythonImport] = []
-        for sym in symbols:
-            file_import_records.extend(sym.import_records)
-        if not file_import_records:
-            try:
-                file_import_records = extract_import_records(ast.parse(text))
-            except Exception:
-                file_import_records = []
-        deduped_imports = {}
-        for imp in file_import_records:
-            deduped_imports[(
-                imp.import_name,
-                imp.module,
-                imp.name,
-                imp.alias,
-                imp.level,
-                imp.kind,
-                imp.lineno,
-                imp.col_offset,
-            )] = imp
-        file_import_records = sorted(deduped_imports.values(), key=lambda item: (item.lineno, item.col_offset, item.import_name))
-        file_imports = sorted({imp.import_name for imp in file_import_records})
+        symbol_text = raw.decode("utf-8-sig", errors="replace") if raw is not None else text
+        # extract_import_records already sorts and deduplicates the file's imports.
+        registration_failed = False
+        try:
+            symbols, file_import_records = _read_python_symbols_and_imports(symbol_text, strict=True)
+        except (SyntaxError, ValueError, RecursionError):
+            # Keep incomplete source searchable without treating it as proof of removal.
+            symbols, file_import_records = [], []
+            registration_failed = True
+        declared_names = {sym.qualname for sym in symbols if sym.kind != "module"}
         for imp in file_import_records:
             cur.execute(
                 """
@@ -1571,6 +1634,7 @@ def index_file(
             if _CAP_REGISTRY_AVAILABLE and sym.kind != "module":
                 try:
                     register_from_symbol({
+                        "has_standalone_definition": sym.name in declared_names,
                         "name": sym.name,
                         "kind": sym.kind,
                         "qualname": sym.qualname,
@@ -1585,6 +1649,7 @@ def index_file(
                         "unreal_refs": sym.unreal_refs,
                     })
                 except Exception as exc:
+                    registration_failed = True
                     # Symbol indexing may continue, but missing capability rows
                     # must remain visible and attributable.
                     import sys
@@ -1613,6 +1678,12 @@ def index_file(
                             f"{type(exc).__name__}: {exc}",
                             file=sys.stderr,
                         )
+
+        if _CAP_REGISTRY_AVAILABLE and not registration_failed:
+            # A move must retire the old location, including when the original
+            # file becomes an import-only compatibility module.
+            retired = [entry for entry in previous_locations if entry[0] not in declared_names]
+            _forget_old_definitions(str(path), retired, declared_names=declared_names)
 
     # Unreal / DCC asset metadata
     if not symbols_only and ext in (".uasset", ".umap", ".uproject", ".uplugin"):
@@ -1830,6 +1901,19 @@ def rebuild_dependency_graph(conn: sqlite3.Connection):
                 level=import_level,
             )
             target, resolved_module, imported_name = _resolve_import(resolved_import_name or import_name, module_to_file)
+            resolution_note = "resolved by longest module prefix"
+            if target is None:
+                # A package exposes its own symbols through __init__.py.
+                # Resolve only the declared package, never an arbitrary ancestor
+                # of a missing submodule. This proves a file edge, not a callable.
+                package = resolved_import_name
+                if import_row[5] == "from" and import_symbol:
+                    package = package.rpartition(".")[0]
+                target = module_to_file.get(package + ".__init__")
+                if target:
+                    resolved_module = package
+                    imported_name = import_symbol
+                    resolution_note = "resolved package initializer"
             if target and target["id"] != file_id:
                 usage_count = _estimate_import_usage_count(
                     body,
@@ -1860,7 +1944,7 @@ def rebuild_dependency_graph(conn: sqlite3.Connection):
                         source_scope,
                         target["source_scope"],
                         usage_count,
-                        "resolved by longest module prefix",
+                        resolution_note,
                     ),
                 )
                 rebuilt += 1

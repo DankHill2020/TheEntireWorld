@@ -10,6 +10,10 @@ from tech_connector.services.project_edit_workflow_runner_control import (
     _WorkflowBreak,
     _WorkflowContinue,
 )
+from tech_connector.services.project_edit.proof.harness_imports import (
+    _disposable_harness_invalid_imports,
+    _normalize_disposable_builtin_exception_imports,
+)
 
 
 def _runtime_behavior_rows_for_lane(
@@ -40,7 +44,7 @@ def _needs_independent_proof_audit(*, proof_failed: bool, already_audited: bool,
         return False
     if len(generated_files) > 1 and not explicit_proof_model:
         return False
-    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+    from tech_connector.services.project_edit.proof.authoring import _is_simple_module_function_proof
     return _is_simple_module_function_proof(generated_files)
 
 
@@ -50,7 +54,7 @@ def _can_salvage_behavior_batch(source: str, response: str, generated_files: lis
         return True
     if not response.strip():
         return False
-    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+    from tech_connector.services.project_edit.proof.authoring import _is_simple_module_function_proof
     return _is_simple_module_function_proof(generated_files)
 
 
@@ -242,7 +246,7 @@ def _preflight_behavior_capsule(
 ) -> list[str]:
     """Reject faulty singleton tests before they contaminate a merged harness."""
 
-    from tech_connector.services.project_edit_agent_part_03 import _unresolved_generated_names
+    from tech_connector.services.project_edit.source.symbols import _unresolved_generated_names
     try:
         unresolved_fixtures = _unresolved_generated_names(_deps.ast.parse(source))
     except SyntaxError:
@@ -441,217 +445,6 @@ def _single_behavior_fixture_guidance(errors: list[str]) -> str:
     return "\n".join(guidance)
 
 
-def _disposable_harness_invalid_imports(
-    harness_source: str,
-    generated_files: list[tuple[str, str, str]],
-    *,
-    project_root: str | None = None,
-) -> list[str]:
-    """Reject imports of class members that are not module exports."""
-
-    try:
-        harness_tree = _deps.ast.parse(harness_source)
-    except SyntaxError:
-        return []
-    exports_by_stem: dict[str, list[set[str]]] = {}
-    candidate_module_trees: dict[str, _deps.ast.Module] = {}
-    for path, _original, source in generated_files:
-        try:
-            module_tree = _deps.ast.parse(source, filename=path)
-        except SyntaxError:
-            continue
-        if project_root:
-            try:
-                module_name = ".".join(
-                    _deps.Path(path).resolve()
-                    .relative_to(_deps.Path(project_root).resolve())
-                    .with_suffix("").parts
-                )
-            except (OSError, ValueError):
-                module_name = ""
-            if module_name:
-                candidate_module_trees[module_name] = module_tree
-        exports: set[str] = set()
-        for node in module_tree.body:
-            if isinstance(node, (_deps.ast.ClassDef, _deps.ast.FunctionDef, _deps.ast.AsyncFunctionDef)):
-                exports.add(node.name)
-            elif isinstance(node, _deps.ast.Import):
-                exports.update(alias.asname or alias.name.split(".", 1)[0] for alias in node.names)
-            elif isinstance(node, _deps.ast.ImportFrom):
-                exports.update(alias.asname or alias.name for alias in node.names)
-            elif isinstance(node, _deps.ast.Assign):
-                exports.update(target.id for target in node.targets if isinstance(target, _deps.ast.Name))
-            elif isinstance(node, _deps.ast.AnnAssign) and isinstance(node.target, _deps.ast.Name):
-                exports.add(node.target.id)
-        exports_by_stem.setdefault(_deps.Path(path).stem, []).append(exports)
-    invalid: list[str] = []
-    for node in harness_tree.body:
-        if not isinstance(node, _deps.ast.ImportFrom) or not node.module:
-            continue
-        candidates = exports_by_stem.get(node.module.rsplit(".", 1)[-1], [])
-        if len(candidates) != 1:
-            continue
-        invalid.extend(
-            f"{node.module}.{alias.name}"
-            for alias in node.names
-            if alias.name != "*" and alias.name not in candidates[0]
-        )
-    if candidate_module_trees:
-        module_aliases: dict[str, str] = {}
-        for node in harness_tree.body:
-            if isinstance(node, _deps.ast.Import):
-                for alias in node.names:
-                    if alias.asname:
-                        module_aliases[alias.asname] = alias.name
-                    else:
-                        module_aliases[alias.name.split(".", 1)[0]] = alias.name.split(".", 1)[0]
-            elif isinstance(node, _deps.ast.ImportFrom) and node.module:
-                for alias in node.names:
-                    module_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-
-        class _ModuleCallVisitor(_deps.ast.NodeVisitor):
-            def __init__(self) -> None:
-                self.local_scopes: list[set[str]] = []
-
-            def visit_FunctionDef(self, node: _deps.ast.FunctionDef) -> None:
-                locals_here = {name.id for name in _deps.ast.walk(node) if isinstance(name, _deps.ast.Name) and isinstance(name.ctx, _deps.ast.Store)}
-                locals_here.update(arg.arg for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs)
-                if node.args.vararg:
-                    locals_here.add(node.args.vararg.arg)
-                if node.args.kwarg:
-                    locals_here.add(node.args.kwarg.arg)
-                self.local_scopes.append(locals_here)
-                self.generic_visit(node)
-                self.local_scopes.pop()
-
-            visit_AsyncFunctionDef = visit_FunctionDef
-
-            def visit_Call(self, node: _deps.ast.Call) -> None:
-                parts: list[str] = []
-                cursor = node.func
-                while isinstance(cursor, _deps.ast.Attribute):
-                    parts.append(cursor.attr)
-                    cursor = cursor.value
-                if isinstance(cursor, _deps.ast.Name):
-                    root_name = cursor.id
-                    if root_name in module_aliases and not any(root_name in scope for scope in self.local_scopes):
-                        qualified = ".".join([module_aliases[root_name], *reversed(parts)])
-                        for module_name, module_tree in candidate_module_trees.items():
-                            if not qualified.startswith(module_name + "."):
-                                continue
-                            member = qualified[len(module_name) + 1:].split(".", 1)[0]
-                            exports = exports_by_stem.get(module_name.rsplit(".", 1)[-1], [])
-                            if len(exports) == 1 and member not in exports[0]:
-                                invalid.append(f"{module_name}.{member}")
-                            break
-                self.generic_visit(node)
-
-        _ModuleCallVisitor().visit(harness_tree)
-    if not invalid:
-        return []
-    error = (
-        "Disposable behavior harness imports nonexistent module-level member(s): "
-        + ", ".join(sorted(set(invalid)))
-    )
-    builtin_names = sorted({
-        name.rsplit(".", 1)[-1]
-        for name in invalid
-        if name.rsplit(".", 1)[-1] in {
-            "ValueError", "TypeError", "KeyError", "RuntimeError", "AssertionError",
-        }
-    })
-    if builtin_names:
-        error += (
-            ". " + ", ".join(builtin_names)
-            + (" is a Python built-in exception; use it directly in the test "
-               if len(builtin_names) == 1 else
-               " are Python built-in exceptions; use them directly in the test ")
-            + "instead of importing from the generated project module."
-        )
-    return [error]
-
-
-def _normalize_disposable_builtin_exception_imports(
-    harness_source: str,
-    generated_files: list[tuple[str, str, str]],
-    *,
-    project_root: str,
-) -> tuple[str, list[str]]:
-    """Remove only invalid, unaliased built-in exception imports from tests.
-
-    An exception imported from the generated module is left alone when that
-    module actually exports it. The built-in remains available by name after
-    removal. This never changes production source or a non-built-in import.
-    """
-
-    try:
-        tree = _deps.ast.parse(harness_source)
-    except SyntaxError:
-        return harness_source, []
-    exports_by_module: dict[str, set[str]] = {}
-    for path, _original, source in generated_files:
-        try:
-            module_name = ".".join(
-                _deps.Path(path).resolve()
-                .relative_to(_deps.Path(project_root).resolve())
-                .with_suffix("").parts
-            )
-        except (OSError, ValueError):
-            continue
-        try:
-            module_tree = _deps.ast.parse(source, filename=path)
-        except SyntaxError:
-            continue
-        exports = {
-            node.name for node in module_tree.body
-            if isinstance(node, (_deps.ast.ClassDef, _deps.ast.FunctionDef,
-                                 _deps.ast.AsyncFunctionDef))
-        }
-        exports.update(
-            target.id
-            for node in module_tree.body
-            if isinstance(node, _deps.ast.Assign)
-            for target in node.targets
-            if isinstance(target, _deps.ast.Name)
-        )
-        exports.update(
-            alias.asname or alias.name for node in module_tree.body
-            if isinstance(node, _deps.ast.ImportFrom) for alias in node.names
-        )
-        exports_by_module[module_name] = exports
-
-    builtin_exceptions = {
-        "ValueError", "TypeError", "KeyError", "RuntimeError", "AssertionError",
-    }
-    repairs: list[str] = []
-    kept_body: list[_deps.ast.stmt] = []
-    for node in tree.body:
-        if not isinstance(node, _deps.ast.ImportFrom) or not node.module:
-            kept_body.append(node)
-            continue
-        exports = exports_by_module.get(node.module)
-        if exports is None:
-            kept_body.append(node)
-            continue
-        retained = []
-        for alias in node.names:
-            if (
-                alias.asname is None
-                and alias.name in builtin_exceptions
-                and alias.name not in exports
-            ):
-                repairs.append(f"{node.module}.{alias.name}")
-            else:
-                retained.append(alias)
-        if retained:
-            node.names = retained
-            kept_body.append(node)
-    if not repairs:
-        return harness_source, []
-    tree.body = kept_body
-    return _deps.ast.unparse(_deps.ast.fix_missing_locations(tree)) + "\n", repairs
-
-
 def _validation_cycle_fingerprint(
     candidate: str,
     *,
@@ -714,6 +507,11 @@ class _ProjectEditAttemptPreparePhase:
 
         :return: None.
         """
+        self._record_candidate_and_save_checkpoint()
+        self._repair_candidate_before_validation()
+        self._check_behavior_in_disposable_preview()
+
+    def _record_candidate_and_save_checkpoint(self) -> None:
         self.validation_candidate_fingerprint = _validation_cycle_fingerprint(
             self.candidate,
             behavior_harness_cache=self.behavior_harness_cache,
@@ -749,22 +547,8 @@ class _ProjectEditAttemptPreparePhase:
                         "gate; completing from the normalized candidate instead "
                         "of replaying stale repair findings."
                     )
-                if self.dry_run:
-                    clean_preview = _deps.preview_project_edit_agent_response(
-                        self.candidate,
-                        project_root=self.root,
-                        request_prompt=self.prompt,
-                        behavioral_proof_deferred=True,
-                    )
-                    raise _WorkflowReturn(
-                        _deps.ProjectEditWorkflowResult(
-                            ok=True,
-                            status="preview_ok",
-                            candidate=self.candidate,
-                            preview=clean_preview,
-                            timings=self.timings,
-                        )
-                    )
+                # A list of zero errors carries no executable evidence. Continue
+                # through the normal receipt-producing verification path.
                 self.seen_validation_candidate_fingerprints.discard(
                     self.validation_candidate_fingerprint
                 )
@@ -850,6 +634,8 @@ class _ProjectEditAttemptPreparePhase:
             },
             implementation_plan_hash=self.approval_id,
         )
+
+    def _repair_candidate_before_validation(self) -> None:
         self.generated_files, self.snapshot_plan_repairs = (
             self.apply_deterministic_implementation_plan_repairs(
                 self.implementation_plan, self.generated_files
@@ -867,51 +653,15 @@ class _ProjectEditAttemptPreparePhase:
                     "Applied approved deterministic symbol repairs before validation: "
                     + "; ".join(self.snapshot_plan_repairs)
                 )
-        self.generated_files, self.prevalidation_path_policy_repairs = (
-            _deps._repair_explicit_path_policy_semantics(
-                self.generated_files,
-                request_prompt=self.prompt,
-            )
-        )
-        self.generated_files, self.prevalidation_result_repairs = (
-            _deps._repair_command_result_envelope_contract(
-                self.generated_files,
-                request_prompt=self.prompt,
-            )
-        )
-        self.generated_files, self.prevalidation_cache_repairs = (
-            _deps._repair_image_cache_contract(
-                self.generated_files,
-                request_prompt=self.prompt,
-            )
-        )
-        self.generated_files, self.prevalidation_queue_repairs = (
-            _deps._repair_priority_job_queue_contract(
-                self.generated_files,
-                request_prompt=self.prompt,
-            )
-        )
-        self.generated_files, self.prevalidation_registry_repairs = (
-            _deps._repair_explicit_command_registry_contract(
-                self.generated_files,
-                request_prompt=self.prompt,
-            )
-        )
+        # Only bind user-declared dependencies here. Completed implementations
+        # must originate in the selected provider or an explicitly requested tool.
         self.generated_files, self.prevalidation_delegation_repairs = (
             _deps._repair_explicit_cross_file_delegation(
                 self.generated_files,
                 request_prompt=self.prompt,
             )
         )
-        self.prevalidation_contract_repairs = [
-            *self.prevalidation_path_policy_repairs,
-            *self.prevalidation_result_repairs,
-            *self.prevalidation_cache_repairs,
-            *self.prevalidation_queue_repairs,
-            *self.prevalidation_registry_repairs,
-            *self.prevalidation_delegation_repairs,
-        ]
-        if self.prevalidation_contract_repairs:
+        if self.prevalidation_delegation_repairs:
             self.generated_files = _deps._normalize_generated_files(
                 self.generated_files,
                 project_root=self.root,
@@ -923,7 +673,7 @@ class _ProjectEditAttemptPreparePhase:
             if self.status_callback:
                 self.status_callback(
                     "Applied explicit cross-file contracts before validation: "
-                    + "; ".join(self.prevalidation_contract_repairs)
+                    + "; ".join(self.prevalidation_delegation_repairs)
                 )
         if not getattr(self, 'initial_structural_generation_attempted', False):
             from tech_connector.services.structural_module_generation_service import generate_structural_modules
@@ -1036,30 +786,13 @@ class _ProjectEditAttemptPreparePhase:
                         )
             self.errors = list(self.preview.errors or [])
         self.last_validation_errors = list(self.errors)
+
+    def _check_behavior_in_disposable_preview(self) -> None:
         if self.preview.ok and (not self.errors):
-            self.current_registered_contracts = (
-                _deps._verify_applicable_registered_contracts(
-                    self.generated_files,
-                    request_prompt=self.prompt,
-                )
-            )
-            if self.current_registered_contracts:
-                self.independently_verified_registered_contracts = tuple(
-                    self.current_registered_contracts
-                )
-            for self.requirement_id in (
-                _deps._registered_contract_proven_requirement_ids(
-                    self.requirement_ledger,
-                    self.current_registered_contracts,
-                )
-            ):
-                self.semantic_proof_cache[self.requirement_id] = (
-                    _deps._requirement_source_hash(
-                        self.requirement_id,
-                        implementation_plan=self.implementation_plan,
-                        generated_files=self.generated_files,
-                    )
-                )
+            # A new candidate needs its own observations. Reused test source
+            # is a harness, never a receipt for the new candidate.
+            self.harness_preview = None
+            self.proven_requirement_ids = set()
             self.harness_cache_key = _deps._checkpoint_hash(
                 {
                     "prompt": self.prompt,
@@ -1091,14 +824,6 @@ class _ProjectEditAttemptPreparePhase:
                     "First-pass evaluation retained the statically validated "
                     "implementation without model-authored proof retries."
                 )
-            if self.current_registered_contracts:
-                self.runtime_behavior_rows = []
-                if self.status_callback:
-                    self.status_callback(
-                        "Skipping disposable harness generation: independent "
-                        "full-contract verification passed for "
-                        + ", ".join(self.current_registered_contracts)
-                    )
             if os.environ.get('TECH_CONNECTOR_PREPARE_SENTINEL_RULES') == '1':
                 bindings = getattr(self, 'reference_rejection_parameters', {})
                 self.runtime_behavior_rows = [
@@ -1111,66 +836,12 @@ class _ProjectEditAttemptPreparePhase:
             if os.environ.get('TECH_CONNECTOR_OWNER_PROOF_SUITES') == '1' and os.environ.get('TECH_CONNECTOR_BATCH_BODY_PROOFS') != '1' and os.environ.get('TECH_CONNECTOR_FIXTURE_PROBE_PROOFS') != '1':
                 from tech_connector.services.owner_proof_suite_service import owner_proof_suites
                 self.runtime_behavior_rows = owner_proof_suites(self.runtime_behavior_rows)
-            self.runtime_behavior_rows = [
-                row
-                for row in self.runtime_behavior_rows
-                if self.semantic_proof_cache.get(
-                    str(row.get("requirement_id") or "")
-                )
-                != _deps._requirement_source_hash(
-                    str(row.get("requirement_id") or ""),
-                    implementation_plan=self.implementation_plan,
-                    generated_files=self.generated_files,
-                )
-            ]
+            # A cached semantic review cannot replace measured behavior checks.
             self.all_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan
             )
-            self.runtime_source_behavior_ids = {
-                str(
-                    row.get("source_behavior_id")
-                    or _deps.re.sub(
-                        r"__owner_\d+$",
-                        "",
-                        str(row.get("behavior_id") or ""),
-                    )
-                )
-                for row in self.runtime_behavior_rows
-            }
-            self.behavior_ids_by_requirement: dict[str, set[str]] = {}
-            for self.behavior_row in self.all_behavior_rows:
-                self.behavior_requirement_id = str(
-                    self.behavior_row.get("requirement_id") or ""
-                )
-                self.source_behavior_id = str(
-                    self.behavior_row.get("source_behavior_id")
-                    or _deps.re.sub(
-                        r"__owner_\d+$",
-                        "",
-                        str(self.behavior_row.get("behavior_id") or ""),
-                    )
-                )
-                if self.behavior_requirement_id and self.source_behavior_id:
-                    self.behavior_ids_by_requirement.setdefault(
-                        self.behavior_requirement_id,
-                        set(),
-                    ).add(self.source_behavior_id)
-            self.structurally_proven_requirement_ids = {
-                requirement_id
-                for requirement_id, behavior_ids in (
-                    self.behavior_ids_by_requirement.items()
-                )
-                if behavior_ids
-                and behavior_ids.isdisjoint(self.runtime_source_behavior_ids)
-            }
-            for self.requirement_id in self.structurally_proven_requirement_ids:
-                self.semantic_proof_cache[self.requirement_id] = (
-                    _deps._requirement_source_hash(
-                        self.requirement_id,
-                        implementation_plan=self.implementation_plan,
-                        generated_files=self.generated_files,
-                    )
-                )
+            # A behavior omitted by source analysis, policy or the model
+            # is still unproven until a dedicated check establishes it.
             self.required_behavior_ids = [
                 str(row.get("behavior_id") or "")
                 for row in self.runtime_behavior_rows
@@ -1198,7 +869,7 @@ class _ProjectEditAttemptPreparePhase:
             if self.harness_entry is None and self.runtime_behavior_rows:
                 self.independent_reference_source = getattr(self, 'independent_reference_source', '')
                 if os.environ.get('TECH_CONNECTOR_EXECUTABLE_REFERENCES') == '1' and not self.independent_reference_source:
-                    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+                    from tech_connector.services.project_edit.proof.authoring import _is_simple_module_function_proof
                     if _is_simple_module_function_proof(self.generated_files):
                         from tech_connector.services.executable_reference_service import generate_workflow_reference
                         if self.status_callback:
@@ -1237,11 +908,14 @@ class _ProjectEditAttemptPreparePhase:
                         # Share the large production-source prompt across a few
                         # exact-test groups, then independently retain valid
                         # proofs instead of discarding a whole partial batch.
-                        from tech_connector.services.project_edit_workflow_part_06 import (
-                            _is_simple_module_function_proof,
+                        from tech_connector.services.project_edit.proof.authoring import _is_simple_module_function_proof
+                        local_body = (
+                            self.settings.get("model_source_mode") == "local_only"
+                            and os.environ.get("TECH_CONNECTOR_SINGLE_BODY_PROOFS", "1") == "1"
+                            and _is_simple_module_function_proof(self.generated_files)
                         )
                         capsule_width = 1 if (
-                            (len(self.generated_files) > 1
+                            (local_body or len(self.generated_files) > 1
                              or os.environ.get('TECH_CONNECTOR_SINGLE_BODY_PROOFS') == '1')
                             and _is_simple_module_function_proof(self.generated_files)
                         ) else 3
@@ -1270,6 +944,7 @@ class _ProjectEditAttemptPreparePhase:
                                     generated_files=self.generated_files,
                                     project_root=self.root,
                                     behavior_rows_override=self.batch,
+                                    isolated_body=local_body and len(self.batch) == 1,
                                     independent_reference_source=self.independent_reference_source,
                                     verified_fixture_examples=self.verified_fixture_examples,
                                 )
@@ -2396,6 +2071,16 @@ class _ProjectEditAttemptPreparePhase:
                     ),
                     *list(self.harness_preview.errors or []),
                 ]
+                if not self.harness_preview_errors:
+                    from .project_edit_truth_service import _checked_requirement_runs
+
+                    try:
+                        self.preview.validation.extend(_checked_requirement_runs(
+                            self.preview.changes, self.harness_preview,
+                            self.ephemeral_validation_path, self.required_harness_test_names,
+                            self.implementation_plan, self.runtime_behavior_rows))
+                    except ValueError as exc:
+                        self.harness_preview_errors.append(str(exc))
                 self.runtime_test_owned_failure = bool(
                     self.harness_preview_errors
                 ) and _deps._runtime_deepest_frame_is_test(self.harness_preview_errors)
@@ -2470,9 +2155,7 @@ class _ProjectEditAttemptPreparePhase:
                             + "; ".join(self.implicit_default_oracle_repairs)
                         )
                     raise _WorkflowContinue()
-                from tech_connector.services.project_edit_workflow_part_06 import (
-                    _is_simple_module_function_proof,
-                )
+                from tech_connector.services.project_edit.proof.authoring import _is_simple_module_function_proof
                 self.needs_independent_oracle_audit = _needs_independent_proof_audit(
                     proof_failed=bool(self.harness_preview_errors),
                     framework_fixture_verified=(os.environ.get('TECH_CONNECTOR_PROTECT_FIXTURE_SCAFFOLD')=='1' and bool(self.harness_stage.metadata.get('fixture_probe_proofs')) and not self.reference_boundary_errors and '__TECH_CONNECTOR_REFERENCE_TESTS__' in self.harness_source),

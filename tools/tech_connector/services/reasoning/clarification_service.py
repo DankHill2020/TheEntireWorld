@@ -724,6 +724,58 @@ def confirmation_presentation(request: ClarificationRequest, context: RequestCon
     code = str(keyword_args.get("code") or "")
     operation = str(request.confirmation.get("operation") or exec_req.get("target_identifier") or target)
 
+    heading, effects = _describe_confirmation_action(request, target, operation, host, host_label, code)
+    visible_args = _visible_confirmation_inputs(positional_args, keyword_args)
+
+    scope_labels = {
+        "dcc_scene_mutation": f"the current {host_label} scene",
+        "file_mutation": "project files",
+        "project_mutation": "the active project",
+        "external_side_effect": "an external service",
+    }
+    affected = scope_labels.get(str(scope), str(scope).replace("_", " "))
+    risk_detail = {
+        "high": "This can substantially change scene content and may not be fully reversible outside the host's undo/history.",
+        "medium": "This changes application state; review the target before continuing.",
+        "low": "This makes a limited state change.",
+    }.get(str(risk).lower(), "This operation changes application state.")
+
+    recovery = _confirmation_recovery(request, scope, host_label)
+    reason = str(request.confirmation.get("reason") or "The operation mutates project, scene, application, or external state.")
+    fingerprint_payload = {
+        "host": host.lower(),
+        "operation": operation,
+        "scope": str(scope),
+        "target": target,
+        "positional_args": positional_args,
+        "keyword_args": keyword_args,
+        "affected_targets": request.dispatch_result.get("affected_targets") or [],
+    }
+    approval_id = _approval_id(fingerprint_payload)
+    return {
+        "action": heading,
+        "host": host,
+        "operation": operation,
+        "target": target,
+        "effects": effects,
+        "inputs": visible_args,
+        "affected_scope": affected,
+        "risk": risk,
+        "risk_detail": risk_detail,
+        "recovery": recovery,
+        "reason": reason,
+        "approval_id": approval_id,
+    }
+
+
+def _describe_confirmation_action(
+    request: ClarificationRequest,
+    target: str,
+    operation: str,
+    host: str,
+    host_label: str,
+    code: str,
+) -> tuple[str, list[str]]:
     is_graph_patch = request.confirmation.get("operation") == "unreal_graph_patch"
     if is_graph_patch:
         asset = request.confirmation.get("target_asset") or "target asset"
@@ -751,7 +803,10 @@ def confirmation_presentation(request: ClarificationRequest, context: RequestCon
             effects.append("Create or modify the mapped rig hierarchy and control nodes in the current Maya scene.")
     else:
         effects.append(f"Execute `{target}` in the connected {host_label} session.")
+    return heading, effects
 
+
+def _visible_confirmation_inputs(positional_args, keyword_args) -> list[str]:
     visible_args = []
     for index, value in enumerate(positional_args[:4], start=1):
         visible_args.append(f"argument {index} = `{str(value)[:120]}`")
@@ -764,20 +819,10 @@ def confirmation_presentation(request: ClarificationRequest, context: RequestCon
         visible_args.append(f"{key} = `{str(value)[:120]}`")
         if len(visible_args) >= 6:
             break
+    return visible_args
 
-    scope_labels = {
-        "dcc_scene_mutation": f"the current {host_label} scene",
-        "file_mutation": "project files",
-        "project_mutation": "the active project",
-        "external_side_effect": "an external service",
-    }
-    affected = scope_labels.get(str(scope), str(scope).replace("_", " "))
-    risk_detail = {
-        "high": "This can substantially change scene content and may not be fully reversible outside the host's undo/history.",
-        "medium": "This changes application state; review the target before continuing.",
-        "low": "This makes a limited state change.",
-    }.get(str(risk).lower(), "This operation changes application state.")
 
+def _confirmation_recovery(request: ClarificationRequest, scope: str, host_label: str) -> str:
     explicit_recovery = str(
         request.confirmation.get("recovery")
         or request.confirmation.get("rollback")
@@ -792,36 +837,15 @@ def confirmation_presentation(request: ClarificationRequest, context: RequestCon
         recovery = "Review the generated diff and use source control or the project backup to revert it."
     else:
         recovery = "No automatic rollback is guaranteed; verify the target before approval."
+    return recovery
 
-    reason = str(request.confirmation.get("reason") or "The operation mutates project, scene, application, or external state.")
-    fingerprint_payload = {
-        "host": host.lower(),
-        "operation": operation,
-        "scope": str(scope),
-        "target": target,
-        "positional_args": positional_args,
-        "keyword_args": keyword_args,
-        "affected_targets": request.dispatch_result.get("affected_targets") or [],
-    }
+
+def _approval_id(fingerprint_payload: dict[str, Any]) -> str:
     try:
         encoded = json.dumps(fingerprint_payload, sort_keys=True, default=str, separators=(",", ":"))
     except (TypeError, ValueError):
         encoded = repr(fingerprint_payload)
-    approval_id = hashlib.sha256(encoded.encode("utf-8", errors="replace")).hexdigest()[:12]
-    return {
-        "action": heading,
-        "host": host,
-        "operation": operation,
-        "target": target,
-        "effects": effects,
-        "inputs": visible_args,
-        "affected_scope": affected,
-        "risk": risk,
-        "risk_detail": risk_detail,
-        "recovery": recovery,
-        "reason": reason,
-        "approval_id": approval_id,
-    }
+    return hashlib.sha256(encoded.encode("utf-8", errors="replace")).hexdigest()[:12]
 
 
 def ui_controls_for_request(request: ClarificationRequest) -> list[dict[str, Any]]:

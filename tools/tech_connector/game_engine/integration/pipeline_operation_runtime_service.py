@@ -19,6 +19,14 @@ class PipelineOperationCancelled(RuntimeError):
     """Raised when an operation is cancelled before it reaches a host."""
 
 
+class PipelineOperationFailed(RuntimeError):
+    """Keep the host receipt available when rejecting a failed pipeline operation."""
+
+    def __init__(self, message: str, payload: dict[str, Any]):
+        super().__init__(message)
+        self.failure_payload = payload
+
+
 def _cancelled(token: Any) -> bool:
     if token is None:
         return False
@@ -60,7 +68,9 @@ def _event(
     }
 
 
-def _transient_failure(error: Exception) -> bool:
+def transient_host_failure(error: Exception) -> bool:
+    if isinstance(error, (ConnectionError, TimeoutError, EOFError)):
+        return True
     text = str(error).casefold()
     return any(marker in text for marker in (
         "connection refused", "connection reset", "connection aborted",
@@ -79,41 +89,87 @@ def _wait_for_retry(seconds: float, cancel_token: Any) -> None:
         remaining = deadline - time.monotonic()
 
 
-def _unwrap(response: Any) -> dict[str, Any]:
-    ok, payload = (
-        response
-        if isinstance(response, tuple) and len(response) == 2
-        else (True, response)
-    )
-    if not ok:
-        raise RuntimeError(str(payload))
-    if isinstance(payload, dict):
-        if payload.get("ok") is False:
-            raise RuntimeError(
-                str(
-                    payload.get("error")
-                    or payload.get("traceback")
-                    or payload.get("python_stderr")
-                    or payload
-                )
-            )
-        for key in ("python_result", "result", "data"):
-            if isinstance(payload.get(key), dict):
-                return dict(payload[key])
-        text = payload.get("python_stdout") or payload.get("stdout")
-        if text:
-            payload = text
-        else:
-            return payload
-    if isinstance(payload, str):
-        for line in reversed([item.strip() for item in payload.splitlines() if item.strip()]):
-            try:
-                decoded = json.loads(line)
-            except (TypeError, ValueError):
+def _single_session_port(bridge: Any, session_port: int | None, host: str) -> int | None:
+    if session_port is not None:
+        return int(session_port)
+    finder = getattr(bridge,"find_ports",None)
+    if not callable(finder):
+        return None
+    ports = list(dict.fromkeys(int(port) for port in finder()))
+    if len(ports) > 1:
+        raise RuntimeError(f"Multiple {host} sessions are connected. Select the target session before running this operation.")
+    return ports[0] if ports else None
+
+
+HOST_FAILURE_STATUSES = (
+    "failed", "failure", "error", "partial", "partial_failure",
+    "outcome_unknown", "execution_continues_in_unreal", "unverified",
+)
+
+
+def host_result_failed(result: dict[str, Any]) -> bool:
+    """Check explicit failure signals before unwrapping a possibly successful child."""
+    return (result.get("ok") is False or result.get("success") is False
+            or str(result.get("status") or "").strip().casefold() in HOST_FAILURE_STATUSES)
+
+
+def _unwrap(response: Any, *, mutating: bool = False) -> dict[str, Any]:
+    ok, payload = response if isinstance(response, tuple) and len(response) == 2 else (True, response)
+    if ok is not True:
+        raise PipelineOperationFailed(str(payload), payload if isinstance(payload, dict) else {})
+    envelope_fields = {"ok", "success", "status", "result", "python_result", "data",
+                       "python_stdout", "stdout", "python_stderr", "stderr", "error",
+                       "traceback", "request_id", "elapsed_ms", "session_port", "host",
+                       "operation", "label", "errors", "warnings", "duration_ms", "response_size",
+                       "endpoint", "timeout", "attempts", "payload_size", "status_code", "raw", "schema"}
+    from tech_connector.services.execution_contracts import result_problem
+    while True:
+        if isinstance(payload, dict):
+            issue = result_problem(payload, mutating=mutating)
+            if issue:
+                raise PipelineOperationFailed(str(payload.get("error") or payload.get("traceback")
+                                                  or payload.get("python_stderr") or payload.get("status") or issue), payload)
+            if payload.get("python_ok") is False:
+                raise PipelineOperationFailed(str(payload.get("python_stderr") or payload.get("error")
+                                                  or "Host Python execution failed"), payload)
+            is_envelope = set(payload) <= envelope_fields or (
+                "request_id" in payload and payload.get("operation") in {"execute_python","call_function"} and
+                any(key in payload for key in ("python_runner","python_ok","dynamic_exec_function")))
+            nested_key = next((key for key in ("python_result", "result", "data")
+                               if isinstance(payload.get(key), (dict, str))), None)
+            if nested_key and is_envelope:
+                payload = payload[nested_key]
                 continue
-            if isinstance(decoded, dict):
-                return decoded
-    return {"result": payload}
+            text = payload.get("python_stdout") or payload.get("stdout")
+            if text and is_envelope:
+                payload = text
+                continue
+            return dict(payload)
+        if isinstance(payload, str):
+            try:
+                decoded = json.loads(payload)
+            except (TypeError, ValueError):
+                decoded = None
+                for line in reversed([item.strip() for item in payload.splitlines() if item.strip()]):
+                    try:
+                        candidate = json.loads(line)
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(candidate, (dict, str)):
+                        decoded = candidate
+                        break
+                if decoded is None:
+                    issue = result_problem(payload, mutating=mutating)
+                    if issue:
+                        raise PipelineOperationFailed(issue, {"result": payload})
+                    return {"result": payload}
+            if decoded == payload:
+                return {"result": payload}
+            payload = decoded
+            continue
+        if mutating and (payload is None or payload is False):
+            raise PipelineOperationFailed("No confirmed host result.", {"result": payload})
+        return {"result": payload}
 
 
 def _canonicalize_export_result(operation: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -133,9 +189,7 @@ def _canonicalize_export_result(operation: str, result: dict[str, Any]) -> dict[
 def _raise_for_failed_result(host: str, operation: str, result: dict[str, Any]) -> None:
     """Treat a host's structured failure as a failed pipeline stage."""
 
-    if result.get("ok") is not False and str(result.get("status", "")).casefold() not in {
-        "failed", "error"
-    }:
+    if not host_result_failed(result):
         return
     details = result.get("failed") or result.get("error") or result.get("message")
     if isinstance(details, list):
@@ -145,8 +199,8 @@ def _raise_for_failed_result(host: str, operation: str, result: dict[str, Any]) 
             for item in details
         )
     if not details:
-        details = result.get("status") or "Host returned ok=false"
-    raise RuntimeError(f"{host} {operation} failed: {str(details)[:1000]}")
+        details = result.get("status") or ("Host returned success=false" if result.get("success") is False else "Host returned ok=false")
+    raise PipelineOperationFailed(f"{host} {operation} failed: {str(details)[:1000]}", result)
 
 
 def _resolve_pipeline_workspace_tokens(value: Any) -> Any:
@@ -403,6 +457,39 @@ def resolve_pipeline_context_params(
     return {key: resolve(value) for key, value in dict(params or {}).items()}
 
 
+def run_bridge_read(host, operation, params, session_port, timeout, *, bridge=None):
+    """Share session binding and fail-closed readback across ActionGraph and MCP."""
+    from tech_connector.game_engine.integration.dcc_operation_service import (
+        registered_dcc_operation, validate_dcc_operation_arguments)
+    from tech_connector.game_engine.integration.dcc_host_qualification_service import bridge_for_host
+    record = registered_dcc_operation(host, operation)
+    if not record or record.mutates_project or record.function not in {"bridge.session_info", "bridge.get_scene_snapshot"}:
+        raise ValueError("Not a registered bridge read.")
+    errors = validate_dcc_operation_arguments(host, operation, params, explicit_target=True,
+                                              allow_result_references=False)
+    if errors:
+        raise ValueError("; ".join(errors))
+    bridge = bridge if bridge is not None else bridge_for_host(host)
+    port = _single_session_port(bridge, session_port, host)
+    if not port:
+        raise RuntimeError(f"No connected {host} session.")
+    if operation == "session.info":
+        result = bridge.session_info(port=port, timeout=timeout)
+        if not isinstance(result, dict) or not result or int(result.get("port") or port) != port:
+            raise RuntimeError("Missing or mismatched session metadata.")
+    else:
+        result = bridge.get_scene_snapshot(port=port, timeout=timeout, **{**record.optional, **params})
+    payload = _unwrap(result)
+    if payload.get("success") is False or payload.get("error"):
+        raise RuntimeError(str(payload.get("error") or "The host rejected the inspection."))
+    if operation == "scene.snapshot":
+        if payload.get("provider_id") != host or not isinstance(payload.get("objects"), list):
+            raise RuntimeError("The bridge did not return a scene snapshot from the requested host.")
+    elif not set(payload).difference({"ok", "success", "status", "error", "request_id"}):
+        raise RuntimeError("The bridge acknowledged the request without returning session metadata.")
+    return payload
+
+
 def _execute_pipeline_operation_once(
     host: str,
     operation: str,
@@ -419,9 +506,31 @@ def _execute_pipeline_operation_once(
     if not callable_name:
         raise ValueError(f"No callable is registered for {host}:{operation}")
 
+    if callable_name in {"bridge.session_info", "bridge.get_scene_snapshot"}:
+        return run_bridge_read(host, operation, kwargs, session_port, timeout_seconds)
+    if host == "desktop" and operation == "window.inspect" and callable_name == "tech_connector.services.desktop_window_service.inspect_desktop_windows":
+        from tech_connector.services.desktop_window_service import inspect_desktop_windows
+        return _unwrap(inspect_desktop_windows(**kwargs))
+    from functools import partial
+    from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+
+    declared = registered_dcc_operation(host, operation)
+    unpack = partial(_unwrap, mutating=declared is None or declared.mutates_project)
     if host == "unreal":
         from tech_connector.bridges.unreal.unreal_bridge import UnrealBridge
 
+        if operation == "verification.inspect_project_settings":
+            from unreal_tools.change_inspection import inspect_project_settings
+
+            if callable_name != "unreal_tools.change_inspection.inspect_project_settings":
+                raise ValueError("Unreal project verification requires the registered desktop reader")
+            return unpack(inspect_project_settings(**kwargs))
+        session_port = _single_session_port(UnrealBridge(forced_port=session_port), session_port, host)
+        bridge = UnrealBridge(forced_port=session_port)
+        if operation == "verification.inspect_effect":
+            if callable_name != "unreal_tools.change_inspection.inspect_effect":
+                raise ValueError("Unreal verification requires the registered editor reader")
+            return unpack(bridge._read_current_editor(timeout_seconds, kwargs))
         module_name, _, attribute = callable_name.rpartition(".")
         if not module_name or not attribute:
             raise ValueError(f"Unreal callable must be module-qualified: {callable_name}")
@@ -434,9 +543,7 @@ def _execute_pipeline_operation_once(
                 "print(json.dumps(_result, default=str))",
             ]
         )
-        return _unwrap(
-            UnrealBridge(forced_port=session_port).execute_python(code, timeout=timeout_seconds, reset_globals=True)
-        )
+        return unpack(bridge.execute_python(code, timeout=timeout_seconds, reset_globals=True))
 
     if host == "maya" and callable_name.startswith("ai_studio.maya.generated."):
         from tech_connector.bridges.maya.maya_bridge import MayaBridge
@@ -448,7 +555,7 @@ def _execute_pipeline_operation_once(
             bridge.execute_on_port(code, port=int(session_port), timeout=timeout_seconds)
             if session_port is not None else bridge.execute(code, timeout=timeout_seconds)
         )
-        return _unwrap(response)
+        return unpack(response)
 
     if host == "blender" and callable_name.startswith("ai_studio.blender.generated."):
         from tech_connector.bridges.blender.blender_bridge import BlenderBridge
@@ -460,7 +567,7 @@ def _execute_pipeline_operation_once(
             bridge.execute_on_port(code, port=int(session_port), timeout=timeout_seconds)
             if session_port is not None else bridge.execute(code, timeout=timeout_seconds)
         )
-        return _unwrap(response)
+        return unpack(response)
 
     if host == "photoshop" and callable_name.startswith("photoshop.command."):
         from tech_connector.bridges.photoshop.photoshop_bridge import PhotoshopBridge
@@ -469,14 +576,14 @@ def _execute_pipeline_operation_once(
         command = callable_name.removeprefix("photoshop.command.")
         command_params = {"descriptor": kwargs["descriptor"]} if command == "batch_play" else kwargs
         if session_port is not None:
-            return _unwrap(bridge.execute_on_port(
+            return unpack(bridge.execute_on_port(
                 json.dumps({"command": command, "params": command_params}),
                 port=int(session_port),
                 timeout=timeout_seconds,
             ))
         if command == "batch_play":
-            return _unwrap(bridge.execute_command("batch_play", command_params))
-        return _unwrap(bridge.execute_command(command, command_params))
+            return unpack(bridge.execute_command("batch_play", command_params))
+        return unpack(bridge.execute_command(command, command_params))
 
     if host == "gimp" and callable_name.startswith("gimp.command."):
         from tech_connector.bridges.gimp.gimp_bridge import GimpBridge
@@ -484,15 +591,25 @@ def _execute_pipeline_operation_once(
         bridge = GimpBridge()
         command = callable_name.removeprefix("gimp.command.")
         if session_port is not None:
-            return _unwrap(bridge.execute_command(command, kwargs, port=int(session_port)))
-        return _unwrap(bridge.execute_command(command, kwargs))
+            return unpack(bridge.execute_command(command, kwargs, port=int(session_port)))
+        return unpack(bridge.execute_command(command, kwargs))
+
+    if host == "godot" and callable_name.startswith("godot.command."):
+        from tech_connector.bridges.godot.godot_bridge import GodotBridge
+
+        bridge = GodotBridge()
+        port = _single_session_port(bridge, session_port, host)
+        if not port:
+            raise RuntimeError("No connected Godot session.")
+        return unpack(bridge.execute_command(callable_name.removeprefix("godot.command."),
+                                              kwargs, port=port, timeout=timeout_seconds))
 
     if host == "unity" and callable_name.startswith("unity.command."):
         from tech_connector.bridges.unity.unity_bridge import UnityBridge
 
         bridge = UnityBridge()
         command = callable_name.removeprefix("unity.command.")
-        return _unwrap(bridge.execute_command(command, kwargs, port=session_port))
+        return unpack(bridge.execute_command(command, kwargs, port=session_port))
 
     if host == "tech_connector":
         import importlib
@@ -502,7 +619,7 @@ def _execute_pipeline_operation_once(
             raise ValueError(f"Tech Connector callable must be module-qualified: {callable_name}")
         function = getattr(importlib.import_module(module_name), function_name)
         result = function(**kwargs)
-        return _unwrap(result)
+        return unpack(result)
 
     bridge_types = {}
     if host == "maya":
@@ -539,10 +656,11 @@ def _execute_pipeline_operation_once(
     if not bridge_type:
         raise RuntimeError(f"No Pipeline View runtime bridge is registered for {host!r}")
     bridge = bridge_type()
+    session_port = _single_session_port(bridge,session_port,host)
     if session_port is not None:
         from tech_connector.bridges.host_bridge import PortBoundHostBridge, call_python_function_via_execute
 
-        return _unwrap(call_python_function_via_execute(
+        return unpack(call_python_function_via_execute(
             PortBoundHostBridge(bridge, int(session_port)),
             callable_name,
             kwargs=kwargs,
@@ -552,7 +670,7 @@ def _execute_pipeline_operation_once(
     if host == "maya" and operation in {"animation.fbx_to_control_rig", "animation.fbx_to_engine"}:
         from tech_connector.bridges.host_bridge import call_python_function_via_execute
 
-        return _unwrap(call_python_function_via_execute(
+        return unpack(call_python_function_via_execute(
             bridge,
             callable_name,
             kwargs=kwargs,
@@ -561,7 +679,7 @@ def _execute_pipeline_operation_once(
         ))
     if not hasattr(bridge, "call_function"):
         raise RuntimeError(f"{bridge_type.__name__} does not expose call_function")
-    return _unwrap(bridge.call_function(callable_name, kwargs=kwargs))
+    return unpack(bridge.call_function(callable_name, kwargs=kwargs))
 
 
 def execute_pipeline_operation(
@@ -595,7 +713,7 @@ def execute_pipeline_operation(
     except (TypeError, ValueError):
         bounded_timeout = 120.0
     requested_retries = max(0, min(5, int(retry_attempts or 0)))
-    maximum_attempts = 1 + (requested_retries if retry_safe else 0)
+    maximum_attempts = 1 + (requested_retries if retry_safe is True else 0)
     correlation_id = str(execution_id or uuid.uuid4())
     started_at = time.perf_counter()
 
@@ -637,7 +755,7 @@ def execute_pipeline_operation(
             result = _canonicalize_export_result(normalized_operation, result)
             _raise_for_failed_result(normalized_host, normalized_operation, result)
         except Exception as error:
-            can_retry = attempt < maximum_attempts and _transient_failure(error)
+            can_retry = attempt < maximum_attempts and transient_host_failure(error)
             if can_retry:
                 publish("retrying", attempt, f"Transient host failure: {error}")
                 _wait_for_retry(retry_backoff_seconds * attempt, cancel_token)

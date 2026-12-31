@@ -723,9 +723,6 @@ it enriches each route with the investigation contract a senior coding system
 should honor before editing, executing, or asking the user for clarification.
 """
 
-import re
-from typing import Any
-
 
 def _has(pattern: str, text: str) -> bool:
     return bool(re.search(pattern, text or "", re.IGNORECASE))

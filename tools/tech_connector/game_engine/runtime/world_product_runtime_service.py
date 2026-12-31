@@ -42,7 +42,11 @@ def _terrain(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, An
     preview = dict(runtime.pop("generated_preview", {}) or {}); width = int(preview.get("width", 0)); depth = int(preview.get("depth", 0)); heights = [float(value) for value in preview.get("heights") or ()]
     uv = list(runtime.get("uv") or (0.5, 0.5)); x = max(0, min(width - 1, int(round(float(uv[0]) * max(0, width - 1))))) if width else 0; z = max(0, min(depth - 1, int(round(float(uv[1]) * max(0, depth - 1))))) if depth else 0
     index = z * width + x if heights else -1; height = heights[index] if 0 <= index < len(heights) else 0.0
-    sample = {"uv": [float(uv[0]), float(uv[1])], "grid": [x, z], "height": height, "world_position": [x * float(values.get("cell_size", 100.0)), height, z * float(values.get("cell_size", 100.0))]}
+    step_x = float(preview.get("cell_size", values.get("cell_size", 100.0)))
+    step_z = float(preview.get("cell_size_z", step_x))
+    origin = _vec3(preview.get("origin"))
+    sample = {"uv": [float(uv[0]), float(uv[1])], "grid": [x, z], "height": height,
+              "world_position": [origin[0] + x * step_x, origin[1] + height, origin[2] + z * step_z]}
     return _receipt("tc.terrain", "succeeded" if heights else "failed", runtime, sample=sample, resolution=[width, depth], collision_enabled=bool(dict(values.get("collision") or {}).get("enabled", True)), navigation_enabled=bool(dict(values.get("navigation") or {}).get("affects_navigation", True)))
 
 

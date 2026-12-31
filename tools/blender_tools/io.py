@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
+import os
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 
@@ -14,7 +17,7 @@ def export_fbx_file(filepath: str, *, bpy_module=None, **options: Any) -> Path:
     target = Path(filepath).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     result = bpy_module.ops.export_scene.fbx(filepath=str(target), **options)
-    if result is not None and "FINISHED" not in set(result):
+    if result != {"FINISHED"}:
         raise RuntimeError(f"Blender FBX export did not finish: {result}")
     if not target.is_file() or target.stat().st_size <= 0:
         raise RuntimeError(f"Blender reported FBX export success but no file exists: {target}")
@@ -208,6 +211,264 @@ def clean_imported_skeletal_fbx(objects: list[str], filepath: str) -> dict[str, 
         "other_imported_types": other_types,
     }
 
+_EXPORT_LOCK = Lock()
+
+
+def _fbx_models(stream):
+    """Read Blender's binary FBX model table, skipping large mesh and animation arrays."""
+    import struct
+
+    magic = b"Kaydara FBX Binary  \x00\x1a\x00"
+    size = os.fstat(stream.fileno()).st_size
+
+    def read(count):
+        data = stream.read(count)
+        if len(data) != count:
+            raise ValueError("Truncated FBX record")
+        return data
+
+    if read(len(magic)) != magic:
+        raise ValueError("Blender did not produce a binary FBX file")
+    version = int.from_bytes(read(4), "little")
+    if not 7000 <= version < 8000:
+        raise ValueError("Cannot inspect this FBX version")
+    header = struct.Struct("<IIIB" if version < 7500 else "<QQQB")
+
+    def children(limit):
+        while stream.tell() + header.size <= limit:
+            end, count, length, width = header.unpack(read(header.size))
+            if not (end or count or length or width):
+                return
+            props_end = stream.tell() + width + length
+            if not width or props_end > end or end > limit:
+                raise ValueError("Invalid FBX record boundaries")
+            yield read(width), count, props_end, end
+            stream.seek(end)
+        raise ValueError("Missing FBX record terminator")
+
+    def string(limit):
+        if read(1) != b"S":
+            raise ValueError("Missing FBX model property")
+        length = int.from_bytes(read(4), "little")
+        if length > min(65536, limit - stream.tell()):
+            raise ValueError("Invalid FBX model string")
+        return read(length)
+
+    found = False
+    model_ids = set()
+    for key, _, offset, end in children(size):
+        if key != b"Objects":
+            continue
+        if found:
+            raise ValueError("Ambiguous FBX object table")
+        found = True
+        stream.seek(offset)
+        for kind, count, limit, _ in children(end):
+            if kind == b"Model":
+                if count != 3 or read(1) != b"L":
+                    raise ValueError("Invalid FBX model record")
+                uid = int.from_bytes(read(8), "little")
+                if not uid or uid in model_ids:
+                    raise ValueError("Missing or duplicate FBX model ID")
+                model_ids.add(uid)
+                label = string(limit)
+                category = string(limit)
+                if not label.endswith(b"\x00\x01Model") or stream.tell() != limit:
+                    raise ValueError("Invalid FBX model name")
+                yield label[:-7].decode("utf-8"), category
+    if not found:
+        raise ValueError("Missing FBX object table")
+
+
+def _check_models(stream, objects):
+    categories = {
+        "ARMATURE": b"Null", "EMPTY": b"Null", "LIGHT": b"Light", "CAMERA": b"Camera",
+        "MESH": b"Mesh", "CURVE": b"Mesh", "SURFACE": b"Mesh", "META": b"Mesh", "FONT": b"Mesh",
+    }
+    pending = {obj.name: obj.type for obj in objects}
+    skeleton = "ARMATURE" in pending.values()
+    for name, category in _fbx_models(stream):
+        # Additional LimbNodes are bone records, not scene objects.
+        if skeleton and category == b"LimbNode":
+            continue
+        kind = pending.pop(name, None)
+        if categories.get(kind) != category:
+            raise RuntimeError("Unexpected FBX object or type: " + name)
+    if pending:
+        raise RuntimeError("Missing exported FBX objects: " + ", ".join(sorted(pending)))
+
+
+def _identity(item):
+    if item is None:
+        return None
+    return item.name, item.as_pointer(), getattr(item, "session_uid", None)
+
+
+@contextmanager
+def _export_range(scene, start, end, check):
+    """Move disjoint ranges in a safe order and restore only unchanged owned bounds."""
+    original = {"frame_start": scene.frame_start, "frame_end": scene.frame_end}
+    edits = [("frame_start", start), ("frame_end", end)]
+    if start > original["frame_end"]:
+        edits.reverse()
+    applied = {}
+    try:
+        for field, requested in edits:
+            check()
+            if getattr(scene, field) != original[field]:
+                raise RuntimeError("Export frame range changed before assignment")
+            if requested != original[field]:
+                applied[field] = requested
+                setattr(scene, field, requested)
+        if (scene.frame_start, scene.frame_end) != (start, end):
+            raise RuntimeError("Blender did not retain the requested frame range")
+        yield
+        if (scene.frame_start, scene.frame_end) != (start, end):
+            raise RuntimeError("Export frame range changed during evaluation")
+    finally:
+        failure = None
+        for field, requested in reversed(applied.items()):
+            try:
+                value = original[field]
+                if (getattr(scene, field) == requested and
+                        (value <= scene.frame_end if field == "frame_start" else value >= scene.frame_start)):
+                    setattr(scene, field, value)
+            except BaseException as exc:
+                failure = exc
+        if failure is not None:
+            raise failure
+        if any(getattr(scene, field) != value for field, value in original.items()):
+            raise RuntimeError("Export range changed externally. Review the retained frame range.")
+
+
+def _export_scene_fbx(filepath, object_names, start, end, overwrite, options):
+    """Shared typed and generated export with scoped selection and a verified publication."""
+    import bpy
+    from uuid import uuid4
+    from tech_connector.services.project_edit.publication import (
+        _hold_source, _publish_if_vacant, publish_reviewed_archive,
+    )
+    from tech_connector.services.state_inspection import inspect_project_output
+
+    if type(overwrite) is not bool:
+        raise ValueError("overwrite must be Boolean")
+    target = Path(filepath).expanduser().absolute()
+    if target.suffix.casefold() != ".fbx" or target.resolve() != target or ".." in target.parts:
+        raise ValueError("Choose an unredirected .fbx output file")
+    if not _EXPORT_LOCK.acquire(blocking=False):
+        raise RuntimeError("A Blender FBX export is already in progress")
+    verified = None
+    try:
+        temporary = target.with_name("." + target.stem + ".tc-export-" + uuid4().hex + ".fbx")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        parent = target.parent.lstat()
+
+        def observe(path):
+            if not os.path.samestat(parent, target.parent.lstat()):
+                raise RuntimeError("FBX destination directory was replaced")
+            if path == target:
+                # A worker may have died after the shared publisher claimed the
+                # original, leaving an apparently empty but unsafe destination.
+                prefix = os.path.normcase("." + target.name + ".tc-recovery-")
+                for sibling in target.parent.iterdir():
+                    if os.path.normcase(sibling.name).startswith(prefix):
+                        raise RuntimeError(f"Review the pending FBX recovery directory first: {sibling}")
+            return inspect_project_output(target.parent, str(path))
+
+        previous = observe(target)
+        exists = previous["revision"] != "absent"
+        if exists and not overwrite:
+            raise FileExistsError("Export destination exists. Review it and explicitly allow overwrite")
+        if exists and target.lstat().st_nlink != 1:
+            raise ValueError("Do not overwrite a linked export")
+        ctx = bpy.context
+        scene, layer = ctx.scene, ctx.view_layer
+        if ctx.mode != "OBJECT":
+            raise ValueError("Leave edit or pose mode before exporting")
+        start = scene.frame_start if start is None else start
+        end = scene.frame_end if end is None else end
+        if type(start) is not int or type(end) is not int or end < start:
+            raise ValueError("Provide an ordered integer start_frame/end_frame range")
+
+        def editor():
+            return (_identity(ctx.scene), _identity(ctx.view_layer), ctx.mode, scene.frame_current,
+                    scene.frame_subframe, _identity(layer.objects.active),
+                    sorted(_identity(obj) for obj in ctx.selected_objects))
+
+        baseline = editor()
+        if object_names is not None:
+            if (not isinstance(object_names, (list, tuple)) or not object_names
+                    or any(not isinstance(n, str) or not n for n in object_names)):
+                raise ValueError("object_names must contain exact object names")
+            objects = [bpy.data.objects.get(n) for n in dict.fromkeys(object_names)]
+            if any(obj is None or layer.objects.get(obj.name) != obj for obj in objects):
+                raise ValueError("An export object is missing from the active view layer")
+        else:
+            objects = list(ctx.selected_objects if options["use_selection"] else scene.objects)
+        if not objects or len({obj.name for obj in objects}) != len(objects):
+            raise ValueError("Choose a nonempty, unambiguous set of Blender objects")
+        names = [obj.name for obj in objects]
+
+        def bindings(items):
+            return [(_identity(obj), _identity(obj.data), _identity(obj.parent), obj.type)
+                    for obj in items if obj is not None]
+
+        original = bindings(objects)
+
+        def check():
+            if options["use_selection"]:
+                items = [bpy.data.objects.get(name) for name in names]
+                if any(obj is None or layer.objects.get(name) != obj for name, obj in zip(names, items)):
+                    raise RuntimeError("An export object left the active view layer")
+            else:
+                items = scene.objects
+            if editor() != baseline or bindings(items) != original:
+                raise RuntimeError("The scene, selection, timeline or export objects changed")
+
+        with _export_range(scene, start, end, check):
+            check()
+            override = nullcontext()
+            if object_names is not None:
+                # The built-in FBX exporter reads context.selected_objects. Avoid a
+                # second write transaction on the artist's real view layer.
+                override = ctx.temp_override(selected_objects=objects, active_object=objects[0], object=objects[0])
+            with override:
+                if options["use_selection"] and list(ctx.selected_objects) != objects:
+                    raise RuntimeError("The requested FBX selection is unavailable")
+                if observe(temporary)["revision"] != "absent":
+                    raise FileExistsError("FBX staging location is occupied")
+                export_fbx_file(str(temporary), bpy_module=bpy, **options)
+                revision = observe(temporary)
+                with temporary.open("rb") as stream:
+                    _check_models(stream, objects)
+                if observe(temporary) != revision:
+                    raise RuntimeError("Staged FBX changed during inspection")
+                verified = revision
+            check()
+        check()
+        with _hold_source(temporary, binary=True) as stream:
+            held = os.fstat(stream.fileno())
+            if (held.st_nlink != 1 or not os.path.samestat(held, temporary.lstat())
+                    or observe(temporary) != verified or observe(target) != previous):
+                raise RuntimeError("FBX destination or staged file changed before publication")
+            if exists:
+                publish_reviewed_archive(target, temporary, previous["state"]["sha256"])
+            else:
+                _publish_if_vacant(temporary, target)
+            result = observe(target)
+            if (result["state"] != verified["state"] or not os.path.samestat(held, target.lstat())
+                    or target.lstat().st_nlink != 1):
+                raise RuntimeError("FBX destination changed during publication")
+        return target, names, start, end, result["state"]["size"]
+    finally:
+        try:
+            if (verified is not None and temporary.is_file() and temporary.lstat().st_nlink == 1
+                    and observe(temporary) == verified):
+                temporary.unlink()
+        finally:
+            _EXPORT_LOCK.release()
+
+
 def export_fbx(
     filepath: str,
     selected_only: bool = True,
@@ -217,34 +478,17 @@ def export_fbx(
     object_names: list[str] | tuple[str, ...] | None = None,
     bake_animation: bool = True,
     add_leaf_bones: bool = False,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
-    import bpy
-
-    exported_objects = []
-    if object_names is not None:
-        bpy.ops.object.select_all(action="DESELECT")
-        for name in dict.fromkeys(str(value) for value in object_names):
-            obj = bpy.data.objects.get(name)
-            if obj is None:
-                raise ValueError(f"Blender export object does not exist: {name}")
-            obj.select_set(True)
-            exported_objects.append(name)
-        selected_only = True
-    target = export_fbx_file(
-        filepath,
-        bpy_module=bpy,
-        use_selection=bool(selected_only),
-        apply_unit_scale=bool(apply_unit_scale),
-        use_mesh_modifiers=True,
-        axis_forward=str(axis_forward),
-        axis_up=str(axis_up),
-        bake_anim=bool(bake_animation),
-        # Export the current scene take, not every datablock action. The FBX
-        # all-actions path rebases takes to frame zero and leaks other takes.
-        bake_anim_use_all_actions=False,
-        bake_anim_use_nla_strips=False,
-        add_leaf_bones=bool(add_leaf_bones),
-    )
+    selected_only = object_names is not None or bool(selected_only)
+    options = dict(use_selection=selected_only, apply_unit_scale=bool(apply_unit_scale),
+                   use_mesh_modifiers=True, axis_forward=str(axis_forward), axis_up=str(axis_up),
+                   bake_anim=bool(bake_animation), bake_anim_use_all_actions=False,
+                   bake_anim_use_nla_strips=False, add_leaf_bones=bool(add_leaf_bones))
+    target, names, start, end, _ = _export_scene_fbx(
+        filepath, object_names, start_frame, end_frame, overwrite, options)
     return {
         "ok": True,
         "filepath": str(target),
@@ -253,8 +497,9 @@ def export_fbx(
         "axis_up": str(axis_up),
         "bake_animation": bool(bake_animation),
         "add_leaf_bones": bool(add_leaf_bones),
-        "objects": exported_objects,
-        "parity_checks": {"coordinate conversion": bool(apply_unit_scale)},
+        "objects": names,
+        "start_frame":start,"end_frame":end,"overwrite":overwrite,
+        "verification_scope":"Binary FBX model names and byte publication verified. Motion and coordinate fidelity require independent reimport checks.",
     }
 
 

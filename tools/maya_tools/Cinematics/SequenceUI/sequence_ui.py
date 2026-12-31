@@ -1324,10 +1324,19 @@ class AnimationManagerUI(QtWidgets.QDialog):
 
             self.anim_dict[export_path] = [start_value, end_value, namespace, skeleton, color, nodes]
 
-        sequence_utils.create_and_populate_export_node(self.anim_dict, self.skeletons, self.uproject,
-                                                                     self.log_path, self.cmd_path,
-                                                                     self.directory_widget.directory,
-                                                                     self.namespace_skeleton_map)
+        self._store_export_node()
+
+    def _store_export_node(self):
+        sequence_utils.create_and_populate_export_node(
+            self.anim_dict,
+            self.skeletons,
+            self.uproject,
+            self.log_path,
+            self.cmd_path,
+            self.directory_widget.directory,
+            self.namespace_skeleton_map,
+        )
+
     def create_file_menu(self):
         """
         Creates File Menu at top of Window
@@ -1341,15 +1350,19 @@ class AnimationManagerUI(QtWidgets.QDialog):
         import_action = file_menu.addAction("Import Data")
         import_action.triggered.connect(self.import_data)
 
+    @staticmethod
+    def _default_export_filename():
+        scene_path = sequence_utils.get_scene_path()
+        scene_name = os.path.splitext(os.path.basename(scene_path))[0]
+        return f"{scene_name}.json"
+
     def export_data(self):
         """
         Exports the UI Animations for loading into another file or package
         :return:
         """
 
-        scene_path=sequence_utils.get_scene_path()
-        scene_name = os.path.splitext(os.path.basename(scene_path))[0]
-        default_filename = f"{scene_name}.json"
+        default_filename = self._default_export_filename()
 
         file_path, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
@@ -1372,9 +1385,7 @@ class AnimationManagerUI(QtWidgets.QDialog):
         Imports Data from exported json (using the Export Data File Menu option, not the Export Animation option)
         :return:
         """
-        scene_path=sequence_utils.get_scene_path()
-        scene_name = os.path.splitext(os.path.basename(scene_path))[0]
-        default_filename = f"{scene_name}.json"
+        default_filename = self._default_export_filename()
 
         file_path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
@@ -1387,10 +1398,7 @@ class AnimationManagerUI(QtWidgets.QDialog):
             file_path = file_path.replace("\\", "/")
             try:
                 self.anim_dict = json_data.load_json_as_dict(file_path)
-                sequence_utils.create_and_populate_export_node(self.anim_dict, self.skeletons, self.uproject,
-                                                                             self.log_path, self.cmd_path,
-                                                                             self.directory_widget.directory,
-                                                                             self.namespace_skeleton_map)
+                self._store_export_node()
                 self.load_data()
                 QtWidgets.QMessageBox.information(self, "Import Successful", f"Animation data imported from {file_path}")
             except Exception as e:

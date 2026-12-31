@@ -5,6 +5,10 @@ from tech_connector.game_engine.integration.dcc_execution_service import (
     UnrealExecutionAdapter,
     build_dcc_execution_request,
 )
+from tech_connector.game_engine.integration.engine_prompt_parity_service import (
+    engine_prompt_parity_report,
+    summarize_native_parity,
+)
 from tech_connector.services.prompt.prompt_route_rules import _known_unreal_operation_from_text
 from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
 from tech_connector.services.prompt.prompt_dispatch_service import PromptDispatchService
@@ -27,6 +31,11 @@ def test_every_registered_unreal_operation_is_prompt_grounded_by_label_and_key()
     assert report["natural_language_failures"] == []
     assert report["native_explicitly_paired"] >= 1
     assert report["native_parity_unclassified"] == 0
+    parity = engine_prompt_parity_report()
+    candidates = [row for row in report["operations"] if row["native_parity_status"] == "requires_native_workflow"]
+    assert report["native_workflow_count"] == len(candidates) == parity["native_workflow_count"]
+    assert report["native_parity_gaps"] == parity["native_parity_gaps"] >= len(candidates)
+    assert all(not row["native_parity_capability"] for row in candidates)
     assert (
         report["native_explicitly_paired"]
         + report["native_shared_platform"]
@@ -36,6 +45,20 @@ def test_every_registered_unreal_operation_is_prompt_grounded_by_label_and_key()
     assert report["source_callable_count"] >= report["source_directly_registered"]
     assert "unreal_tools.sequence_importer.preflight_sequence_import_from_json" not in report["source_unregistered_functions"]
     assert "unreal_tools.sequence_importer.create_cinematic_sequence_from_json" not in report["source_unregistered_functions"]
+
+
+def test_parity_totals_keep_unverified_and_unknown_capabilities_separate():
+    report = summarize_native_parity({
+        "implemented": 1,
+        "implemented_via_native_editor_api": 2,
+        "requires_native_workflow": 4,
+        "native_gap": 8,
+        "future_status": 16,
+    })
+    assert report["native_explicitly_paired"] == 3
+    assert report["native_workflow_count"] == 4
+    assert report["native_parity_gaps"] == 12
+    assert report["native_parity_unclassified"] == 16
 
 
 def test_exact_catalog_label_wins_before_fuzzy_prototype_and_debug_matches():
@@ -64,6 +87,18 @@ def test_reordered_natural_unreal_commands_choose_specific_registered_operations
         "In Unreal, connect these Control Rig nodes": "control_rig.connect_rig_nodes",
         "In Unreal, stop play in editor": "runtime.pie_end",
         "In Unreal, save this level": "level.save",
+    }
+
+    for prompt, expected in cases.items():
+        result = _known_unreal_operation_from_text(prompt)
+        assert result["operation_key"] == expected, prompt
+
+
+def test_character_lod_and_ragdoll_requests_choose_exact_internal_operations():
+    cases = {
+        "In Unreal, set up character LODs and optimize this skeletal mesh for distance": "skeletal.configure_distance_lods",
+        "In Unreal, inspect the LODs on this skeletal mesh": "skeletal.inspect_lods",
+        "In Unreal, set up a full physics asset with ragdoll for this skeleton": "physics.create_physics_asset",
     }
 
     for prompt, expected in cases.items():
@@ -343,6 +378,12 @@ def test_compound_unreal_workflow_confirms_once_then_executes_in_order():
     class Router:
         def execute_unreal_operation(self, operation, params):
             calls.append((operation, params))
+            if operation == "verification.inspect_effect":
+                from unreal_tools.change_inspection import _observation, inspect_effect
+
+                return operation, True, _observation(inspect_effect, params, {
+                    "object_path": "/Game/BP_Hero.BP_Hero", "generated_class": "/Game/BP_Hero.BP_Hero_C",
+                })
             return operation, True, {"ok": True, "operation": operation}
 
     class Window:
@@ -367,10 +408,15 @@ def test_compound_unreal_workflow_confirms_once_then_executes_in_order():
     completed = PromptDispatchService().dispatch(approved, context, lambda _event: None)
 
     assert completed.action == "answer"
-    assert completed.metadata["result_type"] == "dcc_sequence_completed"
+    # A current generated class confirms compilation. The graph edit itself remains unverified.
+    assert completed.metadata["execution_report"]["status"] == "completed"
+    assert completed.metadata["acceptance"]["verified"] is False
+    assert completed.metadata["result_type"] == "dcc_sequence_executed_unverified"
+    assert "Inspect the result" in completed.text
     assert [operation for operation, _params in calls] == [
-        "blueprint.add_node", "blueprint.compile"
+        "blueprint.add_node", "blueprint.compile", "verification.inspect_effect"
     ]
+    assert calls[-1][1] == {"kind": "compile", "target": "/Game/BP_Hero", "require_saved": None}
 
 
 def test_live_unreal_context_resolves_this_blueprint_before_capability_check(monkeypatch):

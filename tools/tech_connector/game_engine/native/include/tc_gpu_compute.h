@@ -17,6 +17,18 @@ extern "C" {
 
 TC_GPU_COMPUTE_API int tc_gpu_compute_available(char* message, std::size_t message_size);
 
+// Hardware-only 3D gas. Each call owns independent ping-pong state. The
+// contiguous ZYX array has five FP32 fields per cell: rho, mx, my, mz, E.
+// Returns 1 after verified readback, -1 on invalid input/CFL and 0 on device
+// error. On failure the caller's buffer is unchanged. gpu_ms < 0 if untimed.
+TC_GPU_COMPUTE_API int tc_gpu_gas_available(char* message, std::size_t message_size);
+TC_GPU_COMPUTE_API int tc_gpu_gas_simulate(
+    float* state, std::uint32_t nx, std::uint32_t ny, std::uint32_t nz,
+    float dt, std::uint32_t substeps, float dx, float dy, float dz,
+    float gamma, float gas_constant, float conductivity, std::uint32_t periodic,
+    float* peak_cfl, double* gpu_ms, char* message, std::size_t message_size);
+TC_GPU_COMPUTE_API void tc_gpu_gas_release();
+
 TC_GPU_COMPUTE_API int tc_gpu_integrate_particles(
     float* positions_xyzw,
     float* velocities_xyzw,

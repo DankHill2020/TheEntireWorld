@@ -14,6 +14,10 @@ safe to use without constructing the desktop UI.
 Qt editor surfaces live in `tech_connector.ui.game_engine`. DCC-connected
 scene presentation lives in `tech_connector.ui.dcc_viewer`.
 
+The [vehicle rig and mechanical IK audit](VEHICLE_RIG_AUDIT.md) traces wheel
+settings from the editor to simulation and compares Garden with the Maya,
+Blender and 3ds Max rigging tools. See [Bind and bake vehicle wheels](../docs/HEADLESS_API.md#vehicle-rigs-and-wheel-animation) for the current editor workflow, physics settings and host examples. [Mechanical IK](../docs/HEADLESS_API.md#mechanical-ik-for-vehicles) adds unequal wishbones, camber, caster, steering geometry and CV shaft motion. [Geared drive and tire grip](../docs/HEADLESS_API.md#suspension-alignment-and-drivetrain) includes editable four- and six-wheel references. [Surface finishes](../docs/HEADLESS_API.md#hard-surface-finishes) covers paint, brushed metal and rubber.
+
 `tech_connector.engine` is intentionally separate: it is the AI request engine,
 not the game engine.
 
@@ -45,6 +49,92 @@ authoring library does not inflate every game. Idle, walk, jog, sprint, crouch,
 four-point prone crawl,
 takeoff, airborne, landing, and melee are connected to native motion-matching
 and runtime state rather than being editor-only animation samples.
+
+## Get a character back on its feet
+
+Start from a clean copy of the level and generate the ragdoll from the pelvis.
+Inspect the selected joints and bind overlaps before saving. Use the existing
+walker's animation mapping for the legs. A positive get-up duration lets an
+eligible biped brace and stand when the matching authored clip is absent.
+Test the fall from both directions and watch the transition back to movement.
+On Windows, replay with `mesh_contacts=True` to find the frame, skin influence
+and collider with the deepest measured penetration. The check samples the
+posed vertices against the floor, oriented boxes and cooked triangle meshes.
+Use `mesh_contacts="all"` to catch contact loss between screenshots. Check
+the reported frame if the mesh clears the ground during a foot plant or rise.
+
+For crowds, use `add_navigating_characters` to place skinned walkers and editable
+goals. Turn on `follow_terrain=True` for ramps, stairs, stacked floors and cooked
+triangle terrain. Set the start and goal heights on the intended surfaces,
+then set `agent_height` for overhead clearance, the maximum slope in degrees
+and the step height in world units. A goal on another floor needs a walkable
+connection even when it has the same X and Z as the start.
+
+A walker rides the surface it stands on. To keep the destination on a moving
+platform as well, set `goal_platform` to the kinematic entity name. Use the
+initial world positions when placing the walker and its destination. Check
+arrivals and motion with `review_navigating_crowd`. Set `minimum_carry_m`
+to check how far the deck transported the rider. See the
+[authoring and replay examples](../docs/HEADLESS_API.md#character-motion-in-shared-scenes).
+
+To let a crowd board or transfer between scheduled platforms, define
+`rigid_body.shuttle` on level kinematic boxes. Set the two ends of each trip
+with the initial position and an offset. Walkers choose their connections
+from the touching dock edges. See [the two-deck example](../docs/HEADLESS_API.md#automatic-boarding-transfers-and-disembarking).
+
+### Walk on a deforming surface
+
+For a rolling surface, set the following fields on an existing centered,
+non-trigger triangle collider. Supply the path of your cooked terrain asset.
+
+```json
+{
+  "shape": "triangle_mesh",
+  "collision_asset": "Assets/Surfaces/Dunes.tccollider",
+  "terrain_wave": {
+    "amplitude": 0.14, "wavelength": 5.5, "period": 4.0,
+    "direction": [1, 0], "phase": 0
+  }
+}
+```
+
+Here each vertex rises and falls by 0.14 local units along Y. Crests move
+along local X, 5.5 units apart, with one cycle every four seconds. Direction
+is a nonzero XZ vector, normalized automatically. Phase is in degrees. Use
+positive amplitude, wavelength and period. The actor transform applies after
+deformation. Keep the slope and speed within your walkers' movement limits.
+
+Give the entity a render component. Leave its mesh at the default to draw
+the cooked triangles with planar UVs, or supply an OBJ with the same triangle
+order and positions to retain its UVs. Each simulation tick updates the
+surface used by physics, crowd navigation, feet and native rendering. For
+waves without pitch or roll, unchanged XZ projections reuse the spatial index.
+This control animates a fixed mesh through a traveling wave. It does not
+change topology or simulate material flow.
+
+## Animate faces independently on a shared rig
+
+Use `animation.play` or `animation.locomotion` to bind each named character to
+its skeleton. Set the optional `actor` input on `facial.set_control` and
+`facial.look_at` to the character name, even when the face is a separate skin
+attached to that character. For example, two calls in the same graph can use
+these `facial.set_control` inputs when the imported rig exposes `jaw_open`.
+
+```json
+[
+  {"actor": "Lead", "rig": "expressions", "control": "jaw_open", "value": 0.2},
+  {"actor": "Partner", "rig": "expressions", "control": "jaw_open", "value": 0.6}
+]
+```
+
+The native player shares the source rig and mesh data. It evaluates morph
+curves on each actor’s own animation clock and applies joint, eye and wrinkle
+responses to that actor. Keep both eye positions and the `facial.look_at`
+target in the same coordinate system. Yaw and pitch limits default to 38 and
+28 degrees. Omitting `actor` addresses the primary character in play or the
+standalone preview when there are no characters. An unknown actor fails the
+operation. Import a matching facial setup first. A body skeleton alone does
+not provide expression controls or morph deltas.
 
 ## Starter project behavior
 

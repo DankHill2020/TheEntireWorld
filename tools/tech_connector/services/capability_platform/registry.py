@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """SQLite-backed canonical registry with deterministic migration and filtering."""
 
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import json
 from hashlib import sha256
@@ -43,13 +44,23 @@ class CanonicalCapabilityRegistry:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(str(self.path))
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA journal_mode=WAL")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA journal_mode=WAL")
+            return connection
+        except sqlite3.Error:
+            connection.close()
+            raise
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        """Commit or roll back before releasing the database and WAL handles."""
+        with closing(self._connect()) as connection, connection:
+            yield connection
 
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._transaction() as connection:
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS registry_meta (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -84,7 +95,7 @@ class CanonicalCapabilityRegistry:
     def upsert(self, spec: CapabilitySpec) -> bool:
         if spec.entrypoint and not is_indexable_source(spec.entrypoint.split(":", 1)[0]):
             return False
-        with self._connect() as connection:
+        with self._transaction() as connection:
             self._upsert_connection(connection, spec)
         return True
 
@@ -112,7 +123,7 @@ class CanonicalCapabilityRegistry:
 
     def upsert_many(self, specs: Iterable[CapabilitySpec]) -> int:
         imported = 0
-        with self._connect() as connection:
+        with self._transaction() as connection:
             for spec in specs:
                 if spec.entrypoint and not is_indexable_source(spec.entrypoint.split(":", 1)[0]):
                     continue
@@ -128,7 +139,7 @@ class CanonicalCapabilityRegistry:
             query += " AND version=?"
             params.append(version)
         query += " ORDER BY version"
-        with self._connect() as connection:
+        with self._transaction() as connection:
             rows = connection.execute(query, params).fetchall()
         specs = [CapabilitySpec.from_dict(json.loads(row[0])) for row in rows]
         if not specs:
@@ -149,12 +160,12 @@ class CanonicalCapabilityRegistry:
             params.append(category)
         query += " ORDER BY id, version DESC LIMIT ?"
         params.append(max(1, int(limit)))
-        with self._connect() as connection:
+        with self._transaction() as connection:
             rows = connection.execute(query, params).fetchall()
         return [CapabilitySpec.from_dict(json.loads(row[0])) for row in rows]
 
     def dependents(self, capability_id: str) -> list[str]:
-        with self._connect() as connection:
+        with self._transaction() as connection:
             rows = connection.execute(
                 "SELECT DISTINCT capability_id FROM dependencies WHERE dependency_id=? ORDER BY capability_id",
                 (capability_id,),
@@ -162,7 +173,7 @@ class CanonicalCapabilityRegistry:
         return [str(row[0]) for row in rows]
 
     def iter_specs(self) -> Iterator[CapabilitySpec]:
-        with self._connect() as connection:
+        with self._transaction() as connection:
             rows = connection.execute("SELECT spec_json FROM capabilities ORDER BY id, version").fetchall()
         for row in rows:
             yield CapabilitySpec.from_dict(json.loads(row[0]))
@@ -171,7 +182,7 @@ class CanonicalCapabilityRegistry:
         query = "SELECT COUNT(*) FROM capabilities"
         if enabled_only:
             query += " WHERE enabled=1"
-        with self._connect() as connection:
+        with self._transaction() as connection:
             return int(connection.execute(query).fetchone()[0])
 
     def migrate_legacy_entries(self, entries: Iterable[Mapping[str, object]]) -> MigrationReport:

@@ -228,6 +228,9 @@ def start_mcphost(
         "AI_KNOWLEDGE_ROOTS": ";".join(all_roots(settings)),
         "PYTHONPATH": os.pathsep.join(python_path_parts),
     }
+    if provider_for_model(model) == "ollama":
+        from tech_connector.services.ollama_service import track_desktop_model
+        track_desktop_model(model)
     bridge.start(cmd_args, env=env, use_pty=use_pty)
     return True, cmd_display, ""
 

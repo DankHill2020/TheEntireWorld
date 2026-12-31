@@ -7,38 +7,23 @@ import sys
 import time
 import copy
 import inspect
+import weakref
 
 from maya_tools.Rigging import mapping_utils
 
 # Maya tools are routinely reloaded in-place while the host remains open.
 # Refresh this small pure helper module before resolving newly added symbols.
 importlib.reload(mapping_utils)
-
-try:
-    import maya.cmds as cmds
-    from maya import OpenMayaUI as omui
-    MAYA_HOST = True
-except ImportError:
-    MAYA_HOST = False
-
-def _maya_major_version():
-    match = re.search(r"\d{4}", str(cmds.about(version=True))) if MAYA_HOST else None
-    return int(match.group(0)) if match else 0
-
-
-if MAYA_HOST and _maya_major_version() < 2025:
-    from PySide2 import QtWidgets, QtCore, QtGui
-    from shiboken2 import wrapInstance
-else:
-    from PySide6 import QtWidgets, QtCore, QtGui
-    from shiboken6 import wrapInstance
-
+from maya_tools.Rigging.mocap.hik_ui_bindings import (
+    MAYA_HOST, QtCore, QtGui, QtWidgets, _maya_major_version, cmds, omui, wrapInstance,
+)
 if MAYA_HOST:
     from maya_tools.Rigging.mocap import setup_hik
     from maya_tools.Rigging import enum_attrs
     from maya_tools.Rigging import create_rig_core
     from maya_tools.Rigging import create_rig_modules
     from maya_tools.Rigging import create_rig
+    from maya_tools.Rigging import joint_placement_ml, joint_placement_reference_builder, joint_placement_topology
     from maya_tools.Rigging import joint_placer
     from maya_tools.Rigging import joint_placement_regression
     from maya_tools.Rigging import quadruped_joint_placer
@@ -49,7 +34,7 @@ if MAYA_HOST:
     from maya_tools.Utilities import joints, dag
 else:
     from tech_connector.services.dcc.tc_hik_ui_host import (
-        cmds, create_rig, dag, joints, omui, rig_template, setup_hik, skinning_utils,
+        create_rig, dag, joints, rig_template, setup_hik, skinning_utils,
     )
     joint_placer = None
     joint_placement_regression = None
@@ -65,8 +50,61 @@ from maya_tools.Rigging.mocap.hik_ui_specialized_tabs import HIKSpecializedTabsM
 importlib.reload(usp)
 importlib.reload(upd)
 
+# Refresh the UI classes when Maya re-executes this module from its menu.
+from maya_tools.Rigging.mocap import (
+    hik_ui_mesh_export as _mesh_export,
+    hik_ui_vehicle as _vehicle,
+    hik_ui_skinning as _skinning,
+    hik_ui_module_actions as _module_actions,
+)
+if "_hik_dialogs" in globals():
+    for _module in (
+        _hik_dialogs, _module_details, _scene_controls,
+        _mesh_export, _vehicle, _skinning, _module_actions,
+    ):
+        importlib.reload(_module)
+from maya_tools.Rigging.mocap import (
+    hik_ui_dialogs as _hik_dialogs,
+    hik_ui_module_details as _module_details,
+    hik_ui_scene_controls as _scene_controls,
+)
+from maya_tools.Rigging.mocap.hik_ui_mesh_export import HIKMeshExportMixin as _HIKMeshExportMixin
+from maya_tools.Rigging.mocap.hik_ui_vehicle import HIKVehicleMixin as _HIKVehicleMixin
+from maya_tools.Rigging.mocap.hik_ui_skinning import HIKSkinningMixin as _HIKSkinningMixin
+from maya_tools.Rigging.mocap.hik_ui_module_actions import HIKModuleActionsMixin as _HIKModuleActionsMixin
+from maya_tools.Rigging.mocap.hik_ui_dialogs import (
+    ControlRigPopup as ControlRigPopup,
+    ParentSelectionDialog as ParentSelectionDialog,
+    UnrealSkeletalExportDialog as UnrealSkeletalExportDialog,
+)
+from maya_tools.Rigging.mocap.hik_ui_module_details import HIKModuleDetailsMixin
+from maya_tools.Rigging.mocap.hik_ui_scene_controls import HIKSceneControlsMixin
 
 _RIG_STACK_SIGNATURE = None
+
+
+def _rig_modules_in_reload_order():
+    """Refresh the helpers before the modules that import them by name."""
+    return (
+        enum_attrs,
+        skinning_utils,
+        joints,
+        dag,
+        rig_template,
+        vehicle_rig,
+        joint_placement_topology,
+        joint_placement_ml,
+        joint_placement_reference_builder,
+        setup_hik,
+        *getattr(create_rig_core, "_RIG_MODULES", ()),
+        create_rig_core,
+        *getattr(create_rig, "_RIG_BUILD_MODULES", ()),
+        *getattr(joint_placer, "_PLACEMENT_MODULES", ()),
+        joint_placer,
+        joint_placement_regression,
+        quadruped_joint_placer,
+        unreal_skeletal_export,
+    )
 
 
 def _rig_stack_source_signature():
@@ -74,22 +112,7 @@ def _rig_stack_source_signature():
     if not MAYA_HOST:
         return ()
     rows = []
-    for module in (
-            enum_attrs,
-            skinning_utils,
-            unreal_skeletal_export,
-            joints,
-            dag,
-            rig_template,
-            vehicle_rig,
-            joint_placer,
-            joint_placement_regression,
-            quadruped_joint_placer,
-            setup_hik,
-            create_rig_core,
-            create_rig_modules,
-            create_rig,
-    ):
+    for module in (*_rig_modules_in_reload_order(), create_rig_modules, create_rig):
         path = os.path.abspath(str(getattr(module, "__file__", "") or ""))
         try:
             stat = os.stat(path)
@@ -114,19 +137,7 @@ def reload_rig_function_stack(force=False):
     # Reload leaf dependencies before the modules that import their functions.
     # create_rig must be last: its import binds the refreshed core helpers into
     # create_rig_modules and republishes the complete legacy function surface.
-    for module in (
-            enum_attrs,
-            skinning_utils,
-            joints,
-            dag,
-            rig_template,
-            vehicle_rig,
-            joint_placer,
-            joint_placement_regression,
-            unreal_skeletal_export,
-            setup_hik,
-            create_rig_core,
-    ):
+    for module in _rig_modules_in_reload_order():
         importlib.reload(module)
 
     # Older bind_runtime implementations copied create_rig's __name__/__spec__
@@ -174,312 +185,24 @@ def get_main_window_pointer():
     return int(main_window_ptr)
 
 
-class ParentSelectionDialog(QtWidgets.QDialog):
-    def __init__(self, msg, parent=None):
-        super(ParentSelectionDialog, self).__init__(parent)
-        self.setWindowTitle("Select Parent Control")
-        self.setModal(True)
-        self.resize(400, 150)
-
-        layout = QtWidgets.QVBoxLayout(self)
-
-        lbl = QtWidgets.QLabel(msg)
-        lbl.setWordWrap(True)
-        layout.addWidget(lbl)
-
-        layout.addSpacing(10)
-
-        self.checkbox = QtWidgets.QCheckBox(
-            "Use this parent control for all remaining systems with missing parent control")
-        self.checkbox.setChecked(False)
-        layout.addWidget(self.checkbox)
-
-        layout.addSpacing(15)
-
-        btn_hl = QtWidgets.QHBoxLayout()
-        self.ok_btn = QtWidgets.QPushButton("Assign & Build")
-        self.ok_btn.clicked.connect(self.accept)
-        self.cancel_btn = QtWidgets.QPushButton("Cancel")
-        self.cancel_btn.clicked.connect(self.reject)
-        btn_hl.addWidget(self.ok_btn)
-        btn_hl.addWidget(self.cancel_btn)
-        layout.addLayout(btn_hl)
+def _adjustment_in_progress(window):
+    if MAYA_HOST and window.host_mode == "maya":
+        from maya_tools.Rigging.joint_adjustment import active_session
+        if active_session():
+            window._notify_operation(
+                "Manual Anatomical Adjustment",
+                "Uncheck Enable Adjustment Rig to apply, or discard the edits before continuing.", "warning")
+            return True
+    return False
 
 
-class ControlRigPopup(QtWidgets.QDialog):
-    def __init__(self, skeletal_meshes, joint_map, uproject, parent=None, quadruped_mapping=None):
-        super(ControlRigPopup, self).__init__(parent)
-        self.quadruped_mapping = copy.deepcopy(quadruped_mapping or {})
-        self.setWindowTitle(
-            "Create Quadruped IK Rig" if self.quadruped_mapping else "Create Control Rig"
-        )
-        self.skeletal_meshes = skeletal_meshes
-        self.joint_map = joint_map
-        self.uproject = uproject
-        self.log_path = upd.get_latest_unreal_log(uproject)
-        self.cmd_path = upd.get_unreal_cmd_exe(uproject)
-        layout = QtWidgets.QVBoxLayout(self)
-
-        layout.addWidget(QtWidgets.QLabel("Skeletal Meshes:"))
-        self.mesh_filter_input = QtWidgets.QLineEdit()
-        self.mesh_filter_input.setPlaceholderText("Filter Skeletal Meshes...")
-        self.mesh_filter_input.setToolTip("Type here to filter the list of skeletal meshes shown below.")
-        layout.addWidget(self.mesh_filter_input)
-
-        self.mesh_input = QtWidgets.QComboBox()
-        self.mesh_input.addItems(self.skeletal_meshes)
-        self.mesh_input.setToolTip("Select the Skeletal Mesh to generate the Control Rig from.")
-        layout.addWidget(self.mesh_input)
-
-        self.mesh_filter_input.textChanged.connect(self.filter_meshes)
-
-        # Control Rig Name
-        layout.addWidget(QtWidgets.QLabel(
-            "IK Rig Name:" if self.quadruped_mapping else "Control Rig Name:"
-        ))
-        self.cr_name_input = QtWidgets.QLineEdit()
-        self.cr_name_input.setPlaceholderText("Enter Control Rig Name")
-        self.cr_name_input.setToolTip("Specify the asset name for the new Control Rig (e.g. CR_MyCharacter).")
-        layout.addWidget(self.cr_name_input)
-
-        # Create Button
-        self.create_button = QtWidgets.QPushButton(
-            "Create Quadruped IK Rig" if self.quadruped_mapping else "Create Control Rig"
-        )
-        self.create_button.setToolTip(
-            "Create an Unreal IK Rig with spine, neck, tail, four leg, and toe chains."
-            if self.quadruped_mapping else
-            "Initiate the Control Rig generation process in Unreal."
-        )
-        self.create_button.clicked.connect(self.create_control_rig)
-        layout.addWidget(self.create_button)
-        self.status_label = QtWidgets.QLabel("")
-        self.status_label.setWordWrap(True)
-        self.status_label.hide()
-        layout.addWidget(self.status_label)
-
-    def filter_meshes(self, text):
-        self.mesh_input.clear()
-        filtered = [s for s in self.skeletal_meshes if text.lower() in s.lower()]
-        self.mesh_input.addItems(filtered)
-
-    def create_control_rig(self):
-        selected_mesh = self.mesh_input.currentText()
-        rig_name = self.cr_name_input.text().strip()
-        try:
-            usp.run_create_modular_control_rig(
-                selected_mesh, rig_name, self.joint_map, self.uproject,
-                self.log_path, self.cmd_path,
-                quadruped_mapping=self.quadruped_mapping or None,
-            )
-        except Exception as exc:
-            self.status_label.setText("Control Rig creation failed: {}".format(exc))
-            self.status_label.setStyleSheet("color: #ff9a9a; font-weight: bold;")
-            self.status_label.show()
-
-
-class UnrealSkeletalExportDialog(QtWidgets.QDialog):
-    """Collect explicit Unreal update/create choices before destructive export."""
-
-    CREATE_NEW_MESH = "Create New Skeletal Mesh"
-
-    def __init__(self, rig_name, output_directory, asset_data, maya_meshes=None, selected_meshes=None, parent=None):
-        super(UnrealSkeletalExportDialog, self).__init__(parent)
-        self.setWindowTitle("Remove Rig and Send Skeletal Mesh to Unreal")
-        self.resize(720, 430)
-        self.asset_data = dict(asset_data or {})
-        self.mesh_rows = list(self.asset_data.get("skeletal_meshes") or [])
-        self.skeleton_rows = list(self.asset_data.get("skeletons") or [])
-        self.maya_meshes = list(maya_meshes or [])
-        selected_meshes = set(selected_meshes or [])
-
-        layout = QtWidgets.QVBoxLayout(self)
-        warning = QtWidgets.QLabel(
-            "This removes the generated control rig, restores the checked skinned meshes to bind pose, "
-            "exports FBX, and imports it into the connected Unreal Editor."
-        )
-        warning.setWordWrap(True)
-        warning.setStyleSheet("color: #f1d37b; font-weight: bold;")
-        layout.addWidget(warning)
-
-        form = QtWidgets.QFormLayout()
-        self.rig_name = QtWidgets.QLineEdit(str(rig_name or "Character"))
-        form.addRow("Rig Name:", self.rig_name)
-
-        output_row = QtWidgets.QHBoxLayout()
-        self.output_directory = QtWidgets.QLineEdit(str(output_directory or ""))
-        browse = QtWidgets.QPushButton("Browse")
-        browse.clicked.connect(self._browse_output)
-        output_row.addWidget(self.output_directory)
-        output_row.addWidget(browse)
-        form.addRow("FBX Folder:", output_row)
-
-        self.destination = QtWidgets.QLineEdit("/Game/Characters")
-        self.destination.setToolTip("Used only when creating a new Skeletal Mesh.")
-        form.addRow("Unreal Folder:", self.destination)
-
-        self.mesh_combo = QtWidgets.QComboBox()
-        self.mesh_combo.addItem(self.CREATE_NEW_MESH, "")
-        for row in self.mesh_rows:
-            path = str(row.get("path") or "")
-            self.mesh_combo.addItem("Overwrite Existing: " + (path or str(row.get("name"))), path)
-        self.mesh_combo.currentIndexChanged.connect(self._mesh_changed)
-        self.mesh_combo.currentIndexChanged.connect(self._update_preview)
-        form.addRow("Skeletal Mesh:", self.mesh_combo)
-
-        skeleton_mode = QtWidgets.QWidget()
-        skeleton_mode_layout = QtWidgets.QHBoxLayout(skeleton_mode)
-        skeleton_mode_layout.setContentsMargins(0, 0, 0, 0)
-        self.new_skeleton = QtWidgets.QRadioButton("Create New Skeleton")
-        self.existing_skeleton = QtWidgets.QRadioButton("Use Existing Skeleton")
-        self.new_skeleton.setChecked(True)
-        skeleton_mode_layout.addWidget(self.new_skeleton)
-        skeleton_mode_layout.addWidget(self.existing_skeleton)
-        skeleton_mode_layout.addStretch()
-        form.addRow("Skeleton Policy:", skeleton_mode)
-
-        self.skeleton_combo = QtWidgets.QComboBox()
-        for row in self.skeleton_rows:
-            self.skeleton_combo.addItem(str(row.get("path") or row.get("name")), str(row.get("path") or ""))
-        self.skeleton_combo.setEnabled(False)
-        self.existing_skeleton.toggled.connect(self.skeleton_combo.setEnabled)
-        self.existing_skeleton.toggled.connect(self._update_preview)
-        self.skeleton_combo.currentIndexChanged.connect(self._update_preview)
-        form.addRow("Existing Skeleton:", self.skeleton_combo)
-
-        self.create_physics = QtWidgets.QCheckBox("Create/retain Physics Asset")
-        self.create_physics.setChecked(True)
-        form.addRow("Physics:", self.create_physics)
-
-        mesh_set = QtWidgets.QWidget()
-        mesh_set_layout = QtWidgets.QVBoxLayout(mesh_set)
-        mesh_set_layout.setContentsMargins(0, 0, 0, 0)
-        self.export_meshes = QtWidgets.QListWidget()
-        self.export_meshes.setMinimumHeight(110)
-        check_all = not selected_meshes
-        for mesh in self.maya_meshes:
-            item = QtWidgets.QListWidgetItem(mesh)
-            item.setData(QtCore.Qt.UserRole, mesh)
-            item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
-            item.setCheckState(QtCore.Qt.Checked if check_all or mesh in selected_meshes else QtCore.Qt.Unchecked)
-            self.export_meshes.addItem(item)
-        mesh_buttons = QtWidgets.QHBoxLayout()
-        select_all_meshes = QtWidgets.QPushButton("Select All")
-        clear_meshes = QtWidgets.QPushButton("Clear")
-        select_all_meshes.clicked.connect(lambda: self._set_all_export_meshes(True))
-        clear_meshes.clicked.connect(lambda: self._set_all_export_meshes(False))
-        mesh_buttons.addWidget(select_all_meshes)
-        mesh_buttons.addWidget(clear_meshes)
-        mesh_buttons.addStretch()
-        mesh_set_layout.addWidget(self.export_meshes)
-        mesh_set_layout.addLayout(mesh_buttons)
-        form.addRow("Maya Meshes to Export:", mesh_set)
-        layout.addLayout(form)
-
-        self.naming_preview = QtWidgets.QLabel()
-        self.naming_preview.setWordWrap(True)
-        layout.addWidget(self.naming_preview)
-        self.rig_name.textChanged.connect(self._update_preview)
-        self.destination.textChanged.connect(self._update_preview)
-        self._update_preview()
-
-        buttons = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
-        )
-        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText("Confirm Export and Import")
-        buttons.accepted.connect(self._validate_and_accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def _browse_output(self):
-        directory = QtWidgets.QFileDialog.getExistingDirectory(self, "Select FBX Export Folder", self.output_directory.text())
-        if directory:
-            self.output_directory.setText(directory.replace("\\", "/"))
-
-    def _set_all_export_meshes(self, checked):
-        state = QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked
-        for index in range(self.export_meshes.count()):
-            self.export_meshes.item(index).setCheckState(state)
-
-    def _checked_export_meshes(self):
-        return [
-            str(self.export_meshes.item(index).data(QtCore.Qt.UserRole) or "")
-            for index in range(self.export_meshes.count())
-            if self.export_meshes.item(index).checkState() == QtCore.Qt.Checked
-        ]
-
-    def _mesh_changed(self, *_args):
-        path = str(self.mesh_combo.currentData() or "")
-        updating = bool(path)
-        self.destination.setEnabled(not updating)
-        self.new_skeleton.setEnabled(not updating)
-        if updating:
-            self.existing_skeleton.setChecked(True)
-            row = next((item for item in self.mesh_rows if str(item.get("path") or "") == path), {})
-            skeleton_path = str(row.get("skeleton") or "")
-            index = self.skeleton_combo.findData(skeleton_path)
-            if index >= 0:
-                self.skeleton_combo.setCurrentIndex(index)
-            self.skeleton_combo.setEnabled(False)
-            self.mesh_combo.setToolTip("The selected Unreal Skeletal Mesh will be overwritten in place.")
-        else:
-            self.skeleton_combo.setEnabled(self.existing_skeleton.isChecked())
-            self.mesh_combo.setToolTip("Create a new Unreal Skeletal Mesh using SKM_<RigName>.")
-
-    def _update_preview(self, *_args):
-        try:
-            clean = unreal_skeletal_export.sanitize_rig_name(self.rig_name.text())
-            destination = self.destination.text().strip().rstrip("/") or "/Game/Characters"
-            character_folder = self._character_folder(destination, clean)
-            mesh = str(self.mesh_combo.currentData() or "") or f"{character_folder}/SKM_{clean}"
-            skeleton = (
-                str(self.skeleton_combo.currentData() or "<Select Existing Skeleton>")
-                if self.existing_skeleton.isChecked()
-                else f"{character_folder}/SK_{clean}"
-            )
-            action = "OVERWRITE EXISTING" if self.mesh_combo.currentData() else "CREATE NEW"
-            text = "{}\r\nMesh: {}\r\nSkeleton: {}\r\nPhysics: {}/PHYS_{}".format(
-                action, mesh, skeleton, character_folder, clean
-            )
-        except ValueError:
-            text = "Enter a valid rig name."
-        self.naming_preview.setText(text)
-
-    @staticmethod
-    def _character_folder(parent, clean_name):
-        parent = "/" + str(parent or "/Game/Characters").strip("/")
-        return parent if parent.rsplit("/", 1)[-1].lower() == clean_name.lower() else parent + "/" + clean_name
-
-    def _validate_and_accept(self):
-        try:
-            unreal_skeletal_export.sanitize_rig_name(self.rig_name.text())
-            if not self.output_directory.text().strip():
-                raise ValueError("Choose an FBX output folder.")
-            if self.existing_skeleton.isChecked() and not self.skeleton_combo.currentData():
-                raise ValueError("Choose an existing Skeleton or select Create New Skeleton.")
-            if not self._checked_export_meshes():
-                raise ValueError("Choose at least one Maya mesh to export.")
-        except ValueError as exc:
-            QtWidgets.QMessageBox.warning(self, "Incomplete Unreal Export Settings", str(exc))
-            return
-        self.accept()
-
-    def values(self):
-        return {
-            "rig_name": self.rig_name.text().strip(),
-            "output_directory": self.output_directory.text().strip(),
-            "destination_path": self.destination.text().strip(),
-            "existing_skeletal_mesh_path": str(self.mesh_combo.currentData() or ""),
-            "skeleton_mode": "use_existing" if self.existing_skeleton.isChecked() else "create_new",
-            "existing_skeleton_path": str(self.skeleton_combo.currentData() or ""),
-            "create_physics_asset": self.create_physics.isChecked(),
-            "meshes": self._checked_export_meshes(),
-        }
-
-
-class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
+class HIKDefinitionUI(
+    _HIKMeshExportMixin, _HIKVehicleMixin, _HIKSkinningMixin, _HIKModuleActionsMixin,
+    HIKSpecializedTabsMixin, HIKModuleDetailsMixin, HIKSceneControlsMixin, QtWidgets.QDialog,
+):
     def __init__(self, parent=None, *, host_mode="maya"):
         self.host_mode = str(host_mode or ("maya" if MAYA_HOST else "tech_connector"))
+        self._initial_refresh = None
         if parent is None and MAYA_HOST:
             parent = wrapInstance(get_main_window_pointer(), QtWidgets.QMainWindow)
         super(HIKDefinitionUI, self).__init__(parent)
@@ -510,8 +233,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self.quadruped_mapping = {}
         self.default_map = copy.deepcopy(setup_hik.DEFAULT_JOINT_MAP)
         self.default_map["HipSwing"] = {"index": -1, "joint": ""}
+        # Studio labels are search hints. Only put resolved or authored paths
+        # into the editable mapping, especially for unnamed custom skeletons.
         self.default_face_map = copy.deepcopy(setup_hik.DEFAULT_FACE_JOINT_MAP)
-        self.populate_default_face_map_from_scene()
         self.current_slot = None
         self._module_detail_widgets = {}  # {module_id: {"container", "status_lbl", "parent_btn", "spaces_widget"}}
         self._additional_systems_layout = None
@@ -569,8 +293,41 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self._load_module_metadata_from_scene(
             report_missing=False, refresh_details=False
         )
-        # Let Maya paint the window before querying module DAG/connection state.
-        QtCore.QTimer.singleShot(100, self._refresh_all_module_details)
+        # A retired TC window must never query the next window's bound rig.
+        if self.host_mode == "tech_connector":
+            self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+            self._initial_refresh = QtCore.QTimer(self)
+            self._initial_refresh.setSingleShot(True)
+            self._initial_refresh.timeout.connect(self._refresh_visible_rig)
+        else:
+            # Let Maya paint before querying module DAG/connection state.
+            QtCore.QTimer.singleShot(100, self._refresh_all_module_details)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._initial_refresh is not None:
+            self._initial_refresh.start(100)
+
+    def hideEvent(self, event):
+        if self._initial_refresh is not None:
+            self._initial_refresh.stop()
+        super().hideEvent(event)
+
+    def _refresh_visible_rig(self):
+        self._initial_refresh = None
+        self._refresh_all_module_details()
+
+    # Tab handlers use this dialog's active host, including direct script launches.
+    def _manual_adjustment_in_progress(self):
+        return _adjustment_in_progress(self)
+
+    @staticmethod
+    def _reload_rig_stack():
+        return reload_rig_function_stack()
+
+    @staticmethod
+    def _default_mesh_export_path():
+        return get_default_export_path()
 
     def _install_missing_tooltips(self):
         """Fill tooltip gaps for interactive controls across every UI tab."""
@@ -664,16 +421,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         label.show()
         print("[HIK UI][{}] {}: {}".format(severity, title, full_message))
-
-    def _vehicle_live_tick(self):
-        if vehicle_rig is None:
-            return
-        try:
-            vehicle_rig.update_registered_live_rigs(refresh_viewport=True)
-        except Exception:
-            # Scene changes can invalidate a DAG path between timer ticks. The
-            # callbacks are reinstalled when a rig is built or Live is enabled.
-            pass
 
     def _build_hik_tab(self):
         hik_tab = QtWidgets.QWidget()
@@ -859,6 +606,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         detect_btn.clicked.connect(self.auto_detect)
 
         self.unreal_checkbox = QtWidgets.QCheckBox("Create Unreal Rig")
+        if self.host_mode == "tech_connector":
+            self.unreal_checkbox.setEnabled(False)
+            self.export_path.setEnabled(False)
         self.unreal_checkbox.setToolTip(
             "When checked, automatically generates the Unreal modular control rig for the built skeleton.")
 
@@ -1262,11 +1012,11 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self.rig_layout.addWidget(self.skin_group)
 
         # ------------------------------------------------------------
-        # Full Rig Actions Section
+        # Joint Placement Section
         # ------------------------------------------------------------
         self.rig_layout.addSpacing(20)
-        actions_group = QtWidgets.QGroupBox("Full Rig Actions")
-        actions_layout = QtWidgets.QVBoxLayout(actions_group)
+        placement_group = QtWidgets.QGroupBox("Joint Placement")
+        placement_layout = QtWidgets.QVBoxLayout(placement_group)
 
         template_form = QtWidgets.QFormLayout()
         self.rig_template_path_field = QtWidgets.QLineEdit(rig_template.DEFAULT_BIPED_RIG_TEMPLATE)
@@ -1296,7 +1046,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self.rig_template_namespace_field = QtWidgets.QLineEdit("")
         self.rig_template_namespace_field.setToolTip("Optional namespace for referencing or importing the template.")
         template_form.addRow("Namespace:", self.rig_template_namespace_field)
-        actions_layout.addLayout(template_form)
+        placement_layout.addLayout(template_form)
 
         template_btn_row = QtWidgets.QHBoxLayout()
         import_template_btn = QtWidgets.QPushButton("Import Biped Template")
@@ -1307,7 +1057,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         reference_template_btn.clicked.connect(lambda: self.load_biped_rig_template(reference=True))
         template_btn_row.addWidget(import_template_btn)
         template_btn_row.addWidget(reference_template_btn)
-        actions_layout.addLayout(template_btn_row)
+        placement_layout.addLayout(template_btn_row)
 
         quadruped_template_btn_row = QtWidgets.QHBoxLayout()
         import_quadruped_template_btn = QtWidgets.QPushButton("Import Quadruped Template")
@@ -1326,7 +1076,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         quadruped_template_btn_row.addWidget(import_quadruped_template_btn)
         quadruped_template_btn_row.addWidget(reference_quadruped_template_btn)
-        actions_layout.addLayout(quadruped_template_btn_row)
+        placement_layout.addLayout(quadruped_template_btn_row)
 
         quadruped_placement_row = QtWidgets.QHBoxLayout()
         fit_quadruped_btn = QtWidgets.QPushButton("Fit Quadruped Joints to Selected Mesh")
@@ -1337,7 +1087,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         fit_quadruped_btn.clicked.connect(self.fit_quadruped_joints_to_selected_mesh)
         quadruped_placement_row.addWidget(fit_quadruped_btn)
-        actions_layout.addLayout(quadruped_placement_row)
+        placement_layout.addLayout(quadruped_placement_row)
 
         placement_btn_row = QtWidgets.QHBoxLayout()
         preview_placement_btn = QtWidgets.QPushButton("Preview Joint Placement")
@@ -1352,7 +1102,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         fit_template_btn.clicked.connect(self.fit_template_to_selected_mesh)
         placement_btn_row.addWidget(preview_placement_btn)
         placement_btn_row.addWidget(fit_template_btn)
-        actions_layout.addLayout(placement_btn_row)
+        placement_layout.addLayout(placement_btn_row)
 
         regression_btn_row = QtWidgets.QHBoxLayout()
         capture_baseline_btn = QtWidgets.QPushButton("Capture Approved Baseline")
@@ -1373,25 +1123,66 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         regression_btn_row.addWidget(capture_baseline_btn)
         regression_btn_row.addWidget(validate_baseline_btn)
         regression_btn_row.addWidget(run_regression_btn)
-        actions_layout.addLayout(regression_btn_row)
+        placement_layout.addLayout(regression_btn_row)
+        atlas_update_btn = QtWidgets.QPushButton("Update Reference Atlas")
+        atlas_update_btn.setToolTip("Recapture missing training features in a separate Maya process and stage a candidate model. Live atlas is unchanged.")
+        atlas_update_btn.clicked.connect(self.update_reference_atlas)
+        atlas_update_btn.setEnabled(self.host_mode == "maya")
+        placement_layout.addWidget(atlas_update_btn)
+        self._atlas_update_button = atlas_update_btn
+        self._atlas_progress_label = QtWidgets.QLabel("Atlas update idle")
+        self._atlas_progress_label.setWordWrap(True)
+        placement_layout.addWidget(self._atlas_progress_label)
+        self._atlas_progress_bar = QtWidgets.QProgressBar()
+        self._atlas_progress_bar.setRange(0, 1)
+        self._atlas_progress_bar.setValue(0)
+        placement_layout.addWidget(self._atlas_progress_bar)
+        self._atlas_progress_log = QtWidgets.QPlainTextEdit()
+        self._atlas_progress_log.setReadOnly(True)
+        self._atlas_progress_log.setMaximumHeight(130)
+        self._atlas_progress_log.document().setMaximumBlockCount(300)
+        self._atlas_progress_log.hide()
+        placement_layout.addWidget(self._atlas_progress_log)
+        atlas_stats_btn = QtWidgets.QPushButton("Atlas & ML Statistics")
+        atlas_stats_btn.clicked.connect(self.show_atlas_statistics)
+        atlas_stats_btn.setEnabled(self.host_mode == "maya")
+        placement_layout.addWidget(atlas_stats_btn)
+
+
         if self.host_mode != "maya":
             import_template_btn.setText("Load TC Biped Template")
             import_template_btn.setToolTip("Instantiate the selected TC-native skeleton template in this scene.")
             reference_template_btn.hide()
-            self.quadruped_template_path_field.setEnabled(False)
-            quadruped_template_path_btn.setEnabled(False)
-            import_quadruped_template_btn.hide()
+            import_quadruped_template_btn.setText("Load TC Quadruped Template")
+            import_quadruped_template_btn.setToolTip("Load four leg chains, paws, reverse-foot guides and facial joints.")
             reference_quadruped_template_btn.hide()
-            template_path_btn.setToolTip("Choose a TC .tcrig.json skeleton template file.")
-            self.rig_template_path_field.setToolTip("Versioned TC-native skeleton template asset.")
+            self.quadruped_template_path_field.setToolTip("Portable TC quadruped skeleton with four leg chains.")
+            quadruped_template_path_btn.setToolTip("Choose a TC quadruped .tcrig.json skeleton template.")
+            template_path_btn.setToolTip("Choose the studio biped .ma or a TC .tcrig.json template.")
+            self.rig_template_path_field.setToolTip("Use the studio biped when available, or choose a portable TC template.")
             self.rig_template_namespace_field.setToolTip("Optional namespace for loading another template instance.")
-            preview_placement_btn.setEnabled(False)
-            fit_template_btn.setEnabled(False)
+            fit_template_btn.setText("Fit Mapped Skeleton")
+            fit_quadruped_btn.setText("Fit Mapped Quadruped Body")
             capture_baseline_btn.setEnabled(False)
             validate_baseline_btn.setEnabled(False)
             run_regression_btn.setEnabled(False)
-            preview_placement_btn.setToolTip("Mesh-volume placement currently requires Maya geometry queries.")
-            fit_template_btn.setToolTip("Studio Maya template fitting currently requires Maya.")
+            preview_placement_btn.setToolTip("Preview world positions for mapped body joints on one closed TC mesh.")
+            fit_template_btn.setToolTip("Fit the mapped body to one closed TC mesh. Select joints to limit the fit.")
+            fit_quadruped_btn.setToolTip("Fit the mapped quadruped body using closed mesh sections. Paws and tails require separate review.")
+
+        self.rig_layout.addWidget(placement_group)
+        self.adjustment_panel = None
+        if MAYA_HOST and self.host_mode == "maya":
+            from maya_tools.Rigging.mocap.joint_adjustment_ui import AdjustmentPanel
+            self.adjustment_panel = AdjustmentPanel(self)
+            self.rig_layout.addWidget(self.adjustment_panel)
+
+        # ------------------------------------------------------------
+        # Full Rig Actions Section
+        # ------------------------------------------------------------
+        self.rig_layout.addSpacing(20)
+        actions_group = QtWidgets.QGroupBox("Full Rig Actions")
+        actions_layout = QtWidgets.QVBoxLayout(actions_group)
 
         # 1. Create Rig Mapping & Build Full Rig Buttons
         mapping_btn = QtWidgets.QPushButton("Create Rig Mapping")
@@ -2066,627 +1857,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         return result
 
-    def _build_skinning_tab(self):
-        """Move all skinning tools into a dedicated, scrollable tab."""
-        scroll_area = QtWidgets.QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        skin_container = QtWidgets.QWidget()
-        self.skinning_layout = QtWidgets.QVBoxLayout(skin_container)
-        self.skinning_layout.setContentsMargins(10, 10, 10, 10)
-
-        self.rig_layout.removeWidget(self.skin_group)
-        self.skin_group.setParent(skin_container)
-        self.skinning_layout.addWidget(self.skin_group)
-        self.skinning_layout.addStretch()
-
-        scroll_area.setWidget(skin_container)
-        self.tabs.addTab(scroll_area, "Skinning")
-
-    def _build_mesh_tab(self):
-        """Build the persistent Maya-to-Unreal mesh definition surface."""
-        self._mesh_export_asset_data = {}
-        scroll_area = QtWidgets.QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        container = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(container)
-        layout.setContentsMargins(10, 10, 10, 10)
-
-        intro = QtWidgets.QLabel(
-            "Define exactly which Maya skinned meshes belong to this export, then choose whether Unreal "
-            "creates a new Skeletal Mesh or overwrites an existing one. Export removes the generated rig "
-            "and restores the checked meshes to bind pose."
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
-        maya_group = QtWidgets.QGroupBox("Maya Mesh Export Set")
-        maya_layout = QtWidgets.QVBoxLayout(maya_group)
-        self.mesh_export_mesh_list = QtWidgets.QListWidget()
-        self.mesh_export_mesh_list.setMinimumHeight(150)
-        maya_layout.addWidget(self.mesh_export_mesh_list)
-        maya_buttons = QtWidgets.QHBoxLayout()
-        refresh_scene = QtWidgets.QPushButton("Refresh Scene Meshes")
-        use_selected = QtWidgets.QPushButton("Use Selected Meshes")
-        select_all = QtWidgets.QPushButton("Select All")
-        clear_all = QtWidgets.QPushButton("Clear")
-        refresh_scene.clicked.connect(self.refresh_mesh_export_scene_meshes)
-        use_selected.clicked.connect(self.use_selected_meshes_for_export)
-        select_all.clicked.connect(lambda: self._set_all_mesh_export_items(True))
-        clear_all.clicked.connect(lambda: self._set_all_mesh_export_items(False))
-        for button in (refresh_scene, use_selected, select_all, clear_all):
-            maya_buttons.addWidget(button)
-        maya_buttons.addStretch()
-        maya_layout.addLayout(maya_buttons)
-        layout.addWidget(maya_group)
-
-        unreal_group = QtWidgets.QGroupBox("Unreal Skeletal Mesh Definition")
-        form = QtWidgets.QFormLayout(unreal_group)
-        self.mesh_export_rig_name = QtWidgets.QLineEdit(self.char_name.text().strip() or "Character")
-        self.mesh_export_rig_name.setToolTip("Used for SKM_, SK_, and PHYS_ names when creating new assets.")
-        form.addRow("Rig / Asset Name:", self.mesh_export_rig_name)
-
-        output_row = QtWidgets.QHBoxLayout()
-        default_folder = os.path.dirname(self.export_path.text().strip()) or os.path.dirname(get_default_export_path())
-        self.mesh_export_output_directory = QtWidgets.QLineEdit(default_folder.replace("\\", "/"))
-        output_browse = QtWidgets.QPushButton("Browse")
-        output_browse.clicked.connect(self.browse_mesh_export_directory)
-        output_row.addWidget(self.mesh_export_output_directory)
-        output_row.addWidget(output_browse)
-        form.addRow("FBX Folder:", output_row)
-
-        self.mesh_export_destination = QtWidgets.QLineEdit("/Game/Characters")
-        self.mesh_export_destination.setToolTip(
-            "Parent folder. A child folder named from Rig / Asset Name is created automatically."
-        )
-        form.addRow("New Asset Parent Folder:", self.mesh_export_destination)
-
-        target_row = QtWidgets.QHBoxLayout()
-        self.mesh_export_target = QtWidgets.QComboBox()
-        self.mesh_export_target.addItem("Create New Skeletal Mesh", "")
-        refresh_unreal = QtWidgets.QPushButton("Refresh Unreal Assets")
-        refresh_unreal.clicked.connect(self.refresh_mesh_export_unreal_assets)
-        target_row.addWidget(self.mesh_export_target, 1)
-        target_row.addWidget(refresh_unreal)
-        form.addRow("Skeletal Mesh:", target_row)
-
-        skeleton_policy = QtWidgets.QWidget()
-        skeleton_policy_layout = QtWidgets.QHBoxLayout(skeleton_policy)
-        skeleton_policy_layout.setContentsMargins(0, 0, 0, 0)
-        self.mesh_export_new_skeleton = QtWidgets.QRadioButton("Create New Skeleton")
-        self.mesh_export_existing_skeleton = QtWidgets.QRadioButton("Use Existing Skeleton")
-        self.mesh_export_new_skeleton.setChecked(True)
-        skeleton_policy_layout.addWidget(self.mesh_export_new_skeleton)
-        skeleton_policy_layout.addWidget(self.mesh_export_existing_skeleton)
-        skeleton_policy_layout.addStretch()
-        form.addRow("Skeleton Policy:", skeleton_policy)
-
-        self.mesh_export_skeleton = QtWidgets.QComboBox()
-        self.mesh_export_skeleton.setEnabled(False)
-        form.addRow("Existing Skeleton:", self.mesh_export_skeleton)
-
-        self.mesh_export_create_physics = QtWidgets.QCheckBox("Create new or retain existing Physics Asset")
-        self.mesh_export_create_physics.setChecked(True)
-        form.addRow("Physics:", self.mesh_export_create_physics)
-        layout.addWidget(unreal_group)
-
-        self.mesh_export_preview = QtWidgets.QLabel()
-        self.mesh_export_preview.setWordWrap(True)
-        self.mesh_export_preview.setStyleSheet(
-            "background-color: #292929; border: 1px solid #555; padding: 8px;"
-        )
-        layout.addWidget(self.mesh_export_preview)
-
-        send_unreal = QtWidgets.QPushButton("Remove Rig, Export Defined Meshes && Import to Unreal")
-        send_unreal.setStyleSheet(
-            "background-color: #46356f; color: white; font-weight: bold; font-size: 11pt; height: 34px;"
-        )
-        send_unreal.clicked.connect(self.send_skeletal_mesh_to_unreal)
-        if self.host_mode != "maya":
-            send_unreal.setEnabled(False)
-            send_unreal.setToolTip("Skeletal FBX preparation currently requires Maya.")
-        layout.addWidget(send_unreal)
-        layout.addStretch()
-
-        self.mesh_export_target.currentIndexChanged.connect(self._mesh_export_target_changed)
-        self.mesh_export_new_skeleton.toggled.connect(self._update_mesh_export_preview)
-        self.mesh_export_existing_skeleton.toggled.connect(self._mesh_export_skeleton_policy_changed)
-        self.mesh_export_skeleton.currentIndexChanged.connect(self._update_mesh_export_preview)
-        self.mesh_export_rig_name.textChanged.connect(self._update_mesh_export_preview)
-        self.mesh_export_destination.textChanged.connect(self._update_mesh_export_preview)
-        self.mesh_export_create_physics.toggled.connect(self._update_mesh_export_preview)
-        self.mesh_export_mesh_list.itemChanged.connect(self._update_mesh_export_preview)
-        self.char_name.textChanged.connect(self._sync_mesh_export_rig_name)
-
-        scroll_area.setWidget(container)
-        self.tabs.addTab(scroll_area, "Mesh")
-        self._update_mesh_export_preview()
-
-    def _sync_mesh_export_rig_name(self, value):
-        if not self.mesh_export_rig_name.hasFocus():
-            self.mesh_export_rig_name.setText(str(value or ""))
-
-    def browse_mesh_export_directory(self):
-        directory = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Select FBX Export Folder", self.mesh_export_output_directory.text()
-        )
-        if directory:
-            self.mesh_export_output_directory.setText(directory.replace("\\", "/"))
-
-    def _set_all_mesh_export_items(self, checked):
-        state = QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked
-        for index in range(self.mesh_export_mesh_list.count()):
-            self.mesh_export_mesh_list.item(index).setCheckState(state)
-
-    def _checked_mesh_export_items(self):
-        return [
-            str(self.mesh_export_mesh_list.item(index).data(QtCore.Qt.UserRole) or "")
-            for index in range(self.mesh_export_mesh_list.count())
-            if self.mesh_export_mesh_list.item(index).checkState() == QtCore.Qt.Checked
-        ]
-
-    def refresh_mesh_export_scene_meshes(self, *_args):
-        if self.host_mode != "maya" or unreal_skeletal_export is None:
-            return
-        previous = set(self._checked_mesh_export_items())
-        selected = set(cmds.ls(selection=True, long=True) or [])
-        meshes = unreal_skeletal_export.list_skinned_meshes()
-        selected_meshes = set()
-        for mesh in meshes:
-            shapes = cmds.listRelatives(mesh, shapes=True, noIntermediate=True, fullPath=True) or []
-            if mesh in selected or any(shape in selected for shape in shapes):
-                selected_meshes.add(mesh)
-        checked = previous or selected_meshes or set(meshes)
-        self.mesh_export_mesh_list.clear()
-        for mesh in meshes:
-            item = QtWidgets.QListWidgetItem(mesh)
-            item.setData(QtCore.Qt.UserRole, mesh)
-            item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
-            item.setCheckState(QtCore.Qt.Checked if mesh in checked else QtCore.Qt.Unchecked)
-            self.mesh_export_mesh_list.addItem(item)
-        self._update_mesh_export_preview()
-
-    def use_selected_meshes_for_export(self):
-        selected = set(cmds.ls(selection=True, long=True) or []) if self.host_mode == "maya" else set()
-        matched = 0
-        for index in range(self.mesh_export_mesh_list.count()):
-            item = self.mesh_export_mesh_list.item(index)
-            mesh = str(item.data(QtCore.Qt.UserRole) or "")
-            shapes = cmds.listRelatives(mesh, shapes=True, noIntermediate=True, fullPath=True) or []
-            checked = mesh in selected or any(shape in selected for shape in shapes)
-            item.setCheckState(QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked)
-            matched += int(checked)
-        if not matched:
-            self._notify_operation("No Export Meshes Selected", "Select one or more skinned meshes in Maya.", "warning")
-
-    def refresh_mesh_export_unreal_assets(self):
-        try:
-            assets = usp.run_list_skeletal_import_targets("/Game")
-        except Exception as exc:
-            self._notify_operation(
-                "Unreal Asset Discovery Failed",
-                "Connect the Unreal Tech Connector bridge, then retry.\r\n\r\n{}".format(exc),
-                "error",
-            )
-            return
-        previous_mesh = str(self.mesh_export_target.currentData() or "")
-        previous_skeleton = str(self.mesh_export_skeleton.currentData() or "")
-        self._mesh_export_asset_data = dict(assets or {})
-        self.mesh_export_target.clear()
-        self.mesh_export_target.addItem("Create New Skeletal Mesh", "")
-        for row in self._mesh_export_asset_data.get("skeletal_meshes") or []:
-            path = str(row.get("path") or "")
-            self.mesh_export_target.addItem("Overwrite Existing: " + (path or str(row.get("name") or "")), path)
-        self.mesh_export_skeleton.clear()
-        for row in self._mesh_export_asset_data.get("skeletons") or []:
-            path = str(row.get("path") or "")
-            self.mesh_export_skeleton.addItem(path or str(row.get("name") or ""), path)
-        mesh_index = self.mesh_export_target.findData(previous_mesh)
-        self.mesh_export_target.setCurrentIndex(mesh_index if mesh_index >= 0 else 0)
-        skeleton_index = self.mesh_export_skeleton.findData(previous_skeleton)
-        if skeleton_index >= 0:
-            self.mesh_export_skeleton.setCurrentIndex(skeleton_index)
-        self._mesh_export_target_changed()
-        self._notify_operation(
-            "Unreal Assets Refreshed",
-            "Found {} Skeletal Meshes and {} Skeletons.".format(
-                len(self._mesh_export_asset_data.get("skeletal_meshes") or []),
-                len(self._mesh_export_asset_data.get("skeletons") or []),
-            ),
-            "success",
-        )
-
-    def _mesh_export_target_changed(self, *_args):
-        path = str(self.mesh_export_target.currentData() or "")
-        overwriting = bool(path)
-        self.mesh_export_destination.setEnabled(not overwriting)
-        self.mesh_export_new_skeleton.setEnabled(not overwriting)
-        if overwriting:
-            self.mesh_export_existing_skeleton.setChecked(True)
-            rows = getattr(self, "_mesh_export_asset_data", {}).get("skeletal_meshes") or []
-            row = next((item for item in rows if str(item.get("path") or "") == path), {})
-            skeleton_path = str(row.get("skeleton") or "")
-            index = self.mesh_export_skeleton.findData(skeleton_path)
-            if index >= 0:
-                self.mesh_export_skeleton.setCurrentIndex(index)
-            self.mesh_export_skeleton.setEnabled(False)
-        else:
-            self.mesh_export_skeleton.setEnabled(self.mesh_export_existing_skeleton.isChecked())
-        self._update_mesh_export_preview()
-
-    def _mesh_export_skeleton_policy_changed(self, *_args):
-        overwriting = bool(self.mesh_export_target.currentData())
-        self.mesh_export_skeleton.setEnabled(self.mesh_export_existing_skeleton.isChecked() and not overwriting)
-        self._update_mesh_export_preview()
-
-    def _update_mesh_export_preview(self, *_args):
-        try:
-            clean = unreal_skeletal_export.sanitize_rig_name(self.mesh_export_rig_name.text())
-            destination = self.mesh_export_destination.text().strip().rstrip("/") or "/Game/Characters"
-            character_folder = self._mesh_export_character_folder(destination, clean)
-            existing_mesh = str(self.mesh_export_target.currentData() or "")
-            mesh = existing_mesh or "{}/SKM_{}".format(character_folder, clean)
-            skeleton = (
-                str(self.mesh_export_skeleton.currentData() or "<Select Existing Skeleton>")
-                if self.mesh_export_existing_skeleton.isChecked()
-                else "{}/SK_{}".format(character_folder, clean)
-            )
-            action = "OVERWRITE EXISTING" if existing_mesh else "CREATE NEW"
-            count = len(self._checked_mesh_export_items())
-            physics = (
-                "Retain existing assignment"
-                if existing_mesh and self.mesh_export_create_physics.isChecked()
-                else "{}/PHYS_{}".format(character_folder, clean)
-                if self.mesh_export_create_physics.isChecked()
-                else "Do not create"
-            )
-            self.mesh_export_preview.setText(
-                "{} | {} Maya mesh(es)\r\nSkeletal Mesh: {}\r\nSkeleton: {}\r\nPhysics: {}".format(
-                    action,
-                    count,
-                    mesh,
-                    skeleton,
-                    physics,
-                )
-            )
-        except (AttributeError, ValueError):
-            self.mesh_export_preview.setText("Enter a valid Rig / Asset Name.")
-
-    @staticmethod
-    def _mesh_export_character_folder(parent, clean_name):
-        parent = "/" + str(parent or "/Game/Characters").strip("/")
-        return parent if parent.rsplit("/", 1)[-1].lower() == clean_name.lower() else parent + "/" + clean_name
-
-    def _mesh_export_settings(self):
-        clean = unreal_skeletal_export.sanitize_rig_name(self.mesh_export_rig_name.text())
-        meshes = self._checked_mesh_export_items()
-        if not meshes:
-            raise ValueError("Choose at least one Maya skinned mesh to export.")
-        output_directory = self.mesh_export_output_directory.text().strip()
-        if not output_directory:
-            raise ValueError("Choose an FBX output folder.")
-        existing_mesh = str(self.mesh_export_target.currentData() or "")
-        existing_skeleton = str(self.mesh_export_skeleton.currentData() or "")
-        skeleton_mode = "use_existing" if self.mesh_export_existing_skeleton.isChecked() else "create_new"
-        if skeleton_mode == "use_existing" and not existing_skeleton:
-            raise ValueError("Refresh Unreal assets and choose an existing Skeleton.")
-        return {
-            "rig_name": clean,
-            "output_directory": output_directory,
-            "destination_path": self.mesh_export_destination.text().strip(),
-            "existing_skeletal_mesh_path": existing_mesh,
-            "skeleton_mode": skeleton_mode,
-            "existing_skeleton_path": existing_skeleton,
-            "create_physics_asset": self.mesh_export_create_physics.isChecked(),
-            "meshes": meshes,
-        }
-
-    def _build_vehicle_tab(self):
-        vehicle_tab = QtWidgets.QWidget()
-        outer_layout = QtWidgets.QVBoxLayout(vehicle_tab)
-
-        intro = QtWidgets.QLabel(
-            "Build a Maya vehicle control rig from the joint-only vehicle template. "
-            "Ground meshes are raycast live in Maya. Wheel roll is accumulated from each wheel's "
-            "signed travel using degrees = (distance / radius) × 180/π."
-        )
-        intro.setWordWrap(True)
-        outer_layout.addWidget(intro)
-
-        template_group = QtWidgets.QGroupBox("Vehicle Joint Template")
-        template_layout = QtWidgets.QFormLayout(template_group)
-        self.vehicle_template_path_field = QtWidgets.QLineEdit(
-            rig_template.DEFAULT_VEHICLE_RIG_TEMPLATE
-        )
-        vehicle_template_browse = QtWidgets.QPushButton("Select")
-        vehicle_template_browse.clicked.connect(self.pick_vehicle_template_path)
-        template_path_row = QtWidgets.QHBoxLayout()
-        template_path_row.addWidget(self.vehicle_template_path_field)
-        template_path_row.addWidget(vehicle_template_browse)
-        template_layout.addRow("Template:", template_path_row)
-        load_template_btn = QtWidgets.QPushButton("Load Vehicle Joint Template")
-        load_template_btn.clicked.connect(self.load_vehicle_joint_template)
-        template_layout.addRow(load_template_btn)
-        outer_layout.addWidget(template_group)
-
-        build_group = QtWidgets.QGroupBox("Vehicle Rig")
-        build_layout = QtWidgets.QVBoxLayout(build_group)
-        self.vehicle_preview_geometry_checkbox = QtWidgets.QCheckBox("Create preview chassis and wheels")
-        self.vehicle_preview_geometry_checkbox.setChecked(True)
-        build_layout.addWidget(self.vehicle_preview_geometry_checkbox)
-        build_btn = QtWidgets.QPushButton("Build Vehicle Rig")
-        build_btn.setStyleSheet(
-            "background-color: #1a4d1a; color: white; font-weight: bold; font-size: 12pt; height: 30px;"
-        )
-        build_btn.clicked.connect(self.build_vehicle_rig_from_template)
-        build_layout.addWidget(build_btn)
-
-        ground_row = QtWidgets.QHBoxLayout()
-        assign_ground_btn = QtWidgets.QPushButton("Assign Selected Ground Meshes")
-        assign_ground_btn.clicked.connect(self.assign_vehicle_ground)
-        update_ground_btn = QtWidgets.QPushButton("Update Ground Now")
-        update_ground_btn.clicked.connect(self.update_vehicle_ground)
-        ground_row.addWidget(assign_ground_btn)
-        ground_row.addWidget(update_ground_btn)
-        build_layout.addLayout(ground_row)
-
-        evaluation_row = QtWidgets.QHBoxLayout()
-        enable_live_btn = QtWidgets.QPushButton("Enable Live Ground")
-        enable_live_btn.clicked.connect(self.enable_vehicle_live_ground)
-        reset_roll_btn = QtWidgets.QPushButton("Reset Wheel Roll")
-        reset_roll_btn.clicked.connect(self.reset_vehicle_wheel_roll)
-        bake_ground_btn = QtWidgets.QPushButton("Bake Playback Range")
-        bake_ground_btn.clicked.connect(self.bake_vehicle_ground)
-        evaluation_row.addWidget(enable_live_btn)
-        evaluation_row.addWidget(reset_roll_btn)
-        evaluation_row.addWidget(bake_ground_btn)
-        build_layout.addLayout(evaluation_row)
-
-        self.vehicle_auto_steering_checkbox = QtWidgets.QCheckBox(
-            "Automatic steering from chassis yaw and path curvature"
-        )
-        self.vehicle_auto_steering_checkbox.setChecked(True)
-        self.vehicle_auto_steering_checkbox.setToolTip(
-            "Turn the front wheels from direct chassis yaw or mathematically "
-            "derived path curvature. The Steering channel remains a manual offset."
-        )
-        self.vehicle_auto_steering_checkbox.toggled.connect(
-            self.set_vehicle_auto_steering
-        )
-        build_layout.addWidget(self.vehicle_auto_steering_checkbox)
-
-        self.vehicle_steering_drive_checkbox = QtWidgets.QCheckBox(
-            "Steering drives forward/reverse vehicle path"
-        )
-        self.vehicle_steering_drive_checkbox.setChecked(True)
-        self.vehicle_steering_drive_checkbox.setToolTip(
-            "Use a no-slip bicycle model: moving the global control forward or "
-            "backward follows the front-wheel steering angle and wheelbase."
-        )
-        self.vehicle_steering_drive_checkbox.toggled.connect(
-            self.set_vehicle_steering_drive
-        )
-        build_layout.addWidget(self.vehicle_steering_drive_checkbox)
-
-        self.vehicle_chassis_ground_checkbox = QtWidgets.QCheckBox(
-            "Chassis follows suspension contact plane"
-        )
-        self.vehicle_chassis_ground_checkbox.setChecked(True)
-        self.vehicle_chassis_ground_checkbox.setToolTip(
-            "Fit a separate chassis driver to the four wheel contacts while "
-            "leaving the animator chassis control free for offsets."
-        )
-        self.vehicle_chassis_ground_checkbox.toggled.connect(
-            self.set_vehicle_chassis_ground_follow
-        )
-        build_layout.addWidget(self.vehicle_chassis_ground_checkbox)
-
-        chassis_follow_row = QtWidgets.QHBoxLayout()
-        for label, attribute, default in (
-            ("Height", "chassisHeightFollow", 1.0),
-            ("Pitch", "chassisPitchFollow", 0.65),
-            ("Roll", "chassisRollFollow", 0.65),
-        ):
-            chassis_follow_row.addWidget(QtWidgets.QLabel(label))
-            spin = QtWidgets.QDoubleSpinBox()
-            spin.setRange(0.0, 1.0)
-            spin.setSingleStep(0.05)
-            spin.setDecimals(2)
-            spin.setValue(default)
-            spin.valueChanged.connect(
-                lambda value, name=attribute: self.set_vehicle_chassis_follow_value(
-                    name, value
-                )
-            )
-            chassis_follow_row.addWidget(spin)
-        build_layout.addLayout(chassis_follow_row)
-
-        save_btn = QtWidgets.QPushButton("Save Vehicle Rig As...")
-        save_btn.clicked.connect(self.save_vehicle_rig_file)
-        build_layout.addWidget(save_btn)
-        outer_layout.addWidget(build_group)
-        outer_layout.addStretch()
-
-        if self.host_mode != "maya" or vehicle_rig is None:
-            vehicle_tab.setEnabled(False)
-            intro.setText("Vehicle rig construction and Maya mesh raycasts require a live Maya session.")
-        self.tabs.addTab(vehicle_tab, "Vehicle")
-
-    def pick_vehicle_template_path(self):
-        path, _selected_filter = QtWidgets.QFileDialog.getOpenFileName(
-            self,
-            "Select Vehicle Joint Template",
-            self.vehicle_template_path_field.text().strip() or rig_template.DEFAULT_VEHICLE_RIG_TEMPLATE,
-            "Maya ASCII/Binary (*.ma *.mb);;All Files (*.*)",
-        )
-        if path:
-            self.vehicle_template_path_field.setText(path.replace("\\", "/"))
-
-    def load_vehicle_joint_template(self):
-        try:
-            result = rig_template.load_vehicle_rig_template(
-                self.vehicle_template_path_field.text().strip() or rig_template.DEFAULT_VEHICLE_RIG_TEMPLATE
-            )
-            self._notify_operation(
-                "Vehicle Template Loaded",
-                "Loaded {} joints with {} wheel mounts.".format(
-                    sum(len(nodes) for nodes in result["roles"].values()),
-                    len(result["wheel_mounts"]),
-                ),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Vehicle Template Failed", str(exc), "error")
-
-    def build_vehicle_rig_from_template(self):
-        try:
-            reload_rig_function_stack()
-            roots = vehicle_rig.find_template_roots()
-            if not roots:
-                loaded = rig_template.load_vehicle_rig_template(
-                    self.vehicle_template_path_field.text().strip() or rig_template.DEFAULT_VEHICLE_RIG_TEMPLATE
-                )
-                roots = loaded["root_joints"]
-            result = vehicle_rig.build_vehicle_rig(
-                roots[-1],
-                create_preview_geometry=self.vehicle_preview_geometry_checkbox.isChecked(),
-            )
-            self._notify_operation(
-                "Vehicle Rig Built",
-                "Created {} with {} wheel controls.".format(result["rig_root"], len(result["wheels"])),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Vehicle Rig Failed", str(exc), "error")
-
-    def assign_vehicle_ground(self):
-        try:
-            result = vehicle_rig.attach_selected_ground()
-            self._notify_operation(
-                "Vehicle Ground Assigned",
-                "Assigned {} polygon ground mesh(es).".format(len(result["ground_meshes"])),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Ground Assignment Failed", str(exc), "error")
-
-    def update_vehicle_ground(self):
-        try:
-            result = vehicle_rig.update_ground()
-            self._notify_operation(
-                "Vehicle Ground Updated",
-                "Updated {} wheels; {} grounded.".format(result["updated"], result["grounded"]),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Ground Update Failed", str(exc), "error")
-
-    def enable_vehicle_live_ground(self):
-        try:
-            callbacks = vehicle_rig.install_ground_callback()
-            self._notify_operation(
-                "Live Ground Enabled",
-                "Installed {} real-time Maya evaluation callbacks (drag + playback).".format(
-                    len(callbacks)
-                ),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Live Ground Failed", str(exc), "error")
-
-    def reset_vehicle_wheel_roll(self):
-        try:
-            result = vehicle_rig.reset_wheel_roll()
-            self._notify_operation(
-                "Wheel Roll Reset", "Reset {} wheel accumulators.".format(result["reset"]), "success"
-            )
-        except Exception as exc:
-            self._notify_operation("Wheel Roll Reset Failed", str(exc), "error")
-
-    def set_vehicle_auto_steering(self, enabled):
-        try:
-            rig_root = vehicle_rig._find_rig_root()
-            chassis_control = str(cmds.getAttr(rig_root + ".tcChassisControl") or "")
-            vehicle_rig._ensure_auto_steer_attributes(rig_root, chassis_control)
-            cmds.setAttr(chassis_control + ".autoSteering", bool(enabled))
-            vehicle_rig.install_ground_callback(rig_root)
-            vehicle_rig.update_ground(rig_root)
-            self._notify_operation(
-                "Automatic Steering",
-                "Automatic chassis/path steering {}.".format(
-                    "enabled" if enabled else "disabled"
-                ),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Automatic Steering Failed", str(exc), "error")
-
-    def set_vehicle_steering_drive(self, enabled):
-        try:
-            rig_root = vehicle_rig._find_rig_root()
-            chassis_control = str(cmds.getAttr(rig_root + ".tcChassisControl") or "")
-            vehicle_rig._ensure_auto_steer_attributes(rig_root, chassis_control)
-            cmds.setAttr(chassis_control + ".steeringDrivesMotion", bool(enabled))
-            cmds.setAttr(rig_root + ".tcDriveInitialized", False)
-            vehicle_rig.install_ground_callback(rig_root)
-            vehicle_rig.update_ground(rig_root)
-            self._notify_operation(
-                "Steering Drive",
-                "Steering-driven vehicle motion {}.".format(
-                    "enabled" if enabled else "disabled"
-                ),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Steering Drive Failed", str(exc), "error")
-
-    def set_vehicle_chassis_ground_follow(self, enabled):
-        try:
-            rig_root = vehicle_rig._find_rig_root()
-            chassis_control = str(cmds.getAttr(rig_root + ".tcChassisControl") or "")
-            vehicle_rig._ensure_auto_steer_attributes(rig_root, chassis_control)
-            cmds.setAttr(chassis_control + ".chassisGroundFollow", bool(enabled))
-            vehicle_rig.update_ground(rig_root)
-        except Exception as exc:
-            self._notify_operation("Chassis Ground Follow Failed", str(exc), "error")
-
-    def set_vehicle_chassis_follow_value(self, attribute, value):
-        try:
-            rig_root = vehicle_rig._find_rig_root()
-            chassis_control = str(cmds.getAttr(rig_root + ".tcChassisControl") or "")
-            vehicle_rig._ensure_auto_steer_attributes(rig_root, chassis_control)
-            cmds.setAttr(chassis_control + "." + str(attribute), float(value))
-            vehicle_rig.update_ground(rig_root)
-        except Exception as exc:
-            self._notify_operation("Chassis Suspension Tuning Failed", str(exc), "error")
-
-    def bake_vehicle_ground(self):
-        try:
-            result = vehicle_rig.bake_ground()
-            self._notify_operation(
-                "Vehicle Ground Baked",
-                "Baked {} samples across frames {} to {}.".format(
-                    result["samples"], result["range"][0], result["range"][1]
-                ),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation("Vehicle Bake Failed", str(exc), "error")
-
-    def save_vehicle_rig_file(self):
-        path, _selected_filter = QtWidgets.QFileDialog.getSaveFileName(
-            self,
-            "Save Vehicle Rig",
-            vehicle_rig.DEFAULT_RIG_PATH,
-            "Maya ASCII (*.ma);;Maya Binary (*.mb)",
-        )
-        if not path:
-            return
-        try:
-            saved = vehicle_rig.save_vehicle_rig(path)
-            self._notify_operation("Vehicle Rig Saved", saved, "success")
-        except Exception as exc:
-            self._notify_operation("Vehicle Save Failed", str(exc), "error")
-
     def get_space_switch_mode(self):
         return "orient" if self.space_switch_orient_rb.isChecked() else "parent"
 
@@ -2754,7 +1924,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 targets,
                 attr_name="space",
                 dup_suffix="_spaceTarget",
-                constraint_type="parent"
+                constraint_type=self.get_space_switch_mode()
             )
 
     def create_joints_from_selected_curve(self):
@@ -2827,7 +1997,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         file_filter = "Maya Files (*.ma *.mb);;All Files (*.*)"
         title = "Select Biped Rig Template"
         if self.host_mode != "maya":
-            file_filter = "TC Rig Templates (*.tcrig.json);;JSON Files (*.json);;All Files (*.*)"
+            file_filter = "Biped Skeletons (*.tcrig.json *.ma);;JSON Files (*.json);;All Files (*.*)"
             title = "Select TC Biped Skeleton Template"
         path, _filter = QtWidgets.QFileDialog.getOpenFileName(
             self,
@@ -2844,7 +2014,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             "Select Quadruped Rig Template",
             self.quadruped_template_path_field.text().strip()
             or rig_template.DEFAULT_QUADRUPED_RIG_TEMPLATE,
-            "Maya Files (*.ma *.mb);;All Files (*.*)",
+            ("Maya Files (*.ma *.mb);;All Files (*.*)" if self.host_mode == "maya"
+             else "Quadruped Skeletons (*.tcrig.json);;JSON Files (*.json)"),
         )
         if path:
             self.quadruped_template_path_field.setText(path.replace("\\", "/"))
@@ -2909,6 +2080,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 namespace=namespace,
                 reference=reference,
             )
+            if self.host_mode == "tech_connector":
+                self._auto_detect_quadruped_mapping(silent=False)
             self._notify_operation(
                 "Quadruped Template Loaded",
                 "Loaded a validated four-legged skeleton template.\r\n\r\n"
@@ -2928,8 +2101,36 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             except Exception:
                 pass
 
+    def _place_native_mapped_joints(self, *, preview=False, quadruped=False):
+        title = "Preview Joint Placement" if preview else "Fit Mapped Skeleton"
+        try:
+            body, _ = self._mapping_values_from_ui()
+            if quadruped:
+                if not self.quadruped_mapping or self.quadruped_mapping.get("skeleton_type") != "quadruped":
+                    raise ValueError("Load or detect a quadruped and review its HIK assignments first.")
+                body = {slot: {"joint": node} for slot, node in
+                        self._quadruped_mapping_values_from_ui()["hik_slots"].items()}
+            result = setup_hik.place_joints(body, preview=preview)
+            sections = result["sections"]
+            rows = ["{} mapped body joint(s) on {}. {}".format(
+                len(sections), result["mesh"],
+                "Preview only. No edits made." if preview else "World transforms verified."
+            )]
+            for slot in sorted(sections):
+                x, y, z = result["positions"][slot]
+                rows.append(f"{slot}  ({x:.4g}, {y:.4g}, {z:.4g})")
+            self._notify_operation(title, "\n".join(rows), "info" if preview else "success")
+            return result
+        except (KeyError, ValueError, RuntimeError, PermissionError) as exc:
+            self._notify_operation(title, str(exc), "error")
+            return None
+
     def fit_quadruped_joints_to_selected_mesh(self):
         """Run the isolated quadruped placer on the selected body mesh."""
+        if _adjustment_in_progress(self):
+            return
+        if self.host_mode == "tech_connector":
+            return self._place_native_mapped_joints(quadruped=True)
         if not MAYA_HOST or quadruped_joint_placer is None:
             raise RuntimeError("Quadruped joint placement is available only in Maya.")
         try:
@@ -2953,19 +2154,27 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._notify_operation("Quadruped Joint Placement Failed", str(exc), "error")
             raise
 
+    def reject(self):
+        panel = getattr(self, "adjustment_panel", None)
+        if not panel or panel.finish_for_close():
+            super().reject()
+
     def preview_selected_joint_placement(self):
         """Create confidence-colored guides without modifying the skeleton."""
-        # Development hot reload: placement changes should be testable from an
-        # already-open UI without closing the window or restarting Maya.
-        reload_rig_function_stack(force=True)
+        if _adjustment_in_progress(self):
+            return
+        if self.host_mode == "tech_connector":
+            return self._place_native_mapped_joints(preview=True)
+        reload_rig_function_stack()
+        preview_chunk_open = False
         template_path = self.rig_template_path_field.text().strip() or rig_template.DEFAULT_BIPED_RIG_TEMPLATE
         try:
-            self.create_rig_mapping(refresh_details=False)
-            studio_namespace = joint_placer.mapped_studio_template_namespace(
-                self.default_map
-            )
-            placement_map = None if studio_namespace is not None else self.default_map
+            placement_map, _ = self._placement_mapping(self.rig_template_namespace_field.text().strip())
+            studio_namespace = joint_placer.mapped_studio_template_namespace(placement_map)
+            if studio_namespace is not None:
+                placement_map = None
             cmds.undoInfo(openChunk=True, chunkName="Preview Joint Placement")
+            preview_chunk_open = True
             preview_fn = joint_placer.preview_selected_mesh_joint_placement
             preview_kwargs = {
                 "solver": "production",
@@ -2974,7 +2183,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 "joint_map": placement_map,
             }
             if (
-                studio_namespace is not None
+                not joint_placer.mapped_hierarchy_requested(placement_map)
                 and "use_topology_reference" in inspect.signature(preview_fn).parameters
             ):
                 preview_kwargs["use_topology_reference"] = True
@@ -3004,27 +2213,35 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._notify_operation("Joint Placement Preview Failed", str(exc), "error")
             raise
         finally:
-            try:
+            if preview_chunk_open:
                 cmds.undoInfo(closeChunk=True)
-            except Exception:
-                pass
 
     def fit_template_to_selected_mesh(self):
         """Fit the active mapped hierarchy, or the studio template as fallback."""
+        if _adjustment_in_progress(self):
+            return
+        if self.host_mode == "tech_connector":
+            return self._place_native_mapped_joints()
         action_started = time.perf_counter()
+        fit_chunk_name = "Fit Mapped Skeleton {}".format(time.perf_counter_ns())
         fit_chunk_opened = False
         fit_failed = False
+        fit_progress_open = False
+        previous_fit_callback = None
+        fit_progress_installed = False
+        fit_cancelled = False
+        stage_times = []
+        stage_state = [None, time.perf_counter()]
         selection_before_reload = cmds.ls(selection=True, long=True) or []
-        # Development hot reload: always execute the current on-disk placer.
-        # Remove ``force=True`` when the rig stack returns to release mode.
-        reload_rig_function_stack(force=True)
+        reload_rig_function_stack()
         reload_elapsed = time.perf_counter() - action_started
         surviving_selection = [
             node for node in selection_before_reload if cmds.objExists(node)
         ]
-        if surviving_selection:
-            cmds.select(surviving_selection, replace=True)
         selection = cmds.ls(selection=True, long=True) or []
+        if surviving_selection and selection != surviving_selection:
+            cmds.select(surviving_selection, replace=True)
+            selection = surviving_selection
         selected_joints = [
             node for node in selection
             if cmds.objExists(node) and cmds.nodeType(node) == "joint"
@@ -3041,34 +2258,39 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 selected_meshes.append(mesh_node)
 
         def _linked_placement_mesh():
-            roots = cmds.ls("origin", "*:origin", type="joint", long=True) or []
-            for root_node in roots:
-                message_attr = getattr(
-                    joint_placer, "PLACEMENT_MESH_MESSAGE_ATTR",
-                    "autoJointPlacerSourceMeshMessage",
-                )
-                if cmds.attributeQuery(message_attr, node=root_node, exists=True):
-                    linked = cmds.listConnections(
-                        "{0}.{1}".format(root_node, message_attr),
-                        source=True, destination=False, shapes=False,
-                    ) or []
-                    for candidate in linked:
-                        try:
-                            return joint_placer._as_mesh_transform(candidate)
-                        except Exception:
-                            pass
-                path_attr = getattr(
-                    joint_placer, "PLACEMENT_MESH_ATTR", "autoJointPlacerSourceMesh"
-                )
-                if cmds.attributeQuery(path_attr, node=root_node, exists=True):
-                    candidate = cmds.getAttr("{0}.{1}".format(root_node, path_attr)) or ""
-                    if candidate and cmds.objExists(candidate):
-                        try:
-                            return joint_placer._as_mesh_transform(candidate)
-                        except Exception:
-                            pass
+            reference = self.fields.get("Reference")
+            if reference:
+                roots = cmds.ls(reference, type="joint", long=True) or []
+            else:
+                roots = [node for node in cmds.ls(type="joint", long=True) or []
+                         if node.rsplit("|", 1)[-1].rsplit(":", 1)[-1] == "origin"]
+            if selected_joints:
+                roots = [root for root in roots if all(
+                    joint == root or joint.startswith(root + "|") for joint in selected_joints
+                )]
+            if len(roots) != 1:
+                return None
+            root_node = roots[0]
+            message = root_node + "." + joint_placer.PLACEMENT_MESH_MESSAGE_ATTR
+            stored_path = root_node + "." + joint_placer.PLACEMENT_MESH_ATTR
+            candidates = []
+            if cmds.objExists(message):
+                candidates.extend(cmds.listConnections(
+                    message, source=True, destination=False, shapes=False,
+                ) or [])
+            if cmds.objExists(stored_path):
+                candidates.append(cmds.getAttr(stored_path))
+            for candidate in candidates:
+                if candidate and cmds.objExists(candidate):
+                    try:
+                        return joint_placer._as_mesh_transform(candidate)
+                    except (RuntimeError, ValueError) as exc:
+                        cmds.warning(f"Invalid linked placement mesh {candidate}: {exc}")
             return None
 
+        if len(selected_meshes) > 1:
+            self._notify_operation("Fit Template", "Select just one body mesh to fit.", "warning")
+            return None
         selected_mesh = selected_meshes[0] if selected_meshes else _linked_placement_mesh()
         if not selected_mesh:
             self._notify_operation(
@@ -3080,24 +2302,51 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         namespace = self.rig_template_namespace_field.text().strip()
         fit_started = time.perf_counter()
         try:
-            self.create_rig_mapping(refresh_details=False)
-            mapped_namespace_fn = getattr(
-                joint_placer, "mapped_studio_template_namespace", None
-            )
-            studio_namespace = (
-                mapped_namespace_fn(self.default_map)
-                if callable(mapped_namespace_fn) else None
-            )
+            # Native Maya progress window avoids pumping arbitrary Qt events
+            # while the scene is being modified. Cancellation is cooperative.
+            if hasattr(joint_placer, "FIT_PROGRESS_CALLBACK"):
+                # Maya 2023 can create the global window and return None.
+                # Check our unique initial status before editing or ending it.
+                opening_status = "Preparing placement... " + fit_chunk_name.rsplit(" ", 1)[-1]
+                created = cmds.progressWindow(
+                    title="Fit Mapped Skeleton", progress=0, maxValue=100,
+                    status=opening_status, isInterruptable=True,
+                )
+                fit_progress_open = (
+                    cmds.progressWindow(query=True, status=True) == opening_status
+                    if created is None else bool(created)
+                )
+                previous_fit_callback = joint_placer.FIT_PROGRESS_CALLBACK
+
+                def fit_progress(percent, label):
+                    nonlocal fit_cancelled
+                    now = time.perf_counter()
+                    if stage_state[0] is not None:
+                        duration = now - stage_state[1]
+                        stage_times.append((stage_state[0], duration))
+                        print("[Joint Placement][timing] {}: {:.3f}s".format(stage_state[0], duration))
+                    stage_state[:] = [label, now]
+                    if fit_progress_open:
+                        if cmds.progressWindow(query=True, isCancelled=True):
+                            fit_cancelled = True
+                            raise RuntimeError("Joint placement cancelled at a safe checkpoint.")
+                        cmds.progressWindow(edit=True, progress=percent,
+                            status="{} | {:.1f}s elapsed".format(label, now - fit_started))
+                        # Flush paint events without dispatching arbitrary user actions.
+                        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.UpdateRequest)
+                    print("[Joint Placement] {}% {}".format(percent, label))
+
+                joint_placer.FIT_PROGRESS_CALLBACK = fit_progress
+                fit_progress_installed = True
+                fit_progress(1, "Resolving skeleton mapping")
+            placement_map, placement_face_map = self._placement_mapping(namespace)
+            studio_namespace = joint_placer.mapped_studio_template_namespace(placement_map)
             if selected_joints:
-                cmds.undoInfo(openChunk=True, chunkName="Fit Selected Mapped Joints")
-                try:
-                    selected_report = joint_placer.fit_selected_mapped_joints(
-                        selected_mesh,
-                        self.default_map,
-                        selected_joints,
-                    )
-                finally:
-                    cmds.undoInfo(closeChunk=True)
+                cmds.undoInfo(openChunk=True, chunkName=fit_chunk_name)
+                fit_chunk_opened = True
+                selected_report = joint_placer.fit_selected_mapped_joints(
+                    selected_mesh, placement_map, selected_joints, face_joint_map=placement_face_map,
+                )
                 placed_count = int(selected_report.get("placed_count", 0))
                 unmatched_count = len(selected_report.get("unmatched") or [])
                 print(
@@ -3114,14 +2363,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     "success" if placed_count else "warning",
                 )
                 return selected_report
-            placement_map = None if studio_namespace is not None else self.default_map
             if studio_namespace is not None:
                 namespace = studio_namespace
             mapped_request_fn = getattr(
                 joint_placer, "mapped_hierarchy_requested", None
             )
             use_mapping = (
-                bool(mapped_request_fn(placement_map))
+                studio_namespace is None and bool(mapped_request_fn(placement_map))
                 if callable(mapped_request_fn) else False
             )
             builder = joint_placer.build_basic_biped_skeleton
@@ -3158,7 +2406,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                         "warning",
                     )
                     return None
-            cmds.undoInfo(openChunk=True, chunkName="Fit Mapped Skeleton Or Studio Template")
+            cmds.undoInfo(openChunk=True, chunkName=fit_chunk_name)
             fit_chunk_opened = True
             if supports_template_fit:
                 builder_kwargs = {
@@ -3182,6 +2430,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     # The solver abstains safely on unrelated meshes, so this
                     # must not depend on an already-mapped studio namespace.
                     builder_kwargs["use_topology_reference"] = True
+                if "face_joint_map" in builder_parameters:
+                    builder_kwargs["face_joint_map"] = placement_face_map
+                elif studio_namespace is not None:
+                    builder_kwargs["joint_map"] = None
                 result = builder(**builder_kwargs)
             else:
                 # The GitHub placer has a smaller API: it generates its
@@ -3194,37 +2446,23 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     replace_existing=True,
                     create_guides=True,
                 )
-            placement_rfl_report = {}
-            if (
-                supports_template_fit
-                and self.snap_rfl_checkbox.isChecked()
-                and getattr(result, "reverse_foot_joint_count", 0)
-            ):
-                # Footwear is placement input too. Snap only the independent
-                # RFL helper hierarchy here; do not run Set T-Pose or rotate
-                # the unskinned deformation legs away from their mesh fit.
-                placement_rfl_report = (
-                    joint_placer.snap_all_reverse_foot_helpers_after_t_pose(
-                        shoe_meshes=self._rfl_shoe_meshes_from_ui(),
-                    )
-                )
+            if fit_progress_installed:
+                fit_progress(99, "Refreshing placement UI")
             solve_elapsed = time.perf_counter() - fit_started
             refresh_started = time.perf_counter()
             updates_enabled = self.updatesEnabled()
             if updates_enabled:
                 self.setUpdatesEnabled(False)
             try:
-                for slot, row in result.body_joint_map.items():
-                    joint = str((row or {}).get("joint") or "")
-                    if slot in self.fields and joint:
-                        self.fields[slot] = joint
-                        self.update_button_color(slot)
-                self.create_rig_mapping(refresh_details=False)
+                self._apply_rig_mapping_to_ui(result.body_joint_map, result.face_joint_map or {})
                 self._load_module_metadata_from_scene(report_missing=False)
             finally:
                 if updates_enabled:
                     self.setUpdatesEnabled(True)
             refresh_elapsed = time.perf_counter() - refresh_started
+            if fit_progress_open:
+                cmds.progressWindow(endProgress=True)
+                fit_progress_open = False
             print(
                 "[HIK UI][timing] Reload={0:.3f}s, solve={1:.3f}s, "
                 "UI refresh={2:.3f}s, dialog ready={3:.3f}s".format(
@@ -3267,11 +2505,18 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 requires_review = bool(getattr(result, "requires_review", False))
                 preserved_pose = bool(
                     detail_report.get("approved_same_mesh_pose_preserved")
+                    or detail_report.get("mapped_pose_preserved_due_locked_details")
                 )
-                snapped_rfl_sides = sum(
-                    len(report.get("snapped_sides") or [])
-                    for report in placement_rfl_report.get("reports") or []
-                )
+                final = detail_report.get("final_readback") or {}
+                if requires_review:
+                    for issue in getattr(result, "anatomical_issues", ()) or ():
+                        detail_message += "\r\n" + str(issue)
+                verified = len(result.points) - len(outside_joints)
+                if final.get("joints"):
+                    verified = sum(not row["outside"] for row in final["joints"].values())
+                    drift = final.get("max_accepted_delta")
+                    if drift is not None:
+                        detail_message += f"\r\nLargest movement after body fit was {drift:.6g} scene units."
                 self._notify_operation(
                     (
                         "Existing Placement Preserved"
@@ -3279,14 +2524,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                         ("Mapped Skeleton Fitted" if use_mapping else "Studio Template Fitted")
                     ),
                     "{0} {1} {2} skeleton joints using {3} verified anchors.\r\n"
-                    "Reverse-foot helpers: {4}; footwear-snapped sides: {5}\r\n"
-                    "Review required: {6}{7}".format(
+                    "Reverse-foot helpers: {4} (snapping deferred to Set T-Pose)\r\n"
+                    "Review required: {5}{6}".format(
                         "Preserved" if preserved_pose else "Fitted",
                         result.template_joint_count,
                         "mapped" if use_mapping else "high-resolution template",
-                        len(result.points) - len(outside_joints),
+                        verified,
                         getattr(result, "reverse_foot_joint_count", 0),
-                        snapped_rfl_sides,
                         requires_review,
                         detail_message,
                     ),
@@ -3303,23 +2547,35 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             return result
         except Exception as exc:
             fit_failed = True
+            if fit_progress_open:
+                cmds.progressWindow(endProgress=True)
+                fit_progress_open = False
+            if fit_cancelled:
+                print("[Joint Placement] Cancelled; rolling back fit.")
+                return None
             traceback.print_exc()
             self._notify_operation("Template Fit Failed", str(exc), "error")
             raise
         finally:
-            if fit_chunk_opened:
-                try:
+            if fit_progress_installed:
+                joint_placer.FIT_PROGRESS_CALLBACK = previous_fit_callback
+                if stage_state[0] is not None:
+                    duration = time.perf_counter() - stage_state[1]
+                    print("[Joint Placement][timing] {}: {:.3f}s".format(stage_state[0], duration))
+            try:
+                if fit_progress_open:
+                    cmds.progressWindow(endProgress=True)
+            finally:
+                if fit_chunk_opened:
                     cmds.undoInfo(closeChunk=True)
-                except Exception:
-                    pass
-                if fit_failed:
-                    try:
+                    # Empty chunks leave the artist's previous command on top.
+                    if fit_failed and cmds.undoInfo(query=True, undoName=True) == fit_chunk_name:
                         cmds.undo()
-                    except Exception:
-                        traceback.print_exc()
 
     def capture_joint_placement_baseline(self):
-        """Save the selected approved mesh/skeleton pair as normalized golden data."""
+        """Commit only after explicit approval and a chosen baseline destination."""
+        if _adjustment_in_progress(self):
+            return
         default_dir = os.path.join(
             os.path.dirname(joint_placement_regression.__file__),
             "joint_placement_regression_cases",
@@ -3336,15 +2592,21 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         if not path.lower().endswith(".json"):
             path += ".json"
         try:
-            data = joint_placement_regression.capture_selected_baseline(
-                path,
-                case_id=os.path.splitext(os.path.basename(path))[0],
-                namespace=self.rig_template_namespace_field.text().strip(),
-            )
+            case_id = os.path.splitext(os.path.basename(path))[0]
+            from maya_tools.Rigging.joint_adjustment import applied_for_selection
+            adjustment = applied_for_selection(self.rig_template_namespace_field.text().strip())
+            if adjustment is not None:
+                anchors = {name: adjustment["nodes"][role]
+                           for name, role in joint_placer.TEMPLATE_CORE_JOINTS.items()
+                           if role in adjustment["nodes"] and name in joint_placer.BUILD_ORDER}
+                data = joint_placement_regression.capture_anchor_baseline(
+                    adjustment["mesh"], path, anchors, case_id=case_id, adjustment=adjustment)
+            else:
+                data = joint_placement_regression.capture_selected_baseline(
+                    path, case_id=case_id, namespace=self.rig_template_namespace_field.text().strip(),
+                )
             training_status = None
             try:
-                from maya_tools.Rigging import joint_placement_ml
-
                 source_scene = str(cmds.file(query=True, sceneName=True) or "")
                 source_parts = [part for part in source_scene.replace("\\", "/").split("/") if part]
                 family = os.path.basename(os.path.dirname(source_scene)) if source_scene else "approved_scene"
@@ -3353,8 +2615,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                         family = source_parts[index + 1]
                         break
                 training_status = joint_placement_ml.record_approved_scene(
-                    case_id=os.path.splitext(os.path.basename(path))[0],
-                    family=family,
+                    case_id=case_id, family=family, adjustment=adjustment,
                 )
             except Exception as train_exc:
                 # The regression baseline remains safely captured even when a
@@ -3380,7 +2641,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 error = training_status.get("error") if training_status else "candidate did not pass regional improvement checks"
                 held = training_status.get("rejected_regressions", {}) if training_status else {}
                 detail = " Candidate rejected regions: {}.".format(held) if held else ""
-                message = "Captured {0} baseline anchors; training example was recorded but the active model was kept. {1}{2}".format(
+                message = "Captured {0} baseline anchors; the active model was kept. {1}{2}".format(
                     len(data["skeleton"]["anchors"]), error, detail
                 )
                 title = "Placement Captured; Model Kept"
@@ -3435,6 +2696,123 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             traceback.print_exc()
             self._notify_operation("Placement Validation Failed", str(exc), "error")
             raise
+
+    def show_atlas_statistics(self):
+        folder = os.path.join(os.path.dirname(joint_placer.__file__), "joint_placement_reference_atlas")
+        try:
+            with open(os.path.join(folder, "trained_profile_model.json"), encoding="utf-8") as stream:
+                model = json.load(stream)
+            text = "Active: {}\nExamples: {}\nFamilies: {}\nProfile regions: {}\nLandmark regions: {}".format(
+                model.get("active"), len(model.get("approved_examples", [])),
+                len(model.get("approved_families", [])), model.get("active_regions", {}),
+                model.get("landmark_active_regions", {}))
+            QtWidgets.QMessageBox.information(self, "Atlas & ML Statistics", text)
+        except Exception as exc:
+            self._notify_operation("Atlas Statistics", str(exc), "error")
+
+    def update_reference_atlas(self):
+        """Stage reference migration without modifying the open Maya scene."""
+        if getattr(self, "_atlas_update_process", None) is not None:
+            return
+        from datetime import datetime
+        folder = os.path.dirname(joint_placer.__file__)
+        atlas = os.path.join(folder, "joint_placement_reference_atlas")
+        runner = os.path.join(folder, "train_existing_references.py")
+        mayapy = os.path.join(os.path.dirname(sys.executable), "mayapy.exe" if os.name == "nt" else "mayapy")
+        if not all(os.path.isfile(p) for p in (runner, mayapy, os.path.join(atlas, "training_registry.json"))):
+            self._notify_operation("Atlas Update", "Missing mayapy, training utility or registry.", "error")
+            return
+        if QtWidgets.QMessageBox.question(self, "Update Reference Atlas", "Stage approved reference updates, including John Healthy, Tay Infant and Coolaid? This will not replace the active model.") != QtWidgets.QMessageBox.Yes:
+            return
+        stage = os.path.join(folder, "atlas_stage_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+        process = QtCore.QProcess(self)
+        self._atlas_update_process = process
+        process.setProgram(mayapy)
+        process.setArguments([runner, atlas, stage, "--recapture", "--approve-new"])
+        process.setWorkingDirectory(folder)
+        env = QtCore.QProcessEnvironment.systemEnvironment()
+        root = os.path.dirname(os.path.dirname(folder))
+        env.insert("PYTHONPATH", root + os.pathsep + env.value("PYTHONPATH"))
+        env.insert("MAYA_SKIP_USERSETUP_PY", "1")
+        process.setProcessEnvironment(env)
+        import json
+        self._atlas_update_button.setEnabled(False)
+        self._atlas_progress_label.setText("Starting Maya standalone...")
+        self._atlas_progress_bar.setRange(0, 0)
+        self._atlas_progress_log.clear()
+        self._atlas_progress_log.show()
+        buffers = {"stdout": b"", "stderr": b""}
+        tail = []
+
+        def consume_line(raw, channel):
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            if not line:
+                return
+            if channel == "stdout" and line.startswith("ATLAS_PROGRESS "):
+                try:
+                    event = json.loads(line[len("ATLAS_PROGRESS "):])
+                    self._atlas_progress_label.setText(event["message"])
+                    if event.get("busy"):
+                        self._atlas_progress_bar.setRange(0, 0)
+                    else:
+                        total = max(1, int(event["total"]))
+                        self._atlas_progress_bar.setRange(0, total)
+                        self._atlas_progress_bar.setValue(int(event["done"]))
+                    line = event["message"]
+                except (ValueError, KeyError, TypeError):
+                    pass
+            self._atlas_progress_log.appendPlainText(line)
+            tail.append(line)
+            del tail[:-40]
+
+        def drain(channel, final=False):
+            reader = process.readAllStandardOutput if channel == "stdout" else process.readAllStandardError
+            chunks = (buffers[channel] + bytes(reader())).split(b"\n")
+            buffers[channel] = chunks.pop()
+            for line in chunks:
+                consume_line(line, channel)
+            if final and buffers[channel]:
+                consume_line(buffers[channel], channel)
+                buffers[channel] = b""
+
+        process.readyReadStandardOutput.connect(lambda: drain("stdout"))
+        process.readyReadStandardError.connect(lambda: drain("stderr"))
+
+        def finished(code, status):
+            if self._atlas_update_process is not process:
+                return
+            drain("stdout", True)
+            drain("stderr", True)
+            ok = code == 0 and status == QtCore.QProcess.NormalExit
+            self._atlas_update_process = None
+            self._atlas_update_button.setEnabled(True)
+            self._atlas_progress_bar.setRange(0, 1)
+            self._atlas_progress_bar.setValue(1 if ok else 0)
+            message, severity = "Update failed", "error"
+            if ok:
+                try:
+                    with open(os.path.join(stage, "review.json"), encoding="utf-8") as stream:
+                        review = json.load(stream)
+                    if review.get("eligible_for_scene_review"):
+                        message, severity = "Candidate staged for Maya review", "info"
+                    else:
+                        message = "Candidate held ({} skipped, {} regressions)".format(
+                            len(review["failures"]), len(review["regressions"]))
+                        severity = "warning"
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    message = "Missing or invalid candidate review: {}".format(exc)
+            self._atlas_progress_label.setText(message + ": " + stage)
+            process.deleteLater()
+            self._notify_operation("Atlas Update", message + "\n" + stage + "\n" + "\n".join(tail)[-2500:], severity)
+
+        def failed(error):
+            if error == QtCore.QProcess.FailedToStart:
+                consume_line(process.errorString().encode("utf-8"), "stderr")
+                finished(1, QtCore.QProcess.CrashExit)
+        process.finished.connect(finished)
+        process.errorOccurred.connect(failed)
+        process.start()
+        return stage
 
     def run_joint_placement_regression_suite(self):
         """Launch the manifest suite in mayapy so the artist scene is untouched."""
@@ -3555,6 +2933,15 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 self._notify_operation("Quadruped Mapping", str(exc), "warning")
             return None
 
+    def _placement_mapping(self, namespace):
+        body, face = self._mapping_values_from_ui()
+        if not any(row.get("joint") for row in body.values()):
+            body = None
+            if not any(widget.count() for widget in self.face_lists.values()):
+                face = None
+        root = joint_placer._find_template_joint("origin", namespace) if body is None else None
+        return joint_placer.resolve_placement_mapping(body, face, root)[:2]
+
     def _mapping_values_from_ui(self):
         """Return artist-authored body/face values without auto-detection."""
         body_joint_map = copy.deepcopy(self.default_map)
@@ -3627,7 +3014,11 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         # body and face slots through the same public operation pipelines use.
         body_joint_map, face_joint_map = self._mapping_values_from_ui()
         try:
-            detected_body_map, detected_face_map = setup_hik.create_rig_mapping()
+            reference = (body_joint_map.get("Reference") or {}).get("joint")
+            detected_body_map, detected_face_map = setup_hik.create_rig_mapping(root_joint=reference or None)
+            if not detected_body_map:
+                self._notify_operation("Create Rig Mapping", "Load a skeleton or assign its Reference joint.", "warning")
+                return False
             body_joint_map = mapping_utils.overlay_authored_mapping_values(
                 detected_body_map,
                 body_joint_map,
@@ -3682,6 +3073,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
     def set_t_pose_from_mapping(self):
         """Set the mapped deformation skeleton to T-pose as one undoable action."""
+        if _adjustment_in_progress(self):
+            return
         if self._resolved_rig_mapping_mode() == "quadruped":
             mapping = self._quadruped_mapping_values_from_ui()
             if MAYA_HOST:
@@ -3703,7 +3096,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                         "warning",
                     )
                     return None
-                cmds.undoInfo(openChunk=True, chunkName="Set Quadruped HIK T-Pose")
+                pose_chunk = "Set Quadruped HIK T-Pose {}".format(time.perf_counter_ns())
+                cmds.undoInfo(openChunk=True, chunkName=pose_chunk)
                 try:
                     result = quadruped_joint_placer.set_quadruped_hik_t_pose(
                         mapping=mapping, preview=False
@@ -3711,7 +3105,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 except Exception as exc:
                     traceback.print_exc()
                     cmds.undoInfo(closeChunk=True)
-                    cmds.undo()
+                    if cmds.undoInfo(query=True, undoName=True) == pose_chunk:
+                        cmds.undo()
                     self._notify_operation(
                         "Set Quadruped T-Pose Failed",
                         "The skeleton was restored.\r\n\r\n{}".format(exc),
@@ -3751,7 +3146,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             return result
 
         reload_rig_function_stack()
-        self.create_rig_mapping()
+        if not self.create_rig_mapping():
+            return None
         mapped_joints = [
             value.get("joint")
             for value in self.default_map.values()
@@ -3767,7 +3163,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             return None
 
         try:
-            setup_hik.validate_t_pose_channels(self.default_map)
+            mapped_body, _, _ = joint_placer.resolve_placement_mapping(self.default_map)
+            setup_hik.validate_t_pose_channels(mapped_body)
         except Exception as exc:
             self._notify_operation(
                 "Set T-Pose Blocked",
@@ -3776,17 +3173,19 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
             return None
 
-        cmds.undoInfo(openChunk=True, chunkName="Set T-Pose")
+        pose_chunk = "Set T-Pose {}".format(time.perf_counter_ns())
+        cmds.undoInfo(openChunk=True, chunkName=pose_chunk)
         try:
             result = setup_hik.set_t_pose(
-                joint_map=self.default_map,
+                joint_map=mapped_body,
                 snap_rfl=self.snap_rfl_checkbox.isChecked(),
                 shoe_meshes=self._rfl_shoe_meshes_from_ui(),
             )
         except Exception as exc:
             traceback.print_exc()
             cmds.undoInfo(closeChunk=True)
-            cmds.undo()
+            if cmds.undoInfo(query=True, undoName=True) == pose_chunk:
+                cmds.undo()
             self._notify_operation(
                 "Set T-Pose Failed",
                 "The skeleton was restored.\r\n\r\n{0}".format(exc),
@@ -3843,6 +3242,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         return result
 
     def build_full_rig(self):
+        if _adjustment_in_progress(self):
+            return
         build_started = time.perf_counter()
         build_revision = reload_rig_function_stack(force=True)
         print("[HIK UI] Full Build reloaded rig stack: {}".format(build_revision))
@@ -3893,13 +3294,30 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 self._notify_operation("Build Full Rig Complete", message, "success")
                 return result
         body_joint_map, face_joint_map = self._mapping_values_from_ui()
-        detected_body_map, detected_face_map = setup_hik.create_rig_mapping()
+        reference = (body_joint_map.get("Reference") or {}).get("joint")
+        try:
+            detected_body_map, detected_face_map = setup_hik.create_rig_mapping(root_joint=reference or None)
+            if not detected_body_map:
+                raise ValueError("Load a skeleton or assign its Reference joint.")
+        except (ValueError, KeyError, RuntimeError) as exc:
+            self._notify_operation("Full Rig Build Failed", str(exc), "error")
+            return None
         mapping_utils.overlay_authored_mapping_values(
             detected_body_map, body_joint_map
         )
         mapping_utils.overlay_authored_mapping_values(
             detected_face_map, face_joint_map
         )
+        if self.host_mode == "tech_connector":
+            try:
+                result = create_rig.create_rig_from_mapping(detected_body_map, detected_face_map)
+            except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
+                self._notify_operation("Full Rig Build Failed", str(exc), "error")
+                return None
+            self._apply_rig_mapping_to_ui(detected_body_map, detected_face_map)
+            self._refresh_all_module_details()
+            self._notify_operation("Full Rig Built", result["message"], "success")
+            return result
         # Run the exact public pipeline boundary before the UI's richer
         # transactional module builder.  Add From Context can now discover the
         # real create_rig_mapping -> create_rig_from_mapping HIK workflow.
@@ -3990,11 +3408,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             "Other Face Joints",
         }
 
-        cmds.undoInfo(openChunk=True, chunkName="Build Full Rig")
+        chunk_name = "Build Full Rig"
+        cmds.undoInfo(openChunk=True, chunkName=chunk_name)
         built_modules = []
         skipped_modules = []
         build_error = None
         build_traceback = ""
+        rollback = "Full Rig build failed"
         success_summary = ""
 
         try:
@@ -4009,21 +3429,19 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     if joint and cmds.objExists(joint)
                 ]
 
-                # Every module should be skipped when none of its mapped joints
-                # exist. This includes optional face modules.
-                if not existing_joints:
+                # A brow ribbon needs two points. Skip incomplete optional
+                # brows instead of reporting them as built or aborting the body.
+                minimum = 2 if module in ("Brows (Left)", "Brows (Right)") else 1
+                if len(existing_joints) < minimum:
                     skipped_modules.append(module)
                     continue
 
                 if module in face_modules:
                     def built_ctrl_for_joint(joint_name, fallback):
-                        joint_name = str(joint_name or "")
-                        if joint_name:
-                            base = joint_name.split("|")[-1].split(":")[-1]
-                            candidate = base + "_ctrl"
-                            if cmds.objExists(candidate):
-                                return candidate
-                        return fallback if cmds.objExists(fallback) else None
+                        candidate = create_rig._existing_joint_control(joint_name)
+                        if candidate:
+                            return candidate
+                        return fallback if fallback and cmds.objExists(fallback) else None
 
                     head_parent = built_ctrl_for_joint(
                         self.fields.get("Head"), "head1_ctrl"
@@ -4055,9 +3473,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 built_modules.append(module)
 
             # Recreate all spaces and composite spaces once at the end.
-            for side in ("l", "r"):
-                create_rig.create_arm_space_switches(side)
-                create_rig.create_leg_space_switches(side)
+            self._refresh_limb_spaces()
 
             create_rig.delete_unused_scaffold_nodes()
             self.store_all_face_connections(silent=True)
@@ -4065,7 +3481,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             dynamic_restore = create_rig.rebuild_dynamic_rig_modules()
             create_rig.record_rig_owned_nodes()
             extension_restore = create_rig.restore_post_build_extensions()
-            create_rig.hide_post_build_face_nodes()
+            if self.host_mode == "maya":
+                create_rig.hide_post_build_face_nodes()
             for ikh in cmds.ls(type="ikHandle") or []:
                 try:
                     cmds.setAttr(f"{ikh}.visibility", 0)
@@ -4083,7 +3500,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
             if skipped_modules:
                 summary += (
-                        f"\r\n\r\nSkipped Modules (no mapped joints in scene) "
+                        f"\r\n\r\nSkipped Modules (insufficient mapped joints in scene) "
                         f"({len(skipped_modules)}):\r\n"
                         + ", ".join(skipped_modules)
                 )
@@ -4133,10 +3550,12 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
             if build_error is not None:
                 try:
-                    # Silent module builds deliberately avoid nested chunks, so
-                    # one undo restores the exact pre-build scene.
-                    cmds.undo()
+                    # An empty chunk must never undo the artist's previous edit.
+                    if cmds.undoInfo(query=True, undoName=True) == chunk_name:
+                        cmds.undo()
+                        rollback += " and was rolled back"
                 except Exception as undo_error:
+                    rollback += f" and rollback failed ({undo_error})"
                     cmds.warning(f"Failed to roll back the incomplete full rig: {undo_error}")
 
             # Failed/partial Maya operations can leave evaluation or the global
@@ -4144,7 +3563,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             # to the animator.
             dag.enable_evaluation()
             try:
-                cmds.ikSystem(edit=True, solve=True)
+                # Even a no-op edit queues an unnamed undo above Build Full Rig.
+                if not cmds.ikSystem(query=True, solve=True):
+                    cmds.ikSystem(edit=True, solve=True)
             except Exception:
                 pass
 
@@ -4164,14 +3585,14 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._pending_module_discrepancies.clear()
 
         print(
-            "[HIK UI][timing] Full rig ready in {0:.3f}s".format(
-                time.perf_counter() - build_started
+            "[HIK UI][timing] Full rig {0} in {1:.3f}s".format(
+                "failed" if build_error is not None else "ready", time.perf_counter() - build_started
             )
         )
         if build_error is not None:
             self._notify_operation(
                 "Full Rig Build Failed",
-                f"Full Rig build failed and was rolled back:\r\n{build_error}\r\n\r\n"
+                f"{rollback}:\r\n{build_error}\r\n\r\n"
                 + "\r\n".join(build_traceback.strip().splitlines()[-4:]),
                 "error",
             )
@@ -4189,25 +3610,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         reload_rig_function_stack()
         dag.disable_evaluation()
 
-        # Synchronize default_map with fields
-        for slot in self.default_map:
-            self.default_map[slot]["joint"] = self.fields.get(slot, "")
-        # Synchronize face mapping
-        for key_path, list_widget in self.face_lists.items():
-            items = [list_widget.item(i).text().split(" ")[0] for i in range(list_widget.count())]
-            data = self.default_face_map
-            for key in key_path[:-1]:
-                data = data[key]
-            last_key = key_path[-1]
-            if isinstance(data[last_key], list):
-                data[last_key] = items
-            else:
-                data[last_key] = items[0] if items else ""
+        self.default_map, self.default_face_map = self._mapping_values_from_ui()
 
         cmds.undoInfo(openChunk=True, chunkName="Remove Full Rig")
         try:
 
-            create_rig.store_all_control_cv_positions()
+            if MAYA_HOST:
+                create_rig.store_all_control_cv_positions()
             create_rig.remove_full_rig(self.default_map, self.default_face_map)
             self._notify_operation("Full Rig Removed", "Full Rig removed successfully!", "success")
         except Exception as e:
@@ -4218,81 +3627,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._load_module_metadata_from_scene()
             self._refresh_all_module_details()
             dag.enable_evaluation()
-
-    def _sync_export_joint_maps(self):
-        for slot in self.default_map:
-            self.default_map[slot]["joint"] = self.fields.get(slot, "")
-        for key_path, list_widget in self.face_lists.items():
-            items = [list_widget.item(i).text().split(" ")[0] for i in range(list_widget.count())]
-            data = self.default_face_map
-            for key in key_path[:-1]:
-                data = data[key]
-            final_key = key_path[-1]
-            data[final_key] = items if isinstance(data[final_key], list) else (items[0] if items else "")
-        return self.default_map, self.default_face_map
-
-    def send_skeletal_mesh_to_unreal(self):
-        """Run the Maya-to-Unreal workflow from the persistent Mesh tab definition."""
-        if self.host_mode != "maya" or unreal_skeletal_export is None:
-            self._notify_operation("Unreal Export Unavailable", "This workflow requires Maya.", "warning")
-            return
-        try:
-            settings = self._mesh_export_settings()
-        except ValueError as exc:
-            self._notify_operation("Incomplete Mesh Export Definition", str(exc), "warning")
-            return
-        clean_name = settings["rig_name"]
-        existing_mesh_path = settings["existing_skeletal_mesh_path"]
-        export_mesh_name = (
-            existing_mesh_path.rstrip("/").rsplit("/", 1)[-1]
-            if existing_mesh_path else "SKM_" + clean_name
-        )
-
-        body_map, face_map = self._sync_export_joint_maps()
-        dag.disable_evaluation()
-        cmds.undoInfo(openChunk=True, chunkName="Remove Rig and Send to Unreal")
-        try:
-            export_result = unreal_skeletal_export.remove_rig_restore_bind_pose_and_export(
-                body_map,
-                face_map,
-                clean_name,
-                settings["output_directory"],
-                meshes=settings["meshes"],
-                skeletal_mesh_name=export_mesh_name,
-            )
-            import_result = usp.run_import_skeletal_mesh_fbx(
-                export_result["fbx_path"],
-                clean_name,
-                settings["destination_path"],
-                settings["existing_skeletal_mesh_path"],
-                settings["skeleton_mode"],
-                settings["existing_skeleton_path"],
-                settings["create_physics_asset"],
-            )
-            warnings = list(import_result.get("warnings") or []) if isinstance(import_result, dict) else []
-            message = (
-                "FBX: {0}\r\nSkeletal Mesh: {1}\r\nSkeleton: {2}\r\nPhysics Asset: {3}".format(
-                    export_result["fbx_path"],
-                    import_result.get("skeletal_mesh_path", ""),
-                    import_result.get("skeleton_path", ""),
-                    import_result.get("physics_asset_path", "") or "Not created",
-                )
-            )
-            if warnings:
-                message += "\r\n\r\nWarnings:\r\n" + "\r\n".join(warnings)
-            self._notify_operation("Skeletal Mesh Sent to Unreal", message, "warning" if warnings else "success")
-        except Exception as exc:
-            self._notify_operation(
-                "Skeletal Mesh Export Failed",
-                "The Maya scene may already have its control rig removed. Undo in Maya if needed.\r\n\r\n{}".format(exc),
-                "error",
-            )
-            cmds.warning("Skeletal Mesh export/import failed: {}".format(exc))
-        finally:
-            cmds.undoInfo(closeChunk=True)
-            dag.enable_evaluation()
-            self._load_module_metadata_from_scene()
-            self._refresh_all_module_details()
 
     def auto_detect_face_joints(self, key_path, list_widget):
         slot = key_path[0]
@@ -4371,6 +3705,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
     def create_additional_limb_module(self, module_type):
         """Build and register an arbitrary additional arm or leg chain."""
+        if _adjustment_in_progress(self):
+            return
         reload_rig_function_stack()
         joints = cmds.ls(selection=True, type="joint", long=True) or []
         module_id = self.extra_limb_name_field.text().strip()
@@ -4415,373 +3751,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 "Failed to create '{}':\r\n{}".format(module_id, exc),
                 "error",
             )
-
-    def export_skin_weights(self):
-        meshes = cmds.ls(selection=True) or []
-        if not meshes:
-            self._notify_operation(
-                "Export Skin Weights",
-                "Select one or more skinned meshes to export.",
-                "warning",
-            )
-            return
-        export_dir = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Export Skin Weights", "C:/temp/weights"
-        )
-        if export_dir:
-            return skinning_utils.export_skin_weights(meshes, export_dir)
-
-    def import_skin_weights(self):
-        reload_rig_function_stack()
-        meshes = cmds.ls(selection=True) or []
-        if not meshes:
-            self._notify_operation(
-                "Import Skin Weights",
-                "Select one or more meshes to receive the saved skin weights.",
-                "warning",
-            )
-            return None
-        import_dir = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Import Skin Weights", "C:/temp/weights"
-        )
-        if not import_dir:
-            return None
-        result = skinning_utils.import_skin_weights(
-            meshes,
-            import_dir,
-            missing_influence_resolver=self._confirm_skin_influence_renames,
-            allow_topology_mismatch=(
-                self.allow_skin_topology_mismatch_checkbox.isChecked()
-            ),
-        )
-        if self.host_mode == "maya" and isinstance(result, dict):
-            imported = list(result.get("imported_meshes") or [])
-            influence_reports = list(result.get("influence_reports") or [])
-            failure_reports = list(result.get("failure_reports") or [])
-            preserved_count = sum(
-                len(report.get("preserved_influences") or [])
-                for report in influence_reports
-            )
-            added_count = sum(
-                len(report.get("added_influences") or [])
-                for report in influence_reports
-            )
-            mapped_count = sum(
-                len(report.get("mapped_influences") or [])
-                for report in influence_reports
-            )
-            renamed_count = sum(
-                len(report.get("renamed_influences") or [])
-                for report in influence_reports
-            ) + sum(
-                len(report.get("renamed_influences") or [])
-                for report in failure_reports
-            )
-            topology_overrides = [
-                report.get("topology_mismatch_override")
-                for report in influence_reports
-                if report.get("topology_mismatch_override")
-            ]
-            overridden_mesh_count = len(topology_overrides)
-            initialized_extra_vertex_count = sum(
-                len(report.get("initialized_extra_vertices") or [])
-                for report in topology_overrides
-            )
-            summary = (
-                "Imported skin weights for {0} mesh(es).\r\n"
-                "Existing bind influences preserved: {1}.\r\n"
-                "Missing imported influences added: {2}.\r\n"
-                "Saved influence names remapped: {3}.\r\n"
-                "Confirmed scene joint renames: {4}.\r\n"
-                "Topology overrides: {5}; extra target vertices initialized: {6}."
-            ).format(
-                len(imported), preserved_count, added_count,
-                mapped_count, renamed_count,
-                overridden_mesh_count, initialized_extra_vertex_count,
-            )
-            if failure_reports:
-                details = []
-                for report in failure_reports:
-                    if report.get("reason") != "missing_influences":
-                        details.append(
-                            "{}: {}".format(
-                                report.get("mesh", "Unknown mesh"),
-                                report.get("message", "Import failed."),
-                            )
-                        )
-                        continue
-                    details.append(
-                        "{} was skipped; these required influences were not "
-                        "found:".format(report.get("mesh", "Unknown mesh"))
-                    )
-                    renamed = report.get("renamed_influences") or []
-                    if renamed:
-                        details.append(
-                            "  Confirmed suggested renames were applied. Resolve "
-                            "the remaining influences below, then import again."
-                        )
-                    suggestions = report.get("similar_influences") or {}
-                    for influence in report.get("missing_influences") or []:
-                        matches = suggestions.get(influence) or []
-                        match_text = (
-                            " Possible match{}: {}".format(
-                                "es" if len(matches) != 1 else "",
-                                ", ".join(matches),
-                            )
-                            if matches else " No similar scene joint was found."
-                        )
-                        details.append("  - {}.{}".format(influence, match_text))
-                message = "{}\r\nSkipped meshes: {}.\r\n{}".format(
-                    summary,
-                    len(failure_reports),
-                    "\r\n".join(details),
-                )
-                title = (
-                    "Skin Import Partially Complete"
-                    if imported else "Skin Import Failed"
-                )
-                severity = "warning" if imported else "error"
-                self._notify_operation(title, message, severity)
-            else:
-                message = (
-                    "{}\r\nReverse-foot joints were left unchanged; they snap after T-pose."
-                ).format(summary)
-                self._notify_operation("Skin Import Complete", message, "success")
-        return result
-
-    def _confirm_skin_influence_renames(
-            self, mesh, proposals, unresolved, ambiguous):
-        """Ask before applying safe, formatting-only influence renames."""
-        dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle("Rename Suggested Skin Influences?")
-        dialog.setModal(True)
-        dialog.resize(650, 480)
-
-        layout = QtWidgets.QVBoxLayout(dialog)
-        heading = QtWidgets.QLabel(
-            "The skin-weight map for '{}' has high-confidence joint-name "
-            "matches. Review them before Maya renames any scene joints."
-            .format(mesh)
-        )
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
-
-        lines = ["Current scene joint  →  Required weight-map name"]
-        for saved_name, scene_joint in proposals.items():
-            lines.append(
-                "{}  →  {}".format(
-                    skinning_utils._influence_node_name(scene_joint),
-                    skinning_utils._influence_leaf_name(saved_name),
-                )
-            )
-        if unresolved:
-            lines.append("")
-            lines.append("No safe automatic match:")
-            lines.extend(
-                "  - {}".format(skinning_utils._influence_leaf_name(name))
-                for name in unresolved
-            )
-        if ambiguous:
-            lines.append("")
-            lines.append("Ambiguous matches (will not be renamed):")
-            for saved_name, matches in ambiguous.items():
-                lines.append(
-                    "  - {}: {}".format(
-                        skinning_utils._influence_leaf_name(saved_name),
-                        ", ".join(
-                            skinning_utils._influence_node_name(match)
-                            for match in matches
-                        ),
-                    )
-                )
-
-        mapping_view = QtWidgets.QPlainTextEdit(dialog)
-        mapping_view.setReadOnly(True)
-        mapping_view.setPlainText("\r\n".join(lines))
-        mapping_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
-        layout.addWidget(mapping_view, 1)
-
-        warning = QtWidgets.QLabel(
-            "Only the listed high-confidence matches will be renamed. "
-            "Left/right sides are never crossed. If unresolved items remain, "
-            "the mesh import will stay skipped until they are fixed and the "
-            "import is run again."
-        )
-        warning.setWordWrap(True)
-        layout.addWidget(warning)
-
-        buttons = QtWidgets.QDialogButtonBox(dialog)
-        rename_button = buttons.addButton(
-            "Rename Suggested Joints",
-            QtWidgets.QDialogButtonBox.AcceptRole,
-        )
-        rename_button.setDefault(True)
-        buttons.addButton(QtWidgets.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-
-        result = dialog.exec() if hasattr(dialog, "exec") else dialog.exec_()
-        return result == QtWidgets.QDialog.Accepted
-
-    def auto_hammer_weight_spikes(self):
-        """Repair isolated whole-mesh weight outliers without softening valid gradients."""
-        reload_rig_function_stack()
-        try:
-            result = skinning_utils.smooth_skin_weights_spatial_from_selection(
-                radius=self.spatial_smooth_radius.value(),
-                iterations=self.spatial_smooth_iterations.value(),
-                strength=self.spatial_smooth_strength.value(),
-                max_influences=self.spatial_smooth_max_influences.value(),
-                normal_angle=self.spatial_smooth_normal_angle.value(),
-                max_neighbors=self.spatial_smooth_max_neighbors.value(),
-                cross_region_share=self.spatial_smooth_cross_region.value(),
-                entire_mesh=True,
-                automatic_radius=True,
-                artifact_only=True,
-            )
-        except Exception as exc:
-            traceback.print_exc()
-            self._notify_operation(
-                "Surface-Spatial Skin Smoothing",
-                "Failed to smooth skin weights:\r\n{}".format(exc),
-                "error",
-            )
-            return
-
-        if result.get("cancelled") and not result.get("iterations"):
-            cmds.warning("Surface-spatial skin smoothing was cancelled before weights were changed.")
-            return
-        if not result.get("changedVertices") or result.get("maxDelta", 0.0) <= 1.0e-6:
-            self._notify_operation(
-                "Surface-Spatial Skin Smoothing",
-                (
-                    "No isolated weight spikes were found among {inspectedVertices} vertices.\r\n\r\n"
-                    "Coherent gradients and boundary vertices are intentionally preserved."
-                ).format(**result),
-                "warning",
-            )
-            return
-        self._notify_operation(
-            "Surface-Spatial Skin Smoothing",
-            (
-                "Hammered {changedVertices} detected weight spikes on {mesh}.\r\n"
-                "Detected from weights: {weightArtifactVertices}; posed deformation: {deformationArtifactVertices}.\r\n"
-                "Inspected {inspectedVertices} vertices without changing coherent gradients.\r\n"
-                "Completed {iterations} iteration(s) with radius {radius:g}.\r\n"
-                "Largest weight change: {maxDelta:.4f}."
-                "{radius_note}"
-            ).format(
-                radius_note=(
-                    "\r\nAutomatic surface radius: {radius:g}.".format(**result)
-                    if result.get("automaticRadius") else (
-                        "\r\nRadius auto-expanded from {requestedRadius:g} to {radius:g} with a blending margin.".format(**result)
-                        if result.get("autoExpandedRadius") else ""
-                    )
-                ),
-                **result
-            ),
-            "success",
-        )
-
-    def smooth_skin_weights_spatially(self):
-        """Smooth a selected mesh, or restrict diffusion to selected vertices."""
-        reload_rig_function_stack()
-        try:
-            result = skinning_utils.smooth_skin_weights_spatial_from_selection(
-                radius=self.spatial_smooth_radius.value(),
-                iterations=self.spatial_smooth_iterations.value(),
-                strength=self.spatial_smooth_strength.value(),
-                max_influences=self.spatial_smooth_max_influences.value(),
-                normal_angle=self.spatial_smooth_normal_angle.value(),
-                max_neighbors=self.spatial_smooth_max_neighbors.value(),
-                cross_region_share=self.spatial_smooth_cross_region.value(),
-                entire_mesh=False,
-                automatic_radius=True,
-                artifact_only=False,
-            )
-        except Exception as exc:
-            traceback.print_exc()
-            self._notify_operation(
-                "Smooth Skin Weights",
-                "Failed to smooth skin weights:\r\n{}".format(exc),
-                "error",
-            )
-            return
-
-        if result.get("cancelled") and not result.get("iterations"):
-            cmds.warning("Skin-weight smoothing was cancelled before weights were changed.")
-            return
-        if not result.get("changedVertices") or result.get("maxDelta", 0.0) <= 1.0e-6:
-            self._notify_operation(
-                "Smooth Skin Weights",
-                "No skin weights changed on the requested vertices.",
-                "warning",
-            )
-            return
-        self._notify_operation(
-            "Smooth Skin Weights",
-            (
-                "Smoothed {changedVertices} of {vertices} requested vertices on {mesh}.\r\n"
-                "Completed {iterations} iteration(s) with automatic radius {radius:g}.\r\n"
-                "Largest weight change: {maxDelta:.4f}."
-            ).format(**result),
-            "success",
-        )
-
-    def activate_spatial_skin_smooth_brush(self):
-        reload_rig_function_stack()
-        try:
-            result = skinning_utils.activate_surface_spatial_smooth_brush(
-                radius=self.spatial_smooth_radius.value(),
-                iterations=max(1, min(4, self.spatial_smooth_iterations.value())),
-                strength=self.spatial_smooth_strength.value(),
-                max_influences=self.spatial_smooth_max_influences.value(),
-                normal_angle=self.spatial_smooth_normal_angle.value(),
-                max_neighbors=self.spatial_smooth_max_neighbors.value(),
-                cross_region_share=self.spatial_smooth_cross_region.value(),
-            )
-            cmds.warning("Surface Spatial Smooth Brush active on {}. Press Q or Exit Brush when done.".format(
-                result.get("mesh")))
-        except Exception as exc:
-            traceback.print_exc()
-            self._notify_operation(
-                "Surface Smooth Brush",
-                "Could not activate the brush:\r\n{}".format(exc),
-                "error",
-            )
-
-    def deactivate_spatial_skin_smooth_brush(self):
-        if MAYA_HOST:
-            skinning_utils.deactivate_surface_spatial_smooth_brush()
-
-    def transfer_skin_weights_from_selection(self):
-        selection = cmds.ls(selection=True) or []
-        if len(selection) < 2:
-            self._notify_operation(
-                "Transfer Skin Weights",
-                "Select one or more skinned source meshes, then select the target mesh last.",
-                "warning",
-            )
-            return
-
-        result = skinning_utils.transfer_skin_weights_from_selection()
-        if not result:
-            self._notify_operation(
-                "Transfer Skin Weights",
-                "Skin weight transfer failed. Check the Script Editor for details.",
-                "warning",
-            )
-            return
-
-        self._notify_operation(
-            "Transfer Skin Weights",
-            (
-                f"Transferred skin weights to '{selection[-1]}'.\r\n"
-                f"Created skinCluster: {result.get('skinCluster')}"
-            ),
-            "success",
-        )
 
     def create_surface_rig_with_drivers(self):
         reload_rig_function_stack()
@@ -4840,7 +3809,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         for j in joints:
             try:
                 positions.append(cmds.xform(j, q=True, ws=True, t=True))
-            except:
+            except (RuntimeError, TypeError, ValueError):
                 positions.append([0.0, 0.0, 0.0])
 
         xs = [p[0] for p in positions]
@@ -5004,23 +3973,65 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
     def load_definition(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Load Joint Map", "", "JSON Files (*.json)")
-        if path:
-            with open(path, 'r') as f:
-                data = json.load(f)
-                for key in self.default_map:
-                    # Load joint name only; keep index intact
-                    joint_name = data.get(key).get("joint")
-                    self.default_map[key]["joint"] = joint_name
-                    self.fields[key] = joint_name
-                    self.update_button_color(key)
-            self._refresh_all_module_details()
+        if not path:
+            return
+        body, face = self._mapping_values_from_ui()
+
+        def overlay(current, incoming, prefix):
+            if not isinstance(incoming, dict):
+                raise ValueError(f"Expected slot records in {prefix}")
+            for key, value in incoming.items():
+                if key not in current or key == "index":
+                    continue
+                if isinstance(current[key], dict):
+                    overlay(current[key], value, prefix + "." + key)
+                elif key == "joint" and isinstance(value, str):
+                    current[key] = value.strip()
+                elif key == "joints" and isinstance(value, list) and all(
+                    isinstance(node, str) and node.strip() for node in value
+                ):
+                    current[key] = [node.strip() for node in value]
+                elif key in ("joint", "joints"):
+                    raise ValueError(f"Invalid joint assignment in {prefix}.{key}")
+
+        try:
+            with open(path, encoding="utf-8-sig") as stream:
+                data = json.load(stream)
+            if not isinstance(data, dict):
+                raise ValueError("Expected a HIK mapping object.")
+            mapping = data.get("mapping", data)
+            if not isinstance(mapping, dict) or not (mapping.keys() & body.keys()):
+                raise ValueError("No recognized HIK body slots found.")
+            overlay(body, mapping, "body")
+            overlay(face, data.get("face_mapping", {}), "face")
+        except (OSError, ValueError) as exc:
+            self._notify_operation("Load Joint Map", str(exc), "error")
+            return
+        self._apply_rig_mapping_to_ui(body, face)
+        self._refresh_all_module_details()
+        self._notify_operation("Load Joint Map", "Loaded joint assignments from " + path, "success")
+        return body, face
 
     def save_definition(self):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save Joint Map", "", "JSON Files (*.json)")
-        if path:
-            data = {key: self.default_map[key] for key in self.default_map}
-            with open(path, 'w') as f:
-                json.dump(data, f, indent=4)
+        if not path:
+            return
+        body, face = self._mapping_values_from_ui()
+        # Use the profile envelope already understood by hik_mapping.load_profile.
+        data = {"mapping": body, "face_mapping": face}
+        output = QtCore.QSaveFile(path)
+        try:
+            encoded = json.dumps(data, indent=4, ensure_ascii=False).encode("utf-8")
+            if not output.open(QtCore.QIODevice.WriteOnly):
+                raise OSError(output.errorString())
+            if output.write(encoded) != len(encoded) or not output.commit():
+                raise OSError(output.errorString())
+        except (OSError, TypeError, ValueError) as exc:
+            output.cancelWriting()
+            self._notify_operation("Save Joint Map", str(exc), "error")
+            return
+        self._notify_operation("Save Joint Map", "Saved body and face assignments to " + path, "success")
+        return path
 
     def auto_detect(self):
         roots = joints.find_skinned_or_top_joints(namespace='') or []
@@ -5075,11 +4086,16 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
     def guess_joint_map_from_root(self, root_joint):
         result = setup_hik.guess_joint_map_from_root(root_joint, self.default_map)
-        # Refresh the face map after assignment
-        self.populate_default_face_map_from_scene()
+        if MAYA_HOST:
+            paths = setup_hik.hierarchy_joint_paths(root_joint)
+            self.default_face_map = setup_hik.resolve_face_mapping(
+                setup_hik.populate_default_face_map_from_scene(), lambda name: paths.get(name, "")
+            )
         return result
 
     def create_hik_character(self):
+        if _adjustment_in_progress(self):
+            return
         char_name = self.char_name.text()
         export_path = self.export_path.text()
 
@@ -5096,7 +4112,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             from maya_tools.Rigging import skeleton_detection
 
             detected_slots = dict(
-                skeleton_detection.quadruped_mapping().get("hik_slots") or {}
+                (skeleton_detection.quadruped_mapping() if MAYA_HOST
+                 else setup_hik.quadruped_mapping()).get("hik_slots") or {}
             )
             for slot, detected_joint in detected_slots.items():
                 current = str(self.fields.get(slot) or "")
@@ -5124,12 +4141,16 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             cmds.warning("Not enough joints assigned to create a valid character.")
             return
 
-        setup_hik.setup_hik_character(
-            char_name,
-            joint_map,
-            export_path,
-            self.namespace.text()
-        )
+        try:
+            definition = setup_hik.setup_hik_character(
+                char_name, joint_map, export_path, self.namespace.text()
+            )
+        except (KeyError, RuntimeError, ValueError) as exc:
+            self._notify_operation("Character Definition Failed", str(exc), "error")
+            return None
+        if self.host_mode == "tech_connector":
+            self._notify_operation("Character Defined", "Stored the joint assignments and reference pose in the native scene. No FBX was exported.", "success")
+            return definition
 
         if self.unreal_checkbox.isChecked():
             uproject = self.get_uproject("C:/")
@@ -5172,536 +4193,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     quadruped_mapping=quadruped_mapping,
                 )
                 self.popup.exec_()
-
-    def store_all_face_connections(self, silent=False):
-        self.create_rig_mapping(refresh_details=not silent)
-
-        stored_modules = []
-        for name in self._get_registered_module_ids():
-            ctrls = create_rig.get_module_controls(name)
-            if not ctrls:
-                metadata = create_rig.load_module_metadata(name) or {}
-                main_control = self._get_first_existing_ctrl(name, metadata)
-                ctrls = [main_control] if main_control else []
-            if not ctrls:
-                continue
-
-            stored_data = create_rig.store_rig_connections(ctrls, name)
-            if any(stored_data.values()):
-                stored_modules.append(name)
-
-        if not silent:
-            message = "Rig connections and space switches stored successfully!"
-            if stored_modules:
-                message += "\r\n\r\nStored data for:\r\n" + "\r\n".join([f"• {m}" for m in stored_modules])
-            else:
-                message += "\r\n(No active space switches or custom external connections were found in the scene)."
-
-            self._notify_operation("Global Store", message, "success")
-
-    def _get_module_joints(self, module):
-        if module == "Left Arm":
-            return [self.fields.get("LeftArm"), self.fields.get("LeftForeArm"), self.fields.get("LeftHand")]
-        elif module == "Right Arm":
-            return [self.fields.get("RightArm"), self.fields.get("RightForeArm"), self.fields.get("RightHand")]
-        elif module == "Left Clavicle":
-            return [self.fields.get("LeftShoulder")]
-        elif module == "Right Clavicle":
-            return [self.fields.get("RightShoulder")]
-        elif module == "Left Leg":
-            return [self.fields.get("LeftUpLeg"), self.fields.get("LeftLeg"), self.fields.get("LeftFoot"),
-                    self.fields.get("LeftToeBase")]
-        elif module == "Right Leg":
-            return [self.fields.get("RightUpLeg"), self.fields.get("RightLeg"), self.fields.get("RightFoot"),
-                    self.fields.get("RightToeBase")]
-        elif module == "Root / Origin":
-            return [self.fields.get("Reference")]
-        elif module == "Pelvis & Hips":
-            return [self.fields.get("Hips"), self.fields.get("HipSwing")]
-        elif module == "Spine":
-            return [self.fields.get(f"Spine{i}" if i > 0 else "Spine") for i in range(4)]
-        elif module == "Neck":
-            return [self.fields.get(f"Neck{i}" if i > 0 else "Neck") for i in range(2)]
-        elif module == "Head":
-            return [self.fields.get("Head")]
-        return []
-
-    def _get_face_module_joints(self, module):
-        dm = self.default_face_map
-        if module == "Brows (Left)":
-            return dm.get("LeftBrow", {}).get("joints", [])
-        elif module == "Brows (Right)":
-            return dm.get("RightBrow", {}).get("joints", [])
-        elif module == "Eyes Aim":
-            return [dm.get("LeftEye", {}).get("joint"), dm.get("RightEye", {}).get("joint")]
-        elif module == "Eyelids (Left)":
-            return dm.get("LeftEyelid", {}).get("joints", [])
-        elif module == "Eyelids (Right)":
-            return dm.get("RightEyelid", {}).get("joints", [])
-        elif module == "Mouth & Lips":
-            return dm.get("LipChain", {}).get("joints", [])
-        elif module == "Tongue":
-            return dm.get("TongueChain", {}).get("joints", [])
-        elif module == "Teeth":
-            return [dm.get("UpperTeeth", {}).get("joint"), dm.get("LowerTeeth", {}).get("joint")]
-        elif module == "Other Face Joints":
-            return dm.get("OtherFaceJoints", {}).get("joints", [])
-        return []
-
-    def create_body_module_setup(self, module, silent=False):
-        if not silent:
-            reload_rig_function_stack()
-        edit_info = self._module_detail_widgets.get(module)
-        parent = None
-        if edit_info and edit_info.get("parent_edit"):
-            parent = edit_info["parent_edit"].text().strip() or None
-        if not parent:
-            parent = self.body_parent_field.text().strip() or None
-        if module != "Root / Origin" and (not parent or not cmds.objExists(parent)):
-            if self._use_override_for_all and self._session_parent_override and cmds.objExists(
-                    self._session_parent_override):
-                parent = self._session_parent_override
-                if edit_info and edit_info.get("parent_edit"):
-                    edit_info["parent_edit"].setText(parent)
-            elif silent:
-                # Silently fall back to body_parent_field, or None to let the module builder use its optimal defaults
-                fallback = self.body_parent_field.text().strip()
-                if fallback and cmds.objExists(fallback):
-                    parent = fallback
-                else:
-                    parent = None
-                if edit_info and edit_info.get("parent_edit") and parent:
-                    edit_info["parent_edit"].setText(parent)
-            else:
-                msg_parent = f"'{parent}'" if parent else "None"
-                msg = f"Parent control {msg_parent} for module '{module}' does not exist in the scene.\r\n\r\nPlease select the desired parent control in the viewport and click 'Assign & Build', or click 'Cancel'."
-                while True:
-                    dialog = ParentSelectionDialog(msg, parent=self)
-                    res = dialog.exec_()
-                    if res == QtWidgets.QDialog.Accepted:
-                        sel = cmds.ls(sl=True)
-                        if sel:
-                            parent = sel[0]
-                            if dialog.checkbox.isChecked():
-                                self._session_parent_override = parent
-                                self._use_override_for_all = True
-                            if edit_info and edit_info.get("parent_edit"):
-                                edit_info["parent_edit"].setText(parent)
-                            break
-                        else:
-                            self._notify_operation(
-                                "Parent Selection",
-                                "Nothing selected. Please select a node in the scene.",
-                                "warning",
-                            )
-                    else:
-                        return
-
-        if not silent:
-            self.create_rig_mapping()
-        else:
-            # Batch and TC-host builds skip the full mapping refresh, but the
-            # fields are the user's current assignments. Do not pass stale
-            # template rows to the module builder.
-            for slot, row in self.default_map.items():
-                row["joint"] = self.fields.get(slot, "")
-        owns_undo_chunk = not silent
-        if owns_undo_chunk:
-            cmds.undoInfo(openChunk=True, chunkName=f"Build Body Module: {module}")
-        try:
-            module_func = None
-            module_args = []
-
-            if module == "Left Arm":
-                module_func = create_rig.rig_arm_module
-                module_args = ("l", self.default_map, parent)
-            elif module == "Right Arm":
-                module_func = create_rig.rig_arm_module
-                module_args = ("r", self.default_map, parent)
-            elif module == "Left Clavicle":
-                module_func = create_rig.rig_clavicle_module
-                module_args = ("l", self.default_map, parent)
-            elif module == "Right Clavicle":
-                module_func = create_rig.rig_clavicle_module
-                module_args = ("r", self.default_map, parent)
-            elif module == "Left Leg":
-                module_func = create_rig.rig_leg_module
-                module_args = (
-                    "l", self.default_map, parent,
-                    self.snap_rfl_checkbox.isChecked(),
-                    self._rfl_shoe_meshes_from_ui(),
-                )
-            elif module == "Right Leg":
-                module_func = create_rig.rig_leg_module
-                module_args = (
-                    "r", self.default_map, parent,
-                    self.snap_rfl_checkbox.isChecked(),
-                    self._rfl_shoe_meshes_from_ui(),
-                )
-            elif module == "Root / Origin":
-                module_func = create_rig.rig_root_module
-                module_args = (self.default_map,)
-            elif module == "Pelvis & Hips":
-                module_func = create_rig.rig_pelvis_module
-                module_args = (self.default_map, parent)
-            elif module == "Spine":
-                module_func = create_rig.rig_spine_module
-                module_args = (self.default_map, parent)
-            elif module == "Neck":
-                module_func = create_rig.rig_neck_module
-                module_args = (self.default_map, parent)
-            elif module == "Head":
-                module_func = create_rig.rig_head_module
-                module_args = (self.default_map, self.default_face_map, parent)
-
-            if module_func is None:
-                raise RuntimeError(f"Unknown body module '{module}'")
-
-            module_func(*module_args)
-
-            # Batch builds recreate all limb spaces once after every module.
-            if not silent:
-                if module == "Left Arm":
-                    create_rig.create_arm_space_switches("l")
-                elif module == "Right Arm":
-                    create_rig.create_arm_space_switches("r")
-                elif module == "Left Leg":
-                    create_rig.create_leg_space_switches("l")
-                elif module == "Right Leg":
-                    create_rig.create_leg_space_switches("r")
-                elif module in ("Pelvis & Hips", "Root / Origin", "Spine", "Left Clavicle", "Right Clavicle"):
-                    # Update existing limb spaces for an individually rebuilt core module.
-                    for s in ("l", "r"):
-                        create_rig.create_arm_space_switches(s)
-                        create_rig.create_leg_space_switches(s)
-
-            identity_result = create_rig.restore_module_rebuild_identity(module)
-            restored = create_rig.restore_rig_connections(module)
-
-            # The full build stores connections once after all modules exist.
-            if not silent:
-                self.store_all_face_connections(silent=False)
-
-            if not silent:
-                msg = f"Body Module '{module}' created successfully!"
-                if restored > 0:
-                    msg += f"\r\nRestored {restored} connections/space switches."
-                renamed_count = len(identity_result.get("renamed", {}))
-                shape_count = identity_result.get("shapes", 0)
-                if renamed_count or shape_count:
-                    msg += f"\r\nRestored {renamed_count} control name(s) and {shape_count} control shape(s)."
-                self._notify_operation("Body Module Created", msg, "success")
-            if not silent:
-                create_rig.restore_all_control_cv_positions()
-                create_rig.hide_post_build_face_nodes()
-                for ikh in cmds.ls(type="ikHandle") or []:
-                    try:
-                        cmds.setAttr(f"{ikh}.visibility", 0)
-                    except Exception:
-                        pass
-        except Exception as e:
-            print(f"[ERROR] create_body_module_setup failed for module={module} parent={parent}: {e}")
-            traceback.print_exc()
-            if silent:
-                raise
-            self._notify_operation(
-                "Body Module Creation Failed",
-                f"Failed to create body module setup:\r\n{e}",
-                "error",
-            )
-        finally:
-            if owns_undo_chunk:
-                cmds.undoInfo(closeChunk=True)
-            if not silent:
-                self._load_module_metadata_from_scene()
-
-    def remove_body_module_setup(self, module):
-        reload_rig_function_stack()
-        dag.disable_evaluation()
-        self.create_rig_mapping()
-        create_rig.store_all_control_cv_positions()
-        cmds.undoInfo(openChunk=True, chunkName=f"Remove Body Module: {module}")
-        try:
-            deleted_count = 0
-            if module == "Left Arm":
-                deleted_count = create_rig.remove_arm_module("l", self.default_map)
-            elif module == "Right Arm":
-                deleted_count = create_rig.remove_arm_module("r", self.default_map)
-            elif module == "Left Clavicle":
-                deleted_count = create_rig.remove_clavicle_module("l", self.default_map)
-            elif module == "Right Clavicle":
-                deleted_count = create_rig.remove_clavicle_module("r", self.default_map)
-            elif module == "Left Leg":
-                deleted_count = create_rig.remove_leg_module("l", self.default_map)
-            elif module == "Right Leg":
-                deleted_count = create_rig.remove_leg_module("r", self.default_map)
-            elif module == "Root / Origin":
-                deleted_count = create_rig.remove_root_module(self.default_map)
-            elif module == "Pelvis & Hips":
-                deleted_count = create_rig.remove_pelvis_module(self.default_map)
-            elif module == "Spine":
-                deleted_count = create_rig.remove_spine_module(self.default_map)
-            elif module == "Neck":
-                deleted_count = create_rig.remove_neck_module(self.default_map)
-            elif module == "Head":
-                deleted_count = create_rig.remove_head_module(self.default_map)
-
-            # Cleanup orphaned main/temp nodes
-            create_rig.delete_unused_scaffold_nodes()
-
-            self._notify_operation(
-                "Body Module Removed",
-                f"Body Module '{module}' removed successfully!\r\nDeleted {deleted_count} rig nodes.",
-                "success",
-            )
-        except Exception as e:
-            self._notify_operation(
-                "Body Module Removal Failed",
-                f"Failed to remove body module setup:\r\n{e}",
-                "error",
-            )
-        finally:
-            cmds.undoInfo(closeChunk=True)
-            self._load_module_metadata_from_scene()
-            self._refresh_all_module_details()
-            dag.enable_evaluation()
-
-    def create_face_module_setup(
-            self, module, silent=False, parent_override=None,
-            jaw_ctrl_override=None, jaw_joint_override=None):
-        if not silent:
-            reload_rig_function_stack()
-        edit_info = self._module_detail_widgets.get(module)
-        parent = parent_override
-        if not parent and edit_info and edit_info.get("parent_edit"):
-            parent = edit_info["parent_edit"].text().strip() or None
-        if not parent:
-            parent = self.module_parent_field.text().strip() or None
-        if not parent or not cmds.objExists(parent):
-            if self._use_override_for_all and self._session_parent_override and cmds.objExists(
-                    self._session_parent_override):
-                parent = self._session_parent_override
-                if edit_info and edit_info.get("parent_edit"):
-                    edit_info["parent_edit"].setText(parent)
-            elif silent:
-                # Silently fall back to module_parent_field, or None to let the module builder use its optimal defaults
-                fallback = self.module_parent_field.text().strip()
-                if fallback and cmds.objExists(fallback):
-                    parent = fallback
-                else:
-                    parent = None
-                if edit_info and edit_info.get("parent_edit") and parent:
-                    edit_info["parent_edit"].setText(parent)
-            else:
-                msg_parent = f"'{parent}'" if parent else "None"
-                msg = f"Parent control {msg_parent} for module '{module}' does not exist in the scene.\r\n\r\nPlease select the desired parent control in the viewport and click 'Assign & Build', or click 'Cancel'."
-                while True:
-                    dialog = ParentSelectionDialog(msg, parent=self)
-                    res = dialog.exec_()
-                    if res == QtWidgets.QDialog.Accepted:
-                        sel = cmds.ls(sl=True)
-                        if sel:
-                            parent = sel[0]
-                            if dialog.checkbox.isChecked():
-                                self._session_parent_override = parent
-                                self._use_override_for_all = True
-                            if edit_info and edit_info.get("parent_edit"):
-                                edit_info["parent_edit"].setText(parent)
-                            break
-                        else:
-                            self._notify_operation(
-                                "Parent Selection",
-                                "Nothing selected. Please select a node in the scene.",
-                                "warning",
-                            )
-                    else:
-                        return
-
-        jaw_ctrl = jaw_ctrl_override
-        if not jaw_ctrl and edit_info and edit_info.get("jaw_ctrl_edit"):
-            jaw_ctrl = edit_info["jaw_ctrl_edit"].text().strip() or None
-        if not jaw_ctrl:
-            jaw_ctrl = self.module_jaw_ctrl_field.text().strip() or None
-
-        jaw_jnt = jaw_joint_override
-        if not jaw_jnt and edit_info and edit_info.get("jaw_jnt_edit"):
-            jaw_jnt = edit_info["jaw_jnt_edit"].text().strip() or None
-        if not jaw_jnt:
-            jaw_jnt = self.module_jaw_jnt_field.text().strip() or None
-
-        if not silent:
-            self.create_rig_mapping()
-
-        # Remove missing scene joints from this module's active mapping before
-        # the builder or metadata store sees them.
-        face_joints = [
-            joint for joint in self._get_face_module_joints(module)
-            if joint and cmds.objExists(joint)
-        ]
-
-        if not face_joints:
-            if not silent:
-                self._notify_operation(
-                    "Face Module Skipped",
-                    (
-                        f"Face Module '{module}' was not built because none of "
-                        "its mapped joints exist in the current scene."
-                    ),
-                    "warning",
-                )
-            return
-
-        build_error = None
-        build_traceback = ""
-        owns_undo_chunk = not silent
-        if owns_undo_chunk:
-            cmds.undoInfo(openChunk=True, chunkName=f"Build Face Module: {module}")
-        try:
-            if module == "Brows (Left)":
-                create_rig.rig_brows_module("l", self.default_face_map, parent)
-            elif module == "Brows (Right)":
-                create_rig.rig_brows_module("r", self.default_face_map, parent)
-            elif module == "Eyes Aim":
-                create_rig.rig_eyes_module(self.default_face_map, parent)
-            elif module == "Eyelids (Left)":
-                create_rig.rig_eyelids_module("l", self.default_face_map, parent)
-            elif module == "Eyelids (Right)":
-                create_rig.rig_eyelids_module("r", self.default_face_map, parent)
-            elif module == "Mouth & Lips":
-                create_rig.rig_mouth_module(self.default_face_map, parent, jaw_ctrl)
-            elif module == "Tongue":
-                create_rig.rig_tongue_module(self.default_face_map, parent)
-            elif module == "Teeth":
-                create_rig.rig_teeth_module(self.default_face_map, parent, jaw_ctrl)
-            elif module == "Other Face Joints":
-                create_rig.rig_other_face_module(self.default_face_map, parent, jaw_ctrl, jaw_jnt)
-
-            identity_result = create_rig.restore_module_rebuild_identity(module)
-            restored = create_rig.restore_rig_connections(module)
-
-            # Save only joints that actually exist in the current scene.
-            create_rig.save_module_metadata(module, {
-                "parent": parent or "",
-                "jaw_ctrl": jaw_ctrl or "",
-                "jaw_jnt": jaw_jnt or "",
-                "joints": face_joints,
-                "built": True
-            })
-
-            # The full build stores connections once after all modules exist.
-            if not silent:
-                self.store_all_face_connections(silent=False)
-
-            if not silent:
-                msg = f"Face Module '{module}' created successfully!"
-                if restored > 0:
-                    msg += f"\r\nRestored {restored} connections/space switches."
-                renamed_count = len(identity_result.get("renamed", {}))
-                shape_count = identity_result.get("shapes", 0)
-                if renamed_count or shape_count:
-                    msg += f"\r\nRestored {renamed_count} control name(s) and {shape_count} control shape(s)."
-                self._notify_operation("Face Module Created", msg, "success")
-            if not silent:
-                create_rig.restore_all_control_cv_positions()
-                create_rig.hide_post_build_face_nodes()
-        except Exception as e:
-            build_traceback = traceback.format_exc()
-            print(build_traceback)
-            if silent:
-                raise
-            build_error = e
-        finally:
-            if owns_undo_chunk:
-                cmds.undoInfo(closeChunk=True)
-
-        if build_error is not None:
-            try:
-                # The entire module build is one undo chunk. Roll it back so a
-                # retry cannot collide with a half-built mouth surface/control
-                # hierarchy left behind by the failed attempt.
-                chunk_name = f"Build Face Module: {module}"
-                undo_name = cmds.undoInfo(query=True, undoName=True)
-                if undo_name == chunk_name:
-                    cmds.undo()
-                else:
-                    cmds.warning(
-                        "Partial face module rollback was skipped because the current undo item is {!r}.".format(
-                            undo_name
-                        )
-                    )
-            except Exception as undo_error:
-                cmds.warning(
-                    "Failed to roll back partial face module '{}': {}".format(
-                        module,
-                        undo_error,
-                    )
-                )
-            self._notify_operation(
-                "Face Module Creation Failed",
-                (
-                    f"Failed to create face module setup:\r\n{build_error}\r\n\r\n"
-                    f"Rig source: {getattr(create_rig_core, '__file__', 'unknown')}\r\n"
-                    f"Revision: {getattr(create_rig_core, 'RIG_BUILD_REVISION', 'unknown')}\r\n\r\n"
-                    + "\r\n".join(build_traceback.strip().splitlines()[-4:])
-                ),
-                "error",
-            )
-
-        if not silent:
-            try:
-                self._load_module_metadata_from_scene()
-            except Exception as refresh_error:
-                cmds.warning("Failed to refresh face module details: {}".format(refresh_error))
-
-    def remove_face_module_setup(self, module):
-        reload_rig_function_stack()
-        dag.disable_evaluation()
-        self.create_rig_mapping()
-        create_rig.store_all_control_cv_positions()
-        cmds.undoInfo(openChunk=True, chunkName=f"Remove Face Module: {module}")
-        try:
-            deleted_count = 0
-            if module == "Brows (Left)":
-                deleted_count = create_rig.remove_brows_module("l", self.default_face_map)
-            elif module == "Brows (Right)":
-                deleted_count = create_rig.remove_brows_module("r", self.default_face_map)
-            elif module == "Eyelids (Left)":
-                deleted_count = create_rig.remove_eyelids_module("l", self.default_face_map)
-            elif module == "Eyelids (Right)":
-                deleted_count = create_rig.remove_eyelids_module("r", self.default_face_map)
-            elif module == "Mouth & Lips":
-                deleted_count = create_rig.remove_mouth_module(self.default_face_map)
-            elif module == "Eyes Aim":
-                deleted_count = create_rig.remove_eyes_module(self.default_face_map)
-            elif module == "Tongue":
-                deleted_count = create_rig.remove_tongue_module(self.default_face_map)
-            elif module == "Teeth":
-                deleted_count = create_rig.remove_teeth_module(self.default_face_map)
-            elif module == "Other Face Joints":
-                deleted_count = create_rig.remove_other_face_module(self.default_face_map)
-
-            # Clear face module metadata
-            create_rig.clear_module_metadata(module)
-
-            # Cleanup orphaned main/temp nodes
-            create_rig.delete_unused_scaffold_nodes()
-
-            self._notify_operation(
-                "Face Module Removed",
-                f"Face Module '{module}' removed successfully!\r\nDeleted {deleted_count} rig nodes.",
-                "success",
-            )
-        except Exception as e:
-            self._notify_operation(
-                "Face Module Removal Failed",
-                f"Failed to remove face module setup:\r\n{e}",
-                "error",
-            )
-        finally:
-            cmds.undoInfo(closeChunk=True)
-            self._load_module_metadata_from_scene()
-            self._refresh_all_module_details()
-            dag.enable_evaluation()
 
     def load_settings_from_selection(self):
         sel = cmds.ls(sl=True)
@@ -5789,1369 +4280,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             if jaw_jnt: msg += f"\r\n• Jaw Joint: {jaw_jnt}"
         self._notify_operation("Settings Loaded", msg, "success")
         self._refresh_all_module_details()
-
-    # ------------------------------------------------------------------
-    # Module Detail Widget System — live scene queries per row
-    # ------------------------------------------------------------------
-
-    # Primary control candidates per module (tried in order; first existing wins)
-    _MODULE_CTRL_CANDIDATES = {
-        "Root / Origin": ["origin_ctrl"],
-        "Pelvis & Hips": ["pelvis_ctrl", "hipswing_ctrl"],
-        "Spine": ["spine1_ctrl", "spine3_ctrl", "spine5_ctrl"],
-        "Left Clavicle": ["l_clavicle_ctrl"],
-        "Right Clavicle": ["r_clavicle_ctrl"],
-        "Neck": ["neck1_ctrl", "neck2_ctrl"],
-        "Head": ["head1_ctrl"],
-        "Left Arm": ["l_upperarm_fk_ctrl", "l_hand_switch_ctrl"],
-        "Right Arm": ["r_upperarm_fk_ctrl", "r_hand_switch_ctrl"],
-        "Left Leg": ["l_thigh_fk_ctrl", "l_ankle_switch_ctrl"],
-        "Right Leg": ["r_thigh_fk_ctrl", "r_ankle_switch_ctrl"],
-        "Brows (Left)": ["l_brow_main_ctrl", "l_brow1_ctrl"],
-        "Brows (Right)": ["r_brow_main_ctrl", "r_brow1_ctrl"],
-        "Eyelids (Left)": ["l_eyelid_main_ctrl", "l_upper_eyelid1_ctrl"],
-        "Eyelids (Right)": ["r_eyelid_main_ctrl", "r_upper_eyelid1_ctrl"],
-        "Mouth & Lips": ["c_upper_lip_main_ctrl", "l_lip_corner1_main_ctrl"],
-        "Eyes Aim": ["eye_aim_ctrl", "l_eye_aim_ctrl"],
-        "Tongue": ["tongue1_ctrl"],
-        "Teeth": ["upper_teeth_ctrl"],
-        "Other Face Joints": [],
-    }
-
-    def _create_joint_slots_group(self, title, slots, module_id):
-        group = QtWidgets.QGroupBox(title)
-        layout = QtWidgets.QFormLayout(group)
-        layout.setContentsMargins(5, 5, 5, 5)
-        layout.setSpacing(3)
-        for label, slot_key in slots:
-            row = QtWidgets.QHBoxLayout()
-            edit = QtWidgets.QLineEdit()
-            edit.setReadOnly(True)
-            edit.setText(self.fields.get(slot_key, ""))
-
-            # Register in self._slot_edit_widgets
-            self._slot_edit_widgets[slot_key] = edit
-
-            btn = QtWidgets.QPushButton("⌖")
-            btn.setFixedSize(20, 20)
-            btn.setToolTip(f"Map selected joint to {label}")
-            btn.clicked.connect(lambda checked=False, sk=slot_key, e=edit: self._assign_joint_to_slot(sk, e))
-            row.addWidget(edit)
-            row.addWidget(btn)
-            layout.addRow(label + ":", row)
-        return group
-
-    def _assign_joint_to_slot(self, slot_key, line_edit):
-        sel = cmds.ls(sl=True, type="joint")
-        if sel:
-            joint_name = sel[0]
-            line_edit.setText(joint_name)
-            self.fields[slot_key] = joint_name
-            self.update_button_color(slot_key)
-
-            opposite_slot = self.get_opposite_slot(slot_key)
-            if opposite_slot and opposite_slot in self.fields:
-                mirrored = self.mirror_joint_name(joint_name)
-                if cmds.objExists(mirrored):
-                    self.fields[opposite_slot] = mirrored
-                    self._update_edit_view_slot_ui(opposite_slot, mirrored)
-                    self.update_button_color(opposite_slot)
-
-            self.create_rig_mapping()
-        else:
-            cmds.warning("Please select a joint in the scene first.")
-
-    def _update_edit_view_slot_ui(self, slot_key, joint_name):
-        widget = self._slot_edit_widgets.get(slot_key)
-        if widget:
-            widget.setText(joint_name)
-
-    def _create_space_switch_edit_row(self, ctrl_name, default_targets, module_id):
-        row = QtWidgets.QHBoxLayout()
-        edit = QtWidgets.QLineEdit()
-
-        meta = create_rig.load_module_metadata(module_id)
-        custom_sw = meta.get("custom_space_switches", {})
-        targets = custom_sw.get(ctrl_name, default_targets)
-        edit.setText(", ".join(targets))
-
-        btn = QtWidgets.QPushButton("⌖")
-        btn.setFixedSize(20, 20)
-        btn.setToolTip("Set targets from selection")
-
-        def assign_targets():
-            sel = cmds.ls(sl=True)
-            if sel:
-                edit.setText(", ".join(sel))
-                self._save_custom_space_switches(module_id, ctrl_name, sel)
-            else:
-                cmds.warning("Nothing selected in viewport.")
-
-        btn.clicked.connect(assign_targets)
-        edit.textChanged.connect(lambda text: self._save_custom_space_switches(module_id, ctrl_name,
-                                                                               [t.strip() for t in text.split(",") if
-                                                                                t.strip()]))
-
-        row.addWidget(edit)
-        row.addWidget(btn)
-        return row
-
-    def _save_custom_space_switches(self, module_id, ctrl_name, targets):
-        meta = create_rig.load_module_metadata(module_id)
-        if "custom_space_switches" not in meta:
-            meta["custom_space_switches"] = {}
-        meta["custom_space_switches"][ctrl_name] = targets
-        create_rig.save_module_metadata(module_id, meta)
-
-    def _create_face_list_block(self, label, key_path):
-        box = QtWidgets.QGroupBox(label)
-        v = QtWidgets.QVBoxLayout(box)
-        v.setContentsMargins(5, 5, 5, 5)
-        v.setSpacing(3)
-
-        lst = QtWidgets.QListWidget()
-        lst.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-
-        data = self.default_face_map
-        try:
-            for key in key_path:
-                data = data[key]
-
-            if isinstance(data, dict):
-                if "joints" in data:
-                    items = data["joints"]
-                elif "joint" in data and data["joint"]:
-                    items = [data["joint"]]
-                else:
-                    items = []
-            elif isinstance(data, list):
-                items = data
-            elif isinstance(data, str):
-                items = [data] if data else []
-            else:
-                items = []
-
-            lst.setMinimumHeight(80)
-            lst.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-            self._update_list_widget(lst, items)
-        except Exception as e:
-            print(f"[ERROR] {label} - Error populating list: {e}")
-
-        assign_btn = QtWidgets.QPushButton("Assign Selected")
-        assign_btn.setStyleSheet("height: 18px; font-size: 8pt;")
-        auto_btn = QtWidgets.QPushButton("Auto Detect")
-        auto_btn.setStyleSheet("height: 18px; font-size: 8pt;")
-
-        assign_btn.clicked.connect(lambda checked=False, l=lst: self.assign_face_from_selection(l))
-        auto_btn.clicked.connect(
-            lambda checked=False, kp=key_path, l=lst: self.auto_detect_face_joints(kp, l)
-        )
-
-        v.addWidget(lst)
-        v.addWidget(assign_btn)
-        v.addWidget(auto_btn)
-
-        self.face_lists[key_path] = lst
-        return box
-
-    def _make_module_detail_widget(self, module_id, status_lbl):
-        """Create a collapsible detail widget for a module grid row."""
-        container = QtWidgets.QFrame()
-        container.setStyleSheet("QFrame { background-color: #2b2b2b; border: 1px solid #1a1a1a; border-radius: 4px; }")
-        container.setVisible(False)
-        vl = QtWidgets.QVBoxLayout(container)
-        vl.setContentsMargins(8, 8, 8, 8)
-        vl.setSpacing(5)
-
-        # ------------------ 1. Built View (Read-Only) ------------------
-        built_view = QtWidgets.QWidget()
-        b_vl = QtWidgets.QVBoxLayout(built_view)
-        b_vl.setContentsMargins(0, 0, 0, 0)
-        b_vl.setSpacing(5)
-
-        # Parent row
-        parent_row = QtWidgets.QHBoxLayout()
-        parent_hdr = QtWidgets.QLabel("Parent:")
-        parent_hdr.setFixedWidth(50)
-        parent_hdr.setStyleSheet("color: #999999; font-size: 8pt; border: none;")
-        parent_row.addWidget(parent_hdr)
-
-        parent_btn = QtWidgets.QPushButton("\u2014")
-        parent_btn.setFlat(True)
-        parent_btn.setEnabled(False)
-        parent_btn.setStyleSheet("color: #777777; font-size: 8pt; border: none; padding: 0 2px; text-align: left;")
-        parent_btn.setCursor(QtCore.Qt.PointingHandCursor)
-        parent_btn.setToolTip("Displays the active parent control for this module. Click to select in Maya.")
-        parent_row.addWidget(parent_btn)
-        parent_row.addStretch()
-        b_vl.addLayout(parent_row)
-
-        # Face Jaw Control section
-        jaw_ctrl_btn = None
-        jaw_jnt_btn = None
-        if module_id in ["Mouth & Lips", "Teeth", "Tongue", "Other Face Joints"]:
-            jaw_ctrl_row = QtWidgets.QHBoxLayout()
-            jaw_ctrl_hdr = QtWidgets.QLabel("Jaw Ctrl:")
-            jaw_ctrl_hdr.setFixedWidth(50)
-            jaw_ctrl_hdr.setStyleSheet("color: #999999; font-size: 8pt; border: none;")
-            jaw_ctrl_row.addWidget(jaw_ctrl_hdr)
-            jaw_ctrl_btn = QtWidgets.QPushButton("\u2014")
-            jaw_ctrl_btn.setFlat(True)
-            jaw_ctrl_btn.setEnabled(False)
-            jaw_ctrl_btn.setStyleSheet(
-                "color: #777777; font-size: 8pt; border: none; padding: 0 2px; text-align: left;")
-            jaw_ctrl_btn.setCursor(QtCore.Qt.PointingHandCursor)
-            jaw_ctrl_row.addWidget(jaw_ctrl_btn)
-            jaw_ctrl_row.addStretch()
-            b_vl.addLayout(jaw_ctrl_row)
-
-            jaw_jnt_row = QtWidgets.QHBoxLayout()
-            jaw_jnt_hdr = QtWidgets.QLabel("Jaw Jnt:")
-            jaw_jnt_hdr.setFixedWidth(50)
-            jaw_jnt_hdr.setStyleSheet("color: #999999; font-size: 8pt; border: none;")
-            jaw_jnt_row.addWidget(jaw_jnt_hdr)
-            jaw_jnt_btn = QtWidgets.QPushButton("\u2014")
-            jaw_jnt_btn.setFlat(True)
-            jaw_jnt_btn.setEnabled(False)
-            jaw_jnt_btn.setStyleSheet("color: #777777; font-size: 8pt; border: none; padding: 0 2px; text-align: left;")
-            jaw_jnt_btn.setCursor(QtCore.Qt.PointingHandCursor)
-            jaw_jnt_row.addWidget(jaw_jnt_btn)
-            jaw_jnt_row.addStretch()
-            b_vl.addLayout(jaw_jnt_row)
-
-        # Mapped Joints row
-        mapped_joints_row = QtWidgets.QHBoxLayout()
-        mapped_joints_hdr = QtWidgets.QLabel("Mapped:")
-        mapped_joints_hdr.setFixedWidth(50)
-        mapped_joints_hdr.setStyleSheet("color: #999999; font-size: 8pt; border: none;")
-        mapped_joints_row.addWidget(mapped_joints_hdr)
-
-        mapped_joints_lbl = QtWidgets.QLabel("\u2014")
-        mapped_joints_lbl.setStyleSheet("color: #99cc99; font-size: 8pt; border: none;")
-        mapped_joints_lbl.setWordWrap(True)
-        mapped_joints_row.addWidget(mapped_joints_lbl, 1)
-        b_vl.addLayout(mapped_joints_row)
-
-        # Spaces / connections row
-        spaces_row = QtWidgets.QHBoxLayout()
-        spaces_hdr = QtWidgets.QLabel("Spaces:")
-        spaces_hdr.setFixedWidth(50)
-        spaces_hdr.setStyleSheet("color: #999999; font-size: 8pt; border: none;")
-        spaces_row.addWidget(spaces_hdr)
-
-        spaces_container = QtWidgets.QWidget()
-        spaces_layout = QtWidgets.QHBoxLayout(spaces_container)
-        spaces_layout.setContentsMargins(0, 0, 0, 0)
-        spaces_layout.setSpacing(3)
-        spaces_row.addWidget(spaces_container)
-        spaces_row.addStretch()
-        b_vl.addLayout(spaces_row)
-
-        vl.addWidget(built_view)
-
-        # ------------------ 2. Edit View (Editable when unbuilt) ------------------
-        edit_view = QtWidgets.QWidget()
-        e_vl = QtWidgets.QVBoxLayout(edit_view)
-        e_vl.setContentsMargins(0, 0, 0, 0)
-        e_vl.setSpacing(8)
-
-        body_list_names = ["Root / Origin", "Pelvis & Hips", "Spine", "Left Clavicle", "Right Clavicle", "Neck", "Head",
-                           "Left Arm", "Right Arm", "Left Leg", "Right Leg"]
-        is_body = module_id in body_list_names
-
-        # Common Parameters (Parent Control, and Jaw settings if applicable)
-        params_group = QtWidgets.QGroupBox("Parameters")
-        params_layout = QtWidgets.QFormLayout(params_group)
-        params_layout.setContentsMargins(5, 5, 5, 5)
-        params_layout.setSpacing(3)
-
-        parent_edit = QtWidgets.QLineEdit()
-        parent_edit.setPlaceholderText("Parent control node name")
-        parent_pick_btn = QtWidgets.QPushButton("Select")
-        parent_pick_btn.setFixedSize(50, 20)
-        parent_pick_btn.clicked.connect(lambda: self._pick_parent(parent_edit))
-        parent_row_edit = QtWidgets.QHBoxLayout()
-        parent_row_edit.addWidget(parent_edit)
-        parent_row_edit.addWidget(parent_pick_btn)
-        params_layout.addRow("Parent Control:", parent_row_edit)
-
-        jaw_ctrl_edit = None
-        jaw_jnt_edit = None
-        if module_id in ["Mouth & Lips", "Teeth", "Tongue", "Other Face Joints"]:
-            jaw_ctrl_edit = QtWidgets.QLineEdit()
-            jaw_ctrl_edit.setPlaceholderText("jaw_ctrl")
-            jaw_ctrl_pick_btn = QtWidgets.QPushButton("Select")
-            jaw_ctrl_pick_btn.setFixedSize(50, 20)
-            jaw_ctrl_pick_btn.clicked.connect(lambda: self._pick_parent(jaw_ctrl_edit))
-            jaw_ctrl_row_edit = QtWidgets.QHBoxLayout()
-            jaw_ctrl_row_edit.addWidget(jaw_ctrl_edit)
-            jaw_ctrl_row_edit.addWidget(jaw_ctrl_pick_btn)
-            params_layout.addRow("Jaw Control:", jaw_ctrl_row_edit)
-
-            if module_id == "Other Face Joints":
-                jaw_jnt_edit = QtWidgets.QLineEdit()
-                jaw_jnt_edit.setPlaceholderText("jaw")
-                jaw_jnt_pick_btn = QtWidgets.QPushButton("Select")
-                jaw_jnt_pick_btn.setFixedSize(50, 20)
-                jaw_jnt_pick_btn.clicked.connect(lambda: self._pick_parent(jaw_jnt_edit))
-                jaw_jnt_row_edit = QtWidgets.QHBoxLayout()
-                jaw_jnt_row_edit.addWidget(jaw_jnt_edit)
-                jaw_jnt_row_edit.addWidget(jaw_jnt_pick_btn)
-                params_layout.addRow("Jaw Joint:", jaw_jnt_row_edit)
-
-        e_vl.addWidget(params_group)
-
-        # Slot Mappings layout (body) or Face list widget blocks (face)
-        if is_body:
-            # Create joint slot editors
-            slots_hl = QtWidgets.QHBoxLayout()
-            e_vl.addLayout(slots_hl)
-
-            # Determine slots based on module
-            if module_id == "Root / Origin":
-                slots_hl.addWidget(
-                    self._create_joint_slots_group("Main Joints", [("Reference", "Reference")], module_id))
-            elif module_id == "Pelvis & Hips":
-                slots_hl.addWidget(
-                    self._create_joint_slots_group("Main Joints", [("Hips", "Hips"), ("Hip Swing", "HipSwing")],
-                                                   module_id))
-            elif module_id == "Spine":
-                slots_hl.addWidget(self._create_joint_slots_group("Spine Chain", [
-                    ("Spine", "Spine"), ("Spine 1", "Spine1"), ("Spine 2", "Spine2"), ("Spine 3", "Spine3")
-                ], module_id))
-            elif module_id == "Neck":
-                slots_hl.addWidget(self._create_joint_slots_group("Neck Chain", [
-                    ("Neck", "Neck"), ("Neck 1", "Neck1")
-                ], module_id))
-            elif module_id == "Head":
-                slots_hl.addWidget(self._create_joint_slots_group("Main Joints", [("Head", "Head")], module_id))
-            elif module_id in ["Left Clavicle", "Right Clavicle"]:
-                sp = "Left" if "Left" in module_id else "Right"
-                slots_hl.addWidget(
-                    self._create_joint_slots_group("Main Joints", [("Clavicle", f"{sp}Shoulder")], module_id))
-            elif module_id in ["Left Arm", "Right Arm"]:
-                side = "l" if "Left" in module_id else "r"
-                sp = "Left" if "Left" in module_id else "Right"
-
-                main_slots = [
-                    ("Arm (Upper)", f"{sp}Arm"),
-                    ("Forearm (Lower)", f"{sp}ForeArm"),
-                    ("Hand", f"{sp}Hand")
-                ]
-                upper_twist = [
-                    ("Arm Roll", f"{sp}ArmRoll"),
-                    ("Leaf 1", f"Leaf{sp}ArmRoll1"),
-                    ("Leaf 2", f"Leaf{sp}ArmRoll2"),
-                    ("Leaf 3", f"Leaf{sp}ArmRoll3")
-                ]
-                lower_twist = [
-                    ("Forearm Roll", f"{sp}ForeArmRoll"),
-                    ("Leaf 1", f"Leaf{sp}ForearmRoll1"),
-                    ("Leaf 2", f"Leaf{sp}ForearmRoll2"),
-                    ("Leaf 3", f"Leaf{sp}ForearmRoll3")
-                ]
-
-                slots_hl.addWidget(self._create_joint_slots_group("Main Joints", main_slots, module_id))
-                slots_hl.addWidget(self._create_joint_slots_group("Twist Upper", upper_twist, module_id))
-                slots_hl.addWidget(self._create_joint_slots_group("Twist Lower", lower_twist, module_id))
-
-                # Add space switch targets box
-                sw_group = QtWidgets.QGroupBox("Space Switch Options")
-                sw_lay = QtWidgets.QFormLayout(sw_group)
-                sw_lay.setContentsMargins(5, 5, 5, 5)
-                sw_lay.setSpacing(3)
-
-                sw_lay.addRow("PV Space Targets:", self._create_space_switch_edit_row(f"{side}_lowerarm_pv_ctrl",
-                                                                                      ["pelvis_ctrl", "origin_ctrl",
-                                                                                       f"{side}_clavicle_ctrl",
-                                                                                       f"{side}_arm_pv_handClav_space"],
-                                                                                      module_id))
-                sw_lay.addRow("FK Space Targets:", self._create_space_switch_edit_row(f"{side}_upperarm_fk_ctrl",
-                                                                                      [f"{side}_clavicle_ctrl",
-                                                                                       "pelvis_ctrl", "origin_ctrl"],
-                                                                                      module_id))
-                sw_lay.addRow("IK Space Targets:", self._create_space_switch_edit_row(f"{side}_hand_ik_ctrl",
-                                                                                      [f"{side}_clavicle_ctrl",
-                                                                                       "spine5_Tip_ctrl", "pelvis_ctrl",
-                                                                                       "origin_ctrl"], module_id))
-                e_vl.addWidget(sw_group)
-
-            elif module_id in ["Left Leg", "Right Leg"]:
-                side = "l" if "Left" in module_id else "r"
-                sp = "Left" if "Left" in module_id else "Right"
-
-                main_slots = [
-                    ("UpLeg", f"{sp}UpLeg"),
-                    ("Leg", f"{sp}Leg"),
-                    ("Foot", f"{sp}Foot"),
-                    ("Toe Base", f"{sp}ToeBase")
-                ]
-                upper_twist = [
-                    ("UpLeg Roll", f"{sp}UpLegRoll"),
-                    ("Leaf 1", f"Leaf{sp}UpLegRoll1"),
-                    ("Leaf 2", f"Leaf{sp}UpLegRoll2"),
-                    ("Leaf 3", f"Leaf{sp}UpLegRoll3")
-                ]
-                lower_twist = [
-                    ("Leg Roll", f"{sp}LegRoll"),
-                    ("Leaf 1", f"Leaf{sp}LegRoll1"),
-                    ("Leaf 2", f"Leaf{sp}LegRoll2")
-                ]
-
-                slots_hl.addWidget(self._create_joint_slots_group("Main Joints", main_slots, module_id))
-                slots_hl.addWidget(self._create_joint_slots_group("Twist Upper", upper_twist, module_id))
-                slots_hl.addWidget(self._create_joint_slots_group("Twist Lower", lower_twist, module_id))
-
-                # Add space switch targets box
-                sw_group = QtWidgets.QGroupBox("Space Switch Options")
-                sw_lay = QtWidgets.QFormLayout(sw_group)
-                sw_lay.setContentsMargins(5, 5, 5, 5)
-                sw_lay.setSpacing(3)
-
-                sw_lay.addRow("PV Space Targets:", self._create_space_switch_edit_row(f"{side}_knee_pv_ctrl",
-                                                                                      ["pelvis_ctrl",
-                                                                                       f"{side}_ankle_ik_ctrl",
-                                                                                       "origin_ctrl",
-                                                                                       f"{side}_leg_pv_footHip_space"],
-                                                                                      module_id))
-                sw_lay.addRow("FK Space Targets:", self._create_space_switch_edit_row(f"{side}_thigh_fk_ctrl",
-                                                                                      ["pelvis_ctrl", "origin_ctrl"],
-                                                                                      module_id))
-                sw_lay.addRow("IK Space Targets:", self._create_space_switch_edit_row(f"{side}_ankle_ik_ctrl",
-                                                                                      ["pelvis_ctrl", "origin_ctrl"],
-                                                                                      module_id))
-                e_vl.addWidget(sw_group)
-        else:
-            # Face module assignment lists
-            lists_hl = QtWidgets.QHBoxLayout()
-            e_vl.addLayout(lists_hl)
-
-            if module_id == "Brows (Left)":
-                lists_hl.addWidget(self._create_face_list_block("Left Brow Joints", ("LeftBrow", "joints")))
-            elif module_id == "Brows (Right)":
-                lists_hl.addWidget(self._create_face_list_block("Right Brow Joints", ("RightBrow", "joints")))
-            elif module_id == "Eyelids (Left)":
-                lists_hl.addWidget(self._create_face_list_block("Left Inner Eyelid", ("LeftEyelid", "inner", "joint")))
-                lists_hl.addWidget(self._create_face_list_block("Left Outer Eyelid", ("LeftEyelid", "outer", "joint")))
-                lists_hl.addWidget(self._create_face_list_block("Left Eyelids (Ordered)", ("LeftEyelid", "joints")))
-            elif module_id == "Eyelids (Right)":
-                lists_hl.addWidget(
-                    self._create_face_list_block("Right Inner Eyelid", ("RightEyelid", "inner", "joint")))
-                lists_hl.addWidget(
-                    self._create_face_list_block("Right Outer Eyelid", ("RightEyelid", "outer", "joint")))
-                lists_hl.addWidget(self._create_face_list_block("Right Eyelids (Ordered)", ("RightEyelid", "joints")))
-            elif module_id == "Mouth & Lips":
-                lists_hl.addWidget(self._create_face_list_block("Lip Joints (Ordered)", ("LipChain", "joints")))
-            elif module_id == "Eyes Aim":
-                lists_hl.addWidget(self._create_face_list_block("Left Eye", ("LeftEye", "joint")))
-                lists_hl.addWidget(self._create_face_list_block("Right Eye", ("RightEye", "joint")))
-            elif module_id == "Tongue":
-                lists_hl.addWidget(self._create_face_list_block("Tongue Joints", ("TongueChain", "joints")))
-            elif module_id == "Teeth":
-                lists_hl.addWidget(self._create_face_list_block("Upper Teeth", ("UpperTeeth", "joint")))
-                lists_hl.addWidget(self._create_face_list_block("Lower Teeth", ("LowerTeeth", "joint")))
-            elif module_id == "Other Face Joints":
-                lists_hl.addWidget(self._create_face_list_block("Other Face Joints", ("OtherFaceJoints", "joints")))
-
-        vl.addWidget(edit_view)
-
-        self._module_detail_widgets[module_id] = {
-            "container": container,
-            "built_view": built_view,
-            "edit_view": edit_view,
-            "status_lbl": status_lbl,
-            "parent_btn": parent_btn,
-            "jaw_ctrl_btn": jaw_ctrl_btn,
-            "jaw_jnt_btn": jaw_jnt_btn,
-            "mapped_joints_lbl": mapped_joints_lbl,
-            "spaces_container": spaces_container,
-            "parent_edit": parent_edit,
-            "jaw_ctrl_edit": jaw_ctrl_edit,
-            "jaw_jnt_edit": jaw_jnt_edit,
-        }
-        return container
-
-    def _refresh_module_detail_widget(self, module_id):
-        """Query live scene state and update the detail widget for one module."""
-        module_widgets = self._module_detail_widgets.get(module_id)
-        if not module_widgets:
-            return
-
-        metadata = create_rig.load_module_metadata(module_id) or {}
-        was_built = metadata.get("built", False)
-
-        main_control = self._get_first_existing_ctrl(module_id, metadata)
-        module_exists = self._module_exists(module_id, was_built, main_control)
-
-        self._set_module_view_state(module_widgets, module_exists)
-
-        if not module_exists:
-            self._refresh_module_edit_fields(module_id, module_widgets, metadata)
-
-        self._refresh_create_remove_buttons(module_id, module_exists)
-        self._refresh_module_status_label(module_widgets["status_lbl"], was_built, main_control)
-        self._refresh_parent_button(module_widgets["parent_btn"], was_built, main_control)
-        self._refresh_jaw_buttons(module_id, module_widgets, metadata, main_control)
-        self._refresh_mapped_joints_label(module_id, module_widgets, metadata)
-        self._refresh_spaces_and_connections(module_id, module_widgets, main_control)
-
-    def _module_exists(self, module_id, was_built, main_control):
-        if main_control:
-            return True
-
-        # Other Face Joints may not have one obvious main control.
-        if module_id == "Other Face Joints" and was_built:
-            return True
-
-        return False
-
-    def _set_module_view_state(self, module_widgets, module_exists):
-        module_widgets["built_view"].setVisible(module_exists)
-        module_widgets["edit_view"].setVisible(not module_exists)
-
-    def _refresh_module_edit_fields(self, module_id, module_widgets, metadata):
-        self._populate_fields_from_metadata(module_id, metadata)
-
-        body_modules = {
-            "Root / Origin",
-            "Pelvis & Hips",
-            "Spine",
-            "Left Clavicle",
-            "Right Clavicle",
-            "Neck",
-            "Head",
-            "Left Arm",
-            "Right Arm",
-            "Left Leg",
-            "Right Leg",
-        }
-
-        parent_edit = module_widgets.get("parent_edit")
-        if parent_edit and not parent_edit.text().strip():
-            default_parent = (
-                self.body_parent_field.text().strip()
-                if module_id in body_modules
-                else self.module_parent_field.text().strip()
-            )
-            parent_edit.setText(default_parent)
-
-        jaw_ctrl_edit = module_widgets.get("jaw_ctrl_edit")
-        if jaw_ctrl_edit and not jaw_ctrl_edit.text().strip():
-            jaw_ctrl_edit.setText(self.module_jaw_ctrl_field.text().strip())
-
-        jaw_jnt_edit = module_widgets.get("jaw_jnt_edit")
-        if jaw_jnt_edit and not jaw_jnt_edit.text().strip():
-            jaw_jnt_edit.setText(self.module_jaw_jnt_field.text().strip())
-
-        for slot_key, slot_widget in self._slot_edit_widgets.items():
-            slot_widget.setText(self.fields.get(slot_key, ""))
-
-    def _refresh_create_remove_buttons(self, module_id, module_exists):
-        create_button = self.module_create_buttons.get(module_id)
-        remove_button = self.module_remove_buttons.get(module_id)
-
-        if create_button:
-            create_button.setEnabled(not module_exists)
-
-            if module_exists:
-                create_button.setStyleSheet(
-                    "background-color: #1e3a20; color: #557755; font-weight: bold; "
-                    "border: 1px solid #335533;"
-                )
-                create_button.setToolTip("Module already exists in scene. Remove it first to rebuild.")
-            else:
-                create_button.setStyleSheet(
-                    "background-color: #2e6930; color: white; font-weight: bold;"
-                )
-                create_button.setToolTip("Build this module setup.")
-
-        if remove_button:
-            remove_button.setEnabled(module_exists)
-
-            if module_exists:
-                remove_button.setStyleSheet(
-                    "background-color: #7d2a2a; color: white; font-weight: bold;"
-                )
-                remove_button.setToolTip("Remove this module setup.")
-            else:
-                remove_button.setStyleSheet(
-                    "background-color: #3a1e1e; color: #775555; font-weight: bold; "
-                    "border: 1px solid #553333;"
-                )
-                remove_button.setToolTip("Module does not exist in scene — nothing to remove.")
-
-    def _refresh_module_status_label(self, status_label, was_built, main_control):
-        if main_control:
-            status_label.setText("●")
-            status_label.setStyleSheet("color: #55cc66; font-size: 10pt;")
-        elif was_built:
-            status_label.setText("⚠")
-            status_label.setStyleSheet("color: #cc9933; font-size: 10pt;")
-        else:
-            status_label.setText("○")
-            status_label.setStyleSheet("color: #555555; font-size: 10pt;")
-
-    def _refresh_parent_button(self, parent_button, was_built, main_control):
-        if not main_control:
-            parent_button.setText("not in scene" if was_built else "—")
-            parent_button.setEnabled(False)
-            parent_button.setStyleSheet(
-                "color: #666666; font-size: 8pt; font-style: italic; "
-                "border: none; padding: 0 2px;"
-            )
-            return
-
-        parent_node = self._get_ctrl_scene_parent(main_control)
-        if not parent_node:
-            parent_button.setText("—")
-            parent_button.setEnabled(False)
-            parent_button.setStyleSheet(
-                "color: #777777; font-size: 8pt; border: none; padding: 0 2px;"
-            )
-            return
-
-        exists = cmds.objExists(parent_node)
-        color = "#6699cc" if exists else "#cc6666"
-
-        parent_button.setText(parent_node)
-        parent_button.setEnabled(True)
-        parent_button.setStyleSheet(
-            f"color: {color}; font-size: 8pt; border: none; padding: 0 2px; "
-            f"text-decoration: underline; text-align: left;"
-        )
-
-        self._safe_reconnect_button(parent_button, lambda: self._select_node(parent_node))
-
-    def _refresh_jaw_buttons(self, module_id, module_widgets, metadata, main_control):
-        face_modules = {"Mouth & Lips", "Teeth", "Tongue", "Other Face Joints"}
-
-        if not main_control or module_id not in face_modules:
-            return
-
-        self._set_scene_node_button(
-            module_widgets.get("jaw_ctrl_btn"),
-            metadata.get("jaw_ctrl"),
-            missing_text="—",
-            valid_color="#6699cc",
-        )
-
-        self._set_scene_node_button(
-            module_widgets.get("jaw_jnt_btn"),
-            metadata.get("jaw_jnt"),
-            missing_text="—",
-            valid_color="#6699cc",
-        )
-
-    def _refresh_mapped_joints_label(self, module_id, module_widgets, metadata):
-        joint_names = metadata.get("joints", [])
-        upper_twist_joints = []
-        lower_twist_joints = []
-
-        if "Arm" in module_id:
-            upper_twist_joints = metadata.get("twist_upper", [])
-            lower_twist_joints = metadata.get("twist_lower", [])
-        elif "Leg" in module_id:
-            upper_twist_joints = metadata.get("twist_thigh", [])
-            lower_twist_joints = metadata.get("twist_knee", [])
-
-        mapped_lines = []
-
-        if joint_names:
-            mapped_lines.append(f"Joints: {self._short_node_list(joint_names)}")
-
-        if upper_twist_joints:
-            mapped_lines.append(f"Upper Twist: {self._short_node_list(upper_twist_joints)}")
-
-        if lower_twist_joints:
-            mapped_lines.append(f"Lower Twist: {self._short_node_list(lower_twist_joints)}")
-
-        module_widgets["mapped_joints_lbl"].setText("\r\n".join(mapped_lines) if mapped_lines else "—")
-
-    def _refresh_spaces_and_connections(self, module_id, module_widgets, main_control):
-        spaces_container = module_widgets["spaces_container"]
-        spaces_layout = spaces_container.layout()
-
-        self._clear_widget_layout(spaces_layout)
-
-        controls_to_check = self._get_module_space_controls(module_id, main_control)
-
-        has_added_section = False
-
-        for control_name, control_label in controls_to_check:
-            if not cmds.objExists(control_name):
-                continue
-
-            space_targets = self._get_space_targets(control_name)
-            if not space_targets:
-                continue
-
-            self._add_spaces_section(
-                spaces_layout,
-                control_label,
-                space_targets,
-                add_separator=has_added_section,
-            )
-            has_added_section = True
-
-        if main_control:
-            driven_by_nodes = self._get_incoming_connections(main_control)
-            if driven_by_nodes:
-                self._add_driven_by_section(
-                    spaces_layout,
-                    driven_by_nodes,
-                    add_separator=has_added_section,
-                )
-
-    def _get_module_space_controls(self, module_id, main_control):
-        metadata = create_rig.load_module_metadata(module_id) or {}
-        stored_controls = [
-            ctrl for ctrl in metadata.get("controls", [])
-            if ctrl and cmds.objExists(ctrl) and cmds.attributeQuery("space", node=ctrl, exists=True)
-        ]
-        if stored_controls:
-            return [(ctrl, self._space_control_label(ctrl)) for ctrl in stored_controls]
-
-        if "Arm" in module_id:
-            side_prefix = "l" if "Left" in module_id else "r"
-            return [
-                (f"{side_prefix}_upperarm_fk_ctrl", "FK"),
-                (f"{side_prefix}_hand_ik_ctrl", "IK"),
-                (f"{side_prefix}_lowerarm_pv_ctrl", "PV"),
-            ]
-
-        if "Leg" in module_id:
-            side_prefix = "l" if "Left" in module_id else "r"
-            return [
-                (f"{side_prefix}_thigh_fk_ctrl", "FK"),
-                (f"{side_prefix}_ankle_ik_ctrl", "IK"),
-                (f"{side_prefix}_knee_pv_ctrl", "PV"),
-            ]
-
-        return [(main_control, "")] if main_control else []
-
-    def _space_control_label(self, ctrl_name):
-        lower_name = ctrl_name.lower()
-        if "_fk_ctrl" in lower_name:
-            return "FK"
-        if "_ik_ctrl" in lower_name:
-            return "IK"
-        if "_pv_ctrl" in lower_name:
-            return "PV"
-        return ctrl_name
-
-    def _add_spaces_section(self, layout, control_label, space_targets, add_separator=False):
-        if add_separator:
-            separator = QtWidgets.QLabel("  ")
-        else:
-            separator = QtWidgets.QLabel("|")
-            separator.setStyleSheet("color: #444444; font-size: 8pt;")
-
-        layout.addWidget(separator)
-
-        header_text = f"{control_label} Spaces →" if control_label else "Spaces →"
-        header_label = QtWidgets.QLabel(header_text)
-        header_label.setStyleSheet("color: #999999; font-weight: bold; font-size: 8pt;")
-        layout.addWidget(header_label)
-
-        for option_name, target_node in space_targets:
-            target_button = QtWidgets.QPushButton(option_name)
-            target_button.setFlat(True)
-
-            target_exists = target_node and cmds.objExists(target_node)
-            color = "#aa88cc" if target_exists else "#cc6666"
-
-            target_button.setStyleSheet(
-                f"color: {color}; font-size: 8pt; border: none; padding: 0 2px; "
-                f"text-decoration: underline;"
-            )
-            target_button.setCursor(QtCore.Qt.PointingHandCursor)
-
-            if target_exists:
-                target_button.setToolTip(
-                    f"Click to select the space switch target '{target_node}' in the Maya scene."
-                )
-                target_button.clicked.connect(
-                    lambda checked=False, node=target_node: self._select_node(node)
-                )
-            else:
-                target_button.setToolTip(f"Target node '{target_node}' does not exist in the scene.")
-                target_button.setEnabled(False)
-
-            layout.addWidget(target_button)
-
-    def _add_driven_by_section(self, layout, driven_by_nodes, add_separator=False):
-        if add_separator:
-            separator = QtWidgets.QLabel("|")
-            separator.setStyleSheet("color: #444444; font-size: 8pt;")
-            layout.addWidget(separator)
-
-        header_label = QtWidgets.QLabel("Driven by →")
-        header_label.setStyleSheet("color: #999999; font-weight: bold; font-size: 8pt;")
-        layout.addWidget(header_label)
-
-        for node_name in driven_by_nodes[:3]:
-            node_button = QtWidgets.QPushButton(node_name)
-            node_button.setFlat(True)
-
-            node_exists = cmds.objExists(node_name)
-            color = "#cc8844" if node_exists else "#cc6666"
-
-            node_button.setStyleSheet(
-                f"color: {color}; font-size: 8pt; border: none; padding: 0 2px; "
-                f"text-decoration: underline;"
-            )
-            node_button.setCursor(QtCore.Qt.PointingHandCursor)
-            node_button.setToolTip(f"Click to select the driving node '{node_name}' in the Maya scene.")
-
-            if node_exists:
-                node_button.clicked.connect(
-                    lambda checked=False, node=node_name: self._select_node(node)
-                )
-            else:
-                node_button.setEnabled(False)
-
-            layout.addWidget(node_button)
-
-    def _set_scene_node_button(self, button, node_name, missing_text="—", valid_color="#6699cc"):
-        if not button:
-            return
-
-        if not node_name:
-            button.setText(missing_text)
-            button.setEnabled(False)
-            button.setStyleSheet("color: #777777; font-size: 8pt; border: none;")
-            return
-
-        node_exists = cmds.objExists(node_name)
-        color = valid_color if node_exists else "#cc6666"
-
-        button.setText(node_name)
-        button.setEnabled(node_exists)
-        button.setStyleSheet(
-            f"color: {color}; font-size: 8pt; border: none; "
-            f"text-decoration: underline; text-align: left;"
-        )
-
-        if node_exists:
-            self._safe_reconnect_button(button, lambda: self._select_node(node_name))
-
-    def _safe_reconnect_button(self, button, callback):
-        try:
-            button.clicked.disconnect()
-        except RuntimeError:
-            pass
-        except TypeError:
-            pass
-
-        button.clicked.connect(lambda checked=False: callback())
-
-    def _short_node_list(self, node_names):
-        return ", ".join(node.split("|")[-1] for node in node_names if node)
-
-    def _refresh_all_module_details(self):
-        """Refresh the detail widget for every registered module."""
-        for module_id in list(self._module_detail_widgets.keys()):
-            try:
-                self._refresh_module_detail_widget(module_id)
-            except Exception as e:
-                cmds.warning(f"[HIK UI] Could not refresh detail for '{module_id}': {e}")
-        self._refresh_additional_systems()
-        self._install_missing_tooltips()
-
-    def _refresh_additional_systems(self):
-        """Render registered and external additions below the body modules."""
-        layout = self._additional_systems_layout
-        if layout is None:
-            return
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
-
-        systems = []
-        try:
-            for record in create_rig.get_dynamic_rig_modules():
-                parent_ref = (record.get("build_spec") or {}).get("parent") or {}
-                parent_name = (
-                    parent_ref.get("name", "")
-                    if isinstance(parent_ref, dict)
-                    else str(parent_ref)
-                )
-                inspection = create_rig.inspect_dynamic_rig_module(record)
-                systems.append({
-                    "system_id": record.get("module_id"),
-                    "label": record.get("module_id") or "Unnamed Module",
-                    "kind": (record.get("module_type") or "Module").replace("_", " ").title(),
-                    "state": "built" if record.get("built") else "recipe saved",
-                    "root": "",
-                    "parent": parent_name,
-                    "managed": True,
-                    "node_count": inspection["node_count"],
-                    "constraints": inspection["constraints"],
-                    "connections": inspection["connections"],
-                })
-            systems.extend(create_rig.get_embedded_secondary_arm_systems())
-            systems.extend(create_rig.get_external_rig_systems(discover_live=True))
-        except Exception as exc:
-            cmds.warning("[HIK UI] Could not refresh additional rig systems: {}".format(exc))
-
-        if not systems:
-            empty = QtWidgets.QLabel("No additional systems detected")
-            empty.setStyleSheet("color: #777777; font-style: italic;")
-            layout.addWidget(empty)
-            return
-
-        for system in systems:
-            system_container = QtWidgets.QWidget()
-            system_layout = QtWidgets.QVBoxLayout(system_container)
-            system_layout.setContentsMargins(0, 0, 0, 0)
-            system_layout.setSpacing(2)
-            row = QtWidgets.QWidget()
-            row_layout = QtWidgets.QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(7)
-
-            toggle_btn = QtWidgets.QToolButton()
-            toggle_btn.setText("▶")
-            toggle_btn.setFixedSize(16, 16)
-            toggle_btn.setToolTip("Expand or collapse the {} system details.".format(
-                system.get("label", "additional")
-            ))
-            toggle_btn.setStyleSheet("border: none; color: #aaaaaa;")
-
-            select_btn = QtWidgets.QPushButton("⌖")
-            select_btn.setFixedSize(20, 20)
-            root = system.get("root", "")
-            select_btn.setEnabled(bool(root and cmds.objExists(root)))
-            root_label = system.get("root_label") or root or system.get("label", "system")
-            select_btn.setToolTip("Select {}".format(root_label))
-            if root:
-                select_btn.clicked.connect(
-                    lambda checked=False, node=root: self._select_node(node)
-                )
-
-            state = system.get("state", "")
-            status = QtWidgets.QLabel("●")
-            status.setFixedWidth(12)
-            status.setStyleSheet(
-                "color: {}; font-size: 10pt;".format(
-                    "#43b35b" if state in {"built", "attached"} else
-                    "#d6a83c" if state in {"preserved", "recipe saved"} else
-                    "#777777"
-                )
-            )
-            name = QtWidgets.QLabel("<b>{}</b>".format(system.get("label", "System")))
-            kind = QtWidgets.QLabel(system.get("kind", ""))
-            kind.setMinimumWidth(80)
-            kind.setStyleSheet("color: #aaaaaa;")
-            parent = system.get("parent") or "World"
-            details = QtWidgets.QLabel("{}".format(state))
-            details.setStyleSheet("color: #888888;")
-            parent_btn = QtWidgets.QPushButton("Parent: {}".format(parent))
-            parent_btn.setFlat(True)
-            parent_btn.setToolTip(
-                "Select parent control {}".format(parent)
-                if parent != "World" else "This system is parented to world."
-            )
-            parent_btn.setStyleSheet("border: none; color: #9ecbff; text-align: left;")
-            parent_btn.setEnabled(bool(parent != "World" and cmds.objExists(parent)))
-            if parent_btn.isEnabled():
-                parent_btn.clicked.connect(
-                    lambda checked=False, node=parent: self._select_node(node)
-                )
-
-            read_only = bool(system.get("read_only"))
-            add_btn = QtWidgets.QPushButton("Add")
-            add_btn.setFixedWidth(58)
-            add_btn.setStyleSheet("background-color: #2e6930; color: white; font-weight: bold;")
-            add_btn.setEnabled(not read_only and state in {"preserved", "recipe saved"})
-            add_btn.setVisible(not read_only)
-            add_btn.setToolTip(
-                "This built-in system is part of the core rig; use its controls directly."
-                if read_only else "Attach or build this additional system."
-            )
-            remove_btn = QtWidgets.QPushButton("Remove")
-            remove_btn.setFixedWidth(64)
-            remove_btn.setStyleSheet("background-color: #7d2a2a; color: white; font-weight: bold;")
-            remove_btn.setEnabled(not read_only and state in {"attached", "built"})
-            remove_btn.setVisible(not read_only)
-            remove_btn.setToolTip(
-                "This built-in system is part of the core rig and cannot be detached here."
-                if read_only else "Detach or remove this additional system."
-            )
-            system_id = system.get("system_id", "")
-            managed = bool(system.get("managed"))
-            add_btn.clicked.connect(
-                lambda checked=False, sid=system_id, is_managed=managed:
-                self._set_additional_system_active(sid, is_managed, True)
-            )
-            remove_btn.clicked.connect(
-                lambda checked=False, sid=system_id, is_managed=managed:
-                self._set_additional_system_active(sid, is_managed, False)
-            )
-
-            row_layout.addWidget(toggle_btn)
-            row_layout.addWidget(select_btn)
-            row_layout.addWidget(status)
-            row_layout.addWidget(name)
-            row_layout.addStretch(1)
-            row_layout.addWidget(kind)
-            row_layout.addWidget(details)
-            row_layout.addWidget(parent_btn)
-            row_layout.addWidget(add_btn)
-            row_layout.addWidget(remove_btn)
-            system_layout.addWidget(row)
-
-            detail_view = QtWidgets.QPlainTextEdit()
-            detail_view.setReadOnly(True)
-            detail_view.setMaximumHeight(150)
-            detail_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
-            constraints = system.get("constraints", [])
-            connections = system.get("connections", [])
-            lines = [
-                "Root: {}".format(root_label or "Generated from saved recipe"),
-                "Parent: {}".format(parent),
-                "Nodes: {}".format(system.get("node_count", "managed by recipe")),
-            ]
-            if not system.get("inventory_only"):
-                lines.append("Constraints ({}):".format(len(constraints)))
-                lines.extend("  " + item for item in constraints)
-                lines.append("Connections ({}):".format(len(connections)))
-                lines.extend("  " + item for item in connections)
-            detail_view.setPlainText("\r\n".join(lines))
-            detail_view.hide()
-            toggle_btn.clicked.connect(
-                lambda checked=False, view=detail_view, button=toggle_btn:
-                (view.setVisible(not view.isVisible()),
-                 button.setText("▼" if view.isVisible() else "▶"))
-            )
-            system_layout.addWidget(detail_view)
-            layout.addWidget(system_container)
-
-    def _set_additional_system_active(self, system_id, managed, active):
-        """Add/remove an extra system, preserving its recipe or live graph."""
-        action = "Add" if active else "Remove"
-        try:
-            if managed:
-                create_rig.set_dynamic_rig_module_active(system_id, active)
-            else:
-                root = str(system_id or "").split("external:", 1)[-1]
-                create_rig.set_external_rig_system_active(root, active)
-            self._notify_operation(
-                "{} Additional System".format(action),
-                "{} completed for {}.".format(action, system_id),
-                "success",
-            )
-        except Exception as exc:
-            self._notify_operation(
-                "{} Additional System Failed".format(action), str(exc), "error"
-            )
-            cmds.warning(
-                "[HIK UI] {} failed for '{}': {}".format(action, system_id, exc)
-            )
-        self._refresh_additional_systems()
-
-    def _get_registered_module_ids(self):
-        module_ids = []
-        module_ids.extend(self._module_detail_widgets.keys())
-        module_ids.extend(self.module_create_buttons.keys())
-        module_ids.extend(self.module_remove_buttons.keys())
-        return list(dict.fromkeys(module_ids))
-
-    def _populate_fields_from_metadata(self, module_id, metadata):
-        if not metadata:
-            return
-
-        module_widgets = self._module_detail_widgets.get(module_id)
-
-        def set_hik_field_if_empty(field_name, joint_name):
-            if field_name in self.fields and not self.fields[field_name]:
-                self.fields[field_name] = joint_name
-
-        def set_line_edit_if_empty(widget_key, value):
-            if not module_widgets:
-                return
-
-            line_edit = module_widgets.get(widget_key)
-            if line_edit and value and not line_edit.text().strip():
-                line_edit.setText(value)
-
-        def populate_chain_slots(slot_names, joint_names):
-            for slot_name, joint_name in zip(slot_names, joint_names):
-                set_hik_field_if_empty(slot_name, joint_name)
-
-        def populate_numbered_slots(base_slot_name, joint_names):
-            for index, joint_name in enumerate(joint_names):
-                slot_name = base_slot_name if index == 0 else f"{base_slot_name}{index}"
-                set_hik_field_if_empty(slot_name, joint_name)
-
-        def populate_roll_slots(first_roll_slot, leaf_roll_prefix, roll_joints):
-            if not roll_joints:
-                return
-
-            set_hik_field_if_empty(first_roll_slot, roll_joints[0])
-
-            for index, joint_name in enumerate(roll_joints[1:], start=1):
-                set_hik_field_if_empty(f"{leaf_roll_prefix}{index}", joint_name)
-
-        parent_control = metadata.get("parent")
-        if parent_control and cmds.objExists(parent_control):
-            set_line_edit_if_empty("parent_edit", parent_control)
-
-        if module_id in {"Mouth & Lips", "Teeth", "Tongue", "Other Face Joints"}:
-            set_line_edit_if_empty("jaw_ctrl_edit", metadata.get("jaw_ctrl"))
-            set_line_edit_if_empty("jaw_jnt_edit", metadata.get("jaw_jnt"))
-
-        joint_names = metadata.get("joints", [])
-
-        if module_id == "Root / Origin":
-            populate_chain_slots(["Reference"], joint_names)
-
-        elif module_id == "Pelvis & Hips":
-            populate_chain_slots(["Hips", "HipSwing"], joint_names)
-
-        elif module_id == "Spine":
-            populate_numbered_slots("Spine", joint_names)
-
-        elif module_id == "Neck":
-            populate_numbered_slots("Neck", joint_names)
-
-        elif module_id == "Head":
-            populate_chain_slots(["Head"], joint_names)
-
-        elif "Clavicle" in module_id:
-            side_label = "Left" if "Left" in module_id else "Right"
-            populate_chain_slots([f"{side_label}Shoulder"], joint_names)
-
-        elif "Arm" in module_id:
-            side_label = "Left" if "Left" in module_id else "Right"
-
-            populate_chain_slots(
-                [f"{side_label}Arm", f"{side_label}ForeArm", f"{side_label}Hand"],
-                joint_names
-            )
-
-            populate_roll_slots(
-                f"{side_label}ArmRoll",
-                f"Leaf{side_label}ArmRoll",
-                metadata.get("twist_upper", [])
-            )
-
-            populate_roll_slots(
-                f"{side_label}ForeArmRoll",
-                f"Leaf{side_label}ForearmRoll",
-                metadata.get("twist_lower", [])
-            )
-
-        elif "Leg" in module_id:
-            side_label = "Left" if "Left" in module_id else "Right"
-
-            populate_chain_slots(
-                [f"{side_label}UpLeg", f"{side_label}Leg", f"{side_label}Foot", f"{side_label}ToeBase"],
-                joint_names
-            )
-
-            populate_roll_slots(
-                f"{side_label}UpLegRoll",
-                f"Leaf{side_label}UpLegRoll",
-                metadata.get("twist_thigh", [])
-            )
-
-            populate_roll_slots(
-                f"{side_label}LegRoll",
-                f"Leaf{side_label}LegRoll",
-                metadata.get("twist_knee", [])
-            )
-
-    def _get_first_existing_ctrl(self, module_id, meta=None):
-        """Return the first scene-existing control for a module (candidates + metadata fallback)."""
-        candidates = []
-        if meta:
-            candidates.extend(meta.get("controls", []))
-        candidates.extend(self._MODULE_CTRL_CANDIDATES.get(module_id, []))
-        if meta:
-            for jnt in meta.get("joints", []):
-                if jnt:
-                    candidates.append(jnt + "_ctrl")
-                    candidates.append(jnt + "_fk_ctrl")
-        # Fallback to active UI mappings if metadata doesn't have joints (useful for face modules)
-        if not meta or not meta.get("joints"):
-            face_joints = self._get_face_module_joints(module_id)
-            for jnt in face_joints:
-                if jnt:
-                    candidates.append(jnt + "_ctrl")
-                    candidates.append(jnt + "_fk_ctrl")
-        for c in candidates:
-            if c and cmds.objExists(c):
-                return c
-        return None
-
-    def _select_module_root(self, module_name):
-        """Select the first existing control for a module."""
-        ctrl = self._get_first_existing_ctrl(module_name)
-        if ctrl and cmds.objExists(ctrl):
-            cmds.select(ctrl, replace=True)
-        else:
-            cmds.warning(f"Root control for module '{module_name}' not found. Is the module built?")
-
-    def _get_ctrl_scene_parent(self, ctrl):
-        """Traverse up the DAG hierarchy to find the first ancestor ending with '_ctrl'."""
-        if not ctrl or not cmds.objExists(ctrl):
-            return None
-        curr = ctrl
-        while True:
-            parents = cmds.listRelatives(curr, parent=True, fullPath=False)
-            if not parents:
-                break
-            curr = parents[0]
-            if curr.endswith("_ctrl"):
-                return curr
-        return None
-
-    def _get_space_targets(self, ctrl):
-        """Return the list of (display_name, actual_node_name) space switch option names for *ctrl*, if any."""
-        if not cmds.objExists(ctrl):
-            return []
-
-        # 1. Collect orientConstraint, parentConstraint, pointConstraint on ctrl, parent, grandparent
-        nodes_to_check = [ctrl]
-        curr = ctrl
-        for _ in range(2):
-            if cmds.objExists(curr):
-                parents = cmds.listRelatives(curr, parent=True) or []
-                if parents:
-                    nodes_to_check.append(parents[0])
-                    curr = parents[0]
-                else:
-                    break
-
-        con_nodes = []
-        for node in nodes_to_check:
-            con_nodes.extend(
-                cmds.listRelatives(node, type=["orientConstraint", "parentConstraint", "pointConstraint"]) or [])
-            # Also check for duplicate target constraints (e.g. _spaceTarget parent group)
-            parents = cmds.listRelatives(node, parent=True) or []
-            for p in parents:
-                if p.endswith("_spaceTarget"):
-                    con_nodes.extend(
-                        cmds.listRelatives(p, type=["orientConstraint", "parentConstraint", "pointConstraint"]) or [])
-
-        con_nodes = list(dict.fromkeys(con_nodes))
-        actual_targets = []
-        for con in con_nodes:
-            try:
-                ct = cmds.nodeType(con)
-                if "orient" in ct:
-                    t = cmds.orientConstraint(con, q=True, targetList=True) or []
-                elif "parent" in ct:
-                    t = cmds.parentConstraint(con, q=True, targetList=True) or []
-                else:
-                    t = cmds.pointConstraint(con, q=True, targetList=True) or []
-                actual_targets.extend(t)
-            except Exception:
-                pass
-        actual_targets = list(dict.fromkeys(actual_targets))
-
-        # Helper to resolve _spaceTarget back to original control
-        def resolve_target(target_node):
-            if target_node and target_node.endswith("_spaceTarget"):
-                parents = cmds.listRelatives(target_node, parent=True) or []
-                if parents:
-                    return parents[0]
-            return target_node
-
-        resolved_targets = [resolve_target(t) for t in actual_targets]
-
-        # 2. Enum 'space' attribute on the ctrl itself
-        if cmds.attributeQuery("space", node=ctrl, exists=True):
-            try:
-                enum_str = cmds.attributeQuery("space", node=ctrl, listEnum=True)
-                if enum_str:
-                    options = [e.strip() for e in enum_str[0].split(":") if e.strip()]
-                    result = []
-                    for idx, opt in enumerate(options):
-                        target_node = resolved_targets[idx] if idx < len(resolved_targets) else None
-                        result.append((opt, target_node))
-                    return result
-            except Exception:
-                pass
-
-        # Only return spaces if there is a 'space' attribute defining them.
-        return []
-
-    def _get_incoming_connections(self, ctrl):
-        """Return external nodes driving *ctrl* via connections or constraints (excluding its own pad/sdk chain)."""
-        if not cmds.objExists(ctrl):
-            return []
-
-        # Collect ctrl, parent, and grandparent
-        nodes_to_check = [ctrl]
-        curr = ctrl
-        for _ in range(2):
-            if cmds.objExists(curr):
-                parents = cmds.listRelatives(curr, parent=True) or []
-                if parents:
-                    nodes_to_check.append(parents[0])
-                    curr = parents[0]
-                else:
-                    break
-
-        internal_nodes = set(nodes_to_check)
-        driven_by = set()
-
-        for node in nodes_to_check:
-            if not cmds.objExists(node):
-                continue
-            cons = cmds.listConnections(node, source=True, destination=False, skipConversionNodes=True) or []
-            for c in cons:
-                node_type = cmds.nodeType(c)
-                if node_type in ("nodeGraphEditorInfo", "hyperLayout", "hyperView", "time"):
-                    continue
-                # If it's a constraint, get its target list
-                if "Constraint" in node_type:
-                    try:
-                        if "orient" in node_type:
-                            targets = cmds.orientConstraint(c, q=True, targetList=True) or []
-                        elif "parent" in node_type:
-                            targets = cmds.parentConstraint(c, q=True, targetList=True) or []
-                        else:
-                            targets = cmds.pointConstraint(c, q=True, targetList=True) or []
-                        for t in targets:
-                            if t not in internal_nodes and t.split("_")[0] != ctrl.split("_")[0]:
-                                resolved = t
-                                if t.endswith("_spaceTarget"):
-                                    pts = cmds.listRelatives(t, parent=True) or []
-                                    if pts:
-                                        resolved = pts[0]
-                                if resolved not in internal_nodes:
-                                    driven_by.add(resolved)
-                    except Exception:
-                        pass
-                else:
-                    if c not in internal_nodes:
-                        driven_by.add(c)
-
-        return sorted(list(driven_by))
-
-    def _clear_widget_layout(self, layout):
-        """Remove and delete all widgets from a QLayout."""
-        if layout is None:
-            return
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-                continue
-            child_layout = item.layout()
-            if child_layout is not None:
-                self._clear_widget_layout(child_layout)
-
-    def _select_node(self, node):
-        """Select *node* in the Maya scene if it exists."""
-        if node and cmds.objExists(node):
-            cmds.select(node, replace=True)
 
     def _on_tab_changed(self, index):
         """Handle lightweight tab activation without rescanning the scene.
@@ -7257,26 +4385,42 @@ def launch_hik_ui(
     refresh_callback=None,
 ):
     global hik_ui_instance
-    host_mode = "maya"
-    if graph is not None:
-        if MAYA_HOST:
-            raise RuntimeError("A TC rig graph cannot be bound inside Maya's HIK host mode.")
+    if graph is not None and MAYA_HOST:
+        raise RuntimeError("A TC rig graph cannot be bound inside Maya's HIK host mode.")
+    previous_instance = globals().get("hik_ui_instance")
+    if previous_instance is not None:
+        try:
+            if previous_instance.close() is False:
+                return previous_instance
+        except (RuntimeError, AttributeError):
+            pass
+
+    if graph is None:
+        hik_ui_instance = HIKDefinitionUI(parent, host_mode="maya")
+    else:
+        # Bind only after a previous editor has accepted the close request.
         from tech_connector.services.dcc.tc_hik_ui_host import bind_tc_hik_host
-        bind_tc_hik_host(
+        context = bind_tc_hik_host(
             graph,
             selection_provider=selection_provider,
             undo_callback=undo_callback,
             refresh_callback=refresh_callback,
         )
-        host_mode = "tech_connector"
-    previous_instance = globals().get("hik_ui_instance")
-    if previous_instance is not None:
         try:
-            previous_instance.close()
-        except (RuntimeError, AttributeError):
-            pass
+            hik_ui_instance = HIKDefinitionUI(parent, host_mode="tech_connector")
+        except Exception:
+            context.release()
+            raise
+        window = weakref.ref(hik_ui_instance)
 
-    hik_ui_instance = HIKDefinitionUI(parent, host_mode=host_mode)
+        def forget_window():
+            global hik_ui_instance
+            if hik_ui_instance is window():
+                hik_ui_instance = None
+
+        hik_ui_instance.finished.connect(context.release)
+        hik_ui_instance.destroyed.connect(context.release)
+        hik_ui_instance.destroyed.connect(forget_window)
     hik_ui_instance.show()
     return hik_ui_instance
 

@@ -697,17 +697,6 @@ class ImageViewerGraphicsView(QGraphicsView):
         self.hud_toast_text = text
         self.viewport().update()
 
-    def keyPressEvent(self, event):
-        if not event.modifiers() and Qt.Key_1 <= event.key() <= Qt.Key_5:
-            level = event.key() - Qt.Key_1 + 1
-            curr = self.parent()
-            while curr is not None:
-                if hasattr(curr, "select_atmospheric_level"):
-                    curr.select_atmospheric_level(level)
-                    return
-                curr = curr.parent()
-        super().keyPressEvent(event)
-
     def drawForeground(self, painter: QPainter, rect: QRectF):
         super().drawForeground(painter, rect)
 
@@ -715,7 +704,19 @@ class ImageViewerGraphicsView(QGraphicsView):
         w = pixmap_rect.width() if not pixmap_rect.isEmpty() else 1280.0
         h = pixmap_rect.height() if not pixmap_rect.isEmpty() else 720.0
 
-        # 0. Draw Live Symmetry Axis Guides
+        self._draw_symmetry_guides(painter, w, h)
+        self._draw_canvas_grid(painter, pixmap_rect)
+        self._draw_perspective_guides(painter, w, h)
+        self._draw_composition_guides(painter)
+        self._draw_camera_framing(painter)
+        self._draw_lens_preview(painter)
+        self._draw_toast(painter)
+
+    def _guide_color(self, red: int, green: int, blue: int, alpha: int = 255) -> QColor:
+        opacity = max(0.0, min(1.0, self.guide_opacity))
+        return QColor(red, green, blue, max(0, min(255, int(alpha * opacity))))
+
+    def _draw_symmetry_guides(self, painter: QPainter, w: float, h: float) -> None:
         if self.symmetry_mode != "Off":
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, True)
@@ -729,7 +730,7 @@ class ImageViewerGraphicsView(QGraphicsView):
                 painter.drawLine(QPointF(0, cy), QPointF(w, cy))
             painter.restore()
 
-        # 1. Draw 2D Grid
+    def _draw_canvas_grid(self, painter: QPainter, pixmap_rect: QRectF) -> None:
         if self.grid_enabled:
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, False)
@@ -752,7 +753,7 @@ class ImageViewerGraphicsView(QGraphicsView):
 
             painter.restore()
 
-        # 2. Draw Interactive Perspective Guidelines (1 to 6 Point)
+    def _draw_perspective_guides(self, painter: QPainter, w: float, h: float) -> None:
         if self.perspective_mode != "Off" and self.show_perspective_guides:
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, True)
@@ -766,20 +767,15 @@ class ImageViewerGraphicsView(QGraphicsView):
             vp6_pos = self.vp_handles["VP6"].scenePos() if "VP6" in self.vp_handles else QPointF(w * 0.5, h * 0.55)
 
             mode = self.perspective_mode
-            _op = max(0.0, min(1.0, self.guide_opacity))
-            _iso = self.isolated_vp  # "All" | "VP1" | "VP2" | ...
 
-            # Helper: scale a QColor's alpha by the current guide opacity
-            def gc(r, g, b, a=255):
-                return QColor(r, g, b, max(0, min(255, int(a * _op))))
+            isolated_point = self.isolated_vp  # "All" | "VP1" | "VP2" | ...
 
-            # Helper: should we draw this VP's lines?  True when All or exact match.
-            def iso(*vps):
-                return _iso == "All" or _iso in vps
+            def show_vanishing_points(*vps):
+                return isolated_point == "All" or isolated_point in vps
 
             if mode == "1-Point Perspective":
-                if iso("VP1"):
-                    pen = QPen(gc(30, 155, 255, 140), 1, Qt.DashLine)
+                if show_vanishing_points("VP1"):
+                    pen = QPen(self._guide_color(30, 155, 255, 140), 1, Qt.DashLine)
                     painter.setPen(pen)
                     num_rays = density * 2
                     for i in range(num_rays):
@@ -788,7 +784,7 @@ class ImageViewerGraphicsView(QGraphicsView):
                         far_y = vp1_pos.y() + 4000.0 * math.sin(angle)
                         painter.drawLine(vp1_pos, QPointF(far_x, far_y))
 
-                    ortho_pen = QPen(gc(22, 242, 106, 80), 1, Qt.SolidLine)
+                    ortho_pen = QPen(self._guide_color(22, 242, 106, 80), 1, Qt.SolidLine)
                     painter.setPen(ortho_pen)
                     for i in range(density + 1):
                         y_pos = (h / float(density)) * i
@@ -798,8 +794,8 @@ class ImageViewerGraphicsView(QGraphicsView):
 
             elif mode in ("2-Point Perspective", "3-Point Perspective"):
                 # 1. Horizon Line VP1 ↔ VP2 (always shown — structural baseline)
-                if iso("VP1", "VP2"):
-                    horizon_pen = QPen(gc(22, 242, 106, 220), 2, Qt.SolidLine)
+                if show_vanishing_points("VP1", "VP2"):
+                    horizon_pen = QPen(self._guide_color(22, 242, 106, 220), 2, Qt.SolidLine)
                     painter.setPen(horizon_pen)
                     dx = vp2_pos.x() - vp1_pos.x()
                     dy = vp2_pos.y() - vp1_pos.y()
@@ -810,7 +806,7 @@ class ImageViewerGraphicsView(QGraphicsView):
                         h_end   = QPointF(vp2_pos.x() + dir_x * 6000, vp2_pos.y() + dir_y * 6000)
                         painter.drawLine(h_start, h_end)
                         painter.setFont(QFont("Consolas", 9, QFont.Bold))
-                        painter.setPen(QPen(gc(22, 242, 106, 200)))
+                        painter.setPen(QPen(self._guide_color(22, 242, 106, 200)))
                         painter.drawText(vp1_pos + QPointF(20, -12), "HORIZON LINE (VP1 â†” VP2)")
                 else:
                     # Need dx/dy for ray calculations even when horizon is hidden
@@ -822,8 +818,8 @@ class ImageViewerGraphicsView(QGraphicsView):
                 fov_spread = math.pi * 0.7
 
                 # 2. Rays from VP1
-                if iso("VP1"):
-                    pen_vp1 = QPen(gc(30, 155, 255, 140), 1, Qt.DashLine)
+                if show_vanishing_points("VP1"):
+                    pen_vp1 = QPen(self._guide_color(30, 155, 255, 140), 1, Qt.DashLine)
                     painter.setPen(pen_vp1)
                     for i in range(density + 1):
                         frac = (i / float(density)) - 0.5
@@ -833,8 +829,8 @@ class ImageViewerGraphicsView(QGraphicsView):
                         painter.drawLine(vp1_pos, far_pt)
 
                 # 3. Rays from VP2
-                if iso("VP2"):
-                    pen_vp2 = QPen(gc(240, 140, 30, 140), 1, Qt.DashLine)
+                if show_vanishing_points("VP2"):
+                    pen_vp2 = QPen(self._guide_color(240, 140, 30, 140), 1, Qt.DashLine)
                     painter.setPen(pen_vp2)
                     angle_vp2 = math.atan2(-dy, -dx)
                     for i in range(density + 1):
@@ -846,8 +842,8 @@ class ImageViewerGraphicsView(QGraphicsView):
 
                 if mode == "2-Point Perspective":
                     # Vertical parallel guide lines (shown unless isolated to a single VP)
-                    if iso("VP1", "VP2"):
-                        v_pen = QPen(gc(255, 255, 255, 70), 1, Qt.SolidLine)
+                    if show_vanishing_points("VP1", "VP2"):
+                        v_pen = QPen(self._guide_color(255, 255, 255, 70), 1, Qt.SolidLine)
                         painter.setPen(v_pen)
                         for i in range(density + 1):
                             x_pos = (w / float(density)) * i
@@ -855,15 +851,15 @@ class ImageViewerGraphicsView(QGraphicsView):
 
                 elif mode == "3-Point Perspective":
                     # Triangle frame
-                    if iso("VP1", "VP2", "VP3"):
-                        tri_pen = QPen(gc(200, 60, 255, 200), 1.5, Qt.SolidLine)
+                    if show_vanishing_points("VP1", "VP2", "VP3"):
+                        tri_pen = QPen(self._guide_color(200, 60, 255, 200), 1.5, Qt.SolidLine)
                         painter.setPen(tri_pen)
                         painter.drawLine(vp1_pos, vp3_pos)
                         painter.drawLine(vp2_pos, vp3_pos)
 
                     # Rays from VP3
-                    if iso("VP3"):
-                        pen_vp3 = QPen(gc(200, 60, 255, 140), 1, Qt.DashLine)
+                    if show_vanishing_points("VP3"):
+                        pen_vp3 = QPen(self._guide_color(200, 60, 255, 140), 1, Qt.DashLine)
                         painter.setPen(pen_vp3)
                         for i in range(-density, density * 2 + 1):
                             t_frac = i / float(density)
@@ -880,24 +876,24 @@ class ImageViewerGraphicsView(QGraphicsView):
                 dx = vp2_pos.x() - vp1_pos.x()
                 dy = vp2_pos.y() - vp1_pos.y()
 
-                # â”€â”€ Horizontal Axis: Horizon Line VP1(N/W) â†” VP2(E) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                # Horizontal Axis: Horizon Line VP1(N/W) ↔ VP2(E)
                 # Always visible — it's the fundamental horizon of this perspective
                 # even when one VP is isolated it still provides the structural baseline
-                if iso("VP1", "VP2"):
+                if show_vanishing_points("VP1", "VP2"):
                     dist_h = math.hypot(dx, dy)
                     if dist_h > 0.001:
                         dir_hx, dir_hy = dx / dist_h, dy / dist_h
                         h_far = 7000.0
                         h_start = QPointF(vp1_pos.x() - dir_hx * h_far, vp1_pos.y() - dir_hy * h_far)
                         h_end   = QPointF(vp2_pos.x() + dir_hx * h_far, vp2_pos.y() + dir_hy * h_far)
-                        painter.setPen(QPen(gc(22, 242, 106, 160), 1, Qt.SolidLine))
+                        painter.setPen(QPen(self._guide_color(22, 242, 106, 160), 1, Qt.SolidLine))
                         painter.drawLine(h_start, h_end)
-                    # Bold VP1â†”VP2 segment highlight
-                    painter.setPen(QPen(gc(22, 242, 106, 230), 2, Qt.SolidLine))
+                    # Bold VP1↔VP2 segment highlight
+                    painter.setPen(QPen(self._guide_color(22, 242, 106, 230), 2, Qt.SolidLine))
                     painter.drawLine(vp1_pos, vp2_pos)
 
-                # â”€â”€ Vertical Axis: VP3(H/Top Zenith) â†” VP4(B/Bottom Nadir) â”€â”€â”€â”€â”€
-                if iso("VP3", "VP4"):
+                # Vertical Axis: VP3(H/Top Zenith) ↔ VP4(B/Bottom Nadir)
+                if show_vanishing_points("VP3", "VP4"):
                     dvx = vp4_pos.x() - vp3_pos.x()
                     dvy = vp4_pos.y() - vp3_pos.y()
                     dist_v = math.hypot(dvx, dvy)
@@ -906,15 +902,15 @@ class ImageViewerGraphicsView(QGraphicsView):
                         v_far = 7000.0
                         v_start = QPointF(vp3_pos.x() - dir_vx * v_far, vp3_pos.y() - dir_vy * v_far)
                         v_end   = QPointF(vp4_pos.x() + dir_vx * v_far, vp4_pos.y() + dir_vy * v_far)
-                        painter.setPen(QPen(gc(200, 60, 255, 160), 1, Qt.SolidLine))
+                        painter.setPen(QPen(self._guide_color(200, 60, 255, 160), 1, Qt.SolidLine))
                         painter.drawLine(v_start, v_end)
-                    # Bold VP3â†”VP4 segment highlight
-                    painter.setPen(QPen(gc(200, 60, 255, 230), 2, Qt.SolidLine))
+                    # Bold VP3↔VP4 segment highlight
+                    painter.setPen(QPen(self._guide_color(200, 60, 255, 230), 2, Qt.SolidLine))
                     painter.drawLine(vp3_pos, vp4_pos)
 
-                # Outer framing diamond (VP1â†”VP3, VP3â†”VP2, VP2â†”VP4, VP4â†”VP1)
-                if iso("VP1", "VP2", "VP3", "VP4"):
-                    frame_pen = QPen(gc(255, 255, 255, 70), 1, Qt.DashLine)
+                # Outer framing diamond (VP1↔VP3, VP3↔VP2, VP2↔VP4, VP4↔VP1)
+                if show_vanishing_points("VP1", "VP2", "VP3", "VP4"):
+                    frame_pen = QPen(self._guide_color(255, 255, 255, 70), 1, Qt.DashLine)
                     painter.setPen(frame_pen)
                     painter.drawLine(vp1_pos, vp3_pos)
                     painter.drawLine(vp3_pos, vp2_pos)
@@ -924,12 +920,12 @@ class ImageViewerGraphicsView(QGraphicsView):
 
                 half_density = max(1, density // 2)
 
-                # 1. Horizontal Curvilinear Arcs VP1 â†” VP2 (bounded by VP3 & VP4)
-                if iso("VP1", "VP2"):
+                # 1. Horizontal Curvilinear Arcs VP1 ↔ VP2 (bounded by VP3 & VP4)
+                if show_vanishing_points("VP1", "VP2"):
                     mid_12  = QPointF((vp1_pos.x() + vp2_pos.x()) / 2.0, (vp1_pos.y() + vp2_pos.y()) / 2.0)
                     top_vec = QPointF(vp3_pos.x() - mid_12.x(), vp3_pos.y() - mid_12.y())
                     bot_vec = QPointF(vp4_pos.x() - mid_12.x(), vp4_pos.y() - mid_12.y())
-                    arc_pen_h = QPen(gc(30, 155, 255, 140), 1, Qt.SolidLine)
+                    arc_pen_h = QPen(self._guide_color(30, 155, 255, 140), 1, Qt.SolidLine)
                     painter.setPen(arc_pen_h)
                     for i in range(1, half_density + 1):
                         factor = i / float(half_density)
@@ -940,12 +936,12 @@ class ImageViewerGraphicsView(QGraphicsView):
                             path.quadTo(ctrl, vp2_pos)
                             painter.drawPath(path)
 
-                # 2. Vertical Curvilinear Arcs VP3 â†” VP4 (bounded by VP1 & VP2)
-                if iso("VP3", "VP4"):
+                # 2. Vertical Curvilinear Arcs VP3 ↔ VP4 (bounded by VP1 & VP2)
+                if show_vanishing_points("VP3", "VP4"):
                     mid_34   = QPointF((vp3_pos.x() + vp4_pos.x()) / 2.0, (vp3_pos.y() + vp4_pos.y()) / 2.0)
                     left_vec = QPointF(vp1_pos.x() - mid_34.x(), vp1_pos.y() - mid_34.y())
                     right_vec= QPointF(vp2_pos.x() - mid_34.x(), vp2_pos.y() - mid_34.y())
-                    arc_pen_v = QPen(gc(30, 220, 120, 140), 1, Qt.SolidLine)
+                    arc_pen_v = QPen(self._guide_color(30, 220, 120, 140), 1, Qt.SolidLine)
                     painter.setPen(arc_pen_v)
                     for i in range(1, half_density + 1):
                         factor = i / float(half_density)
@@ -956,18 +952,18 @@ class ImageViewerGraphicsView(QGraphicsView):
                             path.quadTo(ctrl, vp4_pos)
                             painter.drawPath(path)
 
-                # â”€â”€ 5-Point Fisheye: Full-diameter spoke grid centered on VP5 â”€â”€â”€â”€
+                # 5-Point Fisheye: Full-diameter spoke grid centered on VP5
                 # radius = AVERAGE distance to all 4 boundary VPs so the circle
                 # consistently passes through (or near) all of them.
                 radius5 = 1.0
                 if mode in ("5-Point Perspective (Fisheye Lens)", "6-Point Perspective (360° Spherical)"):
-                    if iso("VP5"):
+                    if show_vanishing_points("VP5"):
                         dists = [math.hypot(bvp.x() - vp5_pos.x(), bvp.y() - vp5_pos.y())
                                  for bvp in (vp1_pos, vp2_pos, vp3_pos, vp4_pos)]
                         radius5 = sum(dists) / len(dists) if any(d > 0.001 for d in dists) else 1.0
 
                         # Boundary circle
-                        f_pen = QPen(gc(255, 40, 120, 180), 1.5, Qt.DashLine)
+                        f_pen = QPen(self._guide_color(255, 40, 120, 180), 1.5, Qt.DashLine)
                         painter.setPen(f_pen)
                         painter.setBrush(Qt.NoBrush)
                         painter.drawEllipse(vp5_pos, radius5, radius5)
@@ -976,7 +972,7 @@ class ImageViewerGraphicsView(QGraphicsView):
                         # Each spoke passes THROUGH VP5 in both directions (like a wheel).
                         # We collect unique half-angles (0 to Ï€) so we only draw each
                         # diameter once, then extend it ±7000 in both directions.
-                        ray_pen = QPen(gc(255, 40, 120, 100), 1, Qt.SolidLine)
+                        ray_pen = QPen(self._guide_color(255, 40, 120, 100), 1, Qt.SolidLine)
                         painter.setPen(ray_pen)
 
                         half_angles: set[float] = set()
@@ -1003,24 +999,24 @@ class ImageViewerGraphicsView(QGraphicsView):
                                          vp5_pos.y() + 7000.0 * math.sin(ang))
                             painter.drawLine(p1, p2)
 
-                # â”€â”€ 6-Point: Independent rear-pole fisheye system at VP6 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                # 6-Point: Independent rear-pole fisheye system at VP6
                 # VP6 represents the back/rear hemisphere in a 360° wrap.
                 # It gets the same full-diameter spoke grid as VP5 (front pole).
                 if mode == "6-Point Perspective (360° Spherical)":
-                    if iso("VP6"):
+                    if show_vanishing_points("VP6"):
                         # VP6 radius = same average formula referenced from VP5's boundary VPs
                         dists6 = [math.hypot(bvp.x() - vp6_pos.x(), bvp.y() - vp6_pos.y())
                                   for bvp in (vp1_pos, vp2_pos, vp3_pos, vp4_pos)]
                         radius6 = sum(dists6) / len(dists6) if any(d > 0.001 for d in dists6) else radius5
 
                         # Rear boundary circle (gold, dotted)
-                        b_pen = QPen(gc(255, 210, 40, 180), 1.5, Qt.DotLine)
+                        b_pen = QPen(self._guide_color(255, 210, 40, 180), 1.5, Qt.DotLine)
                         painter.setPen(b_pen)
                         painter.setBrush(Qt.NoBrush)
                         painter.drawEllipse(vp6_pos, radius6, radius6)
 
                         # Full-diameter spokes centered on VP6
-                        rear_ray_pen = QPen(gc(255, 210, 40, 80), 1, Qt.SolidLine)
+                        rear_ray_pen = QPen(self._guide_color(255, 210, 40, 80), 1, Qt.SolidLine)
                         painter.setPen(rear_ray_pen)
                         n_spokes6 = max(8, density)
                         half_angles6: set[float] = set()
@@ -1041,8 +1037,8 @@ class ImageViewerGraphicsView(QGraphicsView):
                                          vp6_pos.y() + 7000.0 * math.sin(ang))
                             painter.drawLine(p1, p2)
 
-                        # Frontâ†”Rear optical axis
-                        painter.setPen(QPen(gc(255, 210, 40, 200), 1.5, Qt.SolidLine))
+                        # Front↔Rear optical axis
+                        painter.setPen(QPen(self._guide_color(255, 210, 40, 200), 1.5, Qt.SolidLine))
                         painter.drawLine(vp5_pos, vp6_pos)
 
 
@@ -1052,7 +1048,7 @@ class ImageViewerGraphicsView(QGraphicsView):
 
             painter.restore()
 
-        # 3. Draw Golden Ratio & Rule of Thirds Composition Overlay
+    def _draw_composition_guides(self, painter: QPainter) -> None:
         if self.show_golden_ratio_overlay:
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, True)
@@ -1062,16 +1058,16 @@ class ImageViewerGraphicsView(QGraphicsView):
             img_h = pix_rect.height() if not pix_rect.isEmpty() else 720.0
 
             phi = 1.61803398875
-            gold_col   = gc(255, 210, 40, 210)
+            gold_col   = self._guide_color(255, 210, 40, 210)
             guide_pen  = QPen(gold_col, 1.5, Qt.SolidLine)
-            accent_pen = QPen(gc(255, 255, 255, 110), 1.0, Qt.DashLine)
-            focal_pen  = QPen(gc(255, 40, 120, 230), 2.0, Qt.SolidLine)
+            accent_pen = QPen(self._guide_color(255, 255, 255, 110), 1.0, Qt.DashLine)
+            focal_pen  = QPen(self._guide_color(255, 40, 120, 230), 2.0, Qt.SolidLine)
             painter.setBrush(Qt.NoBrush)
 
             otype = self.golden_overlay_type
 
             if self.golden_overlay_constrained:
-                # â”€â”€ Image Canvas Constrained Mode â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                # Image Canvas Constrained Mode
                 # Bounded exactly by [0, 0, img_w, img_h]
                 # Active focal point (fx, fy) tracks active VP or user focal position
                 if self.golden_overlay_pos == QPointF(0.0, 0.0):
@@ -1189,7 +1185,7 @@ class ImageViewerGraphicsView(QGraphicsView):
                     painter.drawLine(QPointF(0, 0), QPointF(img_w, img_h))
                     painter.drawLine(QPointF(img_w, 0), QPointF(0, img_h))
 
-                # â”€â”€ Dynamic Focal Reticle at (fx, fy) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                # Dynamic Focal Reticle at (fx, fy)
                 painter.setPen(focal_pen)
                 painter.drawEllipse(focal_pt, 9.0, 9.0)
                 painter.drawEllipse(focal_pt, 4.0, 4.0)
@@ -1199,11 +1195,11 @@ class ImageViewerGraphicsView(QGraphicsView):
                 painter.drawLine(QPointF(fx, fy + 5), QPointF(fx, fy + 14))
 
                 painter.setFont(QFont("Consolas", 8, QFont.Bold))
-                painter.setPen(QPen(gc(255, 210, 40, 220)))
+                painter.setPen(QPen(self._guide_color(255, 210, 40, 220)))
                 painter.drawText(focal_pt + QPointF(12, -8), f"🎯 Focal Point ({int(fx)}, {int(fy)})")
 
             else:
-                # â”€â”€ Free Transform Mode (Unconstrained, Rotatable, Scalable) â”€â”€â”€
+                # Free Transform Mode (Unconstrained, Rotatable, Scalable)
                 base = img_w * self.golden_overlay_scale
                 cx = self.golden_overlay_pos.x()
                 cy = self.golden_overlay_pos.y()
@@ -1322,7 +1318,7 @@ class ImageViewerGraphicsView(QGraphicsView):
 
             painter.restore()
 
-        # 4. Camera Aspect Ratio & Matte Overlay (Cinematic Framing & Safe Areas)
+    def _draw_camera_framing(self, painter: QPainter) -> None:
         if self.camera_aspect_mode != "Off":
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, True)
@@ -1370,13 +1366,13 @@ class ImageViewerGraphicsView(QGraphicsView):
 
             # Golden Framing Line around Aspect Box
             painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(gc(255, 210, 40, 220), 1.5, Qt.SolidLine))
+            painter.setPen(QPen(self._guide_color(255, 210, 40, 220), 1.5, Qt.SolidLine))
             painter.drawRect(crop_rect)
 
             # Aspect Ratio Text Badge
             badge_text = f"🎬 {self.camera_aspect_mode.upper()}"
             painter.setFont(QFont("Consolas", 9, QFont.Bold))
-            painter.setPen(QPen(gc(255, 210, 40, 240)))
+            painter.setPen(QPen(self._guide_color(255, 210, 40, 240)))
             painter.drawText(crop_rect.adjusted(10, 8, -10, -8), Qt.AlignTop | Qt.AlignLeft, badge_text)
 
             # Action / Title Safe lines (90% Action, 80% Title)
@@ -1384,7 +1380,7 @@ class ImageViewerGraphicsView(QGraphicsView):
                 # 90% Action Safe (Dashed Yellow)
                 action_w, action_h = crop_w * 0.9, crop_h * 0.9
                 action_rect = QRectF(cx + crop_w * 0.05, cy + crop_h * 0.05, action_w, action_h)
-                painter.setPen(QPen(gc(255, 220, 60, 200), 1.0, Qt.DashLine))
+                painter.setPen(QPen(self._guide_color(255, 220, 60, 200), 1.0, Qt.DashLine))
                 painter.drawRect(action_rect)
                 painter.setFont(QFont("Consolas", 7))
                 painter.drawText(action_rect.adjusted(4, 3, 0, 0), Qt.AlignTop | Qt.AlignLeft, "ACTION SAFE (90%)")
@@ -1392,13 +1388,13 @@ class ImageViewerGraphicsView(QGraphicsView):
                 # 80% Title Safe (Dashed Cyan)
                 title_w, title_h = crop_w * 0.8, crop_h * 0.8
                 title_rect = QRectF(cx + crop_w * 0.1, cy + crop_h * 0.1, title_w, title_h)
-                painter.setPen(QPen(gc(60, 220, 255, 200), 1.0, Qt.DashLine))
+                painter.setPen(QPen(self._guide_color(60, 220, 255, 200), 1.0, Qt.DashLine))
                 painter.drawRect(title_rect)
                 painter.drawText(title_rect.adjusted(4, 3, 0, 0), Qt.AlignTop | Qt.AlignLeft, "TITLE SAFE (80%)")
 
             painter.restore()
 
-        # 5. Camera Lens FOV Cone Simulator
+    def _draw_lens_preview(self, painter: QPainter) -> None:
         if self.camera_fov_mode != "Off":
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, True)
@@ -1438,7 +1434,7 @@ class ImageViewerGraphicsView(QGraphicsView):
             p2 = QPointF(st_pt.x() + length * math.cos(a2), st_pt.y() + length * math.sin(a2))
 
             # FOV Cone Rays
-            painter.setPen(QPen(gc(60, 200, 255, 180), 1.5, Qt.SolidLine))
+            painter.setPen(QPen(self._guide_color(60, 200, 255, 180), 1.5, Qt.SolidLine))
             painter.drawLine(st_pt, p1)
             painter.drawLine(st_pt, p2)
 
@@ -1447,14 +1443,14 @@ class ImageViewerGraphicsView(QGraphicsView):
             arc_rect = QRectF(st_pt.x() - arc_r, st_pt.y() - arc_r, arc_r * 2.0, arc_r * 2.0)
             start_deg = -math.degrees(a2)
             span_deg = math.degrees(fov_rad)
-            painter.setPen(QPen(gc(60, 200, 255, 140), 1.0, Qt.DashLine))
+            painter.setPen(QPen(self._guide_color(60, 200, 255, 140), 1.0, Qt.DashLine))
             arc_path = QPainterPath()
             arc_path.arcTo(arc_rect, start_deg, span_deg)
             painter.drawPath(arc_path)
 
             # Camera Station Badge
-            painter.setPen(QPen(gc(60, 200, 255, 230), 2.0))
-            painter.setBrush(QBrush(gc(10, 20, 35, 220)))
+            painter.setPen(QPen(self._guide_color(60, 200, 255, 230), 2.0))
+            painter.setBrush(QBrush(self._guide_color(10, 20, 35, 220)))
             painter.drawEllipse(st_pt, 7.0, 7.0)
 
             painter.setFont(QFont("Consolas", 8, QFont.Bold))
@@ -1462,9 +1458,7 @@ class ImageViewerGraphicsView(QGraphicsView):
 
             painter.restore()
 
-        # 6. Draw HUD Toast Overlay
-
-
+    def _draw_toast(self, painter: QPainter) -> None:
         if self.hud_toast_text:
             painter.save()
             painter.setRenderHint(QPainter.Antialiasing, True)
@@ -1595,26 +1589,6 @@ class ImageViewerGraphicsView(QGraphicsView):
         if 0.05 <= new_zoom <= 32.0:
             self.zoom_level = new_zoom
             self.scale(factor, factor)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MiddleButton or (event.button() == Qt.LeftButton and event.modifiers() & Qt.ShiftModifier):
-            self.is_panning = True
-            self.pan_start = event.position()
-            self.setCursor(Qt.ClosedHandCursor)
-            return
-        elif event.button() == Qt.LeftButton:
-            scene_pos = self.mapToScene(event.position().toPoint())
-            item = self.scene.itemAt(scene_pos, self.transform())
-            if isinstance(item, VanishingPointHandleItem):
-                super().mousePressEvent(event)
-                return
-
-            self.is_drawing = True
-            self.draw_start = scene_pos
-            self.current_path = QPainterPath()
-            self.current_path.moveTo(self.draw_start)
-
-        super().mousePressEvent(event)
 
     def snap_point_to_perspective(self, pos: QPointF, start: QPointF) -> QPointF:
         """Snap pos to the nearest active Vanishing Point ray line passing through start."""

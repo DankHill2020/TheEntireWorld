@@ -5,10 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from .asset_metadata_service import _write_asset_json
+from .asset_family_types import SIMULATION_ASSET_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -17,14 +18,6 @@ from tech_connector.game_engine.runtime.simulation_product_runtime_service impor
 
 SIMULATION_ASSET_SCHEMA = "tech_connector.simulation_asset.v1"
 SIMULATION_RUNTIME_SCHEMA = "tech_connector.simulation_asset.runtime.v1"
-SIMULATION_ASSET_TYPES = frozenset({
-    "tc.particle_system", "tc.emitter", "tc.fx_module", "tc.fx_parameter_collection",
-    "tc.simulation_cache", "tc.cloth_cache", "tc.groom_cache", "tc.rigid_body_simulation",
-    "tc.soft_body_simulation", "tc.rope_cable", "tc.fluid_simulation", "tc.pyro_simulation",
-    "tc.ocean_simulation", "tc.destruction_fracture", "tc.crowd_simulation",
-    "tc.force_field", "tc.vector_field", "tc.flipbook", "tc.vertex_animation_texture",
-    "tc.procedural_simulation_graph",
-})
 CACHE_TYPES = frozenset({"tc.simulation_cache", "tc.cloth_cache", "tc.groom_cache", "tc.flipbook", "tc.vertex_animation_texture"})
 
 
@@ -68,23 +61,14 @@ class SimulationAssetService:
 
     def ingest_products(self, provider: str, source_asset_id: str, products: Sequence[Mapping[str, Any]], *,
                         folder: str | Path = "Assets/Simulation/Converted") -> SimulationIngestReceipt:
+        from .asset_batch_readback import publish_simulation
+
         if self.database.asset(str(source_asset_id)) is None: raise KeyError(source_asset_id)
-        created: list[str] = []; mapping: dict[str, str] = {}; warnings: list[str] = []
-        for index, raw in enumerate(products):
-            product = dict(raw); type_id = str(product.get("type_id") or "").casefold()
-            if type_id not in SIMULATION_ASSET_TYPES:
-                fallback = str(product.get("fallback_type_id") or "tc.simulation_cache")
-                if fallback not in CACHE_TYPES: fallback = "tc.simulation_cache"
-                warnings.append(f"{product.get('name') or index}: unsupported {type_id or 'construct'} preserved as {fallback}.")
-                type_id = fallback
-            source_id = str(product.get("source_id") or product.get("name") or index)
-            properties = deepcopy(dict(product.get("properties") or {}))
-            properties.update({"source_asset_id": source_asset_id, "source_provider": str(provider),
-                               "source_id": source_id, "source_extensions": deepcopy(list(product.get("source_extensions") or ())),
-                               "fallback_policy": str(product.get("fallback_policy") or properties.get("fallback_policy") or "bake")})
-            receipt = self.create(type_id, str(product.get("name") or f"Simulation_{index + 1}"), folder=folder, properties=properties)
-            created.append(receipt.asset_id); mapping[source_id] = receipt.asset_id
-        return SimulationIngestReceipt(str(provider), str(source_asset_id), tuple(created), mapping, tuple(warnings))
+        rows = list(products)
+        if not rows:
+            return SimulationIngestReceipt(str(provider), str(source_asset_id), (), {})
+        return publish_simulation(self, {"provider": provider, "source_asset_id": source_asset_id,
+                                         "products": rows, "folder": folder})
 
     def properties(self, asset_id: str) -> dict[str, Any]:
         record = self._require(asset_id); payload = json.loads(record.source_path.read_text(encoding="utf-8"))
@@ -94,8 +78,7 @@ class SimulationAssetService:
         record = self._require(asset_id); properties = self.properties(asset_id); properties.update(deepcopy(dict(values or {})))
         payload = {"schema": SIMULATION_ASSET_SCHEMA, "type_id": record.asset_type,
                    "name": record.source_path.name.split(".", 1)[0], "properties": properties}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         self._register_dependencies(record, properties); return properties
 
     def validate(self, asset_id: str) -> list[SimulationAssetIssue]:
@@ -126,6 +109,22 @@ class SimulationAssetService:
         dimensions = list(values.get("dimensions") or ())
         if record.asset_type == "tc.vector_field" and (len(dimensions) != 3 or any(int(value) <= 0 for value in dimensions)):
             issues.append(SimulationAssetIssue("error", "invalid_dimensions", "Vector field dimensions must be three positive values.", "dimensions"))
+        graph = values.get("graph")
+        if record.asset_type == "tc.procedural_simulation_graph" and isinstance(graph, Mapping):
+            from ..runtime.scientific_simulation import from_graph, inspect_spec
+
+            if str(graph.get("schema", "")).startswith("tc.science."):
+                try:
+                    inspect_spec(from_graph(graph))
+                except (TypeError, ValueError, OverflowError) as exc:
+                    issues.append(SimulationAssetIssue("error", "invalid_physical_experiment", str(exc), "graph"))
+        if record.asset_type == "tc.destruction_fracture" and values.get("pieces"):
+            from ..runtime.fracture_collection import validate_collection
+
+            try:
+                validate_collection(values)
+            except ValueError as exc:
+                issues.append(SimulationAssetIssue("error", "invalid_fracture_collection", str(exc), "pieces"))
         if record.asset_type == "tc.fx_parameter_collection":
             names = [str(row.get("name") or "") for row in values.get("parameters") or () if isinstance(row, Mapping)]
             if any(not name for name in names) or len(names) != len(set(names)):
@@ -151,7 +150,29 @@ class SimulationAssetService:
         record = self._require(asset_id)
         errors = [issue.message for issue in self.validate(asset_id) if issue.severity == "error"]
         if errors: raise ValueError("Simulation asset is not executable: " + " ".join(errors))
-        return execute_simulation_product(record.asset_type, self.properties(asset_id), context)
+        properties = self.properties(asset_id)
+        if record.asset_type == "tc.vertex_animation_texture" and context is not None and (
+                "vertex_index" in context or context.get("sample_frame") is True):
+            from tech_connector.game_engine.runtime.simulation_product_runtime_service import load_vertex_animation_pixels
+
+            texture = self.database.asset(str(properties.get("position_texture_asset_id") or ""))
+            if texture is None or texture.asset_type != "tc.texture":
+                raise ValueError("Playback requires a registered position texture")
+            path = texture.source_path.resolve(strict=True)
+            if self.project_root not in path.parents or path.suffix.lower() != ".dds":
+                raise ValueError("Expected a project-local DDS position texture")
+            stat = path.stat()
+            if stat.st_size > 64 * 1024 * 1024:
+                raise ValueError("Position texture exceeds the 64 MiB editor preview budget")
+            layout = properties["encoding"]
+            key = (path, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino,
+                   layout.get("dds_sha256"), layout.get("width"), layout.get("height"), layout.get("format"))
+            cached = getattr(self, "_position_cache", None)
+            if cached is None or cached[0] != key:
+                pixels = load_vertex_animation_pixels(properties, path.read_bytes())
+                cached = self._position_cache = (key, pixels)
+            context = dict(context, vat_pixels=cached[1])
+        return execute_simulation_product(record.asset_type, properties, context)
 
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id); return self._register_dependencies(record, self.properties(asset_id))
@@ -173,6 +194,28 @@ class SimulationAssetService:
                 if isinstance(row, Mapping):
                     for field in ("asset_id", "material_asset_id", "mesh_asset_id", "module_asset_id"):
                         if row.get(field): candidates.append((str(row[field]), key.rstrip("s")))
+        # Keep the existing first role for shared dependencies, then include
+        # typed links deeper in graphs, solver settings and simulation inputs.
+        # Provider extensions are opaque round-trip data, including host IDs.
+        def nested(value, role):
+            if isinstance(value, Mapping):
+                for field, item in value.items():
+                    if field == "source_extensions":
+                        continue
+                    if field == "asset_id" or field.endswith("_asset_id"):
+                        if item:
+                            candidates.append((str(item), role))
+                    elif field == "asset_ids" or field.endswith("_asset_ids"):
+                        candidates.extend((str(key), role) for key in item or () if key)
+                    else:
+                        nested(item, role)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    nested(item, role)
+
+        for key, value in values.items():
+            if key != "source_extensions" and not key.endswith(("_asset_id", "_asset_ids")):
+                nested(value, key.removesuffix("s"))
         result: list[tuple[str, str]] = []; seen: set[str] = set()
         for dependency, kind in candidates:
             if dependency and dependency not in seen: seen.add(dependency); result.append((dependency, kind))
@@ -183,3 +226,31 @@ class SimulationAssetService:
         if record is None: raise KeyError(asset_id)
         if record.asset_type not in SIMULATION_ASSET_TYPES: raise ValueError(f"{record.asset_type} is not a simulation asset type.")
         return record
+
+
+def _plan_conversion(plan, payload):
+    """Reserve every simulation product before writing documents or dependency rows."""
+    warnings = []
+    products = {}
+    source = str(payload["source_asset_id"])
+    for index, product in enumerate(payload["products"]):
+        type_id = str(product.get("type_id") or "").casefold()
+        if type_id not in SIMULATION_ASSET_TYPES:
+            fallback = str(product.get("fallback_type_id") or "tc.simulation_cache")
+            if fallback not in CACHE_TYPES:
+                fallback = "tc.simulation_cache"
+            warnings.append(f"{product.get('name') or index}: unsupported {type_id or 'construct'} preserved as {fallback}.")
+            type_id = fallback
+        source_id = str(product.get("source_id") or product.get("name") or index)
+        path = plan.reserve(type_id, str(product.get("name") or f"Simulation_{index + 1}"), source_id)
+        values = default_asset_properties(type_id)
+        values.update(deepcopy(dict(product.get("properties") or {})))
+        values.update({"source_asset_id": source, "source_provider": plan.provider,
+                       "source_id": source_id, "source_extensions": deepcopy(list(product.get("source_extensions") or ())),
+                       "fallback_policy": str(product.get("fallback_policy") or values.get("fallback_policy") or "bake")})
+        products[path] = type_id, values
+    plan.bind()
+    for path, (kind, values) in products.items():
+        plan.document(path, f"tech_connector.asset.{kind.removeprefix('tc.')}.v1", values,
+                      SimulationAssetService._dependency_edges(values))
+    return SimulationIngestReceipt(plan.provider, source, tuple(plan.ids.values()), plan.mapping, tuple(warnings))

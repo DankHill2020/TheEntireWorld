@@ -54,7 +54,7 @@ def reformat_python_source(source: str, path: str = "") -> tuple[str, list[str]]
     if formatted is not None:
         return formatted, messages
     return _fallback_reformat_source(source), [
-        "Black is not available; applied whitespace cleanup, tab expansion, and final newline normalization."
+        "Used built-in whitespace cleanup where the Python syntax tree was preserved."
     ]
 
 
@@ -63,8 +63,7 @@ def fix_python_quality_issues(source: str, path: str = "") -> tuple[str, list[st
     if fixed is not None:
         return fixed, messages
     formatted, format_messages = reformat_python_source(source, path)
-    safer = _fallback_safe_fixes(formatted)
-    return safer, ["Ruff is not available; applied safe fallback fixes only."] + format_messages
+    return formatted, ["Import and comparison changes require review."] + format_messages
 
 
 def _syntax_diagnostics(source: str, path: str) -> list[EditorDiagnostic]:
@@ -103,7 +102,8 @@ def _fallback_style_diagnostics(source: str) -> list[EditorDiagnostic]:
             diagnostics.append(
                 EditorDiagnostic(index, len(line.rstrip(" \t")) + 1, "warning", "W291", "Trailing whitespace.", True)
             )
-        if "\t" in line:
+        leading = line[: len(line) - len(line.lstrip(" \t"))]
+        if "\t" in leading:
             diagnostics.append(
                 EditorDiagnostic(index, line.index("\t") + 1, "warning", "W191", "Tab indentation; use spaces.", True)
             )
@@ -111,7 +111,6 @@ def _fallback_style_diagnostics(source: str) -> list[EditorDiagnostic]:
             diagnostics.append(
                 EditorDiagnostic(index, 101, "weak warning", "E501", "Line exceeds 100 characters.", False)
             )
-        leading = line[: len(line) - len(line.lstrip(" \t"))]
         if " " in leading and "\t" in leading:
             diagnostics.append(
                 EditorDiagnostic(index, 1, "warning", "E101", "Mixed spaces and tabs in indentation.", True)
@@ -141,8 +140,6 @@ class _FallbackPythonInspectionAnalyzer(ast.NodeVisitor):
         self.imported_names: dict[str, ast.AST] = {}
         self.assigned_names: set[str] = set()
         self.used_names: dict[str, ast.AST] = {}
-        self.global_names: set[str] = set()
-        self.scope_stack: list[str] = []
 
     def visit_Module(self, node: ast.Module) -> Any:
         non_doc_statement_seen = False
@@ -158,8 +155,8 @@ class _FallbackPythonInspectionAnalyzer(ast.NodeVisitor):
         for name, node in self.imported_names.items():
             if name.startswith("_") or name in self.used_names:
                 continue
-            self._add(node, "weak warning", "F401", f"Imported name '{name}' is unused.", True)
-        defined = set(self.assigned_names) | set(self.imported_names) | self.global_names | PYTHON_BUILTINS
+            self._add(node, "weak warning", "F401", f"Check whether '{name}' is exported or registers a plugin before removing it.", False)
+        defined = self.assigned_names | self.imported_names.keys() | PYTHON_BUILTINS
         for name, node in sorted(self.used_names.items()):
             if name.startswith("_") or name in defined:
                 continue
@@ -190,34 +187,6 @@ class _FallbackPythonInspectionAnalyzer(ast.NodeVisitor):
         self._bind_name(node.name, node)
         if node.name and not node.name[:1].isupper():
             self._add(node, "weak warning", "N801", "Class name should use CapWords.", False)
-        self.scope_stack.append(node.name)
-        self.generic_visit(node)
-        self.scope_stack.pop()
-
-    def visit_Assign(self, node: ast.Assign) -> Any:
-        for target in node.targets:
-            self._bind_target(target)
-        self._check_duplicate_dict_keys(node.value)
-        self.generic_visit(node.value)
-
-    def visit_AnnAssign(self, node: ast.AnnAssign) -> Any:
-        self._bind_target(node.target)
-        if node.value is not None:
-            self._check_duplicate_dict_keys(node.value)
-            self.visit(node.value)
-
-    def visit_AugAssign(self, node: ast.AugAssign) -> Any:
-        self._bind_target(node.target)
-        self.generic_visit(node)
-
-    def visit_For(self, node: ast.For) -> Any:
-        self._bind_target(node.target)
-        self.generic_visit(node)
-
-    def visit_With(self, node: ast.With) -> Any:
-        for item in node.items:
-            if item.optional_vars is not None:
-                self._bind_target(item.optional_vars)
         self.generic_visit(node)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> Any:
@@ -234,11 +203,13 @@ class _FallbackPythonInspectionAnalyzer(ast.NodeVisitor):
             self._bind_name(node.id, node)
 
     def visit_Compare(self, node: ast.Compare) -> Any:
-        for op, comparator in zip(node.ops, node.comparators):
-            if isinstance(op, (ast.Eq, ast.NotEq)) and self._is_none_literal(comparator):
-                self._add(node, "warning", "E711", "Use 'is None' or 'is not None' instead of equality.", True)
-            if isinstance(op, (ast.Eq, ast.NotEq)) and self._is_none_literal(node.left):
-                self._add(node, "warning", "E711", "Use 'is None' or 'is not None' instead of equality.", True)
+        operands = [node.left, *node.comparators]
+        for left, op, right in zip(operands, node.ops, node.comparators):
+            if isinstance(op, (ast.Eq, ast.NotEq)) and (
+                self._is_none_literal(left) or self._is_none_literal(right)
+            ):
+                self._add(node, "warning", "E711", "Review equality with None before using identity.", False)
+                break
         self.generic_visit(node)
 
     def visit_Expr(self, node: ast.Expr) -> Any:
@@ -261,28 +232,14 @@ class _FallbackPythonInspectionAnalyzer(ast.NodeVisitor):
             for child in ast.walk(node):
                 if isinstance(child, ast.Return) and child.value is not None:
                     self._add(child, "warning", "PYI034", "__init__ should not return a value.", False)
-        self.scope_stack.append(node.name)
         self.generic_visit(node)
-        self.scope_stack.pop()
 
     def _check_arguments(self, args: ast.arguments) -> None:
         for arg in list(args.args) + list(args.kwonlyargs) + list(args.posonlyargs):
             self._bind_name(arg.arg, arg)
-            self._check_shadowing(arg.arg, arg)
         for default in list(args.defaults) + [item for item in args.kw_defaults if item is not None]:
             if isinstance(default, (ast.List, ast.Dict, ast.Set)):
                 self._add(default, "warning", "B006", "Mutable default argument can retain state between calls.", False)
-
-    def _bind_target(self, target: ast.AST) -> None:
-        if isinstance(target, ast.Name):
-            self._bind_name(target.id, target)
-        elif isinstance(target, (ast.Tuple, ast.List)):
-            for item in target.elts:
-                self._bind_target(item)
-        elif isinstance(target, ast.Attribute):
-            self.visit(target.value)
-        elif isinstance(target, ast.Subscript):
-            self.visit(target.value)
 
     def _bind_name(self, name: str, node: ast.AST) -> None:
         self.assigned_names.add(name)
@@ -344,20 +301,37 @@ def _dedupe_diagnostics(items: list[EditorDiagnostic]) -> list[EditorDiagnostic]
 
 
 def _fallback_reformat_source(source: str) -> str:
-    lines = [line.expandtabs(4).rstrip() for line in source.splitlines()]
-    text = "\n".join(lines)
-    if text:
-        text += "\n"
-    return text
-
-
-def _fallback_safe_fixes(source: str) -> str:
-    text = source
-    text = text.replace(" == None", " is None")
-    text = text.replace(" != None", " is not None")
-    text = text.replace("None ==", "None is")
-    text = text.replace("None !=", "None is not")
-    return text
+    """Format whitespace without changing literals, comparison operators or indentation meaning."""
+    if not source:
+        return source
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return source
+    protected = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Constant, ast.JoinedStr)) and node.end_lineno > node.lineno:
+            protected.update(range(node.lineno, node.end_lineno + 1))
+    newline = "\r\n" if "\r\n" in source else "\n"
+    lines = source.split("\n")
+    for index, line in enumerate(lines):
+        if index + 1 in protected:
+            continue
+        leading = line[: len(line) - len(line.lstrip(" \t"))]
+        content = line[len(leading):].rstrip(" \t\r")
+        cleaned = leading.expandtabs(4) + content if content else ""
+        lines[index] = cleaned + ("\r" if line.endswith("\r") else "")
+    result = "\n".join(lines)
+    if not result.endswith("\n"):
+        result += newline
+    if result == source:
+        return source
+    try:
+        if ast.dump(ast.parse(result)) != ast.dump(tree):
+            return source
+    except (SyntaxError, ValueError):
+        return source
+    return result
 
 
 def _black_format_source(source: str, path: str) -> tuple[str | None, list[str]]:
@@ -418,9 +392,12 @@ def _run_ruff_check(source: str, path: str, *, fix: bool) -> tuple[str, list[dic
         temp_path.write_text(source, encoding="utf-8")
         command = [ruff_exe, "check", "--output-format", "json", "--config", project_quality_config_path()]
         if fix:
-            command.append("--fix")
+            # Registration imports and overloaded comparisons require explicit review.
+            command.extend(["--fix", "--unfixable", "F401,F811,E711,E712"])
         command.append(str(temp_path))
         completed = subprocess.run(command, capture_output=True, text=True, timeout=12)
+        if completed.returncode not in (0, 1):
+            return None
         output = completed.stdout.strip() or "[]"
         try:
             payload = json.loads(output)
@@ -440,6 +417,6 @@ def _run_tempfile_tool(source: str, path: str, command_prefix: list[str]) -> tup
         temp_path.write_text(source, encoding="utf-8")
         command = [executable] + [item for item in command_prefix[1:] if item] + [str(temp_path)]
         completed = subprocess.run(command, capture_output=True, text=True, timeout=12)
-        if completed.returncode not in (0, 123):
+        if completed.returncode != 0:
             return None, [(completed.stderr or completed.stdout or "Formatter failed.").strip()]
         return temp_path.read_text(encoding="utf-8"), ["Formatted with Black."]

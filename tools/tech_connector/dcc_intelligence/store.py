@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -36,6 +37,7 @@ class IntelligenceStore:
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self._in_transaction = False
         self.apply_schema()
 
     def close(self) -> None:
@@ -60,9 +62,22 @@ class IntelligenceStore:
                 (SCHEMA_VERSION, "add full-text Python API search"),
             )
 
+    @contextmanager
+    def transaction(self):
+        """Group store writes into a single commit. Nested writes join the outer scope."""
+        if self._in_transaction:
+            yield
+            return
+        self._in_transaction = True
+        try:
+            with self.conn:
+                yield
+        finally:
+            self._in_transaction = False
+
     def upsert_project(self, dcc: str, name: str, root_path: str | Path) -> ProjectRef:
         root = str(Path(root_path).resolve())
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO projects(dcc, name, root_path, updated_at)
@@ -78,7 +93,7 @@ class IntelligenceStore:
         return ProjectRef(id=row["id"], dcc=row["dcc"], name=row["name"], root_path=row["root_path"])
 
     def upsert_asset(self, project_id: int, dcc: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO assets(project_id, dcc, asset_path, asset_name, asset_type, package_path,
@@ -114,7 +129,7 @@ class IntelligenceStore:
 
     def upsert_function(self, project_id: int, dcc: str, **data: Any) -> None:
         qn = data.get("qualified_name") or data["function_name"]
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT OR REPLACE INTO functions(project_id, dcc, function_name, qualified_name, source_path,
@@ -126,7 +141,7 @@ class IntelligenceStore:
             )
 
     def upsert_class(self, project_id: int, dcc: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT OR REPLACE INTO classes(project_id, dcc, class_name, module_name, source_path,
@@ -145,7 +160,7 @@ class IntelligenceStore:
             )
 
     def upsert_capability(self, project_id: int, dcc: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO capabilities(project_id, dcc, name, description, entrypoint, source_path,
@@ -169,7 +184,7 @@ class IntelligenceStore:
     def upsert_symbol(self, project_id: int, dcc: str, **data: Any) -> None:
         symbol_key = str(data["symbol_key"]).strip()
         source_ref = data.get("source_ref") or ""
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO symbols(project_id, dcc, symbol_key, symbol_key_norm, symbol_kind,
@@ -199,7 +214,7 @@ class IntelligenceStore:
 
     def upsert_python_api(self, project_id: int | None, dcc: str, **data: Any) -> None:
         qualified_name = str(data["qualified_name"]).strip()
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO python_api(project_id, dcc, qualified_name, object_type,
@@ -227,7 +242,7 @@ class IntelligenceStore:
             )
 
     def add_dependency(self, project_id: int, dcc: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT OR IGNORE INTO dependencies(project_id, dcc, source_kind, source_ref, target_kind,
@@ -239,7 +254,7 @@ class IntelligenceStore:
             )
 
     def add_snapshot(self, project_id: int, dcc: str, **data: Any) -> int:
-        with self.conn:
+        with self.transaction():
             cur = self.conn.execute(
                 """
                 INSERT INTO editor_state_snapshots(project_id, dcc, snapshot_kind, selected_json, open_document,
@@ -253,7 +268,7 @@ class IntelligenceStore:
             return int(cur.lastrowid)
 
     def add_execution(self, project_id: int, dcc: str, **data: Any) -> int:
-        with self.conn:
+        with self.transaction():
             cur = self.conn.execute(
                 """
                 INSERT INTO execution_history(project_id, dcc, request_text, action_name, target_ref, status,
@@ -267,7 +282,7 @@ class IntelligenceStore:
             return int(cur.lastrowid)
 
     def upsert_semantic_entity(self, project_id: int, dcc: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO semantic_entities(
@@ -305,7 +320,7 @@ class IntelligenceStore:
             )
 
     def upsert_semantic_relation(self, project_id: int, dcc: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO semantic_relations(
@@ -331,8 +346,46 @@ class IntelligenceStore:
                 ),
             )
 
+    def apply_live_project_context(self, project_id: int, dcc: str, scope: str,
+                                   records: list[dict], removed: list[str]) -> None:
+        """Atomically update one observed stream in the existing semantic index.
+
+        No per-poll snapshot history or second asset database. Relationships for
+        updated/deleted sources are replaced, so old dependencies cannot linger.
+        """
+        source = "live_project_context:" + scope
+        def key(path):
+            return source + ":" + path
+        with self.transaction():
+            # Retire the previous scene/process on this endpoint. Never leave
+            # its discovery rows searchable after a project switch/restart.
+            for table in ("semantic_relations", "semantic_entities"):
+                self.conn.execute(f"DELETE FROM {table} WHERE dcc=? AND source=? AND project_id<>?",
+                    (dcc, source, project_id))
+            for path in removed:
+                self.conn.execute("DELETE FROM semantic_entities WHERE project_id=? AND dcc=? AND entity_key=? AND source=?",
+                    (project_id, dcc, key(path), source))
+                self.conn.execute("DELETE FROM semantic_relations WHERE project_id=? AND dcc=? AND source=? AND (source_key=? OR target_key=?)",
+                    (project_id, dcc, source, key(path), key(path)))
+            for row in records:
+                entity_key = key(row["key"])
+                self.conn.execute("""INSERT INTO semantic_entities(project_id,dcc,entity_key,entity_kind,display_name,
+                    path,fingerprint,confidence,source,metadata_json,indexed_at) VALUES(?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                    ON CONFLICT(project_id,dcc,entity_key) DO UPDATE SET entity_kind=excluded.entity_kind,
+                    display_name=excluded.display_name,path=excluded.path,fingerprint=excluded.fingerprint,
+                    source=excluded.source,metadata_json=excluded.metadata_json,indexed_at=CURRENT_TIMESTAMP""",
+                    (project_id, dcc, entity_key, row.get("kind", "asset"), row.get("name", row["key"]),
+                     row["key"], row["fingerprint"], 1.0, source, _json(row)))
+                self.conn.execute("DELETE FROM semantic_relations WHERE project_id=? AND dcc=? AND source_key=? AND source=?",
+                    (project_id, dcc, entity_key, source))
+                self.conn.executemany("""INSERT INTO semantic_relations(project_id,dcc,source_key,relation,target_key,
+                    confidence,source,metadata_json,indexed_at) VALUES(?,?,?,?,?,1.0,?,'{}',CURRENT_TIMESTAMP)
+                    ON CONFLICT(project_id,dcc,source_key,relation,target_key) DO NOTHING""",
+                    [(project_id, dcc, entity_key, item.get("relation", "dependency"), key(item["target"]), source)
+                     for item in row.get("dependencies", [])])
+
     def add_semantic_index_run(self, project_id: int, dcc: str, **data: Any) -> int:
-        with self.conn:
+        with self.transaction():
             cur = self.conn.execute(
                 """
                 INSERT INTO semantic_index_runs(
@@ -362,7 +415,7 @@ class IntelligenceStore:
         return self._row_to_dict(row) if row else None
 
     def exclude_semantic_path(self, project_id: int, dcc: str, path: str, **data: Any) -> None:
-        with self.conn:
+        with self.transaction():
             self.conn.execute(
                 """
                 INSERT INTO semantic_exclusions(project_id, dcc, entity_path, reason, source, metadata_json)
@@ -391,7 +444,7 @@ class IntelligenceStore:
         return {str(row["entity_path"]) for row in rows}
 
     def add_runtime_observation(self, project_id: int, dcc: str, **data: Any) -> int:
-        with self.conn:
+        with self.transaction():
             cur = self.conn.execute(
                 """
                 INSERT INTO runtime_observations(

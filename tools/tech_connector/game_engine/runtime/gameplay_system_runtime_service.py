@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import math
 import random
 from typing import Any, Callable, Mapping, Optional, Tuple
@@ -13,6 +14,23 @@ _SUCCESS = "succeeded"
 _FAILURE = "failed"
 _RUNNING = "running"
 
+# Shared by authoring validation and the planner's argument descriptions.
+INVENTORY_SLOT_DEFINITION_SCHEMA = {
+    "type":"object", "required":["id"], "properties":{
+        "id":{"type":"string","minLength":1}, "label":{"type":"string"},
+        "accepts":{"type":"array","items":{"type":"string"}}}, "additionalProperties":True}
+
+
+STORAGE_CELL_SCHEMA = {
+    "type": ["object", "null"], "additionalProperties": False,
+    "required": ["item_asset_id", "quantity"],
+    "properties": {
+        "item_asset_id": {"type": "string", "minLength": 1},
+        "quantity": {"type": "integer", "minimum": 1, "maximum": 2**31 - 1},
+        "instance_state": {"type": "object"},
+    },
+}
+
 
 def validate_gameplay_system_document(type_id: str, properties: Mapping[str, Any]) -> list[dict[str, str]]:
     """Validate executable structure before cook or runtime dispatch."""
@@ -22,7 +40,36 @@ def validate_gameplay_system_document(type_id: str, properties: Mapping[str, Any
     def error(code: str, message: str, subject: str = "") -> None:
         issues.append({"severity": "error", "code": code, "message": message, "subject": subject})
 
-    if kind == "tc.behavior_tree":
+    if kind == "tc.inventory_definition":
+        capacity = values.get('capacity')
+        if type(capacity) is not int or not 1 <= capacity <= 4096:
+            error('invalid_inventory_capacity', 'Inventory capacity must be an integer from 1 to 4096.', 'capacity')
+        from jsonschema import Draft202012Validator
+        if "initial_storage" in values:
+            cells = values["initial_storage"]
+            schema = {"type": "array", "maxItems": 4096, "items": STORAGE_CELL_SCHEMA}
+            problem = next(Draft202012Validator(schema).iter_errors(cells), None)
+            if problem or len(cells) != capacity:
+                error("invalid_initial_storage", problem.message if problem else
+                      "Initial storage must have exactly capacity entries, including null empty cells.",
+                      "initial_storage")
+        validator = Draft202012Validator({'type':'array','maxItems':4096,'items':INVENTORY_SLOT_DEFINITION_SCHEMA})
+        identifiers = []
+        for key in ('slots','quick_slots','ability_slots'):
+            rows = values.get(key, [])
+            failures = list(validator.iter_errors(rows))
+            if failures:
+                error('invalid_inventory_slots', failures[0].message, key)
+            else:
+                identifiers.extend(row['id'] for row in rows)
+        if len(identifiers) != len(set(identifiers)):
+            error('duplicate_inventory_slots', 'Equipment, quick and ability slot IDs must be unique.', 'slots')
+    elif kind == "tc.item_definition":
+        if not isinstance(values.get('item_id'),str) or not values['item_id'].strip():
+            error('invalid_item_id', 'Item ID must be a nonempty string.', 'item_id')
+        if type(values.get('max_stack')) is not int or not 1 <= values['max_stack'] <= 2**31-1:
+            error('invalid_item_stack_limit', 'Item max_stack must be a positive integer.', 'max_stack')
+    elif kind == "tc.behavior_tree":
         rows = [dict(row) for row in values.get("nodes") or () if isinstance(row, Mapping)]
         nodes = {str(row.get("id") or ""): row for row in rows}; supported = {
             "selector", "priority", "sequence", "parallel", "parallel_all", "parallel_any", "inverter",
@@ -277,7 +324,18 @@ def _execute_localization(values: Mapping[str, Any], runtime: dict[str, Any]) ->
 def _execute_inventory(
     values: Mapping[str, Any], runtime: dict[str, Any], *, resolve_asset: AssetResolver | None,
 ) -> dict[str, Any]:
-    """Resolve loadout selection and activate the selected item/ability deterministically."""
+    """Collect storage pickups, then resolve equipment/ability selection."""
+
+    # An existing save, including an explicitly emptied bag, always wins.
+    if "inventory_slots" not in runtime and "initial_storage" in values:
+        runtime["inventory_slots"] = [
+            None if cell is None else {
+                "asset_id": cell["item_asset_id"], "quantity": cell["quantity"],
+                **({"instance_state": deepcopy(cell["instance_state"])} if "instance_state" in cell else {}),
+            } for cell in values["initial_storage"]
+        ]
+    if "inventory_slots" in runtime or "pickup_requests" in runtime:
+        _collect_inventory_pickups(values, runtime, resolve_asset=resolve_asset)
 
     assignments = {
         str(row.get("slot_id") or ""): deepcopy(dict(row))
@@ -318,6 +376,95 @@ def _execute_inventory(
         "tc.inventory_definition", _SUCCESS, runtime, [], steps,
         active_quick_slot=active, active_loadout_entry=selected,
     )
+
+
+def _collect_inventory_pickups(values, runtime, *, resolve_asset):
+    """Bounded existing-stack-first storage, without consuming world entities.
+
+    Callers apply accepted quantities to their authoritative world state. A
+    full inventory reports remainders rather than silently losing pickups.
+    Equipment/quick slots are a separate part of the same inventory document.
+    """
+    capacity = values.get("capacity", 20)
+    if type(capacity) is not int or not 1 <= capacity <= 4096:
+        raise ValueError("Inventory storage capacity must be an integer from 1 to 4096")
+    slots = runtime.get("inventory_slots", [])
+    pickups = runtime.get("pickup_requests", [])
+    if (not isinstance(slots, list) or len(slots) > capacity
+            or not isinstance(pickups, list) or len(pickups) > 4096):
+        raise ValueError("Storage slots or pickup requests exceed the inventory budget")
+    limits, state_bytes = {}, 0
+
+    def item(row):
+        nonlocal state_bytes
+        if (not isinstance(row, Mapping) or set(row) - {"asset_id", "quantity", "instance_state", "pickup_id"}
+                or not isinstance(row.get("asset_id"), str) or not row["asset_id"]
+                or type(row.get("quantity")) is not int or not 1 <= row["quantity"] <= 2**31 - 1):
+            raise ValueError("Each storage entry needs a registered item asset and positive integer quantity")
+        asset_id = row["asset_id"]
+        if "pickup_id" in row and (not isinstance(row["pickup_id"], str) or not 1 <= len(row["pickup_id"]) <= 256):
+            raise ValueError("pickup_id must be a nonempty identifier of at most 256 characters")
+        if asset_id not in limits:
+            resolved = resolve_asset(asset_id) if resolve_asset else None
+            if not resolved or resolved[0] != "tc.item_definition":
+                raise ValueError("Storage requires a registered Item Definition: " + asset_id)
+            limit = resolved[1].get("max_stack", 1)
+            if type(limit) is not int or not 1 <= limit <= 2**31 - 1:
+                raise ValueError("Item max_stack must be a positive integer")
+            limits[asset_id] = limit
+        state = row.get("instance_state", {})
+        if not isinstance(state, Mapping):
+            raise ValueError("Item instance_state must be an object")
+        # Per-instance durability/quality is part of stack identity. Never
+        # merge states merely because they share an item definition.
+        encoded = json.dumps(dict(state), sort_keys=True, separators=(",", ":"), allow_nan=False)
+        state_bytes += len(encoded.encode("utf-8"))
+        if state_bytes > 128 * 1024:
+            raise ValueError("Inventory instance-state data exceeds its 128 KiB budget")
+        return (asset_id, encoded), limits[asset_id]
+
+    working = deepcopy(slots) + [None] * (capacity - len(slots))
+    partial, free = {}, []
+    for index, row in enumerate(working):
+        if row is None:
+            free.append(index)
+            continue
+        key, limit = item(row)
+        if "pickup_id" in row or row["quantity"] > limit:
+            raise ValueError("Stored quantities must fit their stack and cannot retain pickup IDs")
+        if row["quantity"] < limit:
+            partial.setdefault(key, []).append(index)
+    # Validate the entire batch before changing any working stack.
+    requests = [(deepcopy(dict(row)), *item(row)) for row in pickups]
+    heads, free_head, results = {}, 0, []
+    for request, key, limit in requests:
+        remaining = request["quantity"]
+        positions = partial.setdefault(key, [])
+        head = heads.get(key, 0)
+        while remaining and head < len(positions):
+            row = working[positions[head]]
+            added = min(remaining, limit - row["quantity"])
+            row["quantity"] += added
+            remaining -= added
+            if row["quantity"] == limit:
+                head += 1
+        while remaining and free_head < len(free):
+            index = free[free_head]
+            free_head += 1
+            added = min(remaining, limit)
+            working[index] = {"asset_id": request["asset_id"], "quantity": added}
+            if "instance_state" in request:
+                working[index]["instance_state"] = deepcopy(request["instance_state"])
+            remaining -= added
+            if added < limit:
+                positions.append(index)
+        heads[key] = head
+        results.append({"asset_id": request["asset_id"], "requested": request["quantity"],
+                        "accepted": request["quantity"] - remaining, "remaining": remaining,
+                        **({"pickup_id": request["pickup_id"]} if "pickup_id" in request else {})})
+    runtime["inventory_slots"] = working
+    runtime["pickup_results"] = results
+    runtime["pickup_requests"] = []  # Pending input is consumed once in the returned state.
 
 
 def _receipt(type_id: str, status: str, runtime: Mapping[str, Any], trace: list[dict[str, Any]], steps: int,

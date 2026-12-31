@@ -1012,99 +1012,19 @@ def preflight_sequence_import_from_json(anim_dict_path, mode="gameplay", destina
     }
 
 
-def _asset_metadata(asset_path, key):
-    asset = unreal.EditorAssetLibrary.load_asset(asset_path)
-    getter = getattr(unreal.EditorAssetLibrary, "get_metadata_tag", None)
-    if not asset or not callable(getter):
-        return ""
-    try:
-        return str(getter(asset, key) or "")
-    except Exception:
-        return ""
+from unreal_tools.cinematics._import_history import (
+    _asset_metadata as _asset_metadata,
+    _write_import_provenance as _write_import_provenance,
+)
 
 
-def _write_import_provenance(asset_path, entry, manifest):
-    asset = unreal.EditorAssetLibrary.load_asset(asset_path)
-    setter = getattr(unreal.EditorAssetLibrary, "set_metadata_tag", None)
-    if not asset or not callable(setter):
-        return
-    values = {
-        "TechConnector.EntryId": entry["id"],
-        "TechConnector.SourceFile": entry["source_file"],
-        "TechConnector.SourceHash": entry["source_hash"],
-        "TechConnector.JobId": manifest["job_id"],
-        "TechConnector.SourceHost": manifest["source_host"],
-    }
-    for key, value in values.items():
-        if value:
-            setter(asset, key, str(value))
-    unreal.EditorAssetLibrary.save_asset(asset_path, only_if_is_dirty=False)
-
-
-def _source_control_status(policy):
-    normalized = str(policy or "auto").lower()
-    if normalized == "off":
-        return {"policy": normalized, "enabled": False, "available": False, "provider": "None"}
-    source_control = getattr(unreal, "SourceControl", None)
-    if source_control is None:
-        error = "Unreal SourceControl API is unavailable." if normalized == "required" else ""
-        return {"policy": normalized, "enabled": False, "available": False, "provider": "None", "error": error}
-    enabled = bool(source_control.is_enabled())
-    available = bool(source_control.is_available()) if enabled else False
-    provider = str(source_control.current_provider()) if enabled else "None"
-    error = ""
-    if normalized == "required" and not enabled:
-        error = "Source control is required but is not enabled in Unreal."
-    elif enabled and not available:
-        error = f"Source control provider '{provider}' is enabled but unavailable."
-    return {
-        "policy": normalized, "enabled": enabled, "available": available,
-        "provider": provider, "error": error,
-    }
-
-
-def _prepare_source_control_write(asset_path, *, exists, policy):
-    status = _source_control_status(policy)
-    if status.get("error"):
-        raise RuntimeError(status["error"])
-    if not status["enabled"] or not exists:
-        return False
-    source_control = unreal.SourceControl
-    if not source_control.check_out_file(asset_path, silent=True):
-        detail = str(source_control.last_error_msg() or "Checkout failed.")
-        raise RuntimeError(f"Could not check out {asset_path}: {detail}")
-    return True
-
-
-def _mark_source_control_add(asset_path, *, policy):
-    status = _source_control_status(policy)
-    if status.get("error"):
-        raise RuntimeError(status["error"])
-    if not status["enabled"]:
-        return False
-    source_control = unreal.SourceControl
-    if not source_control.check_out_or_add_file(asset_path, silent=True):
-        detail = str(source_control.last_error_msg() or "Mark for add failed.")
-        raise RuntimeError(f"Could not mark {asset_path} for add: {detail}")
-    return True
-
-
-def _mark_new_asset_or_rollback(asset_path, *, policy):
-    try:
-        return _mark_source_control_add(asset_path, policy=policy)
-    except Exception:
-        unreal.EditorAssetLibrary.delete_asset(asset_path)
-        raise
-
-
-def _revert_unchanged_source_control(*, checkout_path):
-    source_control = getattr(unreal, "SourceControl", None)
-    if source_control is None or not source_control.is_enabled():
-        return False
-    try:
-        return bool(source_control.revert_unchanged_files([checkout_path], silent=True))
-    except Exception:
-        return False
+from unreal_tools.cinematics._source_control import (
+    _source_control_status as _source_control_status,
+    _prepare_source_control_write as _prepare_source_control_write,
+    _mark_source_control_add as _mark_source_control_add,
+    _mark_new_asset_or_rollback as _mark_new_asset_or_rollback,
+    _revert_unchanged_source_control as _revert_unchanged_source_control,
+)
 
 
 def import_animation(anim_path, skeleton_path, destination_path, destination_name, replace_existing=True):
@@ -1960,5 +1880,3 @@ def create_cinematic_sequence(
 
 '''test_dict_path = "C:/depot/ArtSource/Exports/Animation/Cinematics/Test/JSON/DS_ANIMTEST_SEQ000_SHOT160_v27_JD.json"
 create_cinematic_sequence_from_json(test_dict_path, destination_path="/Game/Cinematics", from_cmd=False)'''
-
-

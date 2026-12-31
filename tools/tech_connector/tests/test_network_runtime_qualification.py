@@ -124,21 +124,18 @@ def test_network_impairment_simulator_is_bounded_and_seed_replayable():
     assert first[1]["queue_overflows"] == 0
 
 
-def test_packaged_multi_client_transport_scopes_ownership_and_replay(tmp_path, monkeypatch):
-    from tech_connector.game_engine.integration import animation_physics_gate_closure_service as gate
-
-    package = tmp_path / "package"
-    (package / "Content").mkdir(parents=True)
-    (package / "TCPlayer.exe").write_bytes(b"player")
-    (package / "Content" / "main.tcruntime").write_text("TC_RUNTIME\t1\n", encoding="utf-8")
+def _mock_packaged_clients(monkeypatch, gate, first_pid):
     launches = []
 
     class Process:
-        next_pid = 200
+        next_pid = first_pid
 
         def __init__(self, command, **_kwargs):
-            self.command = command; self.pid = Process.next_pid; Process.next_pid += 1
-            self.returncode = 0; launches.append(command)
+            self.command = command
+            self.pid = Process.next_pid
+            Process.next_pid += 1
+            self.returncode = 0
+            launches.append(command)
 
         def communicate(self, timeout):
             assert timeout == 90
@@ -153,11 +150,25 @@ def test_packaged_multi_client_transport_scopes_ownership_and_replay(tmp_path, m
                 "rpc_unowned_rejected=2 authenticated=1 replicated_state_hash=9988\n", "",
             )
 
-        def poll(self): return self.returncode
-        def kill(self): self.returncode = -9
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
 
     monkeypatch.setattr(gate.subprocess, "Popen", Process)
     monkeypatch.setattr(gate.time, "sleep", lambda _seconds: None)
+    return launches
+
+
+def test_packaged_multi_client_transport_scopes_ownership_and_replay(tmp_path, monkeypatch):
+    from tech_connector.game_engine.integration import animation_physics_gate_closure_service as gate
+
+    package = tmp_path / "package"
+    (package / "Content").mkdir(parents=True)
+    (package / "TCPlayer.exe").write_bytes(b"player")
+    (package / "Content" / "main.tcruntime").write_text("TC_RUNTIME\t1\n", encoding="utf-8")
+    launches = _mock_packaged_clients(monkeypatch, gate, 200)
     receipt = gate.qualify_packaged_multi_client_transport(
         package, frames=120, client_owned_entities=("PlayerOne", "PlayerTwo"),
     )
@@ -177,33 +188,7 @@ def test_packaged_multi_client_transport_emits_explicit_remote_endpoints(tmp_pat
     (package / "Content").mkdir(parents=True)
     (package / "TCPlayer.exe").write_bytes(b"player")
     (package / "Content" / "main.tcruntime").write_text("TC_RUNTIME\t1\n", encoding="utf-8")
-    launches = []
-
-    class Process:
-        next_pid = 300
-
-        def __init__(self, command, **_kwargs):
-            self.command = command; self.pid = Process.next_pid; Process.next_pid += 1
-            self.returncode = 0; launches.append(command)
-
-        def communicate(self, timeout):
-            assert timeout == 90
-            if "--root-motion-client-port" in self.command:
-                return (
-                    "TC_ROOT_MOTION_CLIENT_OK packets=118 corrections=2 latest_frame=117 "
-                    "worst_error=3.0 authenticated=1 replicated_state_hash=9988\n", "",
-                )
-            return (
-                "TC_ROOT_MOTION_SERVER_OK packets=240 rpc_requests=8 rpc_accepted=2 "
-                "rpc_duplicate_rejected=2 rpc_unauthorized_rejected=2 "
-                "rpc_unowned_rejected=2 authenticated=1 replicated_state_hash=9988\n", "",
-            )
-
-        def poll(self): return self.returncode
-        def kill(self): self.returncode = -9
-
-    monkeypatch.setattr(gate.subprocess, "Popen", Process)
-    monkeypatch.setattr(gate.time, "sleep", lambda _seconds: None)
+    launches = _mock_packaged_clients(monkeypatch, gate, 300)
     token_file = tmp_path / "network-session.token"
     token_file.write_text("synthetic-network-session-token-32", encoding="utf-8")
     receipt = gate.qualify_packaged_multi_client_transport(

@@ -63,6 +63,83 @@ def decode_maya_snapshot_geometry(snapshot: dict) -> dict:
     return snapshot
 
 
+def _read_binding_array(path, type_code):
+    """Read complete native-width values from a Maya binding transfer file."""
+    values = array.array(type_code)
+    with open(path, "rb") as source:
+        values.fromfile(source, os.path.getsize(path) // values.itemsize)
+    return values
+
+
+def _attach_sparse_skin_weights(packet, floats, dense_weights):
+    """Attach shared float and index buffers to the skeletons and skinned meshes."""
+    integers = array.array("I")
+
+    for skeleton in packet.get("skeletons") or []:
+        skeleton["inverse_bind_matrices_f32"] = floats
+    for mesh in packet.get("meshes") or []:
+        if mesh.get("deformation_mode") not in {"linear_blend_skinning", "dual_quaternion_skinning"}:
+            continue
+        vertex_count = int(mesh.get("vertex_count", 0) or 0)
+        joint_count = int(mesh.get("joint_count", 0) or 0)
+        dense_offset = int(mesh.pop("dense_weight_double_offset", 0) or 0)
+        dense_count = int(mesh.pop("dense_weight_count", 0) or 0)
+        influence_offset_start = len(integers)
+        weight_start = len(floats)
+        counts: list[int] = []
+        sparse_indices: list[int] = []
+        sparse_weights: list[float] = []
+        dense_end = dense_offset + dense_count
+        if vertex_count > 0 and joint_count > 0 and dense_end <= len(dense_weights):
+            try:
+                import numpy as np
+
+                dense_matrix = np.frombuffer(
+                    dense_weights,
+                    dtype=np.float64,
+                    count=dense_count,
+                    offset=dense_offset * dense_weights.itemsize,
+                ).reshape((vertex_count, joint_count))
+                nonzero = dense_matrix != 0.0
+                count_values = np.count_nonzero(nonzero, axis=1).astype(np.uint32, copy=False)
+                sparse_indices_np = np.nonzero(nonzero)[1].astype(np.uint32, copy=False)
+                sparse_weights_np = dense_matrix[nonzero].astype(np.float32, copy=False)
+                counts = count_values.tolist()
+                sparse_indices = sparse_indices_np.tolist()
+                sparse_weights = sparse_weights_np.tolist()
+            except Exception:
+                for vertex_index in range(vertex_count):
+                    row_start = dense_offset + vertex_index * joint_count
+                    count = 0
+                    for joint_index, value in enumerate(dense_weights[row_start:row_start + joint_count]):
+                        if float(value) == 0.0:
+                            continue
+                        sparse_indices.append(joint_index)
+                        sparse_weights.append(float(value))
+                        count += 1
+                    counts.append(count)
+        integers.append(0)
+        running = 0
+        for count in counts:
+            running += count
+            integers.append(running)
+        joint_index_start = len(integers)
+        integers.extend(sparse_indices)
+        floats.extend(sparse_weights)
+        mesh.update({
+            "bind_vertices_f32": floats,
+            "influence_offsets_u32": integers,
+            "influence_offset_offset": influence_offset_start,
+            "joint_indices_u32": integers,
+            "joint_index_offset": joint_index_start,
+            "weights_f32": floats,
+            "weight_float_offset": weight_start,
+            "sparse_influence_count": len(sparse_weights),
+            "max_influences_per_vertex": max(counts or [0]),
+            "average_influences_per_vertex": (sum(counts) / max(1, len(counts))),
+        })
+
+
 from tech_connector.services.modular_provider_utils import DCCBridgeDelegateMixin
 
 
@@ -1542,78 +1619,9 @@ print(json.dumps({{
             if not ok:
                 return False, raw
             packet = json.loads(str(raw or "{}"))
-            floats = array.array("f")
-            with open(float_path, "rb") as source:
-                floats.fromfile(source, os.path.getsize(float_path) // floats.itemsize)
-            dense_weights = array.array("d")
-            with open(weight_path, "rb") as source:
-                dense_weights.fromfile(source, os.path.getsize(weight_path) // dense_weights.itemsize)
-            integers = array.array("I")
-
-            for skeleton in packet.get("skeletons") or []:
-                skeleton["inverse_bind_matrices_f32"] = floats
-            for mesh in packet.get("meshes") or []:
-                if mesh.get("deformation_mode") not in {"linear_blend_skinning", "dual_quaternion_skinning"}:
-                    continue
-                vertex_count = int(mesh.get("vertex_count", 0) or 0)
-                joint_count = int(mesh.get("joint_count", 0) or 0)
-                dense_offset = int(mesh.pop("dense_weight_double_offset", 0) or 0)
-                dense_count = int(mesh.pop("dense_weight_count", 0) or 0)
-                influence_offset_start = len(integers)
-                joint_index_start = 0
-                weight_start = len(floats)
-                counts: list[int] = []
-                sparse_indices: list[int] = []
-                sparse_weights: list[float] = []
-                dense_end = dense_offset + dense_count
-                if vertex_count > 0 and joint_count > 0 and dense_end <= len(dense_weights):
-                    try:
-                        import numpy as np
-
-                        dense_matrix = np.frombuffer(
-                            dense_weights,
-                            dtype=np.float64,
-                            count=dense_count,
-                            offset=dense_offset * dense_weights.itemsize,
-                        ).reshape((vertex_count, joint_count))
-                        nonzero = dense_matrix != 0.0
-                        count_values = np.count_nonzero(nonzero, axis=1).astype(np.uint32, copy=False)
-                        sparse_indices_np = np.nonzero(nonzero)[1].astype(np.uint32, copy=False)
-                        sparse_weights_np = dense_matrix[nonzero].astype(np.float32, copy=False)
-                        counts = count_values.tolist()
-                        sparse_indices = sparse_indices_np.tolist()
-                        sparse_weights = sparse_weights_np.tolist()
-                    except Exception:
-                        for vertex_index in range(vertex_count):
-                            row_start = dense_offset + vertex_index * joint_count
-                            count = 0
-                            for joint_index, value in enumerate(dense_weights[row_start:row_start + joint_count]):
-                                if float(value) == 0.0:
-                                    continue
-                                sparse_indices.append(joint_index)
-                                sparse_weights.append(float(value))
-                                count += 1
-                            counts.append(count)
-                integers.append(0)
-                running = 0
-                for count in counts:
-                    running += count
-                    integers.append(running)
-                joint_index_start = len(integers)
-                integers.extend(sparse_indices)
-                floats.extend(sparse_weights)
-                mesh.update({
-                    "bind_vertices_f32": floats,
-                    "influence_offsets_u32": integers,
-                    "influence_offset_offset": influence_offset_start,
-                    "joint_indices_u32": integers,
-                    "joint_index_offset": joint_index_start,
-                    "weights_f32": floats,
-                    "weight_float_offset": weight_start,
-                    "sparse_influence_count": len(sparse_weights),
-                    "max_influences_per_vertex": max(counts or [0]),
-                    "average_influences_per_vertex": (sum(counts) / max(1, len(counts))),
-                })
+            floats = _read_binding_array(float_path, "f")
+            dense_weights = _read_binding_array(weight_path, "d")
+            _attach_sparse_skin_weights(packet, floats, dense_weights)
             return True, normalize_deformation_binding(packet, f"maya:{int(port)}")
         except Exception as exc:
             return False, f"Could not parse Maya deformation binding: {exc}\n{str(raw)[:500]}"

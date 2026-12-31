@@ -935,6 +935,280 @@ def _meaning_graph(
     return nodes, edges
 
 
+def _candidate_step(
+    step_id: str,
+    action: str,
+    objective: str,
+    depends_on: Iterable[str] = (),
+    produces: Iterable[str] = (),
+    success: str = "",
+    *,
+    capability: str = "",
+    read_only: bool = True,
+) -> dict[str, Any]:
+    return {
+        "step_id": step_id,
+        "action": action,
+        "objective": objective,
+        "depends_on": list(depends_on),
+        "produces": list(produces),
+        "success_condition": success,
+        "capability": capability,
+        "read_only": read_only,
+    }
+
+
+def _host_query_steps(host: str) -> list[dict[str, Any]]:
+    host_label = host or "DCC"
+    return [
+        _candidate_step(
+            "understand_host_query",
+            "analyze",
+            f"Resolve the exact {host_label} state requested and its read-only result contract.",
+            produces=["host_query_contract"],
+            success="The host query, arguments, and expected result are unambiguous.",
+            capability="semantic_reasoning",
+        ),
+        _candidate_step(
+            "resolve_host_capability",
+            "capability_gap",
+            f"Determine the registered {host_label} capability that can answer the query.",
+            ["understand_host_query"],
+            ["host_query_capability"],
+            "A deterministic read-only host capability is resolved or a concrete gap is reported.",
+            capability="capability_resolution",
+        ),
+        _candidate_step(
+            "query_host_state",
+            "query",
+            f"Query the requested live {host_label} state without mutation.",
+            ["resolve_host_capability"],
+            ["dcc_state_result"],
+            "The host returns structured state for the requested query.",
+            capability="dcc_query",
+        ),
+        _candidate_step(
+            "report_host_state",
+            "report",
+            "Report the requested host state and any query limitations.",
+            ["query_host_state"],
+            ["final_answer"],
+            "The response directly answers the host-state question.",
+            capability="reporting",
+        ),
+    ]
+
+
+def _file_search_steps(subject: str) -> list[dict[str, Any]]:
+    return [
+        _candidate_step(
+            "form_behavior", "analyze",
+            f"Define what counts as implementing '{subject}'.",
+            produces=["behavior_contract"],
+            success="Complete behavior and exclusions are explicit.",
+        ),
+        _candidate_step(
+            "find_implementations", "discover",
+            "Find candidate symbols that satisfy the behavior contract.",
+            ["form_behavior"], ["candidate_symbols"],
+            "Candidate implementations are found or absence is established.",
+        ),
+        _candidate_step(
+            "inspect_implementations", "inspect",
+            "Inspect names, signatures, docstrings, bodies, and call relationships.",
+            ["find_implementations"], ["symbol_evidence"],
+            "Each candidate has positive and negative behavioral evidence.",
+        ),
+        _candidate_step(
+            "resolve_files", "resolve",
+            "Resolve containing source files for supported implementation symbols.",
+            ["inspect_implementations"], ["candidate_files"],
+            "Every supported symbol maps to an existing source file.",
+        ),
+        _candidate_step(
+            "rank_files", "rank",
+            "Rank complete implementations above incidental or narrow matches.",
+            ["resolve_files"], ["ranked_files"],
+            "Ranking is explainable from behavioral evidence.",
+        ),
+        _candidate_step(
+            "report_files", "report",
+            "Return file paths, supporting symbols, and rationale.",
+            ["rank_files"], ["final_answer"],
+            "The requested files and why are directly answered.",
+        ),
+    ]
+
+
+def _function_design_steps(subject: str) -> list[dict[str, Any]]:
+    return [
+        _candidate_step(
+            "resolve_target_file", "resolve",
+            "Resolve the target file and conversation reference.",
+            produces=["target_file"], success="One source file is resolved.",
+        ),
+        _candidate_step(
+            "inventory_existing", "inspect",
+            "Inventory existing related helpers, conventions, and call sites.",
+            ["resolve_target_file"], ["existing_capabilities"],
+            "Equivalent and adjacent capabilities are classified.",
+        ),
+        _candidate_step(
+            "decide_gap", "analyze",
+            "Decide whether a new helper is needed or an existing one should be reused/extended.",
+            ["inventory_existing"], ["capability_gap_decision"],
+            "The duplication question is answered with evidence.",
+        ),
+        _candidate_step(
+            "design_helper",
+            "plan",
+            (
+                f"Define signature, input validation, host API requirements, type filtering, "
+                f"namespace/long-path behavior, matching rules, stable ordering, duplicate "
+                f"handling, return shape, placement, and non-mutating behavior for a helper "
+                f"that {subject}."
+            ),
+            ["decide_gap"],
+            ["helper_design"],
+            "The design is robust, implementable, convention-compatible, and explicit about edge cases.",
+        ),
+        _candidate_step(
+            "define_validation", "validate",
+            "Define focused static and host-runtime validation.",
+            ["design_helper"], ["validation_plan"],
+            "Success and regression checks are concrete.",
+        ),
+        _candidate_step(
+            "report_or_implement", "report",
+            "Return the design or hand it to the mutation planner if implementation was explicitly requested.",
+            ["define_validation"], ["final_answer"],
+            "The user receives the requested design/implementation path.",
+        ),
+    ]
+
+
+def _implementation_plan_steps() -> list[dict[str, Any]]:
+    return [
+        _candidate_step(
+            "resolve_targets", "resolve",
+            "Resolve explicit Unreal assets, runtime owners, and touched boundaries.",
+            produces=["resolved_targets"], success="Every named target is uniquely resolved.",
+        ),
+        _candidate_step(
+            "inspect_live_state", "inspect",
+            "Inspect live graph, input, animation, asset, and runtime evidence.",
+            ["resolve_targets"], ["live_evidence"],
+            "The current failure and reusable project patterns are evidenced.",
+        ),
+        _candidate_step(
+            "decompose_behavior", "analyze",
+            "Preserve all requested stimuli, observations, guards, states, transitions, effects, and failure paths.",
+            ["inspect_live_state"], ["behavior_contract"],
+            "Every behavior clause is represented without selecting a canned mechanic.",
+        ),
+        _candidate_step(
+            "compare_techniques", "discover",
+            "Compare current applicable techniques and verify callable operations.",
+            ["decompose_behavior"], ["technique_evidence", "capability_matrix"],
+            "Choices are source-grounded and missing operations remain explicit.",
+        ),
+        _candidate_step(
+            "synthesize_plan", "plan",
+            "Produce exact staged actions, asset impacts, rollback, and acceptance criteria.",
+            ["compare_techniques"], ["approval_plan"],
+            "The plan is detailed, executable, and mutation remains gated.",
+        ),
+        _candidate_step(
+            "define_runtime_proof", "validate",
+            "Define positive, negative, boundary, regression, visual, and log proof scenarios.",
+            ["synthesize_plan"], ["proof_contract"],
+            "Completion cannot be claimed from compilation or asset existence alone.",
+        ),
+        _candidate_step(
+            "report_plan", "report",
+            "Present the approval-ready plan and unresolved choices.",
+            ["define_runtime_proof"], ["final_answer"],
+            "The user can approve, revise, add, or remove plan stages before mutation.",
+        ),
+    ]
+
+
+def _mutation_steps() -> list[dict[str, Any]]:
+    return [
+        _candidate_step(
+            "resolve_target", "resolve",
+            "Resolve exact target and boundaries.",
+            produces=["resolved_target"], success="Mutation target is unique.",
+        ),
+        _candidate_step(
+            "inspect_context", "inspect",
+            "Inspect current implementation, dependencies, and reusable patterns.",
+            ["resolve_target"], ["target_context"],
+            "Enough evidence exists for a safe change.",
+        ),
+        _candidate_step(
+            "design_change", "plan",
+            "Design the smallest behavior-preserving change.",
+            ["inspect_context"], ["change_plan"],
+            "Exact edits and rollback are defined.",
+        ),
+        _candidate_step(
+            "apply_change", "modify",
+            "Apply the scoped change.",
+            ["design_change"], ["changed_state"],
+            "Only intended targets changed.",
+            read_only=False,
+        ),
+        _candidate_step(
+            "validate", "validate",
+            "Run focused validation and inspect resulting behavior.",
+            ["apply_change"], ["validation_result"],
+            "Validation proves success or identifies repair.",
+        ),
+        _candidate_step(
+            "report", "report",
+            "Report changes, evidence, warnings, and remaining risks.",
+            ["validate"], ["final_answer"],
+            "Accountable verified outcome is delivered.",
+        ),
+    ]
+
+
+def _execution_steps() -> list[dict[str, Any]]:
+    return [
+        _candidate_step(
+            "resolve_callable", "resolve",
+            "Resolve callable, host, inputs, and target.",
+            produces=["execution_contract"], success="Operation is unambiguous.",
+        ),
+        _candidate_step(
+            "preflight", "preflight",
+            "Check host connection, safety, and observable success.",
+            ["resolve_callable"], ["preflight_result"],
+            "Execution is safe and measurable.",
+        ),
+        _candidate_step(
+            "execute", "execute",
+            "Execute through the deterministic bridge.",
+            ["preflight"], ["execution_result"],
+            "Structured result is returned.",
+            read_only=False,
+        ),
+        _candidate_step(
+            "validate", "validate",
+            "Verify resulting host/project state.",
+            ["execute"], ["validation_result"],
+            "State satisfies objective.",
+        ),
+        _candidate_step(
+            "report", "report",
+            "Report operation, outcome, and warnings.",
+            ["validate"], ["final_answer"],
+            "Verified result is delivered.",
+        ),
+    ]
+
+
 def _candidate_plan(
     *,
     action_mode: str,
@@ -947,130 +1221,43 @@ def _candidate_plan(
     primary_route: str = "",
     host: str = "",
 ) -> list[dict[str, Any]]:
-    steps: list[dict[str, Any]] = []
-
-    def add(
-        step_id: str,
-        action: str,
-        objective: str,
-        depends_on: Iterable[str] = (),
-        produces: Iterable[str] = (),
-        success: str = "",
-        *,
-        capability: str = "",
-        read_only: bool = True,
-    ) -> None:
-        steps.append({
-            "step_id": step_id,
-            "action": action,
-            "objective": objective,
-            "depends_on": list(depends_on),
-            "produces": list(produces),
-            "success_condition": success,
-            "capability": capability,
-            "read_only": read_only,
-        })
-
     if primary_route == "dcc_query":
-        host_label = host or "DCC"
-        add(
-            "understand_host_query",
-            "analyze",
-            f"Resolve the exact {host_label} state requested and its read-only result contract.",
-            produces=["host_query_contract"],
-            success="The host query, arguments, and expected result are unambiguous.",
-            capability="semantic_reasoning",
-        )
-        add(
-            "resolve_host_capability",
-            "capability_gap",
-            f"Determine the registered {host_label} capability that can answer the query.",
-            ["understand_host_query"],
-            ["host_query_capability"],
-            "A deterministic read-only host capability is resolved or a concrete gap is reported.",
-            capability="capability_resolution",
-        )
-        add(
-            "query_host_state",
-            "query",
-            f"Query the requested live {host_label} state without mutation.",
-            ["resolve_host_capability"],
-            ["dcc_state_result"],
-            "The host returns structured state for the requested query.",
-            capability="dcc_query",
-        )
-        add(
-            "report_host_state",
-            "report",
-            "Report the requested host state and any query limitations.",
-            ["query_host_state"],
-            ["final_answer"],
-            "The response directly answers the host-state question.",
-            capability="reporting",
-        )
-        return steps
+        return _host_query_steps(host)
 
     if deliverables == ["files"]:
-        add("form_behavior", "analyze", f"Define what counts as implementing '{subject}'.", produces=["behavior_contract"], success="Complete behavior and exclusions are explicit.")
-        add("find_implementations", "discover", "Find candidate symbols that satisfy the behavior contract.", ["form_behavior"], ["candidate_symbols"], "Candidate implementations are found or absence is established.")
-        add("inspect_implementations", "inspect", "Inspect names, signatures, docstrings, bodies, and call relationships.", ["find_implementations"], ["symbol_evidence"], "Each candidate has positive and negative behavioral evidence.")
-        add("resolve_files", "resolve", "Resolve containing source files for supported implementation symbols.", ["inspect_implementations"], ["candidate_files"], "Every supported symbol maps to an existing source file.")
-        add("rank_files", "rank", "Rank complete implementations above incidental or narrow matches.", ["resolve_files"], ["ranked_files"], "Ranking is explainable from behavioral evidence.")
-        add("report_files", "report", "Return file paths, supporting symbols, and rationale.", ["rank_files"], ["final_answer"], "The requested files and why are directly answered.")
-        return steps
+        return _file_search_steps(subject)
 
     if "function_design" in deliverables:
-        add("resolve_target_file", "resolve", "Resolve the target file and conversation reference.", produces=["target_file"], success="One source file is resolved.")
-        add("inventory_existing", "inspect", "Inventory existing related helpers, conventions, and call sites.", ["resolve_target_file"], ["existing_capabilities"], "Equivalent and adjacent capabilities are classified.")
-        add("decide_gap", "analyze", "Decide whether a new helper is needed or an existing one should be reused/extended.", ["inventory_existing"], ["capability_gap_decision"], "The duplication question is answered with evidence.")
-        add(
-            "design_helper",
-            "plan",
-            (
-                f"Define signature, input validation, host API requirements, type filtering, "
-                f"namespace/long-path behavior, matching rules, stable ordering, duplicate "
-                f"handling, return shape, placement, and non-mutating behavior for a helper "
-                f"that {subject}."
-            ),
-            ["decide_gap"],
-            ["helper_design"],
-            "The design is robust, implementable, convention-compatible, and explicit about edge cases.",
-        )
-        add("define_validation", "validate", "Define focused static and host-runtime validation.", ["design_helper"], ["validation_plan"], "Success and regression checks are concrete.")
-        add("report_or_implement", "report", "Return the design or hand it to the mutation planner if implementation was explicitly requested.", ["define_validation"], ["final_answer"], "The user receives the requested design/implementation path.")
-        return steps
+        return _function_design_steps(subject)
 
     if deliverables == ["implementation_plan"]:
-        add("resolve_targets", "resolve", "Resolve explicit Unreal assets, runtime owners, and touched boundaries.", produces=["resolved_targets"], success="Every named target is uniquely resolved.")
-        add("inspect_live_state", "inspect", "Inspect live graph, input, animation, asset, and runtime evidence.", ["resolve_targets"], ["live_evidence"], "The current failure and reusable project patterns are evidenced.")
-        add("decompose_behavior", "analyze", "Preserve all requested stimuli, observations, guards, states, transitions, effects, and failure paths.", ["inspect_live_state"], ["behavior_contract"], "Every behavior clause is represented without selecting a canned mechanic.")
-        add("compare_techniques", "discover", "Compare current applicable techniques and verify callable operations.", ["decompose_behavior"], ["technique_evidence", "capability_matrix"], "Choices are source-grounded and missing operations remain explicit.")
-        add("synthesize_plan", "plan", "Produce exact staged actions, asset impacts, rollback, and acceptance criteria.", ["compare_techniques"], ["approval_plan"], "The plan is detailed, executable, and mutation remains gated.")
-        add("define_runtime_proof", "validate", "Define positive, negative, boundary, regression, visual, and log proof scenarios.", ["synthesize_plan"], ["proof_contract"], "Completion cannot be claimed from compilation or asset existence alone.")
-        add("report_plan", "report", "Present the approval-ready plan and unresolved choices.", ["define_runtime_proof"], ["final_answer"], "The user can approve, revise, add, or remove plan stages before mutation.")
-        return steps
+        return _implementation_plan_steps()
 
     if action_mode == "mutate":
-        add("resolve_target", "resolve", "Resolve exact target and boundaries.", produces=["resolved_target"], success="Mutation target is unique.")
-        add("inspect_context", "inspect", "Inspect current implementation, dependencies, and reusable patterns.", ["resolve_target"], ["target_context"], "Enough evidence exists for a safe change.")
-        add("design_change", "plan", "Design the smallest behavior-preserving change.", ["inspect_context"], ["change_plan"], "Exact edits and rollback are defined.")
-        add("apply_change", "modify", "Apply the scoped change.", ["design_change"], ["changed_state"], "Only intended targets changed.", read_only=False)
-        add("validate", "validate", "Run focused validation and inspect resulting behavior.", ["apply_change"], ["validation_result"], "Validation proves success or identifies repair.")
-        add("report", "report", "Report changes, evidence, warnings, and remaining risks.", ["validate"], ["final_answer"], "Accountable verified outcome is delivered.")
-        return steps
+        return _mutation_steps()
 
     if action_mode == "execute":
-        add("resolve_callable", "resolve", "Resolve callable, host, inputs, and target.", produces=["execution_contract"], success="Operation is unambiguous.")
-        add("preflight", "preflight", "Check host connection, safety, and observable success.", ["resolve_callable"], ["preflight_result"], "Execution is safe and measurable.")
-        add("execute", "execute", "Execute through the deterministic bridge.", ["preflight"], ["execution_result"], "Structured result is returned.", read_only=False)
-        add("validate", "validate", "Verify resulting host/project state.", ["execute"], ["validation_result"], "State satisfies objective.")
-        add("report", "report", "Report operation, outcome, and warnings.", ["validate"], ["final_answer"], "Verified result is delivered.")
-        return steps
+        return _execution_steps()
 
-    add("understand", "analyze", "Resolve deliverable, subject, relationships, and success.", produces=["formulated_problem"], success="Problem formulation is adequate.")
-    add("gather_evidence", "discover", "Gather evidence required by the formulated problem.", ["understand"], ["evidence"], "Evidence is sufficient.")
-    add("report", "report", "Produce the requested deliverable.", ["gather_evidence"], ["final_answer"], "Desired outcome is satisfied.")
-    return steps
+    return [
+        _candidate_step(
+            "understand", "analyze",
+            "Resolve deliverable, subject, relationships, and success.",
+            produces=["formulated_problem"], success="Problem formulation is adequate.",
+        ),
+        _candidate_step(
+            "gather_evidence", "discover",
+            "Gather evidence required by the formulated problem.",
+            ["understand"], ["evidence"],
+            "Evidence is sufficient.",
+        ),
+        _candidate_step(
+            "report", "report",
+            "Produce the requested deliverable.",
+            ["gather_evidence"], ["final_answer"],
+            "Desired outcome is satisfied.",
+        ),
+    ]
 
 
 def _deterministic_critique(formulation: ProblemFormulation) -> list[str]:

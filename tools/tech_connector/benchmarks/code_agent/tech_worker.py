@@ -184,7 +184,7 @@ def run_worker(request_path: Path, result_path: Path) -> int:
 
     if os.environ.get("TECH_CONNECTOR_BENCH_LOCAL_SOURCE_REASONING") == "1":
         # Disposable worker experiment: retain ordinary production route defaults.
-        from tech_connector.services import project_edit_workflow_part_08 as query_module
+        from tech_connector.services.project_edit.workflow import model_requests as query_module
         original_generate = query_module.generate_llm_response
 
         def generate_with_source_reasoning(**kwargs: Any) -> str:

@@ -123,6 +123,8 @@ def is_chat_worthy_milestone(message: str) -> bool:
     lower = text.casefold()
     if not text or any(marker in lower for marker in _INTERNAL_DETAIL_MARKERS):
         return False
+    if text.startswith("Plan · "):
+        return True
     return any(
         marker in lower
         for marker in (

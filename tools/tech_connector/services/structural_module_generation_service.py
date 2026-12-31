@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from tech_connector.services.project_edit_agent_part_01 import ProjectEditPromptStage
+from tech_connector.services.project_edit.models import ProjectEditPromptStage
 from tech_connector.services.structural_reasoning_lane_service import (
     classify_structural_reasoning_lane,
 )

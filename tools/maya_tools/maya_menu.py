@@ -261,6 +261,8 @@ def save_session_to_file(port):
 
 def cleanup_command_port_files(*args):
     current_port = get_command_port()
+    if current_port is None and os.environ.get("TC_MAYA_OFFLINE_BATCH") == "1" and cmds.about(batch=True):
+        return
     current_pid = os.getpid()
     _stop_authenticated_bridge()
     try:
@@ -274,8 +276,9 @@ def cleanup_command_port_files(*args):
     try:
         if current_port:
             with open(COMMAND_PORT_FILE, "r") as f:
-                if f.read().strip() == str(current_port):
-                    os.remove(COMMAND_PORT_FILE)
+                recorded_port = f.read().strip()
+            if recorded_port == str(current_port):
+                os.remove(COMMAND_PORT_FILE)
     except Exception:
         pass
 
@@ -383,6 +386,8 @@ def _close_legacy_tech_connector_command_ports():
 
 
 def create_command_port(port=COMMAND_PORT_START, stp="python"):
+    if os.environ.get("TC_MAYA_OFFLINE_BATCH") == "1" and cmds.about(batch=True):
+        return None
     del stp
     global _BRIDGE_SERVER, _BRIDGE_THREAD, _BRIDGE_PORT
     current_port = get_command_port()

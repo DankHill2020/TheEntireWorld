@@ -896,21 +896,19 @@ def _run_preview_runtime_checks(payload: dict | None) -> dict[str, object]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     try:
-        completed = subprocess.run(
+        from tech_connector.services.native_proof_command_service import run_unit_tests
+        completed, run = run_unit_tests(
             [sys.executable, "-m", "unittest", *test_modules],
             cwd=str(ROOT),
             env=env,
-            capture_output=True,
-            text=True,
             timeout=45,
         )
-        output = "\n".join((completed.stdout, completed.stderr))
-        match = re.search(r"Ran\s+(\d+)\s+tests?", output)
-        ran_tests = int(match.group(1)) if match else 0
         return {
             "ran": True,
-            "ok": completed.returncode == 0 and ran_tests > 0,
-            "ran_tests": ran_tests,
+            "ok": run["ok"],
+            "ran_tests": run.get("ran", 0),
+            "passed_tests": run["passed"],
+            "test_run": run,
             "seconds": round(time.perf_counter() - started, 3),
             "modules": test_modules,
             "stdout": completed.stdout[-2000:],

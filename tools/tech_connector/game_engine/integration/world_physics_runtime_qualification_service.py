@@ -16,7 +16,7 @@ from tech_connector.game_engine.runtime.tc_buoyancy_runtime_service import Buoya
 from tech_connector.game_engine.runtime.tc_ocean_surface_service import create_ocean_surface
 from tech_connector.game_engine.runtime.tc_simulation_service import create_breakable_solid_from_geometry
 from tech_connector.game_engine.runtime.tc_vehicle_dynamics_service import (
-    VehicleControlInput, VehicleDynamicsRuntime, VehicleRigSettings, WheelRigSettings,
+    VehicleControlInput, VehicleDynamicsRuntime, vehicle_rig_preset,
 )
 from tech_connector.game_engine.runtime.world_streaming_runtime_service import (
     StreamingCellState, StreamingSource, WorldStreamingRuntime,
@@ -24,6 +24,37 @@ from tech_connector.game_engine.runtime.world_streaming_runtime_service import (
 
 
 WORLD_PHYSICS_RUNTIME_QUALIFICATION_SCHEMA = "tech_connector.world_physics_runtime_qualification.v1"
+
+
+def _test_glass_impacts():
+    """Measure separation across a welded edge under a light and a strong strike."""
+    vertices = ((-1., .5, -1.), (1., .5, -1.), (0., .5, 1.), (0., 2., 0.))
+    faces = ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0))
+    observations = {}
+    for case, speed in (("light", .1), ("strong", 50.)):
+        glass = create_breakable_solid_from_geometry(vertices, faces, material="glass")
+        bonds = [row for row in glass.constraints if row.constraint_type == "fracture_bond"]
+        impacted = glass.surface_faces[0]
+        other = glass.surface_faces[1]
+        for index in impacted:
+            glass.particles[index].velocity = (speed, 0., 0.)
+        for _ in range(4):
+            glass.step(1. / 60.)
+        observations[case] = {
+            "initial_speed": speed, "bonds": len(bonds), "broken": sum(not row.enabled for row in bonds),
+            "gap": math.dist(glass.particles[impacted[0]].position, glass.particles[other[0]].position),
+            "piece_count": len(glass.surface_faces),
+            "finite": all(math.isfinite(x) for p in glass.particles for x in (*p.position, *p.velocity)),
+        }
+    light, strong = observations["light"], observations["strong"]
+    return {
+        "fracture_bonds": light["bonds"] == strong["bonds"] > 0,
+        "piece_topology": light["piece_count"] == strong["piece_count"] == len(faces),
+        "solver_finite": light["finite"] and strong["finite"],
+        "light_impact_intact": light["broken"] == 0 and light["gap"] < .001,
+        "strong_impact_broke_bonds": 0 < strong["broken"] < strong["bonds"],
+        "shard_separated": strong["gap"] > .1,
+    }, observations
 
 
 def qualify_world_physics_runtime(
@@ -50,16 +81,23 @@ def qualify_world_physics_runtime(
     ]
     fracture = api.create_physics_product("tc.fracture_collection", "Fracture", properties={
         "source_mesh_asset_id": mesh.asset_id,
-        "pieces": [{"id": "piece_0", "transform": {}}, {"id": "piece_1", "transform": {}}],
-        "clusters": [{"id": "root", "children": ["piece_0", "piece_1"]}],
+        "pieces": [
+            {"id": "base", "position": [0., 0., 0.], "anchored": True, "neighbors": ["pier", "side"]},
+            {"id": "pier", "position": [0., 1., 0.], "neighbors": ["cap"]},
+            {"id": "cap", "position": [0., 2., 0.]},
+            {"id": "side", "position": [2., 1., 0.]},
+        ],
+        "clusters": [{"id": "root", "children": ["base", "pier", "cap", "side"]}],
     }); products.append(fracture)
-    products.append(api.create_physics_product("tc.destructible_asset", "Destructible", properties={
+    wall = api.create_physics_product("tc.destructible_asset", "Destructible", properties={
         "source_mesh_asset_id": mesh.asset_id, "fracture_collection_asset_id": fracture.asset_id,
         "damage": {"threshold": 10.0},
-    }))
-    products.append(api.create_physics_product("tc.physics_field", "ExplosionField", properties={
-        "field_type": "force", "shape": {"type": "sphere", "radius": 500.0}, "parameters": {"magnitude": 1000.0},
-    }))
+    })
+    field = api.create_physics_product("tc.physics_field", "ImpactField", properties={
+        "field_type": "strain", "shape": {"type": "sphere", "origin": [0., 1., 0.], "radius": .75},
+        "parameters": {"magnitude": 12.},
+    })
+    products.extend([wall, field])
     tire = api.create_physics_product("tc.vehicle_tire", "RoadTire", properties={
         "radius": 0.34, "width": 0.22, "friction_curve": [[0.0, 1.0], [1.0, 0.9]],
     }); products.append(tire)
@@ -96,29 +134,44 @@ def qualify_world_physics_runtime(
                     "patch_geometry": len(patch["vertices"]) == 64 and len(patch["triangles"]) == 98,
                     "buoyancy_force": buoyancy.total_force[1] > 0.0 and all(row.submerged_fraction > 0.0 for row in buoyancy.samples)}
 
-    wheels = tuple(WheelRigSettings(name, mount, steerable=name.startswith("front"), axle="front" if name.startswith("front") else "rear")
-                   for name, mount in (("front_l", (-0.8, 0.0, 1.2)), ("front_r", (0.8, 0.0, 1.2)),
-                                       ("rear_l", (-0.8, 0.0, -1.2)), ("rear_r", (0.8, 0.0, -1.2))))
     def ground(origin, _direction, maximum_distance, _mask):
-        distance = origin[1]
-        return {"hit": True, "point": (origin[0], 0.0, origin[2]), "normal": (0.0, 1.0, 0.0),
-                "distance": min(maximum_distance, distance), "collider": "ground"}
-    vehicle = VehicleDynamicsRuntime(VehicleRigSettings(engine_force=8000.0)).step(
-        wheels, (0.0, 0.55, 0.0), (0.0, 0.0, 4.0), VehicleControlInput(throttle=1.0, steering=0.4),
-        ground, delta_time=1.0 / 60.0,
-    )
-    vehicle_checks = {"all_wheels_grounded": vehicle.grounded_wheels == 4,
-                      "drive_force": sum(row.drive_force for row in vehicle.wheels) > 0.0,
-                      "steering": sum(abs(row.steering_angle) for row in vehicle.wheels) > 0.0,
-                      "finite": all(math.isfinite(value) for value in (*vehicle.total_force, *vehicle.total_torque))}
+        if not 0 <= origin[1] <= maximum_distance:
+            return None
+        return {"distance": origin[1], "collider": "ground"}
 
-    vertices = ((-1.0, 0.5, -1.0), (1.0, 0.5, -1.0), (0.0, 0.5, 1.0), (0.0, 2.0, 0.0))
-    faces = ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0))
-    destruction = create_breakable_solid_from_geometry(vertices, faces, material="glass")
-    fracture_bonds = sum(getattr(row, "constraint_type", "") == "fracture_bond" for row in destruction.constraints)
-    destruction.step(1.0 / 60.0)
-    destruction_checks = {"fracture_bonds": fracture_bonds > 0, "piece_topology": len(destruction.surface_faces) == len(faces),
-                          "solver_finite": all(all(math.isfinite(value) for value in row.position) for row in destruction.particles)}
+    vehicle_checks = {}
+    for axle_count in (2, 3):
+        definition = vehicle_rig_preset(axle_count)
+        vehicle = VehicleDynamicsRuntime.from_definition(definition).step_definition(
+            (0.0, 0.0, 0.0), (0.0, 0.0, 4.0), VehicleControlInput(throttle=1.0, steering=0.4),
+            ground, delta_time=1.0 / 60.0,
+        )
+        steering = [wheel.steering_angle for wheel in vehicle.wheels if wheel.steering_angle]
+        prefix = "" if axle_count == 2 else "six_wheel_"
+        vehicle_checks.update({
+            prefix + "all_wheels_grounded": vehicle.grounded_wheels == 2 * axle_count,
+            prefix + "drive_force": sum(row.drive_force for row in vehicle.wheels) > 0.0,
+            prefix + "steering": len(steering) == 2 and max(steering) > min(steering) > 0.0
+            and vehicle.total_torque[1] > 0.0,
+            prefix + "animation": all(
+                abs(row.center_world[1] - wheel["radius"]) < 1e-6 and row.spin_angle > 0
+                for row, wheel in zip(vehicle.wheels, definition["wheels"])
+            ),
+            prefix + "finite": all(math.isfinite(value) for value in (*vehicle.total_force, *vehicle.total_torque)),
+        })
+
+    destruction_checks, glass = _test_glass_impacts()
+    tap = api.execute_physics_product(wall.asset_id, context={"damage": 2., "piece_id": "pier"})
+    strike = api.execute_physics_product(wall.asset_id, context={
+        "field_asset_id": field.asset_id, "fracture_state": tap["fracture_state"],
+    })
+    after = api.execute_physics_product(wall.asset_id, context={"fracture_state": strike["fracture_state"]})
+    destruction_checks.update(
+        below_threshold=not tap["broken"], localized_release=strike["released_piece_ids"] == ["cap", "pier"],
+        support_loss={e["piece_id"]: e["reason"] for e in strike["break_events"]} ==
+                     {"cap": "lost_support", "pier": "threshold"},
+        no_duplicate_events=not after["break_events"] and after["fracture_state"] == strike["fracture_state"],
+    )
 
     cells = [StreamingCellState(f"cell_{index}", (index * 100.0, 0.0, index * 100.0 + 90.0, 90.0), 4.0)
              for index in range(4)]
@@ -153,6 +206,8 @@ def qualify_world_physics_runtime(
                "verified_at": datetime.now(timezone.utc).isoformat(), "source_root": str(source),
                "elapsed_seconds": round(elapsed, 6), "maximum_total_seconds": float(maximum_total_seconds),
                "physics_products": rows, "runtime_checks": runtime_checks, "native_physics": native_physics,
+               "destruction_evidence": {"backend": "tc_runtime_python", "native_fracture_verified": False,
+                                        "glass_impacts": glass, "collection_events": strike["break_events"]},
                "qualified_runtimes": ["tc_runtime_python"] + (["tc_player_windows"] if native_physics.get("qualified") else []),
                "external_targets": {
                    target: {"status": "not_run", "reason": "Requires the target runtime and adapter in this qualification environment."}

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from tech_connector.game_engine.assets import AssetDatabase
 from tech_connector.game_engine.scene.federated_scene_service import load_federated_scene
 from tech_connector.ui.dcc_viewer.scene_document_lifecycle import default_recovery_directory
+from .asset_editor_session import _reserve_draft, selected_recovery
 
 
 class EngineRecoveryCenter(QWidget):
@@ -188,7 +189,12 @@ class EngineRecoveryCenter(QWidget):
         data = self._selected()
         if not data or not data.get("compatible", True): return False
         if data["kind"] == "Level": self.openSceneRequested.emit(data["path"])
-        elif data.get("asset_id"): self.openAssetRequested.emit(data["asset_id"])
+        elif data.get("asset_id"):
+            with selected_recovery(Path(data["path"])) as choice:
+                self.openAssetRequested.emit(data["asset_id"])
+            if not choice["restored"]:
+                self.statusMessage.emit("Draft unavailable. Check the open editor, saved revision and recovery copy.")
+                return False
         else: return False
         self.statusMessage.emit(f"Opened recovery copy for {Path(data['path']).name}. Save explicitly to keep it.")
         return True
@@ -198,7 +204,14 @@ class EngineRecoveryCenter(QWidget):
         if not data: return False
         answer = QMessageBox.question(self, "Discard Recovery Copy", f"Delete this recovery copy?\n{data['path']}", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes: return False
-        try: Path(data["path"]).unlink()
+        path = Path(data["path"])
+        try:
+            if data["kind"] == "Asset":
+                with _reserve_draft(path):
+                    path.unlink()
+                path.with_suffix(".lock").unlink(missing_ok=True)
+            else:
+                path.unlink()
         except OSError as exc:
             QMessageBox.warning(self, "Could not discard recovery", str(exc)); return False
         self.statusMessage.emit("Discarded the selected recovery copy; the saved source was not changed.")

@@ -117,6 +117,23 @@ DIAGNOSTIC_PATH = temp_output_path("ui_diagnostics.jsonl", subdir="diagnostics")
 DIAGNOSTIC_DIR = DIAGNOSTIC_PATH.parent
 
 
+def record_development_input(stage, model, system, prompt, schema, *, provider="", context_limit=None):
+    """Compare prepared inputs across providers without logging source, identifiers or credentials."""
+    import hashlib
+
+    def digest(value):
+        text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    try:
+        hashes = {"system_sha256":digest(system), "prompt_sha256":digest(prompt), "format_sha256":digest(schema)}
+        log_ui_event("development_model_input", stage=stage, model=model, provider=provider,
+                     context_limit=context_limit, input_chars=len(system) + len(prompt), **hashes)
+        return hashes
+    except Exception:
+        # Optional diagnostics must never change dispatch or retry behavior.
+        return {}
+
+
 def log_ui_event(event: str, *, enabled: bool = True, **details: Any) -> None:
     """Append a UI diagnostic event. This must never affect normal app behavior."""
     if not enabled:

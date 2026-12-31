@@ -159,14 +159,10 @@ def _remove_redundant_falsey_payload_guard(source: str) -> str:
     return source
 
 
-def apply_deterministic_implementation_plan_repairs(
+def _index_repair_chunks(
     implementation_plan: Mapping[str, Any],
-    generated_files: list[tuple[str, str, str]],
-) -> tuple[list[tuple[str, str, str]], list[str]]:
-    """Apply mechanically proven AST repairs encoded by approved contracts."""
-
-    updated = list(generated_files)
-    fixes: list[str] = []
+) -> tuple[dict[str, list[Mapping[str, Any]]], dict[str, list[Mapping[str, Any]]]]:
+    """Keep both exact paths and all same-name candidates for ambiguity checks."""
     chunks_by_path: dict[str, list[Mapping[str, Any]]] = {}
     chunks_by_name: dict[str, list[Mapping[str, Any]]] = {}
     for chunk in implementation_plan.get("chunks") or []:
@@ -176,24 +172,13 @@ def apply_deterministic_implementation_plan_repairs(
         path = str(chunk_path.resolve())
         chunks_by_path.setdefault(path, []).append(chunk)
         chunks_by_name.setdefault(chunk_path.name.casefold(), []).append(chunk)
+    return chunks_by_path, chunks_by_name
 
-    requirement_text = " ".join(
-        str(requirement.get("text") or "")
-        for chunk in implementation_plan.get("chunks") or []
-        if isinstance(chunk, Mapping)
-        for requirement in chunk.get("requirements") or []
-        if isinstance(requirement, Mapping)
-    )
-    exception_message_contract_explicit = bool(
-        re.search(
-            r"\b(?:error|exception)\s+message\b"
-            r"|\bmessage\s+(?:text|contains|includes|matches|is|must)\b",
-            requirement_text,
-            flags=re.IGNORECASE,
-        )
-    )
+
+def _unique_button_for_each_slot(generated_files: list[tuple[str, str, str]]) -> dict[str, str]:
+    """Only infer a button when production signal connections agree on a single owner."""
     slot_buttons: dict[str, set[str]] = {}
-    for path_text, _original, source in updated:
+    for path_text, _original, source in generated_files:
         if Path(path_text).name.startswith("test_"):
             continue
         try:
@@ -219,11 +204,14 @@ def apply_deterministic_implementation_plan_repairs(
             button_name = call.func.value.value.attr
             slot_name = call.args[0].attr
             slot_buttons.setdefault(slot_name, set()).add(button_name)
-    unique_slot_buttons = {
+    return {
         slot: next(iter(buttons))
         for slot, buttons in slot_buttons.items()
         if len(buttons) == 1
     }
+
+
+def _approved_class_members(implementation_plan: Mapping[str, Any]) -> dict[str, set[str]]:
     approved_class_surfaces: dict[str, set[str]] = {}
     for chunk in implementation_plan.get("chunks") or []:
         if (
@@ -251,6 +239,36 @@ def apply_deterministic_implementation_plan_repairs(
         )
         surface.add("__init__")
         approved_class_surfaces[str(chunk.get("owner") or "")] = surface
+    return approved_class_surfaces
+
+
+def apply_deterministic_implementation_plan_repairs(
+    implementation_plan: Mapping[str, Any],
+    generated_files: list[tuple[str, str, str]],
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Apply mechanically proven AST repairs encoded by approved contracts."""
+
+    updated = list(generated_files)
+    fixes: list[str] = []
+    chunks_by_path, chunks_by_name = _index_repair_chunks(implementation_plan)
+
+    requirement_text = " ".join(
+        str(requirement.get("text") or "")
+        for chunk in implementation_plan.get("chunks") or []
+        if isinstance(chunk, Mapping)
+        for requirement in chunk.get("requirements") or []
+        if isinstance(requirement, Mapping)
+    )
+    exception_message_contract_explicit = bool(
+        re.search(
+            r"\b(?:error|exception)\s+message\b"
+            r"|\bmessage\s+(?:text|contains|includes|matches|is|must)\b",
+            requirement_text,
+            flags=re.IGNORECASE,
+        )
+    )
+    unique_slot_buttons = _unique_button_for_each_slot(updated)
+    approved_class_surfaces = _approved_class_members(implementation_plan)
 
     for index, (path_text, original, source) in enumerate(updated):
         path = str(Path(path_text).resolve())

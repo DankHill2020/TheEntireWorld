@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import math
+
+import pytest
+
 from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
 from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
 
@@ -60,3 +64,56 @@ def test_baked_fx_procedural_graph_and_prompt_surface_execute(tmp_path):
     assert "execute_simulation_asset" in api.capability_contract()["simulation_asset_operations"]
     assert native_editor_operation_catalog()["native.execute_simulation_asset"].mutates_project is False
     assert native_editor_operation_from_text("Preview this pyro simulation") == "native.execute_simulation_asset"
+
+
+def test_soft_body_distance_solver_advances_from_last_state(tmp_path):
+    api = _api(tmp_path)
+    mesh = api.create_asset("tc.data", "Source")
+    body = api.create_simulation_asset("tc.soft_body_simulation", "Flexible", properties={
+        "mesh_asset_id": mesh.asset_id, "solver": {"gravity": [0., -4., 0.], "substeps": 2},
+        "constraints": [{"type": "pin", "vertex": 0},
+                        {"type": "distance", "a": 0, "b": 1, "rest_length": .25}],
+    })
+    context = {"positions": [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], "delta_time": .02}
+    first = api.execute_simulation_asset(body.asset_id, context=context)
+    second = api.execute_simulation_asset(body.asset_id, context=first["runtime_state"])
+    for step in (first, second):
+        assert step["status"] == "succeeded" and step["applied_constraints"] == 2
+        a, b, _ = step["positions"]
+        assert a == [0., 0., 0.] and math.dist(a, b) == pytest.approx(.25)
+        assert step["runtime_state"]["velocities"] == step["velocities"]
+    assert second["positions"][2][1] < first["positions"][2][1] < 1.
+    assert second["velocities"][2][1] < first["velocities"][2][1] < 0.
+    assert context["positions"][1] == [1., 0., 0.] and "velocities" not in context
+
+
+def test_soft_body_rejects_unsupported_or_invalid_constraints_before_advancing(tmp_path):
+    from tech_connector.game_engine.integration.native_editor_operation_service import execute_native_editor_operation
+    from tech_connector.game_engine.runtime.simulation_product_runtime_service import execute_simulation_product
+
+    api = _api(tmp_path)
+    mesh = api.create_asset("tc.data", "Source")
+    values = {"mesh_asset_id": mesh.asset_id, "constraints": [
+        {"type": "distance", "first": 0, "second": 1, "rest_length": .5},
+        {"type": "shape_matching"},
+    ]}
+    context = {"positions": [[0., 0., 0.], [2., 0., 0.]]}
+    body = api.create_simulation_asset("tc.soft_body_simulation", "Unsupported", properties=values)
+    failed = api.execute_simulation_asset(body.asset_id, context=context)
+    assert failed["status"] == "unsupported" and failed["applied_constraints"] == 0
+    assert failed["runtime_state"] == context and "shape_matching" in failed["error"]
+    with pytest.raises(ValueError, match="shape_matching"):
+        execute_native_editor_operation(str(tmp_path), api.database, "native.execute_simulation_asset",
+                                        {"asset_id": body.asset_id, "context": context})
+    values["constraints"][1]["enabled"] = False
+    solved = execute_simulation_product("tc.soft_body_simulation", values, context)
+    assert solved["applied_constraints"] == 1
+    assert math.dist(*solved["positions"]) == pytest.approx(.5)
+    pinned = dict(values, constraints=[values["constraints"][0],
+                                       {"type": "pin", "vertex": 0}, {"type": "pin", "vertex": 1}])
+    rejected = execute_simulation_product("tc.soft_body_simulation", pinned, context)
+    assert rejected["status"] == "validation_failed"
+    assert rejected["runtime_state"] == context
+    values["constraints"][0]["first"] = -1
+    with pytest.raises(ValueError, match="vertex"):
+        execute_simulation_product("tc.soft_body_simulation", values, context)

@@ -9,10 +9,10 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from .asset_family_types import ANIMATION_PRODUCTION_ASSET_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -21,14 +21,6 @@ from tech_connector.game_engine.runtime.animation_production_runtime_service imp
 
 ANIMATION_PRODUCTION_SCHEMA = "tech_connector.animation_production.v1"
 ANIMATION_PRODUCTION_RUNTIME_SCHEMA = "tech_connector.animation_production.runtime.v1"
-ANIMATION_PRODUCTION_ASSET_TYPES = frozenset({
-    "tc.animation_take", "tc.animation_layer_stack", "tc.pose_asset",
-    "tc.animation_montage", "tc.additive_animation", "tc.motion_matching_schema", "tc.motion_matching_database",
-    "tc.motion_trajectory", "tc.sync_marker_set", "tc.animation_event_track",
-    "tc.root_motion_profile", "tc.curve_set", "tc.camera_animation",
-    "tc.shot_sequence", "tc.cinematic_camera", "tc.lens_calibration",
-    "tc.render_queue_preset",
-})
 
 
 @dataclass(frozen=True)
@@ -75,14 +67,12 @@ class AnimationProductionService:
         return deepcopy(values)
 
     def update(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        self._record_cache.pop(str(asset_id), None)
+        self._property_cache.pop(str(asset_id), None)
         record = self._require(asset_id)
         properties = self.properties(asset_id)
         properties.update(deepcopy(dict(values or {})))
-        payload = {"schema": ANIMATION_PRODUCTION_SCHEMA, "type_id": record.asset_type,
-                   "name": record.source_path.name.split(".", 1)[0], "properties": properties}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        self.database.write_properties(record, properties)
         self._property_cache.pop(record.asset_id, None)
         self._register_dependencies(record, properties)
         return properties
@@ -104,6 +94,8 @@ class AnimationProductionService:
             "tc.camera_animation": ("channels",), "tc.shot_sequence": ("shots",),
             "tc.lens_calibration": ("samples",), "tc.render_queue_preset": ("resolution", "format"),
         }.get(record.asset_type, ())
+        if record.asset_type == "tc.motion_matching_database" and values.get("schema_asset_id"):
+            required += ("skeleton_asset_id",)
         for key in required:
             if not values.get(key):
                 issues.append(AnimationProductionIssue("error", "required_value", f"{key} is required.", key, "Provide a value before cooking."))

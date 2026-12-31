@@ -9,7 +9,9 @@ from pathlib import Path
 import maya.cmds as cmds
 
 
-DEFAULT_BIPED_RIG_TEMPLATE = "C:/depot/ArtSource/Rigs/rig_template.ma"
+DEFAULT_BIPED_RIG_TEMPLATE = (
+    Path(__file__).resolve().parents[3] / "ArtSource" / "Rigs" / "rig_template.ma"
+).as_posix()
 DEFAULT_QUADRUPED_RIG_TEMPLATE = str(
     Path(__file__).resolve().parent / "templates" / "quadruped_rig_template.ma"
 ).replace("\\", "/")
@@ -237,11 +239,13 @@ def load_biped_rig_template(
         after = set(cmds.ls(long=True) or [])
         new_nodes = sorted(after - before)
 
-    joints = [node for node in new_nodes if cmds.objExists(node) and cmds.nodeType(node) == "joint"]
+    joints = cmds.ls(new_nodes, long=True, type="joint") if new_nodes else []
+    joints = [node for node in (joints or []) if node not in before]
     if not joints:
-        joints = cmds.ls(type="joint", long=True) or []
+        raise RuntimeError("No new joints found in the imported biped template.")
     rfl_joints = [node for node in joints if _is_rfl_joint(node)]
-    root_joints = [node for node in joints if node not in child_joints]
+    joint_paths = set(joints)
+    root_joints = [node for node in joints if node.rpartition("|")[0] not in joint_paths]
 
     report = {
         "ok": True,
@@ -375,8 +379,7 @@ def load_quadruped_rig_template(
             )
         )
 
-    child_joints = set(cmds.listRelatives(joints, children=True, type="joint", fullPath=True) or [])
-    root_joints = [node for node in joints if node not in child_joints]
+    root_joints = top_level_roots
     report = {
         "ok": True,
         "schema": "tech_connector.quadruped_rig.v1",

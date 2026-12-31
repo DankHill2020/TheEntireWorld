@@ -5,7 +5,7 @@ import ast,re
 
 def equivalent_preview_presentation(files: list[tuple[str,str,str]]) -> tuple[list[tuple[str,str,str]],list[str]]:
     """Preserve executable ASTs; permit whitespace-only reflow of plain prose docs."""
-    from tech_connector.services import project_edit_agent_part_02 as official_format
+    from tech_connector.services.project_edit.source import formatting as official_format
     result=[];notes=[]
     for path,original,source in files:
         try:

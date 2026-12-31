@@ -6,10 +6,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import time
 
+from tech_connector.benchmarks.live_host_process import stop_worker as _stop, wait_for_port as _ready
 from tech_connector.bridges.session_authorization import bridge_session_token
 from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 from tech_connector.services.action_planner_service import plan_prompt_to_action_graph
@@ -30,31 +30,6 @@ HIK = Path(r"C:\depot\ArtSource\Rigs\mocap_rigs\Juice_rig_update.fbx")
 DESTINATION = f"/Game/TCProbe/{CLIP}ActionV1"
 SKELETON = "/Game/TCProbe/Rig/Juice_rig_update_Skeleton"
 PORTS = {"maya": 17041, "unreal": 17043}
-
-
-def _ready(port: int, process: subprocess.Popen, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline and process.poll() is None:
-        with socket.socket() as connection:
-            connection.settimeout(0.2)
-            if connection.connect_ex(("127.0.0.1", port)) == 0:
-                return True
-        time.sleep(0.1)
-    return False
-
-
-def _stop(process: subprocess.Popen, stop_file: Path | None = None) -> None:
-    if stop_file is not None:
-        stop_file.write_text("stop", encoding="utf-8")
-    try:
-        process.wait(timeout=8)
-    except subprocess.TimeoutExpired:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
 
 
 def main() -> int:

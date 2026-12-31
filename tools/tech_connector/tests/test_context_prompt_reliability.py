@@ -33,6 +33,108 @@ EDITOR_FACTS = {
 }
 
 
+def _write_maya_module(tmp_path):
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    return active
+
+
+def _editor_preview_options(project_root, active_path):
+    model = "qwen3.5:4b"
+    return {
+        "project_root": str(project_root),
+        "active_path": str(active_path),
+        "selected_model": model,
+        "settings": {"model": model},
+        "timeout": 10,
+        "dry_run": True,
+        "max_attempts": 1,
+    }
+
+
+@pytest.mark.parametrize(("prompt", "expected"), [
+    ("In the current Editor file, add a function called `samplePose` using Maya's current scene.", (("function", "samplePose"),)),
+    ("In this module I need a new function named 'bake_cache' with a keyword argument named rate=24.", (("function", "bake_cache"),)),
+    ("Please introduce a private async function `fetchAsset`.", (("function", "fetchAsset"),)),
+    ("Write a function to export a mesh using `mesh_export`.", ()),
+    ("Explain how to create a function named bake_cache in the current file.", ()),
+    ("Do not create a function called `bake_cache`. Find the class Rig instead.", ()),
+    ('Search for "create a new function named bake_cache" in the current file.', ()),
+    ("Show me the existing function named `bake_cache`.", ()),
+    ("Add a new function named rewindPlayer to the selected Unreal Blueprint", ()),
+    ("Do not create a function named old_name, but add a function called `new_name`.", (("function", "new_name"),)),
+])
+def test_symbol_roles_keep_existing_references_separate_from_new_declarations(prompt, expected):
+    from tech_connector.services.file_scope_requirement_service import requested_new_source_declarations
+    from tech_connector.services.prompt.request_language_contract_service import compile_request_language_contract
+
+    assert requested_new_source_declarations(prompt) == expected
+    assert compile_request_language_contract(prompt).new_source_declarations == expected
+
+
+@pytest.mark.parametrize(("expression", "expected"), [
+    ("Write a function samplePose(joint: str, weight=0.5)", "def samplePose(joint: str, weight=0.5)"),
+    ("Write a function called samplePose with a keyword argument named `rate`=24", "def samplePose(rate=24)"),
+    ('Write a function called samplePose with a keyword-only parameter named mode="fast"', "def samplePose(*, mode='fast')"),
+    ('Write a function called samplePose with keyword argument rate=24 and a keyword-only argument named mode="fast"',
+     "def samplePose(rate=24, *, mode='fast')"),
+    ('Write a function called samplePose with a body_mapping argument; use the UI mapping if open', "def samplePose(body_mapping=None)"),
+])
+def test_declared_parameter_spelling_and_explicit_defaults(expression, expected):
+    from tech_connector.services.project_edit_agent_part_04 import _infer_unnamed_requested_function_signature
+
+    assert _infer_unnamed_requested_function_signature("samplePose", expression) == expected
+
+
+def test_exact_symbol_lookup_obeys_active_file_and_unsaved_buffer(tmp_path):
+    active = tmp_path / "active.py"
+    active.write_text("def samplePose(saved):\n    pass\n", encoding="utf-8")
+    other = tmp_path / "different.py"
+    other.write_text("def missingHere():\n    pass\n", encoding="utf-8")
+    editor = {"path": str(active), "buffer_text": "def samplePose(new_value):\n    pass\n", "modified": True}
+    engine = RequestEngine()
+    with patch("tech_connector.services.symbol_lookup_service.find_symbols", side_effect=AssertionError("explicit file scope")):
+        result = engine._fast_named_symbol_lookup(RequestContext(
+            text="Find the function named `samplePose` in the current Editor file", current_file_path=str(active),
+            project_roots=(str(tmp_path),), extras={"active_editor": editor}))
+        missing = engine._fast_named_symbol_lookup(RequestContext(
+            text="Find the function called `missingHere` in this file", current_file_path=str(active),
+            project_roots=(str(tmp_path),), extras={"active_editor": editor}))
+    assert result.action == "answer"
+    assert "samplePose(new_value)" in result.text
+    assert missing.action == "clarify"
+    assert "different.py" not in missing.text
+
+
+def test_missing_current_editor_file_clarifies_before_project_search(tmp_path):
+    request = RequestContext(text="In the current Editor file, create a function named `samplePose`", project_roots=(str(tmp_path),))
+    result = RequestEngine().process(request)
+    assert result.action == "clarify"
+    assert result.metadata["result_type"] == "missing_active_editor_file"
+
+
+@pytest.mark.parametrize(("prompt", "scope", "operation"), [
+    ("In Unreal I'd like to assess what Time based abilities we have in our character Blueprint", "read_only", "blueprint.assess_features"),
+    ("Which time powers does LesterPhoenix already have in UE5?", "read_only", "blueprint.assess_features"),
+    ("Which mechanics does `BP_Runner` currently support in Unreal?", "read_only", "blueprint.assess_features"),
+    ("List what abilities are in this Unreal Blueprint. Don't edit it.", "read_only", "blueprint.assess_features"),
+    ("Add a new function named rewindPlayer to the selected Unreal Blueprint", "graph_asset", ""),
+    ("In the current Editor file, explain how to fix this function", "read_only", None),
+])
+def test_action_and_target_win_over_overlapping_unreal_and_editor_keywords(tmp_path, prompt, scope, operation):
+    from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+    active = str(tmp_path / "unrelated.py")
+    result = classify_prompt_route(prompt, active_path=active, project_roots=[str(tmp_path)])
+    assert result.mutation_scope == scope
+    if operation is not None:
+        assert result.route == "unreal_capability"
+        assert result.target_identifier == operation
+        assert result.target_identifier != active
+    if "LesterPhoenix" in prompt:
+        assert result.keyword_args["asset_path"] == "LesterPhoenix"
+
+
 @pytest.mark.parametrize(
     ("prompt", "reference"),
     [
@@ -419,8 +521,7 @@ def test_named_new_function_in_current_file_bypasses_exact_symbol_lookup(
 ):
     from reasoning_runtime.engine.progress_events import EngineResult
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
+    active = _write_maya_module(tmp_path)
     context = RequestContext(
         text=prompt,
         current_file_path=str(active),
@@ -455,13 +556,7 @@ def test_named_new_function_in_current_file_bypasses_exact_symbol_lookup(
     ):
         workflow = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=True,
             original_prompt=prompt,
         )
@@ -478,51 +573,22 @@ def test_named_new_function_in_current_file_bypasses_exact_symbol_lookup(
     assert "visible hik_ui_instance" in requirement
 
     original = active.read_text(encoding="utf-8")
-    with (
-        patch(
-            "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
-            side_effect=AssertionError(
-                "exact missing HIK declaration must use deterministic generation"
-            ),
-        ),
-        patch(
-            "tech_connector.services.project_edit_workflow_part_10."
-            "_ProjectEditWorkflowRunner._run_planning_phase",
-            side_effect=AssertionError(
-                "exact missing HIK declaration must bypass broad planning"
-            ),
-        ),
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError("No generation before plan approval"),
     ):
         preview = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=False,
             original_prompt=prompt,
-            require_plan_approval=False,
+            require_plan_approval=True,
         )
 
-    assert preview.ok is True
-    assert preview.status == "preview_ok"
-    assert preview.preview.status == "preview_ready"
-    assert len(preview.preview.changes) == 1
-    generated_tree = ast.parse(preview.preview.changes[0]["after"])
-    generated_function = next(
-        node
-        for node in generated_tree.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "set_t_pose_quadruped"
-    )
-    assert [argument.arg for argument in generated_function.args.args] == [
-        "body_mapping"
-    ]
-    assert isinstance(generated_function.args.defaults[0], ast.Constant)
-    assert generated_function.args.defaults[0].value is None
+    assert not preview.ok
+    assert preview.status == "plan_approval_required"
+    assert preview.approval_id == workflow.approval_id
+    assert preview.preview is None
     assert active.read_text(encoding="utf-8") == original
 
 
@@ -849,8 +915,7 @@ def test_current_editor_file_phrase_locks_setup_hik_target(tmp_path):
         _is_active_file_local_host_edit,
     )
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
+    active = _write_maya_module(tmp_path)
     prompt = (
         "In the current Editor file, I need a function to tpose quadruped, "
         "with a keyword argument named root_joint, and using the current maya "
@@ -874,8 +939,7 @@ def test_current_editor_quadruped_prompt_preserves_requested_root_default(tmp_pa
         _fallback_requested_file_manifest,
     )
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
+    active = _write_maya_module(tmp_path)
     prompt = (
         'in the current editor file, create a function to tpose our quadruped '
         'with a keyword argument of root_joint="origin" and use our current '
@@ -919,8 +983,7 @@ def test_exact_current_editor_quadruped_plan_never_discovers_substitute_files(tm
         run_multi_file_project_edit_workflow,
     )
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
+    active = _write_maya_module(tmp_path)
     prompt = (
         'in the current editor file, create a function to tpose our quadruped '
         'with a keyword argument of root_joint="origin" and use our current '
@@ -935,13 +998,7 @@ def test_exact_current_editor_quadruped_plan_never_discovers_substitute_files(tm
     ):
         result = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=True,
             original_prompt=prompt,
         )
@@ -975,8 +1032,7 @@ def test_current_selected_file_typo_and_mapping_argument_are_deterministic(tmp_p
         classify_prompt_route,
     )
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
+    active = _write_maya_module(tmp_path)
     prompt = (
         "in the current selected file, createa a function to tpose quadruped, "
         "with keyword argument for body joint mapping, and use our current maya "
@@ -1000,13 +1056,7 @@ def test_current_selected_file_typo_and_mapping_argument_are_deterministic(tmp_p
     ):
         result = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=True,
             original_prompt=prompt,
         )
@@ -1063,13 +1113,7 @@ def test_current_editor_hik_ui_mapping_function_plan_is_deterministic(tmp_path):
     ):
         result = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=True,
             original_prompt=prompt,
         )
@@ -1115,8 +1159,7 @@ def test_current_file_hik_ui_possessive_mapping_infers_body_mapping_signature(tm
         run_multi_file_project_edit_workflow,
     )
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
+    active = _write_maya_module(tmp_path)
     prompt = (
         "In the current file, I need a function to set t pose quadruped, "
         "with a body_mapping argument that should use hik_ui's mapping if "
@@ -1129,13 +1172,7 @@ def test_current_file_hik_ui_possessive_mapping_infers_body_mapping_signature(tm
     ):
         result = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=True,
             original_prompt=prompt,
         )
@@ -1210,7 +1247,7 @@ def set_t_pose_quadruped(body_mapping=None):
     assert not any("implementation is unchanged" in error for error in errors)
 
 
-def test_existing_complete_hik_context_function_skips_model_generation(tmp_path):
+def test_existing_context_markers_do_not_bypass_approval(tmp_path):
     from unittest.mock import patch
 
     from tech_connector.services.project_edit_workflow_part_10 import (
@@ -1248,25 +1285,20 @@ def set_t_pose_quadruped(body_mapping=None):
 
     with patch(
         "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
-        side_effect=AssertionError("satisfied context function must skip the model"),
+        side_effect=AssertionError("No generation before plan approval"),
     ):
         result = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=False,
             original_prompt=prompt,
-            require_plan_approval=False,
+            require_plan_approval=True,
         )
 
-    assert result.ok is True
-    assert result.status == "preview_ok"
-    assert result.preview.status == "no_changes_needed"
+    assert not result.ok
+    assert result.status == "plan_approval_required"
+    assert result.approval_id
+    assert result.preview is None
     assert active.read_text(encoding="utf-8") == original
 
 
@@ -1287,14 +1319,24 @@ def set_t_pose_quadruped(body_mapping=None):
 def test_provider_does_not_replace_current_editor_file_with_discovery(
     tmp_path, prompt
 ):
+    import json
+
     from tech_connector.engine.providers import TargetDiscoveryEditProvider
+    from tech_connector.services.project_edit_agent_service import preview_project_edit_agent_response
     from tech_connector.services.project_edit_workflow_part_01 import (
         ProjectEditWorkflowResult,
     )
 
-    active = tmp_path / "setup_hik.py"
-    active.write_text("from maya import cmds\n", encoding="utf-8")
-    workflow = ProjectEditWorkflowResult(ok=True, status="preview_ok")
+    active = _write_maya_module(tmp_path)
+    # The routing fixture must provide a real, unsaved change to the active file.
+    candidate = json.dumps({"changes": [{
+        "action": "modify", "path": str(active),
+        "original_content": active.read_text(encoding="utf-8"),
+        "new_content": '"""Maya setup helpers."""\nfrom maya import cmds\n',
+    }]})
+    preview = preview_project_edit_agent_response(candidate, project_root=str(tmp_path))
+    assert preview.ok, preview.errors
+    workflow = ProjectEditWorkflowResult(ok=True, status="preview_ok", preview=preview)
 
     with (
         patch(
@@ -1325,6 +1367,8 @@ def test_provider_does_not_replace_current_editor_file_with_discovery(
 
     assert result.action == "answer"
     assert run_workflow.call_args.kwargs["active_path"] == str(active)
+    assert result.metadata["production_readiness"]["artifacts"] == [str(active)]
+    assert active.read_text(encoding="utf-8") == "from maya import cmds\n"
 
 
 def test_project_edit_chat_result_never_embeds_full_candidate(tmp_path):
@@ -1550,13 +1594,7 @@ def test_selected_maya_file_quadruped_plan_is_deterministic_and_complete(tmp_pat
     ):
         result = run_multi_file_project_edit_workflow(
             prompt,
-            project_root=str(tmp_path),
-            active_path=str(active),
-            selected_model="qwen3.5:4b",
-            settings={"model": "qwen3.5:4b"},
-            timeout=10,
-            dry_run=True,
-            max_attempts=1,
+            **_editor_preview_options(tmp_path, active),
             plan_only=True,
             original_prompt=prompt,
         )
@@ -2372,10 +2410,14 @@ def test_registered_contract_proof_accepts_canonical_ledger_ids():
         _registered_contract_proven_requirement_ids,
     )
 
-    assert _registered_contract_proven_requirement_ids(
-        [{"id": "R1"}, {"requirement_id": "R2"}],
-        ["preferences-persistence"],
-    ) == ("R1", "R2")
+    from tech_connector.services.project_edit_truth_service import EditEvidence
+
+    ledger = [{"id": "R1"}, {"requirement_id": "R2"}]
+    assert _registered_contract_proven_requirement_ids(ledger, ["preferences-persistence"]) == ()
+    verified = EditEvidence(requirement_tests={"R1": ["case_a"], "R2": ["case_b"]})
+    assert _registered_contract_proven_requirement_ids(ledger, verified) == ("R1", "R2")
+    verified.errors.append("source changed")
+    assert _registered_contract_proven_requirement_ids(ledger, verified) == ()
 
 
 def test_sole_test_owner_depends_on_sole_production_owner_without_model():

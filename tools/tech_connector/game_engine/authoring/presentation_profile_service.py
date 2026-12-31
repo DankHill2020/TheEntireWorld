@@ -23,8 +23,8 @@ VISUAL_STYLE_LABELS = {
 }
 
 _STYLE_ALIASES = {
-    "8bit": "pixel_8bit", "8-bit": "pixel_8bit", "8 bit": "pixel_8bit", "pixel art": "pixel_8bit",
-    "16bit": "pixel_16bit", "16-bit": "pixel_16bit", "16 bit": "pixel_16bit",
+    "8b": "pixel_8bit", "8bit": "pixel_8bit", "8-bit": "pixel_8bit", "8 bit": "pixel_8bit", "pixel art": "pixel_8bit",
+    "16b": "pixel_16bit", "16bit": "pixel_16bit", "16-bit": "pixel_16bit", "16 bit": "pixel_16bit",
     "cel": "toon", "cel shaded": "toon", "cartoon": "toon",
     "realistic": "photoreal", "hyper realistic": "hyperreal", "hyper-realistic": "hyperreal",
     "ps1": "retro_3d", "psx": "retro_3d",
@@ -211,6 +211,12 @@ _STYLE_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+def normalize_visual_style(visual_style: str) -> str:
+    """Use the same style identifier for presets, template previews and playable levels."""
+    name = str(visual_style).strip().lower().replace("_", " ")
+    return _STYLE_ALIASES.get(name, name.replace(" ", "_"))
+
+
 def create_presentation_profile(
     profile_id: str,
     visual_style: str,
@@ -218,8 +224,7 @@ def create_presentation_profile(
     dimensionality: str = "3d",
     overrides: dict[str, Any] | None = None,
 ) -> PresentationProfile:
-    style_input = str(visual_style).strip().lower().replace("_", " ")
-    style = _STYLE_ALIASES.get(style_input, style_input.replace(" ", "_"))
+    style = normalize_visual_style(visual_style)
     if style not in _STYLE_PRESETS:
         raise KeyError(f"Unknown visual style: {visual_style}")
     dimension_input = str(dimensionality).strip().lower()

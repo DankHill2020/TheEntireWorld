@@ -68,7 +68,27 @@ StreamingFrameReceipt WorldStreamingRuntime::tick(const std::vector<StreamingSou
 StreamingFrameReceipt WorldStreamingRuntime::tick(
     const std::vector<StreamingSource>& sources,
     const std::unordered_map<std::string, StreamingDataLayerState>& data_layers) {
+    return tick(sources, data_layers, 1.0 / 60.0);
+}
+
+StreamingFrameReceipt WorldStreamingRuntime::tick(
+    const std::vector<StreamingSource>& sources,
+    const std::unordered_map<std::string, StreamingDataLayerState>& data_layers,
+    double delta_seconds) {
     ++frame_;
+    struct Forecast { const StreamingSource* source; double x, z; };
+    std::vector<Forecast> forecasts;
+    forecasts.reserve(sources.size());
+    for (const auto& source : sources) {
+        if (!std::isfinite(source.x) || !std::isfinite(source.z) ||
+            !std::isfinite(source.velocity_x) || !std::isfinite(source.velocity_z) ||
+            !std::isfinite(source.loading_range) || source.loading_range < 0.0) continue;
+        // Crossing the complete loading radius in one sample is a discontinuity.
+        // Load the landing zone before resuming ordinary predictive streaming.
+        const double travel = std::hypot(source.velocity_x, source.velocity_z) * delta_seconds;
+        const double lead = travel >= 0.0 && travel <= source.loading_range ? settings_.preload_seconds : 0.0;
+        forecasts.push_back({&source, source.x + source.velocity_x * lead, source.z + source.velocity_z * lead});
+    }
     struct RankedCell { int priority; double distance; std::string id; };
     std::vector<RankedCell> ranked;
     ranked.reserve(cells_.size());
@@ -86,14 +106,15 @@ StreamingFrameReceipt WorldStreamingRuntime::tick(
         bool found = false;
         int best_priority = std::numeric_limits<int>::min();
         double best_distance = std::numeric_limits<double>::infinity();
-        for (const auto& source : sources) {
-            if (!std::isfinite(source.x) || !std::isfinite(source.z) ||
-                !std::isfinite(source.velocity_x) || !std::isfinite(source.velocity_z) ||
-                !std::isfinite(source.loading_range) || source.loading_range < 0.0) continue;
-            const double predicted_x = source.x + source.velocity_x * settings_.preload_seconds;
-            const double predicted_z = source.z + source.velocity_z * settings_.preload_seconds;
-            const double distance = distance_to_bounds(predicted_x, predicted_z, cell.bounds);
-            if (distance > source.loading_range) continue;
+        for (const auto& forecast : forecasts) {
+            const auto& source = *forecast.source;
+            double distance = distance_to_bounds(forecast.x, forecast.z, cell.bounds);
+            if (distance > source.loading_range) {
+                // Retain current coverage when there is room beyond the predicted set.
+                if ((forecast.x == source.x && forecast.z == source.z) ||
+                    distance_to_bounds(source.x, source.z, cell.bounds) > source.loading_range) continue;
+                distance = source.loading_range;
+            }
             if (!found || source.priority > best_priority ||
                 (source.priority == best_priority && distance < best_distance)) {
                 found = true;
@@ -113,7 +134,7 @@ StreamingFrameReceipt WorldStreamingRuntime::tick(
         return left.id < right.id;
     });
 
-    std::vector<std::string> selected;
+    std::vector<const RankedCell*> selected;
     selected.reserve(std::min(ranked.size(), settings_.maximum_loaded_cells));
     double selected_memory = 0.0;
     std::size_t dropped = 0;
@@ -124,32 +145,65 @@ StreamingFrameReceipt WorldStreamingRuntime::tick(
             ++dropped;
             continue;
         }
-        selected.push_back(candidate.id);
+        selected.push_back(&candidate);
         selected_memory += cell.memory_mb;
     }
-    const std::unordered_set<std::string> selected_set(selected.begin(), selected.end());
+    std::unordered_set<std::string> selected_set;
+    selected_set.reserve(selected.size());
+    for (const auto* candidate : selected) selected_set.insert(candidate->id);
     StreamingFrameReceipt receipt;
     receipt.frame = frame_;
     receipt.memory_budget_mb = settings_.memory_budget_mb;
     receipt.cell_budget = settings_.maximum_loaded_cells;
     receipt.dropped_requests = dropped;
-    std::size_t requests_remaining = settings_.maximum_requests_per_frame;
-    for (const auto& id : selected) {
-        auto& cell = cells_.at(id);
-        if (!cell.resident && requests_remaining > 0) {
-            cell.resident = true;
-            receipt.loaded.push_back(id);
-            const auto ranking=std::find_if(ranked.begin(),ranked.end(),[&id](const RankedCell& candidate){return candidate.id==id;});
-            receipt.load_priorities[id]=ranking==ranked.end()?0:ranking->priority;
-            --requests_remaining;
-        }
-    }
+    std::size_t resident_count = 0;
+    double resident_memory = 0.0;
+    std::vector<StreamingCell*> retained;
+    const auto evict = [&](StreamingCell& cell) {
+        cell.resident = false;
+        --resident_count;
+        resident_memory -= cell.memory_mb;
+        receipt.unloaded.push_back(cell.id);
+    };
     for (auto& [id, cell] : cells_) {
-        if (!cell.resident || selected_set.contains(id)) continue;
+        if (!cell.resident) continue;
+        ++resident_count;
+        resident_memory += cell.memory_mb;
+        if (selected_set.contains(id)) continue;
         const auto age = static_cast<std::int64_t>(frame_) - cell.last_required_frame;
         if (age > static_cast<std::int64_t>(settings_.unload_hysteresis_frames)) {
-            cell.resident = false;
-            receipt.unloaded.push_back(id);
+            evict(cell);
+        } else {
+            retained.push_back(&cell);
+        }
+    }
+    std::sort(retained.begin(), retained.end(), [](const StreamingCell* a, const StreamingCell* b) {
+        if (a->last_required_frame != b->last_required_frame) return a->last_required_frame < b->last_required_frame;
+        return a->id < b->id;
+    });
+    auto next_evict = retained.begin();
+    while ((resident_count > settings_.maximum_loaded_cells || resident_memory > settings_.memory_budget_mb)
+           && next_evict != retained.end()) {
+        evict(**next_evict++);
+    }
+    std::size_t requests_remaining = settings_.maximum_requests_per_frame;
+    for (const auto* candidate : selected) {
+        const auto& id = candidate->id;
+        auto& cell = cells_.at(id);
+        if (cell.resident || requests_remaining == 0) continue;
+        const auto fits = [&] {
+            return resident_count < settings_.maximum_loaded_cells &&
+                   resident_memory + cell.memory_mb <= settings_.memory_budget_mb;
+        };
+        // Hysteresis is a retention preference, never a budget exemption.
+        while (!fits() && next_evict != retained.end()) evict(**next_evict++);
+        if (fits()) {
+            cell.resident = true;
+            ++resident_count;
+            resident_memory += cell.memory_mb;
+            receipt.loaded.push_back(id);
+            receipt.load_priorities[id] = candidate->priority;
+            --requests_remaining;
         }
     }
     std::sort(receipt.unloaded.begin(), receipt.unloaded.end());
@@ -160,7 +214,8 @@ StreamingFrameReceipt WorldStreamingRuntime::tick(
         }
     }
     std::sort(receipt.resident.begin(), receipt.resident.end());
-    for (const auto& id : selected) if (!cells_.at(id).resident) receipt.queued.push_back(id);
+    for (const auto* candidate : selected)
+        if (!cells_.at(candidate->id).resident) receipt.queued.push_back(candidate->id);
     return receipt;
 }
 

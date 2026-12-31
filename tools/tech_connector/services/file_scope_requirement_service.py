@@ -1,6 +1,7 @@
 """Exact file-only directives and conservative plan role normalization."""
 from __future__ import annotations
 import re
+import keyword
 from typing import Any, Mapping
 
 
@@ -9,11 +10,9 @@ def references_active_editor_file(text: str) -> bool:
 
     return bool(re.search(
         r"\b(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected|highlighted)\s+){1,3})"
-        r"(?:(?:code|source|editor)\s+)?"
+        r"(?:(?:code|source|editor|python|javascript|typescript|c\+\+|c\#|csharp|lua|hlsl)\s+){0,2}"
         r"(?:file|script|module|buffer|tab)\b|"
-        r"\b(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected)\s+){1,3})editor\b|"
-        r"\bin\s+(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected)\s+){1,3})"
-        r"(?:(?:code|source|editor)\s+)?(?:file|script|module|buffer|tab)\b",
+        r"\b(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected)\s+){1,3})editor\b",
         str(text or ""),
         flags=re.IGNORECASE,
     ))
@@ -40,22 +39,46 @@ def references_active_editor_context(text: str) -> bool:
 def is_context_bound_code_edit_request(text: str, *, active_path: str = "") -> bool:
     """Identify a mutation whose write target is the active editor snapshot."""
 
+    return bool(active_path) and requests_editor_edit(text)
+
+
+def requests_editor_edit(text: str) -> bool:
+    """Recognize the requested destination independently of whether it is available."""
     value = " ".join(str(text or "").split())
-    if not active_path or not references_active_editor_context(value):
+    if not references_active_editor_context(value):
         return False
+    source_subject = references_active_editor_file(value) or re.search(
+        r"\b(?:this|current|selected|highlighted|active)\s+(?:code|function|method|class|"
+        r"script|docstring|block|statement|expression)\b|\b(?:function|method|class|code)\s+(?:at|under)\s+the\s+cursor\b",
+        value, re.I)
+    if not source_subject and references_live_graph_destination(value):
+        return False
+    if (not source_subject and re.search(
+            r"\b(?:this|these|that|current|selected|active)\s+(?:blueprints?|rigs?|scene|level|"
+            r"materials?|nodes?|meshes?|actors?|objects?|controls?)\b", value, re.I)):
+        return False
+    # A verb inside the thing being explained is not an instruction to do it.
+    if re.match(r"^(?:in\s+[^,]{1,100},\s*)?(?:please\s+)?(?:explain\b|review\b|inspect\b|"
+                r"find\b|locate\b|analy[sz]e\b|show\s+me\s+how|tell\s+me\s+how|"
+                r"how\s+(?:do|would|should|can)\s+i|why\b)", value, re.I):
+        if not re.search(r"\b(?:then|and)\s+(?:apply|change|edit|fix|implement|modify|write|add|create|remove|rename)\b", value, re.I):
+            return False
+    from tech_connector.services.prompt.request_language_contract_service import _affirmative_action_prose
+
+    affirmative = _affirmative_action_prose(value)
     mutation = bool(re.search(
-        r"\b(?:add|change|clean\s+up|comment|convert|create|createa|delete|extract|fix|guard|"
+        r"\b(?:add|change|clean\s+up|comment|convert|create|createa|delete|edit|extract|fix|guard|"
         r"handle|implement|inline|insert|make|modify|move|optimi[sz]e|patch|"
         r"refactor|remove|rename|repair|replace|rewrite|update|wrap|write)\b|"
         r"\b(?:add|apply)\s+(?:logging|type\s+hints?|annotations?)\b|"
         r"\b(?:i|we)\s+(?:need|want|require|would\s+like)\b"
         r"[^.!?\n]{0,80}\b(?:new\s+)?(?:function|method|class|helper)\b",
-        value,
+        affirmative,
         flags=re.IGNORECASE,
     ))
     code_subject = bool(re.search(
         r"\b(?:async|annotation|bug|call|callable|class|code|docstring|error|"
-        r"exception|function|handler|helper|import|line|logging|method|module|none|"
+        r"exception|file|function|handler|helper|import|line|logging|method|module|none|"
         r"null|parser|script|selection|statement|test|traceback|type\s+hint|"
         r"warning|block)\b",
         value,
@@ -78,9 +101,59 @@ def is_context_bound_code_edit_request(text: str, *, active_path: str = "") -> b
     return not creative_subject or explicit_source_surface
 
 
+_DECLARATION = re.compile(
+    r"\b(?:add|createa?|define|implement|introduce|write|declare|"
+    r"(?:i|we)\s+(?:need|want|require|would\s+like)|i['’]d\s+like)\s+"
+    r"(?:(?:a|an|one|the|to|new|public|private|static|async|top-level)\s+){0,7}"
+    r"(?P<kind>function|method|class|callable)\s+"
+    r"(?:(?P<marker>named|called)\s+)?"
+    r"(?P<quote>[`'\"]?)(?P<name>[A-Za-z_]\w*)(?P=quote)(?!\w|\.[A-Za-z_])",
+    re.I,
+)
+_NOT_IDENTIFIER = {"to", "that", "which", "for", "in", "with", "using", "is", "as", "named", "called", "definition", "stub"}
+
+
+def references_live_graph_destination(text: str) -> bool:
+    """Recognize a host graph as the operation's destination, not Python source."""
+    return bool(re.search(
+        r"\b(?:in|on|to|inside)\s+(?:(?:a|an|the|this|that|my|our|selected|active|current|unreal)\s+){0,4}"
+        r"(?:blueprint|control\s+rig|node\s+graph)\b", text, re.I))
+
+
+def requests_source_explanation(text: str) -> bool:
+    """Read the outer request, not hypothetical work mentioned inside it."""
+    return bool(re.match(r"\s*(?:in\s+[^,]{1,100},\s*)?(?:please\s+)?(?:explain\b|show\s+me\s+how|"
+                         r"tell\s+me\s+how|how\s+(?:do|would|should|can)\s+i|why\b)", text, re.I)
+                and not re.search(r"\b(?:then|and)\s+(?:apply|change|edit|fix|implement|modify|write)\b", text, re.I))
+
+
+def requested_new_source_declarations(text: str) -> tuple[tuple[str, str], ...]:
+    """Read output declarations, not dependencies, lookup targets or quoted examples."""
+    from tech_connector.services.prompt.request_language_contract_service import _affirmative_action_prose
+
+    value = re.sub(r"```.*?```", lambda match: " " * len(match[0]), str(text or ""), flags=re.S)
+    if requests_source_explanation(value):
+        return ()
+    if not references_active_editor_file(value) and references_live_graph_destination(value):
+        return ()
+    # Use the unquoted prose to authenticate the action verb, but retain the
+    # literal spelling from the original capture (including camelCase).
+    prose = _affirmative_action_prose(value)
+    return tuple(dict.fromkeys(
+        (match["kind"].lower().replace("callable", "function"), match["name"])
+        for match in _DECLARATION.finditer(value)
+        if prose[match.start():match.start("kind")].strip()
+        and match["name"].casefold() not in _NOT_IDENTIFIER
+        and not keyword.iskeyword(match["name"])
+    ))
+
+
 def is_file_scope_requirement(text: str) -> bool:
     """Identify a file-target directive with no executable behavior clause."""
 
+    from .explicit_edit_scope_service import declaration_scope_only
+    if declaration_scope_only(text):
+        return True
     if references_active_editor_file(text) and not re.search(
         r"[,;.!?]|\b(?:add|create|define|implement|write|fix|change|update)\b",
         text,

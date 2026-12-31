@@ -1,5 +1,6 @@
 import unreal
 
+
 def detect_new_custom_attrs_from_animation(anim_path, bp_path):
     """
 
@@ -27,7 +28,7 @@ def add_variables_to_blueprint(bp_path, variable_names):
     for variable_name in variable_names:
         try:
             unreal.BlueprintEditorLibrary.set_blueprint_variable_expose_to_cinematics(blueprint, variable_name, True)
-        except:
+        except Exception:
             float_pin = unreal.BlueprintEditorLibrary.get_basic_type_by_name("real")
             unreal.BlueprintEditorLibrary.add_member_variable(
                 blueprint, variable_name, float_pin)
@@ -41,5 +42,7 @@ def add_variables_to_blueprint(bp_path, variable_names):
 # Usage example
 anim_path = '/Game/Animation/Gameplay/FakeGameplay'
 bp_path = '/Game/BP_Test'
-detect_new_custom_attrs_from_animation(anim_path, bp_path)
+
+if __name__ == "__main__":
+    detect_new_custom_attrs_from_animation(anim_path, bp_path)
 

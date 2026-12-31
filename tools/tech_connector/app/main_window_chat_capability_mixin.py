@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from __future__ import annotations
-
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -59,6 +55,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+from .review_chat_changes import ReviewChatChanges
+from .chat_questions import ChatQuestions
+from .chat_attachments import ChatAttachments
 
 
 def unreal_prompt_requires_project_selection(text: str, detected_host: str = "") -> bool:
@@ -130,7 +131,11 @@ class FastMcpDccQueryWorker(QThread):
         self.finished_result.emit(result)
 
 
-class MainWindowChatCapabilityMixin:
+class MainWindowChatCapabilityMixin(
+    ReviewChatChanges,
+    ChatQuestions,
+    ChatAttachments,
+):
     def _try_existing_editor_code_action(self, text: str, *, read_only: bool = False) -> bool:
         """Run a narrow natural-language request through an existing editor action."""
         from tech_connector.services.editor_code_action_service import (
@@ -361,6 +366,9 @@ class MainWindowChatCapabilityMixin:
 
     def on_intelligence_engine_result(self, result) -> None:
         """Handle RequestPreparationWorker results safely on the UI thread."""
+        from copy import deepcopy
+        from uuid import uuid4
+
         self._stop_prompt_progress_observer("main")
         action = getattr(result, "action", "error")
         label = getattr(result, "label", "Intelligence Engine")
@@ -369,7 +377,8 @@ class MainWindowChatCapabilityMixin:
         metadata = dict(getattr(result, "metadata", None) or {})
         self._last_engine_result_metadata = metadata
         if str(metadata.get("result_type") or "") == "capability_program_preview":
-            self._pending_capability_preview = dict(metadata)
+            self._pending_capability_id = metadata.get("review_id")
+            self._pending_capability_preview = {**deepcopy(metadata), "prompt": prompt}
         self._update_active_operation_memory_from_result(result)
 
         route_decision = dict(metadata.get("route_decision") or {})
@@ -456,51 +465,75 @@ class MainWindowChatCapabilityMixin:
                 self.append("\nASSISTANT [Pipeline Graph]:\nThe graph was not built. See the Pipelines error above.\n")
             return
 
-        if action == "action_plan":
-            self.set_live_process("Executing action graph")
-            metadata = getattr(result, "metadata", None) or {}
-            plan = metadata.get("plan") or {}
-            try:
-                from tech_connector.services.action_execution_engine import (
-                    ActionExecutionEngine,
-                    ExecutionContext,
-                    InMemoryWorkflowRuntime,
-                )
-                from tech_connector.services.chat_report_service import (
-                    format_action_plan_chat_report,
-                    simple_chat_enabled,
-                )
+        if action == "development_project_plan":
+            project = dict(metadata.get("development_project") or {})
+            self._pending_development_project_id = project.get("id")
+            self._pending_development_project_root = project.get("project_root")
+            self.set_live_process("Suggested development plan ready")
+            self._pending_part_id = uuid4().hex
+            self.append("\nASSISTANT [Suggested Plan]:\n" + str(result.text or "")
+                        + f'\n[Plan the first part](action://development_next_part?review={self._pending_part_id})\n')
+            return
 
-                roots = self.project_roots() if hasattr(self, "project_roots") else []
-                workflow = InMemoryWorkflowRuntime(goal=plan.get("goal") or "")
-                report = ActionExecutionEngine().execute_plan(
-                    plan,
-                    ExecutionContext(
-                        project_root=roots[0] if roots else "",
-                        project_roots=roots,
-                        active_file=str(getattr(self, "current_file_path", "") or ""),
-                        app_service=getattr(self, "service", None),
-                        window=self,
-                        workflow=workflow,
-                        approved=False,
-                        policy={
-                            "goal": plan.get("goal") or "",
-                            "pipeline_live_preflight": "required",
-                        },
-                    ),
+        if action == "action_plan":
+            from reasoning_runtime.action.action_graph_service import format_action_graph
+            from tech_connector.services.action_execution_engine import ActionExecutionEngine
+
+            from tech_connector.services.execution_journal import fingerprint
+            self._pending_graph_prompt = prompt
+            self._pending_graph_signature = metadata.get("review_signature")
+            plan = deepcopy(metadata.get("plan") or {})
+            self._pending_submission_id = uuid4().hex
+            self._pending_review_fingerprint = fingerprint(plan)
+            approval = ActionExecutionEngine().analyze_approval_requirements(plan)
+            self._pending_action_graph = plan
+            if metadata.get("approved") is True:
+                self._apply_pending_action_graph(approved=True, defer_until_finished=True)
+            elif approval.get("approval_required"):
+                self.set_live_process("Development plan ready for review")
+                self.append(
+                    "\nASSISTANT [Development Plan]:\n"
+                    + format_action_graph(plan)
+                    + f'\n[Build and verify](action://action_graph_apply?review={self._pending_submission_id})'
+                    + f' · [Cancel](action://action_graph_cancel?review={self._pending_submission_id})\n'
                 )
-                self._last_action_graph = plan
-                self._last_action_execution_report = report
-                chat_report = format_action_plan_chat_report(
-                    plan,
-                    report,
-                    simple=simple_chat_enabled(getattr(self, "settings", {})),
-                )
-                self.append(f"\nASSISTANT [Action Graph]:\n{chat_report}\n")
-                return
-            except Exception as exc:
-                self.append(f"\n[Action Graph Error]\n{exc}\n")
-                return
+            else:
+                self._apply_pending_action_graph(approved=False, defer_until_finished=True)
+            return
+
+        if action == "action_graph_execution":
+            from tech_connector.services.chat_report_service import format_action_plan_chat_report, simple_chat_enabled
+
+            plan, report = dict(metadata.get("plan") or {}), dict(metadata.get("report") or {})
+            action_types = {row.get("id"):row.get("type") for row in plan.get("actions") or []}
+            for action_id, outcome in (report.get("results") or {}).items():
+                navigation = (outcome.get("raw_result") or {}).get("ui_action") or {}
+                if outcome.get("ok") and action_types.get(action_id) in {"open_file","open_symbol"} and navigation.get("type") == "open_file":
+                    try:
+                        self.open_file_at_line(navigation["path"],int(navigation.get("line") or 1))
+                    except Exception as exc:
+                        report["status"] = "partial_failure"
+                        self.append(f"\n[Navigation] Could not open the planned file: {exc}\n")
+            self._last_action_graph, self._last_action_execution_report = plan, report
+            from tech_connector.services.execution_acceptance import acceptance
+            report["acceptance"] = acceptance(report, preview=report.get("status") == "dry_run")
+            self.set_live_process("Development needs attention" if report.get("status") != "completed" else
+                                  "Recorded checks passed" if report["acceptance"]["verified"] else
+                                  "Execution finished · verify remaining outcomes")
+            self.append("\nASSISTANT [Development Result]:\n" + format_action_plan_chat_report(
+                plan, report, simple=simple_chat_enabled(getattr(self, "settings", {})),
+            ) + "\n")
+            project = report.get("development_project") or {}
+            if project:
+                self._pending_development_project_id = project["id"]
+                self._pending_development_project_root = project.get("project_root")
+                done = sum(row["status"] == "completed" for row in project["stages"])
+                self.append(f"\nDevelopment plan: {done} of {len(project['stages'])} parts verified.\n")
+                self._pending_part_id = None
+                if project["status"] != "completed":
+                    self._pending_part_id = uuid4().hex
+                    self.append(f'[Plan the next part](action://development_next_part?review={self._pending_part_id})\n')
+            return
 
         if action == "passthrough":
             self.set_live_process("Understanding complete; continuing with the selected model")
@@ -526,52 +559,6 @@ class MainWindowChatCapabilityMixin:
         self.set_live_process(f"{label} failed")
         self.append(f"\n[{label} Error]\n{text or 'Unknown request preparation error.'}\n")
         self._append_structured_interaction_cards(result)
-
-    def _apply_pending_capability_preview(self) -> None:
-        pending = dict(getattr(self, "_pending_capability_preview", None) or {})
-        program = dict(pending.get("capability_program") or {})
-        experience = dict(pending.get("capability_experience") or {})
-        if not program:
-            self.append("\n[Capability] There is no reviewed plan waiting to be applied.\n")
-            return
-        try:
-            from dataclasses import replace
-            from tech_connector.engine import snapshot_from_window, RequestPreparationWorker
-
-            program["metadata"] = {
-                **dict(program.get("metadata") or {}),
-                "target_lock": str(experience.get("target_lock") or ""),
-            }
-            base_context = snapshot_from_window(self, str(getattr(self, "last_user_prompt", "") or "Apply reviewed capability plan"))
-            extras = dict(base_context.extras or {})
-            extras.update({
-                "capability_program": program,
-                "capability_approval_granted": True,
-                "capability_preview_only": False,
-            })
-            context = replace(base_context, extras=extras)
-            decision = {
-                "route": "capability_program", "provider": "capability_platform",
-                "execution_route": "capability.program",
-                "handler_id": "DeterministicCapabilityProgramHandler",
-                "operation_mode": "execute", "can_execute_directly": True,
-            }
-            self._pending_capability_preview = None
-            self.set_live_process("Applying reviewed capability plan")
-            self.request_preparation_worker = RequestPreparationWorker(context, self)
-            self.request_preparation_worker.progress.connect(self.set_live_process)
-            if hasattr(self.request_preparation_worker, "activity"):
-                self.request_preparation_worker.activity.connect(self.handle_engine_activity)
-            self.request_preparation_worker.finished_result.connect(self.on_intelligence_engine_result)
-            self.request_preparation_worker.start()
-            self._last_prompt_route_decision = decision
-        except Exception as exc:
-            self._append_runtime_error("Could not apply the reviewed capability plan", exc)
-
-    def _cancel_pending_capability_preview(self) -> None:
-        self._pending_capability_preview = None
-        self.set_live_process("Capability plan cancelled")
-        self.append("\n[Capability] Reviewed plan cancelled. Nothing was changed.\n")
 
     def _open_engine_project_diff(self, metadata: dict) -> bool:
         """Open a successful chat code-edit payload in the existing diff viewer."""
@@ -612,7 +599,14 @@ class MainWindowChatCapabilityMixin:
         try:
             self.workspace_tabs.setCurrentIndex(1)
             self.normal_editor_widget.setVisible(False)
-            self.editor_diff_widget.set_changes(changes)
+            from .review_chat_changes import show_reviewed_diff
+
+            binding = metadata.get("diff_request") or {}
+            show_reviewed_diff(
+                self, changes, prompt=binding.get("prompt") or (metadata.get("routing_inspector") or {}).get("objective")
+                or getattr(self, "last_user_prompt", ""),
+                project_root=binding.get("project_root"), host_checks=metadata.get("pending_host_verification"),
+            )
             readiness = dict((metadata or {}).get("production_readiness") or {})
             self.editor_diff_widget.set_validation_evidence({
                 "summary": str(readiness.get("summary") or ""),
@@ -696,6 +690,7 @@ class MainWindowChatCapabilityMixin:
                 self._interaction_lifecycle = lifecycle
             operation = lifecycle.start_operation(continuation_id=pending.continuation_id, origin_message_id=pending.origin_message_id)
             pending_dict = pending.to_dict()
+            pending_dict["continuation_prompt"] = metadata.get("continuation_prompt", "")
             pending_dict["operation_id"] = operation.operation_id
             pending_dict["operation_revision"] = operation.revision
             self._pending_chat_continuation = pending_dict
@@ -729,6 +724,28 @@ class MainWindowChatCapabilityMixin:
         """Commit resolved result entities so follow-up references stay scoped."""
         try:
             metadata = dict(getattr(result, "metadata", None) or {})
+            from tech_connector.services.conversation_workspace_service import compatibility_snapshot, unconfirmed_execution
+            from tech_connector.services.operation_memory_service import update_operation_memory
+
+            # Commit the receipt once. An unconfirmed handler must never
+            # supply its own workspace, remembered targets or knowledge.
+            pending = unconfirmed_execution(metadata)
+            memory = None if pending else metadata.get("operation_memory")
+            if not isinstance(memory, dict):
+                memory = getattr(self, "_active_operation_memory", None)
+            memory = dict(memory or {})
+            workspace = getattr(self, "_active_conversation_workspace", None)
+            if workspace:
+                memory["conversation_workspace"] = workspace
+            route_decision = dict(metadata.get("route_decision") or {})
+            route_decision.setdefault("original_prompt", metadata.get("deep_search_query") or "")
+            memory = update_operation_memory(memory, route_decision=route_decision, result=metadata)
+            if memory.get("status") != "cleared":
+                self._active_operation_memory = memory
+            if pending:
+                return
+            if memory.get("conversation_workspace"):
+                self._active_conversation_workspace = memory["conversation_workspace"]
             knowledge_update = list(metadata.get("contextual_knowledge_update") or [])
             if knowledge_update:
                 try:
@@ -745,34 +762,6 @@ class MainWindowChatCapabilityMixin:
                     )
                 except Exception as knowledge_exc:
                     self._log_ui_diagnostic("contextual_knowledge_commit_failed", error=str(knowledge_exc))
-            from tech_connector.services.conversation_workspace_service import (
-                compatibility_snapshot,
-                merge_workspace_update,
-                workspace_update_from_legacy_metadata,
-            )
-
-            workspace = dict(getattr(self, "_active_conversation_workspace", None) or {})
-            workspace_update = metadata.get("workspace_update") or workspace_update_from_legacy_metadata(metadata)
-            if workspace_update:
-                workspace = merge_workspace_update(
-                    workspace,
-                    workspace_update,
-                    request_id=str(metadata.get("request_id") or ""),
-                )
-                self._active_conversation_workspace = workspace
-            memory = metadata.get("operation_memory")
-            if not isinstance(memory, dict):
-                memory = dict(getattr(self, "_active_operation_memory", None) or {})
-            if workspace:
-                memory["conversation_workspace"] = workspace
-            from tech_connector.services.operation_memory_service import update_operation_memory
-            route_decision = dict(metadata.get("route_decision") or {})
-            route_decision.setdefault("original_prompt", metadata.get("deep_search_query") or "")
-            memory = update_operation_memory(memory, route_decision=route_decision, result=metadata)
-            if memory.get("status") != "cleared":
-                self._active_operation_memory = memory
-            if memory.get("conversation_workspace"):
-                self._active_conversation_workspace = memory.get("conversation_workspace")
             compat = compatibility_snapshot(getattr(self, "_active_conversation_workspace", None) or {})
             selected_file = str(compat.get("selected_file") or metadata.get("selected_file") or metadata.get("resolved_target_file") or "")
             if selected_file:
@@ -791,754 +780,6 @@ class MainWindowChatCapabilityMixin:
                 self._log_ui_diagnostic("result_context_commit_failed", error=str(exc))
             except Exception:
                 pass
-
-    def _clear_chat_clarification_controls(self) -> None:
-        widget = getattr(self, "clarification_controls_widget", None)
-        layout = getattr(self, "clarification_controls_layout", None)
-        self._chat_clarification_widgets = {}
-        self._chat_clarification_multi_control = False
-        if layout is not None:
-            while layout.count():
-                item = layout.takeAt(0)
-                child = item.widget()
-                if child is not None:
-                    child.deleteLater()
-        if widget is not None:
-            widget.setVisible(False)
-
-    def _render_chat_clarification_controls(self, view_model: dict) -> None:
-        layout = getattr(self, "clarification_controls_layout", None)
-        widget = getattr(self, "clarification_controls_widget", None)
-        if layout is None or widget is None:
-            return
-        self._clear_chat_clarification_controls()
-        layout = getattr(self, "clarification_controls_layout", None)
-        controls = list((view_model or {}).get("controls") or [])
-        if not controls:
-            return
-        clarification_type = str((view_model or {}).get("clarification_type") or "")
-        is_confirmation = clarification_type == "confirmation"
-        self._chat_clarification_multi_control = bool(not is_confirmation and len(controls) > 1)
-        waiting_for_choices = any(
-            control.get("choice_provider_id")
-            and not control.get("choices")
-            and str(control.get("state") or "") in {"", "idle", "loading", "refreshing"}
-            and control.get("inferred_value") in (None, "", [])
-            and control.get("default_value") in (None, "", [])
-            for control in controls
-        )
-        title = QLabel("Approval Required" if is_confirmation else "Confirm Context")
-        title.setStyleSheet("color:#b9dcff; font-weight:bold; border:0px; background:transparent;")
-        layout.addWidget(title)
-        for control in controls[:6]:
-            self._add_chat_clarification_control(layout, control)
-        if not is_confirmation and not waiting_for_choices:
-            approve_btn = QPushButton("Approve")
-            approve_btn.setToolTip("Use the selected context and continue the pending operation")
-            approve_btn.clicked.connect(self._submit_chat_clarification_form)
-            layout.addWidget(approve_btn)
-        has_cancel_control = any(
-            str(control.get("value") or "").strip().lower() in {"cancel", "deny"}
-            for control in controls
-            if str(control.get("type") or "") == "button"
-        )
-        if not has_cancel_control:
-            cancel_btn = QPushButton("Deny" if not is_confirmation else "Cancel")
-            cancel_btn.setToolTip("Cancel this pending operation")
-            cancel_btn.clicked.connect(lambda checked=False: self._submit_chat_clarification_value("cancel"))
-            layout.addWidget(cancel_btn)
-        layout.addStretch(1)
-        widget.setVisible(True)
-        for control in controls[:6]:
-            if control.get("choice_provider_id") and str(control.get("state") or "") in {"", "idle"} and not control.get("choices"):
-                QTimer.singleShot(0, lambda c=dict(control): self._refresh_chat_clarification_choices(c))
-
-    def _add_chat_clarification_control(self, layout, control: dict) -> None:
-        control_type = str(control.get("type") or "text")
-        slot = str(control.get("slot") or "")
-        label = str(control.get("label") or slot or "value")
-        choices = list(control.get("choices") or [])
-        provider_id = str(control.get("choice_provider_id") or "")
-        state = str(control.get("state") or "")
-        inferred_value = control.get("inferred_value")
-        default_value = control.get("default_value")
-        multi_control = bool(getattr(self, "_chat_clarification_multi_control", False))
-        widgets = getattr(self, "_chat_clarification_widgets", None)
-        if not isinstance(widgets, dict):
-            widgets = {}
-            self._chat_clarification_widgets = widgets
-        if control_type == "button":
-            value = control.get("value", label)
-            btn = QPushButton(label)
-            btn.setToolTip(str(control.get("tooltip") or label))
-            btn.clicked.connect(lambda checked=False, v=value, lbl=label: self._submit_chat_clarification_value(v, display_value=lbl))
-            layout.addWidget(btn)
-            return
-        if provider_id:
-            refresh_btn = QPushButton("Refresh")
-            refresh_btn.setToolTip(f"Refresh {label} choices")
-            refresh_btn.clicked.connect(lambda checked=False, c=dict(control): self._refresh_chat_clarification_choices(c))
-            layout.addWidget(refresh_btn)
-        if slot:
-            slot_label = QLabel(label)
-            slot_label.setStyleSheet("color:#b9dcff; border:0px; background:transparent;")
-            layout.addWidget(slot_label)
-        if state in {"loading", "refreshing"}:
-            loading = QLabel("Loading choices...")
-            loading.setStyleSheet("color:#b9dcff; border:0px; background:transparent;")
-            layout.addWidget(loading)
-            return
-        if provider_id and not choices and state in {"", "idle", "manual"}:
-            inferred = inferred_value if inferred_value not in (None, "", []) else default_value
-            if inferred not in (None, "", []):
-                widgets[slot] = ("value", inferred)
-                detecting = QLabel(f"Using {self._chat_clarification_choice_label(inferred)}")
-                detecting.setToolTip("Inferred from the chat prompt. Use Ask Anything to correct it, or wait for refreshed choices.")
-            else:
-                detecting = QLabel("Detecting from prompt...")
-            detecting.setStyleSheet("color:#b9dcff; border:0px; background:transparent;")
-            layout.addWidget(detecting)
-            return
-        if state in {"failed", "disconnected", "empty", "stale"} and not choices:
-            status = QLabel(str(control.get("error") or f"{label} choices are {state}."))
-            status.setStyleSheet("color:#f1d38a; border:0px; background:transparent;")
-            layout.addWidget(status)
-            for option in list(control.get("recovery_options") or [])[:3]:
-                recovery_btn = QPushButton(str(option.get("label") or option.get("action_id") or option.get("action") or "Recover"))
-                recovery_btn.setToolTip(str(option.get("description") or "Run this recovery action"))
-                recovery_btn.clicked.connect(lambda checked=False, opt=dict(option), c=dict(control): self._execute_chat_recovery_option(opt, c))
-                layout.addWidget(recovery_btn)
-            return
-        if control_type in {"choice", "dropdown", "searchable_select"} and choices and len(choices) <= 5 and not multi_control:
-            for choice in choices:
-                display = self._chat_clarification_choice_label(choice)
-                btn = QPushButton(display)
-                btn.setToolTip(f"Use {display} for {label}")
-                btn.setProperty("clarification_slot", slot)
-                btn.setProperty("clarification_value", choice)
-                btn.clicked.connect(lambda checked=False, value=choice: self._submit_chat_clarification_value(value))
-                layout.addWidget(btn)
-            return
-        if control_type in {"choice", "dropdown", "searchable_select", "asset_picker", "file_picker"} and choices:
-            combo = QComboBox()
-            combo.setToolTip(label)
-            for choice in choices:
-                combo.addItem(self._chat_clarification_choice_label(choice), choice)
-            if control_type in {"searchable_select", "asset_picker", "file_picker"} or control.get("editable"):
-                combo.setEditable(True)
-                combo.setInsertPolicy(QComboBox.NoInsert)
-                combo.setMaxVisibleItems(12)
-                completer = combo.completer()
-                if completer is not None:
-                    completer.setCaseSensitivity(Qt.CaseInsensitive)
-                    completer.setFilterMode(Qt.MatchContains)
-                    completer.setCompletionMode(completer.PopupCompletion)
-            recommended = control.get("recommended_choice") or control.get("default_value") or control.get("inferred_value")
-            if recommended:
-                idx = combo.findData(recommended)
-                if idx >= 0:
-                    combo.setCurrentIndex(idx)
-                else:
-                    idx = combo.findText(self._chat_clarification_choice_label(recommended))
-                    if idx >= 0:
-                        combo.setCurrentIndex(idx)
-                    elif combo.isEditable():
-                        combo.setEditText(str(recommended))
-            evidence = str(control.get("why_default") or "")
-            expected_type = str(control.get("expected_type") or "")
-            confidence = float(control.get("confidence") or 0.0)
-            if evidence or expected_type:
-                details = QLabel(
-                    " | ".join(
-                        part
-                        for part in (
-                            expected_type,
-                            f"{round(confidence * 100)}% confidence" if confidence else "",
-                            evidence,
-                        )
-                        if part
-                    )
-                )
-                details.setStyleSheet("color:#8fa6ba; border:0px; background:transparent;")
-                details.setWordWrap(True)
-                layout.addWidget(details)
-            layout.addWidget(combo, 1)
-            if slot:
-                widgets[slot] = ("combo", combo)
-            if multi_control:
-                return
-            use_btn = QPushButton("Use")
-            use_btn.clicked.connect(
-                lambda checked=False, c=combo: self._submit_chat_clarification_value(
-                    self._chat_clarification_combo_value(c)
-                )
-            )
-            layout.addWidget(use_btn)
-            return
-        if control_type == "toggle":
-            toggle = QCheckBox(label)
-            layout.addWidget(toggle)
-            if slot:
-                widgets[slot] = ("toggle", toggle)
-            if multi_control:
-                return
-            use_btn = QPushButton("Apply")
-            use_btn.clicked.connect(lambda checked=False, t=toggle: self._submit_chat_clarification_value("true" if t.isChecked() else "false"))
-            layout.addWidget(use_btn)
-            return
-        field = QLineEdit()
-        field.setPlaceholderText(label)
-        val = control.get("inferred_value") or control.get("default_value") or ""
-        if val:
-            field.setText(str(val))
-        if multi_control:
-            field.returnPressed.connect(self._submit_chat_clarification_form)
-        else:
-            field.returnPressed.connect(lambda f=field: self._submit_chat_clarification_value(f.text()))
-        layout.addWidget(field, 1)
-        if slot:
-            widgets[slot] = ("text", field)
-        if multi_control:
-            return
-        apply_btn = QPushButton("Apply")
-        apply_btn.clicked.connect(lambda checked=False, f=field: self._submit_chat_clarification_value(f.text()))
-        layout.addWidget(apply_btn)
-
-    def _chat_clarification_choice_label(self, value) -> str:
-        if isinstance(value, dict) and value.get("label"):
-            return str(value.get("label"))
-        try:
-            from tech_connector.services.reasoning.clarification_service import choice_label
-
-            return choice_label(value)
-        except Exception:
-            return str(value)
-
-    @staticmethod
-    def _chat_clarification_combo_value(combo):
-        text = combo.currentText().strip()
-        index = combo.currentIndex()
-        if index >= 0 and combo.itemText(index) == text:
-            value = combo.itemData(index)
-            if isinstance(value, dict) and "value" in value:
-                return value.get("value")
-            if value is not None:
-                return value
-        return text
-
-    def _submit_chat_clarification_value(self, value, display_value: str = "") -> None:
-        self._handle_pending_chat_continuation(
-            str(value),
-            from_control=True,
-            display_value=display_value or self._chat_clarification_choice_label(value),
-        )
-
-    def _submit_chat_clarification_form(self) -> None:
-        widgets = dict(getattr(self, "_chat_clarification_widgets", {}) or {})
-        if not widgets:
-            self._handle_pending_chat_continuation("approve", from_control=True, display_value="Approve")
-            return
-        values: dict[str, object] = {}
-        missing: list[str] = []
-        for slot, item in widgets.items():
-            kind, widget = item
-            if kind == "combo":
-                value = self._chat_clarification_combo_value(widget)
-            elif kind == "toggle":
-                value = "true" if widget.isChecked() else "false"
-            elif kind == "value":
-                value = widget
-            else:
-                value = widget.text().strip()
-            if value in (None, ""):
-                missing.append(slot)
-            else:
-                values[slot] = value
-        if missing:
-            self.append(f"\nASSISTANT [Clarification]:\nChoose values for: {', '.join(missing)}.\n")
-            self.set_live_process("Waiting for clarification values")
-            return
-        payload = json.dumps({"slots": values}, default=str)
-        display = ", ".join(f"{slot}: {self._chat_clarification_choice_label(value)}" for slot, value in values.items())
-        self._handle_pending_chat_continuation(payload, from_control=True, display_value=display or "Approve")
-
-    def _execute_chat_recovery_option(self, option: dict, control: dict) -> None:
-        try:
-            from tech_connector.services.recovery_action_service import execute_recovery_option
-
-            pending = getattr(self, "_pending_chat_continuation", None) or {}
-            operation_id = str(control.get("operation_id") or pending.get("operation_id") or "")
-            lifecycle = getattr(self, "_interaction_lifecycle", None)
-            action_id = str(option.get("action_id") or option.get("action") or "recover")
-            if lifecycle is not None and operation_id:
-                claimed = lifecycle.claim_action(
-                    operation_id=operation_id,
-                    action_id=action_id,
-                    idempotency_key=f"recovery:{action_id}:{control.get('slot') or ''}",
-                )
-                if not claimed:
-                    self.set_live_process("Recovery action already running")
-                    return
-            result = execute_recovery_option(option, {"window": self, "control": control, "operation_id": operation_id})
-            self.append(f"\n[Recovery]\n{result.message}\n")
-            self.set_live_process(result.message)
-            if result.refresh_required and control.get("choice_provider_id"):
-                self._refresh_chat_clarification_choices(control)
-        except Exception as exc:
-            self.append(f"\n[Recovery Error] {exc}\n")
-
-    def _refresh_chat_clarification_choices(self, control: dict) -> None:
-        pending = getattr(self, "_pending_chat_continuation", None)
-        provider_id = str(control.get("choice_provider_id") or "")
-        slot = str(control.get("slot") or "")
-        if not pending or not provider_id or not slot:
-            return
-        try:
-            from tech_connector.engine import snapshot_from_window
-            from tech_connector.services.choice_provider_service import CHOICE_PROVIDER_JOBS, ChoiceProviderRequest
-            from tech_connector.services.interaction_lifecycle_service import InteractionLifecycleManager
-
-            base_context = snapshot_from_window(self, "")
-            lifecycle = getattr(self, "_interaction_lifecycle", None)
-            if lifecycle is None:
-                lifecycle = InteractionLifecycleManager()
-                self._interaction_lifecycle = lifecycle
-            operation_id = str(pending.get("operation_id") or "")
-            if not operation_id:
-                operation = lifecycle.start_operation(continuation_id=str(pending.get("continuation_id") or ""))
-                operation_id = operation.operation_id
-                pending["operation_id"] = operation_id
-                self._pending_chat_continuation = pending
-            provider_generation = lifecycle.start_provider_request(
-                operation_id=operation_id,
-                continuation_id=str(pending.get("continuation_id") or ""),
-                slot_name=slot,
-            )
-            context_snapshot = {
-                "project_roots": list(base_context.project_roots or []),
-                "active_file": base_context.current_file_path,
-                "index_state": base_context.index_state,
-                "operation_memory": getattr(self, "_active_operation_memory", None),
-                "window": self,
-            }
-            request = ChoiceProviderRequest(
-                provider_id=provider_id,
-                slot_name=slot,
-                query=str(control.get("query") or ""),
-                filters=dict(control.get("provider_filters") or {}),
-                context_snapshot=context_snapshot,
-                continuation_id=str(pending.get("continuation_id") or ""),
-            )
-            updated_control = dict(control)
-            updated_control["state"] = "loading"
-            updated_control["operation_id"] = operation_id
-            updated_control["continuation_id"] = str(pending.get("continuation_id") or "")
-            updated_control["provider_request_id"] = provider_generation.request_id
-            updated_control["provider_generation"] = provider_generation.generation
-            self._replace_pending_chat_clarification_control(slot, updated_control)
-            self._render_chat_clarification_controls({"controls": (getattr(self, "_pending_chat_continuation", None) or {}).get("ui_controls") or []})
-            job = CHOICE_PROVIDER_JOBS.start(request)
-            self._poll_chat_clarification_choice_job(job.job_id, slot, updated_control)
-            self.set_live_process(f"Loading {slot} choices")
-        except Exception as exc:
-            self.append(f"\n[Choice Refresh Error] {exc}\n")
-
-    def _poll_chat_clarification_choice_job(self, job_id: str, slot: str, control: dict) -> None:
-        try:
-            from tech_connector.services.choice_provider_service import CHOICE_PROVIDER_JOBS
-
-            snapshot = CHOICE_PROVIDER_JOBS.status(job_id)
-            if snapshot.status in {"queued", "running"}:
-                QTimer.singleShot(120, lambda jid=job_id, s=slot, c=dict(control): self._poll_chat_clarification_choice_job(jid, s, c))
-                return
-            result = snapshot.result
-            updated_control = dict(control)
-            pending = getattr(self, "_pending_chat_continuation", None) or {}
-            lifecycle = getattr(self, "_interaction_lifecycle", None)
-            operation_id = str(control.get("operation_id") or "")
-            continuation_id = str(control.get("continuation_id") or "")
-            request_id = str(control.get("provider_request_id") or "")
-            generation = int(control.get("provider_generation") or 0)
-            if lifecycle is not None and not lifecycle.can_apply_provider_result(
-                operation_id=operation_id,
-                continuation_id=continuation_id,
-                request_id=request_id,
-                slot_name=slot,
-                generation=generation,
-            ):
-                if request_id:
-                    lifecycle.finish_provider_request(request_id, status="stale_ignored")
-                self.set_live_process(f"Ignored stale {slot} choices")
-                return
-            if str(pending.get("continuation_id") or "") != continuation_id:
-                self.set_live_process(f"Ignored stale {slot} choices")
-                return
-            if result is None:
-                updated_control.update({"state": snapshot.status, "error": snapshot.error or "Choice lookup did not return a result."})
-            else:
-                choices = [choice.to_dict() for choice in result.choices]
-                updated_control.update(
-                    {
-                        "choices": choices,
-                        "state": result.status,
-                        "error": result.error or "",
-                        "recovery_options": [option.to_dict() for option in result.recovery_options],
-                        "next_page_token": result.next_page_token or "",
-                        "is_stale": result.is_stale,
-                        "refresh_policy": result.refresh_policy,
-                    }
-                )
-                self._update_pending_chat_clarification_schema(slot, choices, updated_control)
-            if lifecycle is not None and request_id:
-                lifecycle.finish_provider_request(request_id, status=str(updated_control.get("state") or snapshot.status or "completed"))
-            self._replace_pending_chat_clarification_control(slot, updated_control)
-            self._render_chat_clarification_controls({"controls": (getattr(self, "_pending_chat_continuation", None) or {}).get("ui_controls") or []})
-            self.set_live_process(f"{slot} choices {updated_control.get('state') or snapshot.status}")
-        except Exception as exc:
-            self.append(f"\n[Choice Refresh Error] {exc}\n")
-
-    def _replace_pending_chat_clarification_control(self, slot: str, updated_control: dict) -> None:
-        pending = getattr(self, "_pending_chat_continuation", None)
-        if not pending:
-            return
-        controls = []
-        replaced = False
-        for item in list(pending.get("ui_controls") or []):
-            if item.get("slot") == slot:
-                controls.append(updated_control)
-                replaced = True
-            else:
-                controls.append(item)
-        if not replaced:
-            controls.append(updated_control)
-        pending["ui_controls"] = controls
-        self._pending_chat_continuation = pending
-
-    def _update_pending_chat_clarification_schema(self, slot: str, choices: list, updated_control: dict) -> None:
-        pending = getattr(self, "_pending_chat_continuation", None)
-        if not pending:
-            return
-        pending_state = dict(pending.get("pending_clarification") or {})
-        schemas = dict(pending_state.get("accepted_value_schemas") or {})
-        schema = dict(schemas.get(slot) or {})
-        schema["choices"] = choices
-        schema["free_text_allowed"] = bool(updated_control.get("free_text_allowed", True))
-        schemas[slot] = schema
-        pending_state["accepted_value_schemas"] = schemas
-        unresolved = []
-        for unresolved_slot in list(pending_state.get("unresolved_slots") or []):
-            if unresolved_slot.get("name") == slot:
-                item = dict(unresolved_slot)
-                item["choices"] = choices
-                unresolved.append(item)
-            else:
-                unresolved.append(unresolved_slot)
-        pending_state["unresolved_slots"] = unresolved
-        pending["pending_clarification"] = pending_state
-        self._pending_chat_continuation = pending
-
-    def _handle_pending_chat_continuation(self, text: str, *, from_control: bool = False, display_value: str = "") -> bool:
-        pending = getattr(self, "_pending_chat_continuation", None)
-        if not pending:
-            return False
-        try:
-            from dataclasses import replace
-            from tech_connector.engine import snapshot_from_window
-            from tech_connector.services.chat_continuation_service import (
-                apply_continuation_modifier,
-                classify_continuation_reply,
-                continuation_resume_prompt,
-                validate_continuation_context,
-            )
-            from tech_connector.services.reasoning.clarification_service import bind_clarification_response
-            from tech_connector.services.prompt.prompt_dispatch_service import PromptDispatchService
-
-            reply = str(display_value or text or "").strip()
-            binding_text = str(text or "").strip() if from_control else reply
-            pending_state = dict(pending.get("pending_clarification") or {})
-            if (
-                pending_state.get("kind") == "confirmation"
-                and not from_control
-                and not bool(pending_state.get("allow_text_approval"))
-            ):
-                confirmation = dict(pending_state.get("confirmation") or {})
-                prompt_text = str(confirmation.get("prompt_text") or "").strip()
-                if prompt_text:
-                    message = (
-                        "Approval is still pending; typing here cannot authorize a mutation. "
-                        "Review the exact operation below, then use Approve or Deny.\n\n"
-                        f"{prompt_text}"
-                    )
-                else:
-                    message = (
-                        "Approval is still pending. Use Approve to run the prepared operation once, "
-                        "or Deny to cancel it without making a change."
-                    )
-                self.append(f"\nASSISTANT [Approval]:\n{message}\n")
-                self.set_live_process("Waiting for approval button")
-                return True
-            kind = classify_continuation_reply(reply)
-            if (
-                pending_state.get("kind") != "confirmation"
-                and kind.get("kind") == "replace"
-                and pending_state.get("unresolved_slots")
-                and not from_control
-            ):
-                kind = {"kind": "answer"}
-            if kind.get("kind") == "replace":
-                self._clear_pending_chat_continuation("Clarification replaced")
-                return False
-            if kind.get("kind") == "modify":
-                pending_state = apply_continuation_modifier(dict(pending.get("pending_clarification") or {}), kind)
-            else:
-                pending_state = dict(pending.get("pending_clarification") or {})
-
-            binding = bind_clarification_response(pending_state, binding_text)
-            if not binding.get("accepted"):
-                if binding.get("reroute"):
-                    self._clear_pending_chat_continuation("Clarification expired")
-                    return False
-                self.append(f"\nASSISTANT [Clarification]:\n{binding.get('message') or 'That value does not match the pending clarification.'}\n")
-                self.set_live_process("Clarification value rejected")
-                return True
-
-            operation_id = str(pending.get("operation_id") or "")
-            lifecycle = getattr(self, "_interaction_lifecycle", None)
-            if lifecycle is not None and operation_id:
-                action_id = "cancel" if binding.get("action") == "cancel" else "submit"
-                if not lifecycle.claim_action(
-                    operation_id=operation_id,
-                    action_id=action_id,
-                    idempotency_key=f"clarification:{pending.get('continuation_id') or ''}:{action_id}",
-                ):
-                    self.set_live_process("Clarification action already handled")
-                    return True
-
-            self.input.clear()
-            if binding.get("action") == "cancel":
-                self.append(f"\nYOU [Clarification]:\n{reply or 'Cancel'}\n")
-                self.append("\nASSISTANT [Clarification]:\nCancelled the pending operation.\n")
-                self._clear_pending_chat_continuation("Clarification cancelled")
-                try:
-                    from tech_connector.services.operation_memory_service import clear_operation_memory
-
-                    self._active_operation_memory = clear_operation_memory(getattr(self, "_active_operation_memory", None), reason="user_cancelled")
-                except Exception:
-                    pass
-                return True
-
-            route_decision = dict(binding.get("route_decision") or pending_state.get("route_decision") or pending.get("route_decision") or {})
-            if binding.get("action") == "confirm":
-                route_decision["approved"] = True
-                route_decision["requires_confirmation"] = False
-
-            pending_execution = dict(pending_state.get("execution_request") or {})
-            resolved_target = str(
-                pending_execution.get("resolved_target_file")
-                or pending_execution.get("target_file")
-                or pending_execution.get("target_path")
-                or pending_execution.get("file")
-                or route_decision.get("resolved_target_file")
-                or route_decision.get("target_file")
-                or ""
-            ).strip()
-
-            original_prompt = str((pending_state.get("execution_request") or {}).get("original_prompt") or "")
-            clarified_prompt = continuation_resume_prompt(
-                original_prompt,
-                reply,
-                pending_kind=str(pending_state.get("kind") or ""),
-                binding_action=str(binding.get("action") or ""),
-            )
-            base_context = snapshot_from_window(self, clarified_prompt)
-            self._pending_editor_prompt_context = None
-            if resolved_target and str(pending_execution.get("operation_mode") or "").strip().lower() == "plan":
-                if not str(base_context.current_file_path or "").strip() or (
-                    str(base_context.current_file_path).strip() != resolved_target
-                ):
-                    base_context = replace(base_context, current_file_path=resolved_target)
-                open_files = list(base_context.open_file_paths or [])
-                norm_open = [str(path).replace("\\", "/").lower() for path in open_files if path]
-                normalized_target = resolved_target.replace("\\", "/").lower()
-                if normalized_target and normalized_target not in norm_open:
-                    open_files = [resolved_target] + open_files
-                    base_context = replace(base_context, open_file_paths=tuple(open_files[:12]))
-            if resolved_target:
-                route_decision.setdefault("resolved_target_file", resolved_target)
-                route_decision.setdefault("target_file", resolved_target)
-                index_filters = dict(route_decision.get("index_filters") or {})
-                index_filters["target_file"] = resolved_target
-                if str(route_decision.get("operation_mode") or "").strip().lower() == "plan":
-                    index_filters["scope"] = "active"
-                route_decision["index_filters"] = index_filters
-            stale = validate_continuation_context(
-                SimpleNamespace(**pending),
-                base_context,
-            )
-            if stale.get("status") not in {"safe_to_continue", ""}:
-                self.append(f"\nASSISTANT [Clarification]:\n{stale.get('reason') or 'The pending clarification is stale.'}\n")
-                if stale.get("status") == "must_cancel_and_reroute":
-                    self._clear_pending_chat_continuation("Clarification stale")
-                return True
-
-            response_label = (
-                "Plan Approval"
-                if pending_state.get("kind") == "confirmation"
-                and binding.get("action") == "confirm"
-                else "Clarification"
-            )
-            self.append(f"\nYOU [{response_label}]:\n{reply}\n")
-            self._clear_pending_chat_continuation("Resuming clarified request")
-            extras = dict(base_context.extras or {})
-            extras["prompt_route_decision"] = route_decision
-            extras["clarification_binding"] = binding
-            if getattr(self, "_active_operation_memory", None):
-                extras["operation_memory"] = self._active_operation_memory
-            context = replace(base_context, extras=extras)
-            self.set_live_process("Resuming clarified request in background")
-            from tech_connector.engine import RequestPreparationWorker
-
-            self.request_preparation_worker = RequestPreparationWorker(context, self)
-            self.request_preparation_worker.progress.connect(self.set_live_process)
-            if hasattr(self.request_preparation_worker, "activity"):
-                self.request_preparation_worker.activity.connect(self.handle_engine_activity)
-            self.request_preparation_worker.finished_result.connect(self.on_intelligence_engine_result)
-            self.request_preparation_worker.start()
-            return True
-        except Exception as exc:
-            self.append(f"\n[Clarification Resume Error] {exc}\n")
-            return True
-
-
-    def _attachment_context_for_prompt(self) -> str:
-        """Return compact text context for attached files.
-
-        This lets the user attach files to a chat request and ask for issue
-        scanning/review without forcing the UI to display raw attachment paths.
-        """
-        paths = list(getattr(self, "attached_files", []) or [])
-        if not paths:
-            return ""
-        parts = ["Attached files:"]
-        for raw in paths[:8]:
-            try:
-                p = Path(raw)
-                parts.append(f"\n---\nFile: {p}")
-                if p.exists() and p.is_file() and p.suffix.lower() in {
-                    ".py", ".txt", ".md", ".json", ".yaml", ".yml", ".ini", ".cfg", ".bat", ".ps1", ".mel", ".cpp", ".h", ".hpp", ".cs"
-                }:
-                    content = p.read_text(encoding="utf-8", errors="replace")
-                    if len(content) > 12000:
-                        content = content[:12000] + "\n... [truncated attachment] ..."
-                    parts.append("```text\n" + content + "\n```")
-                else:
-                    parts.append("(binary or unsupported text preview)")
-            except Exception as exc:
-                parts.append(f"\n---\nFile: {raw}\nCould not read: {exc}")
-        return "\n".join(parts).strip()
-
-    def update_attachment_strip(self):
-        """Refresh the compact image/file attachment strip under the chat view."""
-        strip = getattr(self, "attachment_strip", None)
-        layout = getattr(self, "attachment_strip_layout", None)
-        if not strip or not layout:
-            if hasattr(self, "image_label"):
-                count = len(getattr(self, "attached_images", []) or [])
-                self.image_label.setText(f"Images: {count}" if count else "")
-                self.image_label.setVisible(bool(count))
-            return
-
-        while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
-
-        has_any = False
-
-        for img_path in list(getattr(self, "attached_images", []) or [])[:12]:
-            try:
-                label = QLabel()
-                pix = QPixmap(str(img_path))
-                if not pix.isNull():
-                    label.setPixmap(pix.scaled(74, 54, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                else:
-                    label.setText(Path(img_path).name)
-                label.setToolTip(str(img_path))
-                label.setStyleSheet("border:1px solid #1e9bff; border-radius:6px; padding:3px; background:#000711;")
-                layout.addWidget(label)
-                has_any = True
-            except Exception:
-                pass
-
-        for file_path in list(getattr(self, "attached_files", []) or [])[:12]:
-            try:
-                chip = QLabel("File: " + Path(file_path).name)
-                chip.setToolTip(str(file_path))
-                chip.setStyleSheet("border:1px solid #12324a; border-radius:8px; padding:5px 8px; color:#b9dcff; background:#000711;")
-                layout.addWidget(chip)
-                has_any = True
-            except Exception:
-                pass
-
-        layout.addStretch(1)
-        strip.setVisible(has_any)
-
-    def attach_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self,
-            "Attach files to chat",
-            "",
-            "Code/Text Files (*.py *.txt *.md *.json *.yaml *.yml *.ini *.cfg *.bat *.ps1 *.mel *.cpp *.h *.hpp *.cs);;All Files (*.*)",
-        )
-        if not paths:
-            return
-        if not hasattr(self, "attached_files"):
-            self.attached_files = []
-        for path in paths:
-            if path not in self.attached_files:
-                self.attached_files.append(path)
-        self.update_attachment_strip()
-        if hasattr(self, "set_live_process"):
-            self.set_live_process(f"Attached {len(paths)} file(s)")
-
-    def attach_images(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self,
-            "Attach images to chat",
-            "",
-            "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;All Files (*.*)",
-        )
-        if not paths:
-            return
-        if not hasattr(self, "attached_images"):
-            self.attached_images = []
-        for path in paths:
-            if path not in self.attached_images:
-                self.attached_images.append(path)
-        self.update_attachment_strip()
-        if hasattr(self, "set_live_process"):
-            self.set_live_process(f"Attached {len(paths)} image(s)")
-
-    def paste_image_from_clipboard(self):
-        clipboard = QGuiApplication.clipboard()
-        pix = clipboard.pixmap()
-        if pix.isNull():
-            QMessageBox.information(self, "No image", "The clipboard does not contain an image.")
-            return
-        try:
-            from tech_connector.models.constants import IMAGE_DIR
-            IMAGE_DIR.mkdir(parents=True, exist_ok=True)
-            path = IMAGE_DIR / f"clipboard_{int(time.time())}.png"
-        except Exception:
-            path = Path.cwd() / f"clipboard_{int(time.time())}.png"
-        pix.save(str(path), "PNG")
-        if not hasattr(self, "attached_images"):
-            self.attached_images = []
-        self.attached_images.append(str(path))
-        self.update_attachment_strip()
-        if hasattr(self, "set_live_process"):
-            self.set_live_process("Pasted clipboard image")
 
     # ------------------------------------------------------------------
     # Capability Acquisition & Gap Analysis
@@ -2036,6 +1277,9 @@ class MainWindowChatCapabilityMixin:
             text = str(prepared_resume.get("text") or "").strip()
         else:
             text = self.input.text().strip()
+        from tech_connector.engine.request_engine import _plan_review_request
+
+        review_prompt = text if _plan_review_request(text) is not None else None
         voice_metadata = getattr(self, "_pending_voice_prompt_metadata", None)
         if text and isinstance(voice_metadata, dict):
             self._last_voice_prompt_metadata = dict(voice_metadata)
@@ -2057,7 +1301,9 @@ class MainWindowChatCapabilityMixin:
         if active_acquisition is not None:
             acquisition_status = str(active_acquisition.snapshot().get("status") or "")
             if acquisition_status not in {"completed", "cancelled", "failed"}:
-                if text:
+                if review_prompt is not None:
+                    self.append("\nFinish or cancel the active request before starting a separate plan review.\n")
+                elif text:
                     self.input.clear()
                     active_acquisition.add_context(text)
                 return
@@ -2068,7 +1314,7 @@ class MainWindowChatCapabilityMixin:
             self.set_live_process("Waiting for approval button")
             return
 
-        if not prepared_resume and text and getattr(self, "_pending_chat_continuation", None):
+        if review_prompt is None and not prepared_resume and text and getattr(self, "_pending_chat_continuation", None):
             if self._handle_pending_chat_continuation(text):
                 return
 
@@ -2084,6 +1330,17 @@ class MainWindowChatCapabilityMixin:
                 f"\n[Moderation Warning] Request Blocked: The input {reason}. Generating malware or exploit code is restricted for safety.\n"
             )
             self.input.clear()
+            return
+
+        if review_prompt is not None:
+            if self._active_response_roles():
+                self.append("\nFinish or cancel the active request before starting a separate plan review.\n")
+                return
+            self.input.clear()
+            self.append(f"\nYOU [Plan Review]:\n{self._visible_prompt_text(review_prompt)}\n")
+            self.append("\nASSISTANT [Working]:\nI’ll review the target, steps, and checks without applying changes.\n")
+            self._start_prompt_progress_observer("main", label="plan review")
+            self.start_intelligence_engine_request(review_prompt)
             return
 
         from tech_connector.services.code_prompt_profile_service import (

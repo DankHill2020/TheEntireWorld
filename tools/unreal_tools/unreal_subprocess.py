@@ -1,5 +1,4 @@
 import subprocess
-import time
 import os
 import json
 import tempfile
@@ -31,6 +30,8 @@ def _run_sequence_command(script_name, payload, unreal_project_path, unreal_comm
     if not unreal_project_path or not os.path.isfile(unreal_project_path):
         raise RuntimeError("Unreal bridge is unavailable and the .uproject path is invalid.")
     script_path = os.path.join(os.path.dirname(__file__), script_name).replace("\\", "/")
+    if not os.path.isfile(script_path):
+        raise FileNotFoundError(f"Missing Unreal command script: {script_path}")
     with tempfile.TemporaryDirectory(prefix="tc_sequence_import_") as job_dir:
         args_path = os.path.join(job_dir, "args.json")
         result_path = os.path.join(job_dir, "result.json")
@@ -279,42 +280,9 @@ def run_create_modular_control_rig(skeletal_mesh_name, rig_name, joint_map, unre
                 "Quadruped IK Rig creation requires the connected Unreal Editor bridge; "
                 "the legacy commandlet fallback only supports biped modular rigs."
             )
-        script_dir = os.path.dirname(__file__)
-        script_path = os.path.join(script_dir, "gameplay_import_func.py").replace('\\', '/')
-
-        # Write arguments to a temp file
-        temp_args_file = "C:/temp/modular_rig_args.json"
-
-        os.makedirs(os.path.dirname(temp_args_file), exist_ok=True)
-
-        with open(temp_args_file, "w") as f:
-            json.dump({
-                "skeletal_mesh_name": skeletal_mesh_name,
-                "rig_name": rig_name,
-                "joint_map": joint_map,
-            }, f)
-
-        unreal_cmd = [
-            unreal_command_path,
+        return _run_sequence_command(
+            "commandlets/_control_rig.py",
+            {"skeletal_mesh_name": skeletal_mesh_name, "rig_name": rig_name, "joint_map": joint_map},
             unreal_project_path,
-            "-run=pythonscript",
-            "-script=" + script_path
-        ]
-
-        try:
-            result = subprocess.run(unreal_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            '''print("STDOUT:\n", result.stdout)
-            print("STDERR:\n", result.stderr)'''
-
-            time.sleep(5)
-
-            if os.path.exists(log_file_path):
-                with open(log_file_path, "r") as log_file:
-                    log_data = log_file.read()
-                    print("Log Output:\n", log_data)
-                    return log_data
-
-            return "Log file not found."
-
-        except subprocess.CalledProcessError as e:
-            raise RuntimeError("Unreal asset scan failed: {}".format(e.stderr)) from e
+            unreal_command_path,
+        )

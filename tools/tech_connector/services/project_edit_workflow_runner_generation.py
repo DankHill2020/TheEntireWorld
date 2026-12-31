@@ -92,6 +92,15 @@ class _ProjectEditGenerationPhase:
 
         :return: None.
         """
+        self._build_ordered_behavior_sequences()
+        self._check_behavior_contract_coverage()
+        self._resolve_and_correct_chunk_dependencies()
+        self._review_missing_callable_arguments()
+        self._verify_semantic_assignments()
+        self._resolve_plan_approval()
+        self._prepare_chunk_generation()
+
+    def _build_ordered_behavior_sequences(self) -> None:
         for self.sequence_batch_index in range(
             0, len(self.behavior_sequence_inputs), 6
         ):
@@ -572,6 +581,8 @@ class _ProjectEditGenerationPhase:
                     self.status_callback(
                         "Compiled executable behavior proof deterministically after model sequencing remained non-executable."
                     )
+
+    def _check_behavior_contract_coverage(self) -> None:
         for self.contract in self.candidate_behavior_contracts:
             if not isinstance(self.contract, dict):
                 continue
@@ -910,6 +921,8 @@ class _ProjectEditGenerationPhase:
                     approval_id="",
                 )
             )
+
+    def _resolve_and_correct_chunk_dependencies(self) -> None:
         self.implementation_plan["behavior_contracts"] = list(
             self.behavior_contracts_by_requirement.values()
         )
@@ -1260,6 +1273,8 @@ class _ProjectEditGenerationPhase:
         self.signature_corrections = list(
             self.semantic_audit.get("signature_corrections") or []
         )
+
+    def _review_missing_callable_arguments(self) -> None:
         self.input_requiring_verbs = {
             "add",
             "build",
@@ -1524,6 +1539,8 @@ class _ProjectEditGenerationPhase:
                     approval_id="",
                 )
             )
+
+    def _verify_semantic_assignments(self) -> None:
         if self.status_callback:
             self.status_callback("Running deterministic post-audit plan completeness")
         self.post_audit_completeness_errors = (
@@ -1626,6 +1643,8 @@ class _ProjectEditGenerationPhase:
             self.cached_approval = self.load_approved_plan_candidate(
                 self.approved_plan_id, prompt=self.user_prompt, project_root=self.root
             )
+
+    def _resolve_plan_approval(self) -> None:
         if self.cached_approval:
             self.implementation_plan = dict(self.cached_approval["implementation_plan"])
             self.manifest = [
@@ -1703,12 +1722,9 @@ class _ProjectEditGenerationPhase:
                     approval_id=self.approval_id,
                 )
             )
-        # Small approved edits can use a bounded read/search/propose loop.
-        # Unvalidated proposals fall through to the full synthesis workflow.
-        from tech_connector.services.project_edit_codex_preview_service import (
-            try_codex_cloud_preview,
-        )
 
+    def _prepare_chunk_generation(self) -> None:
+        """Try approved previews before preparing the full synthesis workflow."""
         from tech_connector.services.codex_proof_repair_service import remaining_cloud_preview
         codex_preview = remaining_cloud_preview(self)
         if codex_preview is not None:

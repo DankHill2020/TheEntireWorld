@@ -20,6 +20,8 @@ INTEGRATION_MODULES = {
     "unreal_tools.unreal_subprocess",
 }
 DESKTOP_USER_WORKFLOWS = {
+    # The generated export dialog reads the selection in the running editor.
+    "unreal_tools.animation_interchange_exporter.export_selected_animation_fbx",
     "unreal_tools.sequence_publish_adapter.manifest_from_workspace",
     "unreal_tools.sequence_publish_adapter.preflight_sequence_workspace",
     "unreal_tools.sequence_publish_adapter.publish_sequence_workspace",
@@ -38,6 +40,7 @@ PUBLIC_IMPLEMENTATION_HELPERS = {
     "unreal_tools.assets.load_blueprint_class",
     "unreal_tools.assets.resolve_asset",
     "unreal_tools.blueprint.scan_blueprint",
+    "unreal_tools.blueprint_events.get_blueprint_graphs",
     "unreal_tools.blueprint_events.get_valid_events_from_import",
     "unreal_tools.blueprint_variables.detect_new_custom_attrs_from_animation",
     "unreal_tools.control_rig.add_parent_constraint_node",

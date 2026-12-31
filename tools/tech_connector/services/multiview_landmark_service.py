@@ -19,28 +19,79 @@ DEFAULT_BIPED_LANDMARKS = (
 )
 
 
+def _number(value, field, *, normalized=False):
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"{field} requires a finite number.") from exc
+    if not math.isfinite(number) or isinstance(value, bool):
+        raise ValueError(f"{field} requires a finite number.")
+    if normalized and not 0.0 <= number <= 1.0:
+        raise ValueError(f"{field} must be in [0, 1].")
+    return number
+
+
+def _coordinates(values, count, field):
+    if isinstance(values, (str, bytes, Mapping)) or not hasattr(values, "__len__") or len(values) != count:
+        raise ValueError(f"{field} requires {count} values.")
+    return tuple(_number(value, field) for value in values)
+
+
+def _calibration(matrix, depth):
+    """Reject a collapsed camera even when individual pixels still produce rays."""
+    matrix = _coordinates(matrix, 16, "inverse_view_projection")
+    depth = _coordinates(depth, 2, "clip_depth_range")
+    if depth[0] == depth[1]:
+        raise ValueError("Camera near and far clip depths must differ.")
+    # Check all four pivots with scaled rows. Embedded DCCs do not need
+    # NumPy just to validate an inverse projection.
+    rows = []
+    for offset in range(0, 16, 4):
+        row = matrix[offset:offset + 4]
+        scale = max(map(abs, row)) or 1.0
+        rows.append([value / scale for value in row])
+    for col in range(4):
+        pivot = max(range(col, 4), key=lambda i: abs(rows[i][col]))
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        if abs(rows[col][col]) <= 1.0e-12:
+            raise ValueError("Camera inverse_view_projection is singular or ill-conditioned.")
+        for i in range(col + 1, 4):
+            factor = rows[i][col] / rows[col][col]
+            for j in range(col + 1, 4):
+                rows[i][j] -= factor * rows[col][j]
+    return matrix, depth
+
+
 def _vector_length(vector: Sequence[float]) -> float:
-    return math.sqrt(sum(float(value) * float(value) for value in vector))
+    return math.hypot(*vector)
 
 
 def _normalize(vector: Sequence[float]) -> tuple[float, float, float]:
     length = _vector_length(vector)
-    if length <= 1.0e-12:
+    if not math.isfinite(length) or length <= 1.0e-12:
         raise ValueError("Cannot normalize a zero-length camera ray.")
     return tuple(float(value) / length for value in vector)
 
 
-def _matrix_point(matrix: Sequence[float], point: Sequence[float]) -> tuple[float, float, float]:
-    if len(matrix) != 16:
-        raise ValueError("inverse_view_projection must contain 16 row-major values.")
-    x, y, z, w = (float(value) for value in point)
+def _matrix_point(matrix, point):
     result = tuple(
-        sum(float(matrix[row * 4 + column]) * (x, y, z, w)[column] for column in range(4))
+        sum(matrix[row * 4 + column] * point[column] for column in range(4))
         for row in range(4)
     )
-    if abs(result[3]) <= 1.0e-12:
+    if not all(math.isfinite(value) for value in result) or abs(result[3]) <= 1.0e-12:
         raise ValueError("Camera unprojection produced a zero homogeneous divisor.")
-    return tuple(result[index] / result[3] for index in range(3))
+    return tuple(result[index] / result[3] for index in range(3)), result[3]
+
+
+def _camera_segment(matrix, x, y, depth):
+    clip_x = 2 * _number(x, "x", normalized=True) - 1
+    clip_y = 1 - 2 * _number(y, "y", normalized=True)
+    near, near_w = _matrix_point(matrix, (clip_x, clip_y, depth[0], 1.0))
+    far, far_w = _matrix_point(matrix, (clip_x, clip_y, depth[1], 1.0))
+    if (near_w < 0) != (far_w < 0):
+        raise ValueError("Camera clip interval crosses a zero homogeneous divisor.")
+    offset = tuple(b - a for a, b in zip(near, far))
+    return near, _normalize(offset), _vector_length(offset)
 
 
 def camera_ray_from_normalized_pixel(
@@ -50,19 +101,9 @@ def camera_ray_from_normalized_pixel(
     clip_depth_range: Sequence[float] = (-1.0, 1.0),
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     """Return a world-space ray for top-left-origin normalized image coordinates."""
-    if len(clip_depth_range) != 2:
-        raise ValueError("clip_depth_range must contain near and far clip Z values.")
-    clip_x = (float(x) * 2.0) - 1.0
-    clip_y = 1.0 - (float(y) * 2.0)
-    near = _matrix_point(
-        inverse_view_projection,
-        (clip_x, clip_y, float(clip_depth_range[0]), 1.0),
-    )
-    far = _matrix_point(
-        inverse_view_projection,
-        (clip_x, clip_y, float(clip_depth_range[1]), 1.0),
-    )
-    return near, _normalize(tuple(far[index] - near[index] for index in range(3)))
+    matrix, depth = _calibration(inverse_view_projection, clip_depth_range)
+    origin, direction, _length = _camera_segment(matrix, x, y, depth)
+    return origin, direction
 
 
 def _solve_linear_3x3(matrix: Sequence[Sequence[float]], vector: Sequence[float]):
@@ -88,11 +129,13 @@ def _solve_linear_3x3(matrix: Sequence[Sequence[float]], vector: Sequence[float]
     return tuple(augmented[index][3] for index in range(3))
 
 
-def _ray_distance(point: Sequence[float], origin: Sequence[float], direction: Sequence[float]) -> float:
+def _ray_distance(point, origin, direction, far):
     delta = tuple(float(point[index]) - float(origin[index]) for index in range(3))
     along = sum(delta[index] * float(direction[index]) for index in range(3))
+    if not math.isfinite(along) or along < -1.0e-8 or (far is not None and along > far + 1.0e-8):
+        raise ValueError("Landmark is behind a camera or outside its clip interval.")
     closest = tuple(float(origin[index]) + along * float(direction[index]) for index in range(3))
-    return _vector_length(tuple(float(point[index]) - closest[index] for index in range(3)))
+    return _number(math.dist(point, closest), "Ray distance")
 
 
 def triangulate_rays(
@@ -103,9 +146,12 @@ def triangulate_rays(
     vector = [0.0] * 3
     accepted = []
     for ray in rays:
-        origin = tuple(float(value) for value in ray["origin"])
-        direction = _normalize(ray["direction"])
-        weight = max(0.0, float(ray.get("confidence", 1.0)))
+        if not isinstance(ray, Mapping):
+            raise ValueError("Each ray requires a mapping.")
+        origin = _coordinates(ray.get("origin"), 3, "Ray origin")
+        direction = _normalize(_coordinates(ray.get("direction"), 3, "Ray direction"))
+        weight = _number(ray.get("confidence", 1.0), "confidence", normalized=True)
+        far = _number(ray["far"], "Ray length") if "far" in ray else None
         if weight <= 0.0:
             continue
         projector = [
@@ -121,16 +167,16 @@ def triangulate_rays(
             vector[row] += weight * sum(
                 projector[row][column] * origin[column] for column in range(3)
             )
-        accepted.append((origin, direction, weight))
+        accepted.append((origin, direction, weight, far))
     if len(accepted) < 2:
         raise ValueError("At least two confident calibrated views are required.")
     point = _solve_linear_3x3(matrix, vector)
-    if point is None:
+    if point is None or not all(math.isfinite(value) for value in point):
         raise ValueError("The landmark camera rays are parallel or ill-conditioned.")
-    distances = [_ray_distance(point, origin, direction) for origin, direction, _weight in accepted]
+    distances = [_ray_distance(point, origin, direction, far) for origin, direction, _, far in accepted]
     return point, {
         "view_count": float(len(accepted)),
-        "mean_ray_error": sum(distances) / float(len(distances)),
+        "mean_ray_error": sum(distance / len(distances) for distance in distances),
         "max_ray_error": max(distances),
         "mean_confidence": sum(item[2] for item in accepted) / float(len(accepted)),
     }
@@ -143,29 +189,40 @@ def triangulate_multiview_landmarks(
     maximum_ray_error: float | None = None,
 ) -> tuple[dict[str, tuple[float, float, float]], dict[str, Any]]:
     """Triangulate normalized 2D detections from calibrated DCC captures."""
+    minimum_confidence = _number(minimum_confidence, "minimum_confidence", normalized=True)
+    if maximum_ray_error is not None:
+        maximum_ray_error = _number(maximum_ray_error, "maximum_ray_error")
+        if maximum_ray_error < 0:
+            raise ValueError("maximum_ray_error cannot be negative.")
     rays_by_landmark: dict[str, list[dict[str, Any]]] = {}
     view_names = []
     for view in views:
-        name = str(view.get("name") or "view")
+        if not isinstance(view, Mapping):
+            raise ValueError("Each calibrated view requires a mapping.")
+        name = str(view.get("name") or f"view_{len(view_names) + 1}")
+        if name in view_names:
+            raise ValueError(f"Duplicate calibrated view name: {name}.")
         view_names.append(name)
-        inverse = view.get("inverse_view_projection")
-        if not isinstance(inverse, (list, tuple)) or len(inverse) != 16:
-            raise ValueError(f"{name} is missing a 16-value inverse_view_projection matrix.")
-        depth_range = view.get("clip_depth_range") or (-1.0, 1.0)
-        for landmark, detection in (view.get("detections") or {}).items():
-            confidence = float((detection or {}).get("confidence", 0.0))
+        inverse, depth = _calibration(view.get("inverse_view_projection"),
+                                      view.get("clip_depth_range", (-1.0, 1.0)))
+        detections = view.get("detections", {})
+        if not isinstance(detections, Mapping):
+            raise ValueError(f"{name} requires a mapping of landmark detections.")
+        for landmark, detection in detections.items():
+            if not isinstance(landmark, str) or not landmark.strip() or not isinstance(detection, Mapping):
+                raise ValueError(f"{name} contains a malformed landmark detection.")
+            confidence = _number(detection.get("confidence", 0.0), "confidence", normalized=True)
             if confidence < minimum_confidence:
                 continue
-            x = float(detection["x"])
-            y = float(detection["y"])
+            x = _number(detection.get("x"), "x")
+            y = _number(detection.get("y"), "y")
             if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
                 continue
-            origin, direction = camera_ray_from_normalized_pixel(
-                inverse, x, y, depth_range
-            )
-            rays_by_landmark.setdefault(str(landmark), []).append({
+            origin, direction, far = _camera_segment(inverse, x, y, depth)
+            rays_by_landmark.setdefault(landmark, []).append({
                 "origin": origin,
                 "direction": direction,
+                "far": far,
                 "confidence": confidence,
                 "view": name,
             })
@@ -212,7 +269,8 @@ def detect_landmarks_in_images(
     try:
         from tech_connector.services.ollama_service import (
             OLLAMA_BASE_URL,
-            model_for_role,
+            track_desktop_model,
+            model_for_role, short_task_models,
         )
     except Exception as exc:
         raise RuntimeError(f"The local visual-model service is unavailable: {exc}") from exc
@@ -226,7 +284,11 @@ def detect_landmarks_in_images(
         if not image_path.is_file():
             raise FileNotFoundError(f"Missing landmark capture: {image_path}")
         image_data.append(base64.b64encode(image_path.read_bytes()).decode("ascii"))
-        ordered_names.append(str(view.get("name") or image_path.stem))
+        name = str(view.get("name") or image_path.stem)
+        if name in ordered_names:
+            raise ValueError(f"Duplicate image view name: {name}.")
+        view["name"] = name
+        ordered_names.append(name)
     prompt = (
         "Identify anatomical joint pivots in each character image. Images are ordered as: "
         + ", ".join(ordered_names)
@@ -236,8 +298,29 @@ def detect_landmarks_in_images(
           "Requested landmarks: "
         + ", ".join(str(name) for name in landmark_names)
     )
+    local = not base_url or base_url.rstrip("/") == OLLAMA_BASE_URL
+    models = short_task_models("visual") if local and not model and target_model in {"qwen3.5:4b", "ministral-3:3b"} else []
+    errors = []
+    for candidate in models or [target_model]:
+        if local:
+            track_desktop_model(candidate)
+        try:
+            detected_views = _read_landmark_views(base_url or OLLAMA_BASE_URL, candidate, prompt, image_data, timeout_seconds)
+            if not isinstance(detected_views, dict) or not all(
+                    isinstance(detected_views.get(name), dict) for name in ordered_names):
+                raise ValueError("Missing a requested image view")
+            for view in prepared:
+                view["detections"] = detected_views[view["name"]]
+                view["model"] = candidate
+            return prepared
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            errors.append(f"{candidate}: {exc}")
+    raise RuntimeError("Visual landmark request failed. " + " | ".join(errors))
+
+
+def _read_landmark_views(base_url, target_model, prompt, image_data, timeout_seconds):
     request = urllib.request.Request(
-        (base_url or OLLAMA_BASE_URL).rstrip("/") + "/api/chat",
+        base_url.rstrip("/") + "/api/chat",
         data=json.dumps({
             "model": target_model,
             "stream": False,
@@ -252,11 +335,7 @@ def detect_landmarks_in_images(
         envelope = json.loads(response.read().decode("utf-8"))
     content = ((envelope.get("message") or {}).get("content") or "").strip()
     detected = json.loads(content)
-    detected_views = detected.get("views") or {}
-    for view in prepared:
-        name = str(view.get("name") or "")
-        view["detections"] = detected_views.get(name) or {}
-    return prepared
+    return detected["views"]
 
 
 def detect_and_triangulate_landmarks(

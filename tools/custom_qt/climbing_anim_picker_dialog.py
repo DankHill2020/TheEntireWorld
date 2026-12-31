@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from custom_qt import _browse_animation_file
 from utilities.pipeline_asset_downloader import download_pipeline_asset
 
 
@@ -112,20 +113,7 @@ class ClimbingAnimPickerDialog(QDialog):
         main_layout.addLayout(btn_layout)
 
     def _browse_anim_file(self, clip_key: str, line_edit: QLineEdit):
-        """
-            Opens a file dialog to select an animation file.
-        :param clip_key: state key string
-        :param line_edit: target QLineEdit widget
-        :return: None
-        """
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            f"Select {clip_key.replace('_', ' ').title()} Animation",
-            "",
-            "Animation Files (*.fbx *.glb *.gltf *.uasset *.anim);;All Files (*.*)",
-        )
-        if file_path:
-            line_edit.setText(file_path)
+        _browse_animation_file(self, clip_key, line_edit, QFileDialog)
 
     def _fetch_sample_clips(self):
         """

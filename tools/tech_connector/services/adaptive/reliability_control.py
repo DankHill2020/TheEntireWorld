@@ -360,13 +360,13 @@ def recommend_model_route(
             "reason": "preserve_explicit_cloud_selection",
             "requires_approval": False,
         }
-    if decision.get("should_escalate") and settings.get("allow_cloud_fallback"):
+    if decision.get("should_escalate") is True and settings.get("allow_cloud_fallback") is True:
         cloud_model = str(
             settings.get("cloud_code_model")
             or settings.get("manager_model")
             or "openai:gpt-6.1-sol"
         )
-        approved = bool(settings.get("cloud_fallback_approved"))
+        approved = settings.get("cloud_fallback_approved") is True
         return {
             "provider": model_provider(cloud_model, default="openai"),
             "model": cloud_model,

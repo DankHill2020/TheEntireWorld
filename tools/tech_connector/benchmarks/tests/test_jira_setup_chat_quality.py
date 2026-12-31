@@ -64,7 +64,7 @@ class JiraSetupChatQualityTest(TestCase):
             return_value={},
         ), patch("tech_connector.services.settings_service.save_settings"):
             result = engine._fast_atlassian_url_setup(
-                RequestContext(text="https://studio.atlassian.net/browse/ART-12")
+                RequestContext(text="Connect Jira using https://studio.atlassian.net/browse/ART-12")
             )
 
         self.assertEqual("", result.metadata["open_connected_account"])

@@ -7,10 +7,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSplitter, QTabWidget, QToolBar,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSplitter, QStyle, QTabWidget, QToolBar,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -452,6 +452,7 @@ class AssetWorkflowGuide(QFrame):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("assetWorkflowGuide")
+        self.guides_only = False
         self.setStyleSheet(
             "QFrame#assetWorkflowGuide { background:#0d1923; border:1px solid #29465e; border-radius:5px; }"
         )
@@ -491,6 +492,10 @@ class AssetWorkflowGuide(QFrame):
                 "The status area reports blockers and explains when runtime data is ready.",
             ),
         )
+        if self.guides_only:
+            purpose = f"{descriptor.display_name}  ·  These tabs are guides. Use Properties for any editable values."
+            steps = "Review asset details  →  check dependencies  →  validate"
+            outcome = "Check the status below for errors in this asset or its required links."
         mode_note = {
             "import": " Imported source: change import settings, then use Reimport Source.",
             "readonly": " This source is read-only; create or convert a TC asset to make editable changes.",
@@ -512,6 +517,7 @@ class AssetWorkflowGuide(QFrame):
         )
 
     def clear(self) -> None:
+        self.guides_only = False
         self.purpose_label.setText("Open an asset to see what it does and the safest way to work with it.")
         self.steps_label.setText("WORKFLOW  Open from Assets  →  follow the editor steps  →  validate  →  preview")
         self.outcome_label.setText("Each asset type opens with task-specific pages and actionable validation.")
@@ -525,6 +531,7 @@ class DedicatedAssetEditor(QWidget):
     locateRequested = Signal(str)
     statusMessage = Signal(str)
     worldVisualizationRequested = Signal(dict)
+    vehicleRigBound = Signal(str)
 
     def __init__(
         self,
@@ -538,10 +545,16 @@ class DedicatedAssetEditor(QWidget):
         self.project_root = Path(project_root).expanduser().resolve()
         self.database = database
         self.registry = registry or builtin_asset_type_registry()
+        self.vehicle_level_guard = None
+        self.material_actor_action = None
+        self.material_view_action = None
         self.operations = AssetOperationsService(self.project_root, database, self.registry)
         self.production = AssetProductionService(self.project_root, database, self.registry)
         self.compiler = AssetGraphCompileService(database, self.registry)
         self.session = AssetEditorSession(self.project_root)
+        self._opened_record = None
+        self._opened_sidecar = None
+        self.compile_failed = False
         self.asset_id = ""
         self._asset_display_name = ""
         self._mode = ""
@@ -641,7 +654,9 @@ class DedicatedAssetEditor(QWidget):
         self.pages.currentChanged.connect(self._refresh_structure_page)
         QShortcut(QKeySequence.Undo, self, activated=self.undo)
         QShortcut(QKeySequence.Redo, self, activated=self.redo)
-        QShortcut(QKeySequence.Save, self, activated=self.save)
+        # When docked, the workspace owns Ctrl+S for the whole document set.
+        if not callable(getattr(self.parent(), "save_all", None)):
+            QShortcut(QKeySequence.Save, self, activated=self.save)
 
     def open_asset(self, asset_id: str) -> bool:
         record = self.database.asset(asset_id)
@@ -652,10 +667,16 @@ class DedicatedAssetEditor(QWidget):
         if descriptor is None:
             self._show_error(f"No editor descriptor is registered for {record.asset_type}.")
             return False
-        if self.asset_id and self.asset_id != record.asset_id and self._edit_capture_timer.isActive():
+        if self.has_unsaved_changes():
+            if self.asset_id == record.asset_id:
+                self.statusMessage.emit("Keeping the current working copy open.")
+                return True
+            # The workspace prompts before navigation. Other callers can still
+            # preserve their drafts without relying on the delayed timer.
             self._edit_capture_timer.stop()
             self._capture_edit_snapshot()
         self.asset_id = record.asset_id
+        self.compile_failed = False
         self._asset_display_name = record.source_path.name
         self.title_label.setText(self._asset_display_name)
         self.type_badge.setText(descriptor.display_name.upper())
@@ -671,6 +692,7 @@ class DedicatedAssetEditor(QWidget):
         self.workflow_guide.load_asset(descriptor, self._mode)
         self._specialized_dirty = False
         self.validate(silent=True)
+        self._opened_record = record
         recovered = self.session.begin(record.asset_id, record.content_hash, self._collect_editor_values())
         if recovered is not None:
             self._apply_editor_values(recovered)
@@ -680,8 +702,8 @@ class DedicatedAssetEditor(QWidget):
 
     def _load_properties(self, record) -> None:
         self.properties.blockSignals(True)
-        self.properties.clear()
         self._mode = ""
+        self._opened_sidecar = None
         try:
             payload = json.loads(record.source_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -696,6 +718,14 @@ class DedicatedAssetEditor(QWidget):
                 metadata = {}
             values = metadata.get("importer_settings") if isinstance(metadata, dict) else None
             self._mode = "import" if isinstance(values, dict) else "readonly"
+            if self._mode == "import":
+                self._opened_sidecar = deepcopy(metadata)
+        self._populate_property_rows(record, values)
+        self.properties.blockSignals(False)
+        self._specialized_dirty = False
+
+    def _populate_property_rows(self, record, values) -> None:
+        self.properties.clear()
         schema = {item.key: item for item in asset_property_schema(record.asset_type)}
         for key, value in dict(values or {}).items():
             definition = schema.get(str(key))
@@ -707,48 +737,99 @@ class DedicatedAssetEditor(QWidget):
             if definition:
                 item.setToolTip(0, definition.tooltip)
                 item.setToolTip(1, definition.tooltip)
+            if record.asset_type == "tc.vehicle_rig":
+                if isinstance(value, str):
+                    item.setData(0, Qt.UserRole + 1, "string")
+                if key in VehicleRigEditorWidget.MANAGED_FIELDS:
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                    item.setToolTip(1, "Edit these settings on the Wheel Setup tab.")
             self.properties.addTopLevelItem(item)
         if self.properties.topLevelItemCount() == 0:
             item = QTreeWidgetItem(["No editable properties", "Use the specialized pages or Reimport settings."])
             item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             self.properties.addTopLevelItem(item)
         self.properties.resizeColumnToContents(0)
-        self.properties.blockSignals(False)
-        self._specialized_dirty = False
 
     def _build_type_pages(self, record, descriptor) -> None:
+        # QTabWidget.clear() removes tabs but keeps their controls alive.
+        previous_pages = [self.pages.widget(i) for i in range(self.pages.count())]
         self.pages.clear()
+        for previous in previous_pages:
+            previous.deleteLater()
         self._specialized_widgets = []
         values = self._current_asset_values(record)
-        page_names = EDITOR_PAGES.get(record.asset_type, ("Overview", "Properties", "Dependencies"))
+        page_names = editor_pages_for_asset(record.asset_type)
         if record.asset_type != "tc.control_rig" and has_structure(values) and "Structure" not in page_names:
             page_names = ("Structure", *page_names)
-        metrics = self._asset_metrics(record)
+        first_tool = None
+        metrics = None
+        guide_icon = self.style().standardIcon(QStyle.SP_MessageBoxInformation)
         for index, name in enumerate(page_names):
             page = QFrame(self.pages)
             layout = QVBoxLayout(page)
-            heading = QLabel(name)
+            specialized = self._specialized_page(record, name, values)
+            if specialized is None:
+                if metrics is None:
+                    metrics = self._asset_metrics(record)
+                title = f"{name} guide"
+                guidance = self._page_guidance(record.asset_type, name, metrics)
+            else:
+                if first_tool is None:
+                    first_tool = index
+                title = name
+                guidance = self._page_task_guidance(record.asset_type, descriptor.family, name, index, len(page_names))
+
+            page.setAccessibleName(title)
+            heading = QLabel(title)
             heading.setStyleSheet("font-size:15px; font-weight:700; color:#e7f6ff;")
             layout.addWidget(heading)
-            page_help = QLabel(self._page_task_guidance(record.asset_type, descriptor.family, name, index, len(page_names)))
+            page_help = QLabel(guidance)
             page_help.setObjectName("assetPageGuidance")
             page_help.setWordWrap(True)
             page_help.setStyleSheet(
                 "background:#0c1720; color:#9fc6dd; border-left:3px solid #3b83ad; padding:5px 8px;"
             )
             layout.addWidget(page_help)
-            specialized = self._specialized_page(record, name, values)
             if specialized is not None:
                 layout.addWidget(specialized, 1)
             else:
-                body = QLabel(self._page_guidance(record.asset_type, name, metrics))
-                body.setWordWrap(True)
-                body.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-                body.setStyleSheet("color:#9cb4c5; padding:8px;")
-                layout.addWidget(body, 1)
+                self._add_guide_actions(layout, name)
+                layout.addStretch(1)
+            # Navigation requests match the original tab text exactly.
             self.pages.addTab(page, name)
-            self.pages.setTabToolTip(index, page_help.text())
-        self.pages.setCurrentIndex(0)
+            self.pages.setTabToolTip(index, f"{title} — {guidance}")
+            if specialized is None:
+                self.pages.setTabIcon(index, guide_icon)
+                self.pages.tabBar().setAccessibleTabName(index, title)
+        self.workflow_guide.guides_only = first_tool is None
+        self.pages.setCurrentIndex(first_tool if first_tool is not None else 0)
+
+    def _add_guide_actions(self, layout: QVBoxLayout, name: str) -> None:
+        """Use the existing editor controls. A guide never builds or writes an asset."""
+        row = QHBoxLayout()
+        first = self.properties.topLevelItem(0)
+        if first is not None and first.data(0, Qt.UserRole) is not None:
+            show = QPushButton("Show properties")
+            show.setAccessibleDescription("Move focus to the asset's property values.")
+            show.clicked.connect(self._focus_asset_properties)
+            row.addWidget(show)
+        references = any(term in name.casefold() for term in ("uses", "usage", "dependenc", "reference"))
+        action = QPushButton("View dependencies" if references else "Validate asset")
+        action.clicked.connect(self.references_button.click if references else self.validate_button.click)
+        row.addWidget(action)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+    def _focus_asset_properties(self) -> None:
+        self.properties_toggle.setChecked(True)
+        splitter = self.properties.parentWidget()
+        if isinstance(splitter, QSplitter) and not splitter.sizes()[0]:
+            splitter.setSizes([self.properties.minimumWidth(), max(1, splitter.width() - self.properties.minimumWidth())])
+        item = self.properties.currentItem() or self.properties.topLevelItem(0)
+        if item is not None:
+            self.properties.setCurrentItem(item, 1)
+            self.properties.scrollToItem(item)
+        self.properties.setFocus(Qt.ShortcutFocusReason)
 
     def _current_asset_values(self, record) -> dict[str, Any]:
         if self._mode == "authored":
@@ -763,6 +844,35 @@ class DedicatedAssetEditor(QWidget):
             return {}
 
     def _specialized_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
+        # Asset-specific pages take precedence over shared graph and curve editors.
+        for build_page in (
+            self._build_character_page,
+            self._build_structure_and_world_page,
+            self._build_sequence_and_surface_page,
+            self._build_prefab_physics_and_ik_page,
+            self._build_geometry_and_rig_page,
+            self._build_input_effects_and_validation_page,
+            self._build_animation_and_timeline_page,
+            self._build_graph_and_media_page,
+            self._build_project_and_gameplay_page,
+        ):
+            page = build_page(record, page_name, values)
+            if page is not None:
+                return page
+        return None
+
+    def _register_editable_page(self, key: str, widget: QWidget) -> QWidget:
+        if isinstance(widget, (MaterialPreviewEditorWidget, MaterialInstancePreviewEditorWidget)):
+            from .asset_editors.material_actions import add_material_actions
+
+            add_material_actions(self, widget, self.asset_id)
+            if isinstance(widget, MaterialPreviewEditorWidget):
+                widget.beforeCommand.connect(self._finish_pending_edit)
+        self._specialized_widgets.append((key, widget))
+        widget.changed.connect(self._mark_specialized_dirty)
+        return widget
+
+    def _build_character_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if record.asset_type == "tc.combat_damage_profile" and page_name == "Body Zones":
             widget = CombatDamageProfileEditorWidget(self)
             widget.load_settings(values)
@@ -828,6 +938,9 @@ class DedicatedAssetEditor(QWidget):
             widget.load_settings(values)
             self._specialized_widgets.append(("__rig_relationship_view__", widget))
             return widget
+        return None
+
+    def _build_structure_and_world_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Structure":
             widget = AssetStructureViewerWidget(self)
             widget.load_structure(values, self._linked_skeleton_bones(values))
@@ -836,15 +949,11 @@ class DedicatedAssetEditor(QWidget):
         if page_name == "Layout & Hierarchy" and record.asset_type == "tc.ui_document":
             widget = UIDocumentEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__ui_document__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__ui_document__", widget)
         if page_name == "Graph" and record.asset_type == "tc.procedural_graph":
             widget = AssetNodeGraphWidget("procedural_geometry", self)
             widget.load_graph(dict(values.get("graph") or {}))
-            self._specialized_widgets.append(("graph", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("graph", widget)
         if page_name == "Geometry Preview" and record.asset_type == "tc.procedural_graph":
             return ProceduralGeometryPreviewWidget(self.project_root, self.database, record.asset_id, self)
         if page_name == "Diagnostics" and record.asset_type == "tc.procedural_graph":
@@ -872,42 +981,33 @@ class DedicatedAssetEditor(QWidget):
             widget.visualizationChanged.connect(self.worldVisualizationRequested)
             widget.load_settings(values)
             return widget
+        return None
+
+    def _build_sequence_and_surface_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Sequence" and record.asset_type == "tc.level_sequence":
             widget = SequenceEditorWidget(database=self.database, parent=self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__sequence__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__sequence__", widget)
         if page_name == "Curve Editor" and record.asset_type == "tc.level_sequence":
             widget = SequenceCurveEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__sequence_curves__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__sequence_curves__", widget)
         if page_name == "Bindings" and record.asset_type == "tc.level_sequence":
             widget = SequenceBindingsEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__sequence_bindings__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__sequence_bindings__", widget)
         if page_name == "Render & Export" and record.asset_type == "tc.level_sequence":
             widget = SequenceRenderExportWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__sequence_render__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__sequence_render__", widget)
         if page_name == "Parent & Overrides" and record.asset_type == "tc.material_instance":
             widget = MaterialInstanceEditorWidget(self.project_root, self.database, record.asset_id, self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__material_instance__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__material_instance__", widget)
         if page_name == "Preview" and record.asset_type == "tc.material_instance":
             widget = MaterialInstancePreviewEditorWidget(self.project_root, self.database, record.asset_id, self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__material_instance_preview__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__material_instance_preview__", widget)
         if page_name == "Permutation Cost" and record.asset_type == "tc.material_instance":
             widget = MaterialInstanceCostEditorWidget(self.project_root, self.database, record.asset_id, self)
             widget.load_settings(values)
@@ -919,35 +1019,36 @@ class DedicatedAssetEditor(QWidget):
             self._specialized_widgets.append(("__material_compile__", widget))
             return widget
         if page_name == "Parameters" and record.asset_type == "tc.material":
-            widget = MaterialParameterEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__material_parameters__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = MaterialParameterEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__material_parameters__", widget)
         if page_name == "Generated Code" and record.asset_type == "tc.shader_graph":
             widget = ShaderGeneratedCodeWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__shader_code__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__shader_code__", widget)
         if page_name == "Preview & Import" and record.asset_type == "tc.texture":
             widget = TextureInspectorEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__texture_import__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__texture_import__", widget)
         if page_name == "Channels" and record.asset_type == "tc.texture":
-            widget = TextureChannelEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__texture_channels__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = TextureChannelEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__texture_channels__", widget)
         if page_name == "Mips" and record.asset_type == "tc.texture":
-            widget = TextureMipEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__texture_mips__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = TextureMipEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__texture_mips__", widget)
         if page_name == "Compression" and record.asset_type == "tc.texture":
-            widget = TexturePlatformEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__texture_platforms__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = TexturePlatformEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__texture_platforms__", widget)
+        return None
+
+    def _build_prefab_physics_and_ik_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Hierarchy" and record.asset_type == "tc.prefab":
             widget = PrefabHierarchyEditorWidget(self.project_root, self.database, record.asset_id, self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__prefab__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__prefab__", widget)
         if page_name == "Setup & Paint" and record.asset_type == "tc.cloth":
             widget = ClothSetupEditorWidget(self)
             widget.load_settings(values)
@@ -962,117 +1063,187 @@ class DedicatedAssetEditor(QWidget):
         if page_name == "Fabric Properties" and record.asset_type == "tc.fabric_material":
             widget = FabricMaterialEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__fabric__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__fabric__", widget)
         if page_name == "Bodies & Constraints" and record.asset_type == "tc.physics_asset":
             widget = PhysicsAssetEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__physics_asset__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__physics_asset__", widget)
         if page_name == "Physical Animation" and record.asset_type == "tc.physics_asset":
-            widget = PhysicsPhysicalAnimationEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__physics_animation__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = PhysicsPhysicalAnimationEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__physics_animation__", widget)
         if page_name == "Profiles" and record.asset_type == "tc.physics_asset":
-            widget = PhysicsSolverProfilesEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__physics_profiles__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = PhysicsSolverProfilesEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__physics_profiles__", widget)
         if page_name == "Constraint Setup" and record.asset_type == "tc.physics_constraint":
             widget = PhysicsConstraintAssetEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__physics_constraint__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__physics_constraint__", widget)
         if page_name == "Chains & Goals" and record.asset_type == "tc.ik_rig":
             widget = IKRigEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__ik_rig__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__ik_rig__", widget)
         if page_name == "Chain Mapping" and record.asset_type == "tc.ik_retargeter":
             widget = IKRetargeterEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__ik_retargeter__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__ik_retargeter__", widget)
+        return None
+
+    def _build_geometry_and_rig_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Pipeline" and record.asset_type == "tc.geometry_optimization_profile":
             widget = GeometryOptimizationEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__geometry_optimization__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__geometry_optimization__", widget)
         if page_name == "Groups, Guides & LODs" and record.asset_type == "tc.groom":
-            widget = GroomEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__groom__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = GroomEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__groom__", widget)
         if page_name == "Binding Setup" and record.asset_type == "tc.groom_binding":
-            widget = GroomBindingEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__groom_binding__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = GroomBindingEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__groom_binding__", widget)
         if page_name == "Fiber Properties" and record.asset_type == "tc.hair_material":
-            widget = HairMaterialEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__hair_material__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = HairMaterialEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__hair_material__", widget)
         if page_name == "Preview" and record.asset_type == "tc.material":
             widget = MaterialPreviewEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__material_preview__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__material_preview__", widget)
         if page_name == "Viewport" and record.asset_type in {"tc.static_mesh", "tc.skeletal_mesh"}:
             widget = MeshInspectionEditorWidget(record.source_path, record.asset_type, self, database=self.database)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__mesh_inspection__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__mesh_inspection__", widget)
         if page_name == "LODs" and record.asset_type in {"tc.static_mesh", "tc.skeletal_mesh"}:
             widget = MeshLodEditorWidget(self)
             widget.load_lods(list(values.get("lods") or ()))
-            self._specialized_widgets.append(("lods", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("lods", widget)
         if page_name == "Geometry" and record.asset_type in {"tc.static_mesh", "tc.skeletal_mesh"}:
-            widget = MeshGeometryEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__mesh_geometry__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = MeshGeometryEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__mesh_geometry__", widget)
         if page_name == "Materials" and record.asset_type in {"tc.static_mesh", "tc.skeletal_mesh"}:
-            widget = MeshMaterialSlotsEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__mesh_materials__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = MeshMaterialSlotsEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__mesh_materials__", widget)
         if page_name == "LODs & Bone LODs" and record.asset_type == "tc.skeletal_mesh":
             widget = CharacterLodEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__character_lods__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__character_lods__", widget)
         if page_name == "Ground IK" and record.asset_type == "tc.procedural_animation_profile":
             widget = ProceduralIKEditorWidget(self)
             widget.load_limbs(list(values.get("limbs") or ()))
-            self._specialized_widgets.append(("limbs", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("limbs", widget)
         if page_name == "Wheel Setup" and record.asset_type == "tc.vehicle_rig":
             widget = VehicleRigEditorWidget(self)
+            widget.bindRequested.connect(self._bind_vehicle_to_level)
+            widget.referenceRequested.connect(self._apply_vehicle_reference)
+            widget.load_linkage(values)
             widget.load_wheels(list(values.get("wheels") or ()))
-            self._specialized_widgets.append(("wheels", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("wheels", widget)
+        return None
+
+    def _apply_vehicle_reference(self, reference: str) -> None:
+        """Stage the complete setup as one undoable edit without writing a level."""
+        if not self.asset_id:
+            return
+        before = self._collect_editor_values()
+        try:
+            after = VehicleRigEditorWidget.reference_settings(before, reference)
+        except ValueError as exc:
+            self.diagnostics.setText(f"Reference unchanged • {exc}")
+            return
+        self._edit_capture_timer.stop()
+        self.session.record(before, "Before vehicle reference")
+        self._apply_editor_values(after)
+        self.session.record(after, "Apply vehicle reference")
+        self.session.write_recovery(after)
+        self._specialized_dirty = self.session.dirty
+        self._update_session_actions()
+        self.diagnostics.setText(
+            "Reference applied • Low-speed steering fitted to the published turning circle. "
+            "Review the mounts and bindings, then Save or Undo."
+        )
+
+    def _bind_vehicle_to_level(self) -> bool:
+        from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+        from tech_connector.game_engine.authoring.level_actor_authoring_service import reserve_actor_ids
+        from .asset_editors.rigs import VehicleRigBindingDialog
+
+        def saved_rig():
+            if self.has_unsaved_changes() or self.compile_failed:
+                raise ValueError("Save and validate the vehicle rig before binding.")
+            return self._require_current_asset()
+
+        written = False
+        try:
+            rig = saved_rig()
+            api = TCEditorAPI(self.project_root, database=self.database, registry=self.registry)
+            levels = [
+                item for item in self.database.list_assets(status="ready")
+                if item.asset_type == "tc.level" and item.source_path.is_file()
+                and item.source_path.is_relative_to(self.project_root)
+            ]
+            if not levels:
+                raise ValueError("Save a level with a dynamic chassis first, or create a Vehicle template.")
+            dialog = VehicleRigBindingDialog(api, rig, levels, self)
+            try:
+                if not dialog.exec():
+                    return False
+                level = dialog.selected_level
+                actor = dialog.chassis.currentText()
+                if not dialog.apply_button.isEnabled():
+                    raise ValueError("Choose a chassis and confirm any rig replacement.")
+                if saved_rig() != rig or self.database.asset(level.asset_id) != level:
+                    raise ValueError("The level or rig changed. Reopen the binding dialog and review the new version.")
+                if self.vehicle_level_guard:
+                    self.vehicle_level_guard(level.source_path)
+                with reserve_actor_ids(level.asset_id, level.content_hash, ()):
+                    result = api.bind_level_vehicle_rig(
+                        level.asset_id, actor, rig.asset_id,
+                        create_wheel_meshes=dialog.create_meshes.isChecked(),
+                        fit_cargo_body=dialog.cargo_body.isChecked(),
+                    )
+                written = True
+                self.vehicleRigBound.emit(str(level.source_path))
+                matches = [row for row in api.level_actors(level.asset_id) if row.get("name") == actor]
+                if len(matches) != 1 or (matches[0].get("vehicle_rig_source") or {}).get("asset_id") != rig.asset_id:
+                    raise RuntimeError("Could not verify the saved link. Inspect the level before retrying.")
+                message = f"Bound {len(result['wheel_ids'])} wheels to {actor} in {level.source_path.name}."
+            finally:
+                dialog.deleteLater()
+        except (KeyError, ValueError, OSError, RuntimeError) as exc:
+            message = ("Level written. " if written else "Binding blocked. ") + str(exc)
+            self.diagnostics.setText(message)
+            self.statusMessage.emit(message)
+            return False
+        self.diagnostics.setText(message)
+        self.statusMessage.emit(message)
+        return True
+
+    def _build_input_effects_and_validation_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Actions" and record.asset_type == "tc.input_map":
-            widget = InputActionsEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__input_actions__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = InputActionsEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__input_actions__", widget)
         if page_name == "Contexts" and record.asset_type == "tc.input_map":
-            widget = InputContextsEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__input_contexts__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = InputContextsEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__input_contexts__", widget)
         if page_name == "Bindings" and record.asset_type == "tc.input_map":
             widget = InputMapEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__input_map__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__input_map__", widget)
         if page_name == "Live Input Debug" and record.asset_type == "tc.input_map":
-            widget = InputLiveDebugWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__input_debug__", widget)); return widget
+            widget = InputLiveDebugWidget(self)
+            widget.load_settings(values)
+            self._specialized_widgets.append(("__input_debug__", widget))
+            return widget
         if page_name == "Profiler" and record.asset_type == "tc.effect_system":
             widget = FxBudgetProfilerWidget(self)
             widget.load_effect(values)
-            self._specialized_widgets.append(("__fx_profiler__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__fx_profiler__", widget)
         if page_name == "AI Create" and record.asset_type == "tc.effect_system":
             widget = AIFxCreationEditorWidget(self)
             widget.load_settings(values)
@@ -1083,61 +1254,75 @@ class DedicatedAssetEditor(QWidget):
         if page_name == "Validation" and record.asset_type == "tc.build_profile":
             widget = BuildProfileEditorWidget(self.database, self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__build_profile__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__build_profile__", widget)
+        return None
+
+    def _build_animation_and_timeline_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Weights" and record.asset_type == "tc.skin_binding":
             widget = SkinWeightsEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__skin_weights__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__skin_weights__", widget)
         if page_name == "Deformers" and record.asset_type == "tc.skin_binding":
-            widget = SkinDeformerStackEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__skin_deformers__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = SkinDeformerStackEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__skin_deformers__", widget)
         if page_name == "Transfer" and record.asset_type == "tc.skin_binding":
-            widget = SkinTransferEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__skin_transfer__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = SkinTransferEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__skin_transfer__", widget)
         if page_name == "Export" and record.asset_type == "tc.skin_binding":
-            widget = SkinExportEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__skin_export__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = SkinExportEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__skin_export__", widget)
         if page_name == "Hierarchy" and record.asset_type == "tc.skeleton":
-            widget = SkeletonHierarchyEditorWidget(self); widget.load_settings(values)
+            widget = SkeletonHierarchyEditorWidget(self)
+            widget.load_settings(values)
             from .reference_pose_dialog import stage_reference_pose_update
             widget.poseUpdateRequested.connect(lambda: stage_reference_pose_update(self))
-            self._specialized_widgets.append(("__skeleton_hierarchy__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            return self._register_editable_page("__skeleton_hierarchy__", widget)
         if page_name == "Sockets" and record.asset_type == "tc.skeleton":
-            widget = SkeletonSocketsEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__skeleton_sockets__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = SkeletonSocketsEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__skeleton_sockets__", widget)
         if page_name == "Retarget Pose" and record.asset_type == "tc.skeleton":
-            widget = SkeletonRetargetPoseEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__skeleton_retarget__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = SkeletonRetargetPoseEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__skeleton_retarget__", widget)
         if page_name == "Blend Space" and record.asset_type == "tc.blend_space":
             widget = BlendSpaceEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__blend_space__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__blend_space__", widget)
         if page_name == "Parameters" and record.asset_type == "tc.animation_controller":
-            widget = AnimationControllerParametersEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_parameters__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationControllerParametersEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_parameters__", widget)
         if page_name == "State Machine" and record.asset_type == "tc.animation_controller":
-            widget = AnimationStateMachineEditorWidget(self.project_root, self.database, self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_state_machine__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationStateMachineEditorWidget(self.project_root, self.database, self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_state_machine__", widget)
         if page_name == "Transitions" and record.asset_type == "tc.animation_controller":
-            widget = AnimationControllerTransitionsEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_transitions__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationControllerTransitionsEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_transitions__", widget)
         if page_name == "Debugger" and record.asset_type == "tc.animation_controller":
-            widget = AnimationControllerDebuggerWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_debugger__", widget)); return widget
+            widget = AnimationControllerDebuggerWidget(self)
+            widget.load_settings(values)
+            self._specialized_widgets.append(("__animation_debugger__", widget))
+            return widget
         if page_name == "System Timeline" and record.asset_type == "tc.effect_system":
-            widget = EffectTimelineEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__effect_timeline__", widget)); widget.changed.connect(self._mark_specialized_dirty)
+            widget = EffectTimelineEditorWidget(self)
+            widget.load_settings(values)
+            self._specialized_widgets.append(("__effect_timeline__", widget))
+            widget.changed.connect(self._mark_specialized_dirty)
             widget.playbackRequested.connect(self.effectPlaybackRequested)
             return widget
         if page_name == "Scalability" and record.asset_type == "tc.effect_system":
-            widget = EffectScalabilityEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__effect_scalability__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = EffectScalabilityEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__effect_scalability__", widget)
+        return None
+
+    def _build_graph_and_media_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         graph_pages = {
             "Material Graph": "material", "Shader Graph": "shader", "Pose Graph": "animation_state",
             "Event Graph": "gameplay", "Solver Graph": "simulation", "Components": "gameplay_components",
@@ -1154,88 +1339,74 @@ class DedicatedAssetEditor(QWidget):
             widget.changed.connect(self._mark_specialized_dirty)
             return widget
         if record.asset_type == "tc.animation_clip" and page_name == "Timeline":
-            widget = AnimationClipTimelineEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_timeline__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationClipTimelineEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_timeline__", widget)
         if record.asset_type == "tc.animation_clip" and page_name == "Curves":
-            widget = AnimationClipCurvesEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_curves__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationClipCurvesEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_curves__", widget)
         if record.asset_type == "tc.animation_clip" and page_name == "Events":
-            widget = AnimationClipEventsEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_events__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationClipEventsEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_events__", widget)
         if record.asset_type == "tc.animation_clip" and page_name == "Root Motion":
-            widget = AnimationRootMotionEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_root_motion__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationRootMotionEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_root_motion__", widget)
         if record.asset_type == "tc.animation_clip" and page_name == "Compression":
-            widget = AnimationCompressionEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__animation_compression__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            widget = AnimationCompressionEditorWidget(self)
+            widget.load_settings(values)
+            return self._register_editable_page("__animation_compression__", widget)
         if page_name == "Curves":
             widget = AssetCurveEditorWidget(self)
             widget.load_keys(list(values.get("curves") or ()))
-            self._specialized_widgets.append(("curves", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("curves", widget)
         if page_name == "Waveform":
             widget = AudioWaveformEditorWidget(self)
             widget.load_audio(record.source_path, values)
-            self._specialized_widgets.append(("audio_edit", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("audio_edit", widget)
         if page_name == "Mixer" and record.asset_type == "tc.audio_mixer":
             widget = AudioMixerEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__audio_mixer__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__audio_mixer__", widget)
         if page_name == "Distance" and record.asset_type == "tc.audio_attenuation":
             widget = AudioAttenuationEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__audio_attenuation__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__audio_attenuation__", widget)
+        return None
+
+    def _build_project_and_gameplay_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
         if page_name == "Fields" and record.asset_type in {"tc.data_schema", "tc.struct"}:
             widget = DataSchemaEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__data_schema__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__data_schema__", widget)
         if page_name == "Project" and record.asset_type == "tc.project_settings":
             widget = ProjectSettingsEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__project_settings__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__project_settings__", widget)
         if page_name == "Component Hierarchy" and record.asset_type == "tc.component_archetype":
             widget = ComponentArchetypeEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__component_archetype__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__component_archetype__", widget)
         if page_name == "Class Definition" and record.asset_type == "tc.gameplay_class":
             widget = GameplayClassDefinitionEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__gameplay_class__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__gameplay_class__", widget)
         if page_name == "Components" and record.asset_type == "tc.gameplay_class":
             widget = ComponentArchetypeEditorWidget(self)
             widget.load_settings(values)
-            self._specialized_widgets.append(("__gameplay_components__", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("__gameplay_components__", widget)
         if page_name == "Debugger" and record.asset_type == "tc.gameplay_class":
             return GameplayClassDebuggerWidget(self.project_root, self.database, record.asset_id, self)
         if page_name == "Emitter Stack":
             widget = EmitterStackEditorWidget(self)
             widget.load_emitters(list(values.get("emitters") or ()))
-            self._specialized_widgets.append(("emitters", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("emitters", widget)
         if page_name in {"Collision", "Collision Preview"}:
             widget = CollisionGenerationEditorWidget(self)
             widget.load_settings(dict(values.get("collision") or {}))
-            self._specialized_widgets.append(("collision", widget))
-            widget.changed.connect(self._mark_specialized_dirty)
-            return widget
+            return self._register_editable_page("collision", widget)
         return None
 
     def _linked_skeleton_bones(self, values: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -1268,12 +1439,16 @@ class DedicatedAssetEditor(QWidget):
         if args and isinstance(args[0], QTreeWidgetItem):
             properties = self._property_tree_values()
             for _key, widget in self._specialized_widgets:
-                if isinstance(widget, MaterialPreviewEditorWidget):
+                if isinstance(widget, VehicleRigEditorWidget):
+                    widget.steer_stop = properties.get("maximum_steer_angle", 32.)
+                    widget.mass = properties.get("mass", widget.mass)
+                elif isinstance(widget, MaterialPreviewEditorWidget):
+                    # Read just the edited property. Stale rows must never reset another control.
+                    key = str(args[0].data(0, Qt.UserRole) or "")
                     preview_values = widget.settings()
-                    for key in ("base_color", "roughness", "metalness"):
-                        if key in properties:
-                            preview_values[key] = properties[key]
-                    widget.load_settings(preview_values)
+                    if key in preview_values or key in widget.OPTIONAL_FIELDS:
+                        preview_values[key] = properties[key]
+                        widget.load_settings({**properties, **preview_values})
                 elif isinstance(widget, InputMapEditorWidget):
                     widget.load_settings(properties)
                 elif isinstance(widget, FxBudgetProfilerWidget):
@@ -1283,7 +1458,38 @@ class DedicatedAssetEditor(QWidget):
                 elif isinstance(widget, SkinWeightsEditorWidget):
                     widget.load_settings(properties)
         sender = self.sender()
-        if isinstance(sender, SequenceEditorWidget):
+        if isinstance(sender, MaterialPreviewEditorWidget):
+            managed = sender.settings()
+            rows = {self.properties.topLevelItem(i).data(0, Qt.UserRole): self.properties.topLevelItem(i)
+                    for i in range(self.properties.topLevelItemCount())}
+            with QSignalBlocker(self.properties):
+                removed = (rows.keys() - managed.keys()) & sender.OPTIONAL_FIELDS
+                if managed.keys() - rows.keys() or removed:
+                    record = self.database.asset(self.asset_id)
+                    if record is not None:
+                        self._populate_property_rows(record, self._collect_editor_values())
+                else:
+                    for key, value in managed.items():
+                        text = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))
+                        if rows[key].text(1) != text:
+                            rows[key].setText(1, text)
+        elif isinstance(sender, VehicleRigEditorWidget):
+            # Rebuild the property tree only when an optional section changes membership.
+            # A wheel edit should not query the asset database or reset the property view.
+            managed = {"wheels": sender.wheels()}
+            sender.apply_linkage(managed)
+            rows = [self.properties.topLevelItem(i) for i in range(self.properties.topLevelItemCount())]
+            current = {row.data(0, Qt.UserRole): row for row in rows
+                       if row.data(0, Qt.UserRole) in sender.MANAGED_FIELDS}
+            with QSignalBlocker(self.properties):
+                if current.keys() == managed.keys():
+                    for key, row in current.items():
+                        row.setText(1, json.dumps(managed[key], separators=(",", ":")))
+                else:
+                    record = self.database.asset(self.asset_id)
+                    if record is not None:
+                        self._populate_property_rows(record, self._collect_editor_values())
+        elif isinstance(sender, SequenceEditorWidget):
             sequence_values = sender.settings()
             for _key, widget in self._specialized_widgets:
                 if isinstance(widget, (SequenceCurveEditorWidget, SequenceBindingsEditorWidget, SequenceRenderExportWidget)):
@@ -1305,10 +1511,12 @@ class DedicatedAssetEditor(QWidget):
             for _key, widget in self._specialized_widgets:
                 if isinstance(widget, (MaterialInstancePreviewEditorWidget, MaterialInstanceCostEditorWidget)):
                     widget.load_instance_settings(instance_values)
-        if isinstance(sender, (AssetNodeGraphWidget, MaterialPreviewEditorWidget)):
+        if isinstance(sender, (AssetNodeGraphWidget, MaterialPreviewEditorWidget, MaterialParameterEditorWidget)):
             values = self._collect_editor_values()
             for _key, widget in self._specialized_widgets:
-                if isinstance(widget, MaterialCompileInspectorWidget):
+                if isinstance(widget, MaterialPreviewEditorWidget) and sender is not widget:
+                    widget.update_inputs(values)
+                elif isinstance(widget, MaterialCompileInspectorWidget):
                     widget.load_settings(values)
                 elif isinstance(widget, ShaderGeneratedCodeWidget):
                     widget.load_settings(values)
@@ -1321,9 +1529,10 @@ class DedicatedAssetEditor(QWidget):
                     widget.load_effect(effect_values)
         if isinstance(sender, (MeshLodEditorWidget, CharacterLodEditorWidget, MeshMaterialSlotsEditorWidget)):
             mesh_values: dict[str, Any] = {}
-            if isinstance(sender, MeshLodEditorWidget): mesh_values["lods"] = sender.lods()
-            elif isinstance(sender, CharacterLodEditorWidget): mesh_values.update(sender.settings())
-            else: mesh_values.update(sender.settings())
+            if isinstance(sender, MeshLodEditorWidget):
+                mesh_values["lods"] = sender.lods()
+            else:
+                mesh_values.update(sender.settings())
             for _key, widget in self._specialized_widgets:
                 if isinstance(widget, MeshInspectionEditorWidget): widget.update_related_settings(mesh_values)
         if isinstance(sender, (AnimationStateMachineEditorWidget, AnimationControllerParametersEditorWidget, AnimationControllerTransitionsEditorWidget)):
@@ -1368,6 +1577,7 @@ class DedicatedAssetEditor(QWidget):
             self._apply_editor_values(dict(receipt["properties"]))
             updated = self.database.asset(self.asset_id)
             if updated is not None:
+                self._opened_record = updated
                 self.session.source_hash = updated.content_hash
                 self.session.mark_saved(dict(receipt["properties"]))
             self._specialized_dirty = False
@@ -1423,7 +1633,7 @@ class DedicatedAssetEditor(QWidget):
             elif isinstance(widget, BlendSpaceEditorWidget):
                 values.update(widget.settings())
             elif isinstance(widget, MaterialPreviewEditorWidget):
-                values.update(widget.settings())
+                widget.merge_settings(values)
             elif isinstance(widget, MaterialInstancePreviewEditorWidget):
                 values.update(widget.settings())
             elif isinstance(widget, MeshLodEditorWidget):
@@ -1432,6 +1642,7 @@ class DedicatedAssetEditor(QWidget):
                 values[key] = widget.limbs()
             elif isinstance(widget, VehicleRigEditorWidget):
                 values[key] = widget.wheels()
+                widget.apply_linkage(values)
             elif isinstance(widget, InputMapEditorWidget):
                 binding_values = widget.settings()
                 actions = deepcopy(dict(values.get("actions") or {}))
@@ -1533,12 +1744,21 @@ class DedicatedAssetEditor(QWidget):
             key = str(item.data(0, Qt.UserRole) or "")
             if not key:
                 continue
+            if item.data(0, Qt.UserRole + 1) == "string":
+                values[key] = item.text(1)
+                continue
             raw = item.text(1).strip()
             try:
                 values[key] = json.loads(raw)
             except json.JSONDecodeError:
                 values[key] = raw
         return values
+
+    def _finish_pending_edit(self) -> None:
+        """Prevent a discrete command from merging into an earlier, debounced edit."""
+        if self._edit_capture_timer.isActive():
+            self._edit_capture_timer.stop()
+            self._capture_edit_snapshot()
 
     def _capture_edit_snapshot(self) -> None:
         if not self.asset_id or self._applying_snapshot:
@@ -1550,17 +1770,22 @@ class DedicatedAssetEditor(QWidget):
 
     def _apply_editor_values(self, values: dict[str, Any]) -> None:
         self._applying_snapshot = True
-        self.properties.blockSignals(True)
-        for index in range(self.properties.topLevelItemCount()):
-            item = self.properties.topLevelItem(index)
-            key = str(item.data(0, Qt.UserRole) or "")
-            if key not in values:
-                continue
-            value = values[key]
-            rendered = json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list, bool)) or value is None else str(value)
-            item.setText(1, rendered)
-        self.properties.blockSignals(False)
         record = self.database.asset(self.asset_id)
+        if record is not None and record.asset_type in {"tc.vehicle_rig", "tc.material"}:
+            # Presets may add fields. Undo must also remove them.
+            with QSignalBlocker(self.properties):
+                self._populate_property_rows(record, values)
+        else:
+            self.properties.blockSignals(True)
+            for index in range(self.properties.topLevelItemCount()):
+                item = self.properties.topLevelItem(index)
+                key = str(item.data(0, Qt.UserRole) or "")
+                if key not in values:
+                    continue
+                value = values[key]
+                rendered = json.dumps(value, separators=(",", ":")) if isinstance(value, (dict, list, bool)) or value is None else str(value)
+                item.setText(1, rendered)
+            self.properties.blockSignals(False)
         for key, widget in self._specialized_widgets:
             value = values.get(key)
             if isinstance(widget, AssetStructureViewerWidget):
@@ -1600,6 +1825,7 @@ class DedicatedAssetEditor(QWidget):
             elif isinstance(widget, ProceduralIKEditorWidget):
                 widget.load_limbs(list(value or ()))
             elif isinstance(widget, VehicleRigEditorWidget):
+                widget.load_linkage(values)
                 widget.load_wheels(list(value or ()))
             elif isinstance(widget, InputMapEditorWidget):
                 widget.load_settings(values)
@@ -1711,21 +1937,34 @@ class DedicatedAssetEditor(QWidget):
 
     @staticmethod
     def _page_guidance(type_id: str, page: str, metrics: dict[str, Any]) -> str:
-        if page in {"Viewport", "Preview", "Prefab Viewport", "Waveform", "Timeline"}:
-            return "Interactive preview uses the same authored asset and runtime loader as The Garden. Use Preview to open the live contextual surface."
-        if page in {"Compile", "Validation", "Errors", "Profiler", "Package Output"}:
-            return "Run Validate for actionable diagnostics. Cook Selection in Assets produces the dependency-closed runtime manifest."
+        """Describe a page without a dedicated widget using only available actions."""
+        label = page.casefold()
+        if any(term in label for term in ("profiler", "meter", "monitor")):
+            task = "This tab has no live readings. Use Tools → Profiler in Garden to inspect a game frame log."
+        elif "debug" in label:
+            task = "This tab has no live debugger. Validate the asset to check its saved data and required links."
+        elif any(term in label for term in ("viewport", "preview", "timeline", "waveform")):
+            task = "This tab has no interactive preview. Check the asset here before opening it in Garden."
+        elif any(term in label for term in ("uses", "usage", "dependenc", "reference")):
+            task = "View dependencies to see what this asset uses and which assets use it."
+        elif any(term in label for term in ("build", "compile", "cook", "bake", "export", "package")):
+            task = "Check the asset here before building. This page does not produce an output."
+        else:
+            task = "Validate the asset to check its data and required links. Review the results below the tabs."
         return (
-            f"Type workspace: {type_id}\n\nSource size: {metrics['size'] / 1024:.1f} KiB\n"
-            f"Revision: {metrics['revision']}\nDependencies: {metrics['dependencies']}\n"
-            f"Referencers: {metrics['referencers']}\n\nEdit common values in the property panel. Advanced controls remain grouped on this page."
+            f"{task}\n\nOn opening  ·  Revision {metrics['revision']}  ·  {metrics['size'] / 1024:.1f} KiB"
+            f"  ·  Uses {metrics['dependencies']}  ·  Used by {metrics['referencers']}"
         )
 
     @staticmethod
     def _page_task_guidance(type_id: str, family: str, page: str, index: int, count: int) -> str:
         """Explain the immediate task and completion signal for every editor page."""
         normalized = page.casefold()
-        if any(word in normalized for word in ("viewport", "preview", "waveform", "drape")):
+        if normalized == "debugger" and type_id == "tc.animation_controller":
+            task = "Choose a layer and change its preview values. Step through simulated transitions to check the active state."
+        elif normalized == "debugger" and type_id == "tc.gameplay_class":
+            task = "Start in Editor Simulation to step through nodes. Runtime Session requires a registered instance."
+        elif any(word in normalized for word in ("viewport", "preview", "waveform", "drape")):
             task = "Inspect the result here. Select an item to expose its controls; use Preview for full contextual playback."
         elif any(word in normalized for word in ("validation", "validate", "diagnostic", "error", "report")):
             task = "Run Validate, follow each actionable message, and continue only when no blocking errors remain."
@@ -1770,11 +2009,46 @@ class DedicatedAssetEditor(QWidget):
         self.preview_button.setText("Open Preview")
         self.preview_button.setToolTip("Open the contextual preview using the saved asset data.")
 
-    def save(self, _checked: bool = False, *, compile_after: bool = True) -> bool:
+    def has_unsaved_changes(self) -> bool:
+        return bool(self._specialized_dirty or self.session.dirty or self._edit_capture_timer.isActive())
+
+    def discard_changes(self) -> None:
+        """Forget only the open draft after an explicit discard during navigation."""
+        self._edit_capture_timer.stop()
+        self.session.clear_recovery()
+        self.session = AssetEditorSession(self.project_root)
+        self._specialized_dirty = False
+
+    def _require_current_asset(self):
+        from tech_connector.game_engine.assets.asset_database_service import _file_hash
+
         record = self.database.asset(self.asset_id)
         if record is None or self._mode not in {"authored", "import"}:
+            raise ValueError("This asset is missing or read-only. Check its registration and permissions.")
+        if (self.session.asset_id != self.asset_id or self._opened_record != record
+                or self.session.source_hash != record.content_hash):
+            raise ValueError("The asset changed since opening. Compare your draft with the current version before saving.")
+        if self._mode == "authored" and _file_hash(record.source_path) != record.content_hash:
+            raise ValueError("The file changed on disk. Compare the saved file with your draft before saving.")
+        if self._mode == "import":
+            current = read_asset_metadata(record.source_path)
+            if current != self._opened_sidecar or current.get("asset_id") != record.asset_id:
+                raise ValueError("Import settings changed on disk. Review the current settings before saving.")
+        return record
+
+    def save(self, _checked: bool = False, *, compile_after: bool = True) -> bool:
+        try:
+            if self._edit_capture_timer.isActive():
+                self._edit_capture_timer.stop()
+                self._capture_edit_snapshot()
+            return self._save_current_asset(self._require_current_asset(), compile_after)
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            self.diagnostics.setText(f"Save blocked • {exc}")
+            self.workflow_guide.set_state("BLOCKED", "#ff8d8d")
+            self.statusMessage.emit(self.diagnostics.text())
             return False
-        self._edit_capture_timer.stop()
+
+    def _save_current_asset(self, record, compile_after: bool) -> bool:
         specialized_issues = []
         for _key, widget in self._specialized_widgets:
             validator = getattr(widget, "validation_issues", None)
@@ -1820,7 +2094,11 @@ class DedicatedAssetEditor(QWidget):
             return False
         values = self._collect_editor_values()
         cross_issues = []
-        if record.asset_type == "tc.animation_clip":
+        if record.asset_type == "tc.vehicle_rig":
+            from tech_connector.game_engine.runtime.tc_vehicle_dynamics_service import normalize_vehicle_rig
+
+            values = normalize_vehicle_rig(values)
+        elif record.asset_type == "tc.animation_clip":
             cross_issues = [item.message for item in validate_animation_clip(values) if item.severity == "error"]
         elif record.asset_type == "tc.animation_controller":
             cross_issues = [item.message for item in validate_animation_controller(values) if item.severity == "error"]
@@ -1842,6 +2120,7 @@ class DedicatedAssetEditor(QWidget):
             self.statusMessage.emit("Save blocked • Fix the cross-page asset validation errors first.")
             return False
         updated = None
+        dependencies = None
         if self._mode == "authored" and record.asset_type == "tc.ui_document":
             try:
                 UIDocumentAssetService(self.project_root, self.database).update(record.asset_id, values, replace=True)
@@ -1869,9 +2148,12 @@ class DedicatedAssetEditor(QWidget):
             RigAssetService(self.project_root, self.database).update(record.asset_id, values, replace=True)
             updated = self.database.asset(record.asset_id)
         elif self._mode == "authored":
-            payload = json.loads(record.source_path.read_text(encoding="utf-8"))
-            payload["properties"] = values
-            record.source_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            if record.asset_type == "tc.project_settings":
+                from tech_connector.game_engine.assets.gameplay_foundation_service import GameplayFoundationService
+
+                settings = GameplayFoundationService(self.project_root, self.database)
+                dependencies = settings._settings_dependencies(values, record.asset_id)
+            self.database.write_properties(record, values)
             metadata = record.metadata
         else:
             sidecar = read_asset_metadata(record.source_path)
@@ -1880,11 +2162,14 @@ class DedicatedAssetEditor(QWidget):
                 importer=str(sidecar.get("importer") or ""), importer_settings=values,
                 previous_paths=list(sidecar.get("previous_paths") or ()),
             )
+            self._opened_sidecar = read_asset_metadata(record.source_path)
             metadata = {**record.metadata, "importer_settings": values}
         if updated is None:
             updated = self.database.register_asset(
                 record.source_path, record.asset_type, asset_id=record.asset_id,
-                metadata=metadata, dependencies=self.database.dependency_edges(record.asset_id),
+                metadata=metadata, dependencies=(
+                    self.database.dependency_edges(record.asset_id) if dependencies is None else dependencies
+                ),
             )
         if updated.asset_type == "tc.prefab":
             PrefabService(self.project_root, self.database).rebuild_dependencies(updated.asset_id)
@@ -1941,23 +2226,37 @@ class DedicatedAssetEditor(QWidget):
         if updated.asset_type == "tc.procedural_graph":
             ProceduralGraphAssetService(self.project_root, self.database).update(updated.asset_id, values, replace=True)
             updated = self.database.asset(updated.asset_id) or updated
-        self.statusMessage.emit(f"Saved {updated.source_path.name}; {self.registry.require(updated.asset_type).hot_reload_class.replace('_', ' ')} update ready.")
+        if updated.asset_type in {"tc.material", "tc.material_instance"}:
+            self.statusMessage.emit(f"Saved {updated.source_path.name}.")
+        else:
+            self.statusMessage.emit(f"Saved {updated.source_path.name}; {self.registry.require(updated.asset_type).hot_reload_class.replace('_', ' ')} update ready.")
+        self._opened_record = updated
         self.session.source_hash = updated.content_hash
         self.session.mark_saved(values)
         self._specialized_dirty = False
         self._update_session_actions()
         self.validate(silent=True)
         if compile_after and updated.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES | SIMULATION_ASSET_TYPES | PHYSICS_PRODUCT_TYPES | GAMEPLAY_SYSTEM_TYPES | UI_2D_ASSET_TYPES | AUDIO_PRODUCTION_TYPES | MEDIA_PRODUCTION_TYPES:
-            self.compile(auto_save=False, silent=True)
+            self.compile_failed = not self.compile(auto_save=False, silent=True)
         self.assetSaved.emit(str(updated.source_path), updated.asset_type, updated.asset_id)
+        if compile_after and self.compile_failed:
+            self.statusMessage.emit(f"Saved {updated.source_path.name}. Compilation failed. Check Asset Editor diagnostics.")
+            return False
         return True
 
     def compile(
         self, _checked: bool = False, *, auto_save: bool = True, silent: bool = False,
     ) -> bool:
+        result = self._compile_current_asset(_checked, auto_save=auto_save, silent=silent)
+        self.compile_failed = not result
+        return result
+
+    def _compile_current_asset(
+        self, _checked: bool = False, *, auto_save: bool = True, silent: bool = False,
+    ) -> bool:
         if not self.asset_id:
             return False
-        if auto_save and self._specialized_dirty and not self.save(compile_after=False):
+        if auto_save and self.has_unsaved_changes() and not self.save(compile_after=False):
             return False
         record = self.database.asset(self.asset_id)
         if record is not None and record.asset_type in RIG_ASSET_TYPES:
@@ -1977,11 +2276,18 @@ class DedicatedAssetEditor(QWidget):
                     if not graph_receipt.succeeded:
                         raise ValueError("; ".join(item.message for item in graph_receipt.diagnostics if item.severity == "error"))
                 artifact = MaterialService(self.project_root, self.database).compile(self.asset_id)
+                payload = json.loads(artifact.path.read_bytes())
             except Exception as exc:
                 self._show_error(str(exc))
                 return False
-            self.diagnostics.setText(f"COMPILED • Material runtime • {artifact.path.name}")
-            self.statusMessage.emit(f"Compiled {record.source_path.name}: material runtime and shader permutation are ready.")
+            if payload.get("source_scope") == "portable_ir_only":
+                detail = payload.get("shader_diagnostic") or "Garden cannot render this graph."
+                self.workflow_guide.set_state("GRAPH ONLY", "#f3cf62")
+                self.diagnostics.setText(f"GRAPH ONLY • {detail}")
+                self.statusMessage.emit(f"Saved {record.source_path.name} as an editable graph only. {detail}")
+                return True
+            self.diagnostics.setText(f"COMPILED • Material parameters • {artifact.path.name}")
+            self.statusMessage.emit(f"Compiled {record.source_path.name}. Inspect linked actors in Lit view or Play in Editor.")
             return True
         if record is not None and record.asset_type == "tc.prefab":
             try:
@@ -2125,6 +2431,9 @@ class DedicatedAssetEditor(QWidget):
         return True
 
     def reimport(self) -> bool:
+        if self.has_unsaved_changes():
+            self.statusMessage.emit("Save or undo your edits before reimporting this asset.")
+            return False
         try:
             receipt = self.operations.reimport_asset(self.asset_id)
         except Exception as exc:

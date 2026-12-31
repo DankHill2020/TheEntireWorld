@@ -303,6 +303,58 @@ def normalize_action_graph(graph: ActionGraph | dict[str, Any]) -> dict[str, Any
     return data
 
 
+def action_result_references(args, expected_outcomes):
+    """Yield explicit output links, including those inside lists and readback predicates."""
+    pending = [args, expected_outcomes]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            if "from_action" in value and "result_path" in value:
+                yield value["from_action"], value["result_path"]
+            else:
+                pending.extend(value.values())
+
+
+def result_reference_findings(actions: list[dict[str, Any]]) -> list[str]:
+    """An output can only come from a producer that the consumer waits for."""
+    by_id = {action["id"]: action for action in actions}
+    findings = []
+    # The planner's ordered invocations form a chain. Each step in an
+    # unbroken prefix depends on exactly the preceding steps, so reuse that
+    # set instead of walking the same ancestors for every nested binding.
+    # A branch, gap, cycle or duplicate ID requires general traversal.
+    prefix = set() if len(by_id) == len(actions) else None
+    previous = None
+    for action in actions:
+        if prefix is not None:
+            required = [previous] if prefix else []
+            if (action.get("depends_on") or []) != required:
+                prefix = None
+        ancestors = prefix
+        for source, path in action_result_references(action.get("args"), action.get("expected_outcomes")):
+            if not isinstance(source, str) or not source or not isinstance(path, str):
+                findings.append(f"{action['id']}: invalid dependency output reference")
+                continue
+            if ancestors is None:
+                ancestors = {action["id"]}
+                deps = list(action.get("depends_on") or [])
+                while deps:
+                    dependency = deps.pop()
+                    if dependency in ancestors or dependency not in by_id:
+                        continue
+                    ancestors.add(dependency)
+                    deps.extend(by_id[dependency].get("depends_on") or [])
+                ancestors.discard(action["id"])
+            if source not in ancestors:
+                findings.append(f"{action['id']}: output {path!r} comes from {source!r}, which is not a prerequisite")
+        if prefix is not None:
+            previous = action["id"]
+            prefix.add(previous)
+    return findings
+
+
 def validate_action_graph(graph: ActionGraph | dict[str, Any]) -> dict[str, Any]:
     data = normalize_action_graph(graph)
     actions = data.get("actions") or []
@@ -348,6 +400,7 @@ def validate_action_graph(graph: ActionGraph | dict[str, Any]) -> dict[str, Any]
         if action_type == "github_ingest" and not (args.get("repo") or args.get("url")):
             warnings.append(f"{action_id}: github_ingest will need a selected repo/url before execution")
 
+    errors.extend(result_reference_findings(actions))
     approval_required = any(bool(action.get("requires_approval")) for action in actions)
     return {
         "valid": not errors,
@@ -367,9 +420,18 @@ def format_action_graph(graph: ActionGraph | dict[str, Any]) -> str:
         f"Planner: {data.get('planner')}",
         f"Confidence: {data.get('confidence')}",
         f"Approval required: {'yes' if validation['approval_required'] else 'no'}",
-        "",
-        "Actions:",
     ]
+    steps = [step for step in data.get("workflow_steps") or []
+             if isinstance(step, dict) and str(step.get("objective") or "").strip()]
+    if steps:
+        lines.extend(["", "Planned workflow"])
+        for number, step in enumerate(steps[:20], 1):
+            lines.append(f"{number}. {step['objective']}")
+            if step.get("success_condition"):
+                lines.append(f"   Expected result — {step['success_condition']}")
+        if len(steps) > 20:
+            lines.append(f"   {len(steps) - 20} additional planned steps")
+    lines.extend(["", "Actions:"])
     for index, action in enumerate(data.get("actions") or [], start=1):
         args = action.get("args") or {}
         lines.append(f"{index}. {action.get('type')}  id={action.get('id')}")

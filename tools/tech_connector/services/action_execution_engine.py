@@ -6,10 +6,36 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
 import copy
+import math
+import json
 import re
+import sqlite3
+import time
 import traceback
 import uuid
 from typing import Any, Callable
+
+from .execution_results import (
+    OutputReferenceResolutionError,
+    _as_list,
+    _collect_error_text,
+    _contains_failure_text,
+    _infer_action_success,
+    _result_path,
+    _result_path_state,
+    _text_from,
+    _truthy_result,
+    _validation_passed,
+    resolve_output_references,
+)
+from .action_dispatch import (
+    _dispatch_editor_operation,
+    _dispatch_native_transaction,
+    _dispatch_external_mcp,
+    _dispatch_pipeline_operation,
+)
+from .task_graph import same_value as _outcome_equal
+from .execution_diagnostics import trace_execution
 
 from reasoning_runtime.action.action_contract_service import (
     canonical_action_type,
@@ -23,6 +49,7 @@ from reasoning_runtime.action.action_graph_service import (
     validate_action_graph,
 )
 from tech_connector.models.constants import temp_output_path
+from tech_connector.services.observation_report import controller_outcomes, field_discrepancies, observed_fields
 
 
 def _utc_now() -> str:
@@ -152,100 +179,13 @@ class ActionHandlerRegistry:
                     "approval_policy": handler.approval_policy,
                     "input_schema": handler.input_schema,
                     "output_schema": handler.output_schema,
-                    "implemented": True,
+                    "implemented": callable(handler.execute_fn),
                 }
             )
         return rows
 
     def contract_report(self) -> dict[str, Any]:
         return validate_planner_executor_contract(self._handlers.keys()).to_dict()
-
-
-def _result_path_state(value: Any, path: str) -> tuple[bool, Any]:
-    """Resolve a result path while preserving missing-versus-falsey state.
-
-    :param value: Root result value.
-    :param path: Dot-separated dictionary keys and list indexes.
-    :return: Presence flag and resolved value.
-    """
-
-    current = value
-    if not path:
-        return True, current
-    for part in str(path).split("."):
-        if part == "":
-            continue
-        if isinstance(current, dict):
-            if part not in current:
-                return False, None
-            current = current[part]
-        elif isinstance(current, list) and part.isdigit():
-            index = int(part)
-            if index >= len(current):
-                return False, None
-            current = current[index]
-        else:
-            return False, None
-    return True, current
-
-
-def _result_path(value: Any, path: str) -> Any:
-    """Resolve a result path and return None when it is missing.
-
-    :param value: Root result value.
-    :param path: Dot-separated dictionary keys and list indexes.
-    :return: Resolved value or None.
-    """
-
-    found, current = _result_path_state(value, path)
-    return current if found else None
-
-
-class OutputReferenceResolutionError(RuntimeError):
-    """Raised when a planned downstream input cannot resolve its upstream artifact."""
-
-
-def resolve_output_references(
-    value: Any,
-    results: dict[str, Any],
-    *,
-    strict: bool = False,
-) -> Any:
-    if isinstance(value, dict):
-        if "from_action" in value and "result_path" in value:
-            source = results.get(str(value.get("from_action"))) or {}
-            path = str(value.get("result_path") or "")
-            queue = [source]
-            visited: set[int] = set()
-            while queue:
-                candidate = queue.pop(0)
-                identity = id(candidate)
-                if identity in visited:
-                    continue
-                visited.add(identity)
-                found, resolved = _result_path_state(candidate, path)
-                if found:
-                    return resolved
-                if isinstance(candidate, dict):
-                    for envelope in (
-                        "result", "raw_result", "data", "structured_data", "python_result"
-                    ):
-                        nested = candidate.get(envelope)
-                        if isinstance(nested, (dict, list)):
-                            queue.append(nested)
-            if strict:
-                raise OutputReferenceResolutionError(
-                    f"Dependency output `{path}` was not produced by action "
-                    f"`{value.get('from_action')}`."
-                )
-            return None
-        return {
-            key: resolve_output_references(item, results, strict=strict)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [resolve_output_references(item, results, strict=strict) for item in value]
-    return value
 
 
 FAILURE_EXECUTION = "execution_failure"
@@ -316,115 +256,6 @@ class SupervisedActionResult:
         return data
 
 
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return value
-    if isinstance(value, tuple):
-        return list(value)
-    return [value]
-
-
-def _text_from(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value
-    return str(value)
-
-
-def _truthy_result(value: Any) -> bool:
-    if isinstance(value, dict):
-        if "ok" in value:
-            return bool(value.get("ok"))
-        if "valid" in value:
-            return bool(value.get("valid"))
-        if "passed" in value:
-            return bool(value.get("passed"))
-    return bool(value)
-
-
-def _infer_action_success(raw: dict[str, Any]) -> bool:
-    """Infer execution success when a handler omits the canonical ok flag.
-
-    :param raw: Raw handler result.
-    :return: True only when no explicit failure evidence is present.
-    """
-
-    if "ok" in raw:
-        return bool(raw.get("ok"))
-    if "success" in raw:
-        return bool(raw.get("success"))
-    status = str(raw.get("status") or "").strip().casefold()
-    if status in {
-        "blocked",
-        "cancelled",
-        "error",
-        "failed",
-        "failure",
-        "partial_failure",
-        "rejected",
-        "timed_out",
-        "timeout",
-    }:
-        return False
-    exit_code = raw.get("exit_code")
-    if exit_code is not None:
-        try:
-            if int(exit_code) != 0:
-                return False
-        except (TypeError, ValueError):
-            return False
-    if any(
-        raw.get(key) not in (None, "", [], {})
-        for key in (
-            "error",
-            "errors",
-            "exception",
-            "exception_message",
-            "exception_type",
-            "traceback",
-        )
-    ):
-        return False
-    return True
-
-
-def _contains_failure_text(text: str) -> bool:
-    return bool(re.search(r"\b(error|exception|traceback|failed|failure|permission denied|not found|missing|invalid)\b", text or "", re.IGNORECASE))
-
-
-def _collect_error_text(value: Any, *, depth: int = 0) -> str:
-    if depth > 5 or value is None:
-        return ""
-    if isinstance(value, str):
-        return value if _contains_failure_text(value) else ""
-    if isinstance(value, dict):
-        parts: list[str] = []
-        for key in (
-            "stderr",
-            "error",
-            "errors",
-            "traceback",
-            "raw_result",
-            "raw",
-            "output",
-            "result",
-            "data",
-            "python_runner",
-            "python_stderr",
-        ):
-            if key in value:
-                text = _collect_error_text(value.get(key), depth=depth + 1)
-                if text:
-                    parts.append(text)
-        return "\n".join(parts)
-    if isinstance(value, (list, tuple)):
-        return "\n".join(text for item in value if (text := _collect_error_text(item, depth=depth + 1)))
-    return ""
-
-
 def _host_from_action(action: dict[str, Any]) -> str:
     args = action.get("args") or action.get("input") or {}
     value = str(args.get("host") or args.get("execution_environment") or action.get("execution_environment") or "").lower()
@@ -456,7 +287,14 @@ def _default_repair_plan(action: dict[str, Any], result: SupervisedActionResult,
     needs_model = False
     repair_kind = "inspect_failure_evidence"
 
-    if result.failure_category == FAILURE_CONFIRMATION:
+    if result.raw_result.get("requires_reconciliation"):
+        repair_kind = "inspect_before_resuming"
+        steps = [
+            "Keep the original receipt and failed checks.",
+            "Inspect the target in the same session before attempting another edit.",
+            "Resume only the missing changes after confirming which effects already occurred.",
+        ]
+    elif result.failure_category == FAILURE_CONFIRMATION:
         repair_kind = "request_confirmation"
         steps = [
             "Preserve the current action and evidence.",
@@ -572,13 +410,80 @@ def _default_repair_plan(action: dict[str, Any], result: SupervisedActionResult,
             "exception": result.exception_message,
             "failed_validations": [
                 item for item in result.validation_results
-                if not bool(item.get("passed", item.get("ok", item.get("valid", True))))
+                if not _validation_passed(item)
             ],
         },
     }
 
 
+def context_bound_sources(context, action, evidence):
+    sources = (context.service("_inspection_sources", {}) or {}).get(action["id"], [])
+    receipts = evidence["results"]
+    return (evidence["source_actions"] == [source["id"] for source in sources]
+            and len(receipts) == len(sources)
+            and all(isinstance(receipt, dict) and _infer_action_success(receipt) for receipt in receipts))
+
+
 def _default_repair_action(action: dict[str, Any], result: SupervisedActionResult, context: ExecutionContext) -> dict[str, Any] | None:
+    sources = (context.service("_inspection_sources", {}) or {}).get(action.get("id")) or []
+    if sources and result.failure_category == FAILURE_OUTCOME:
+        if not context.approved or context.dry_run or context.cancellation_token.cancelled:
+            return {"ok":False,"error":"Reapplying the original build requires its active approval."}
+        from .observation_report import _matches_read, measured_difference
+        ports = context.policy.get("dcc_session_ports") or {}
+        if (len(sources) != 1
+                or not _matches_read(action, result.to_dict(), result.raw_result, ports,
+                                     differences=True, require_target=True)):
+            return {"ok": False, "error": "A completed inspection of one approved target is required before reapplying."}
+        scope = context.policy.get("_development_recovery_scope") or {}
+        for check in (ActionExecutionEngine._session_preflight(scope,context),ActionExecutionEngine._jira_preflight(scope,context)):
+            if not check.get("ok"):
+                return {"ok":False,"error":check.get("error") or "The original development scope changed."}
+        receipts=[]
+        for source in sources:
+            if context.cancellation_token.cancelled:
+                return {"ok":False,"error":"Development recovery was cancelled."}
+            executed = (context.service("_executed_inspection_sources", {}) or {}).get(source["id"])
+            if not executed or not context.service("_reapply_inspected"):
+                return {"ok":False, "error":"No completed builder is bound to this inspection."}
+            original_args, executed_args = _action_args(source), _action_args(executed)
+            from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+            registered = registered_dcc_operation(str(original_args.get("host") or ""),str(original_args.get("operation") or ""))
+            contract = getattr(registered,"inspection",{}) if registered else {}
+            values = {**dict(getattr(registered,"optional",{}) or {}), **dict(executed_args.get("params") or {})}
+            expected_target = {key:values.get(parameter) for key,parameter in contract.get("params",{}).items()}
+            if (executed_args.get("host") != original_args.get("host") or
+                executed_args.get("operation") != original_args.get("operation") or
+                _action_args(action).get("params") != expected_target):
+                return {"ok":False,"error":"The resolved inspection target differs from the approved executed builder."}
+            if not getattr(registered, "idempotent", False):
+                return {"ok":False, "error":"The active operation contract no longer permits reapplication."}
+            # A missing field, host diagnostic or extra user assertion is not
+            # a measured discrepancy in the approved builder's own contract.
+            from .execution_progress import _contains_checks
+            from .prompt.dcc_call_preparation import registered_outcome_checks
+            rules = registered_outcome_checks(contract, values)
+            failed = [r for r in result.validation_results if not _validation_passed(r)]
+            if not failed or any(
+                    r.get("validation_origin") != "controller" or r.get("type") != "outcome"
+                    or not isinstance(r.get("expected"), dict)
+                    or not _contains_checks({"expected_outcomes": rules}, [r["expected"]])
+                    or not measured_difference(r["expected"], r.get("observed"))
+                    for r in failed):
+                return {"ok": False, "error": "No reliable discrepancy in the approved builder checks."}
+            attempt = context.service("_reapply_inspected")(executed)
+            receipts.append(attempt.raw_result)
+            if not attempt.success:
+                return {"ok":False, "error":"The original builder could not restore its result.",
+                        "requires_reconciliation":True, "evidence":receipts}
+        return {"ok":True,"summary":"Reapplied the approved idempotent builder; checking the same acceptance criteria again.",
+                "evidence":{"source_actions":[source["id"] for source in sources],"results":receipts}}
+    if action.get("type") == "execute_dcc" and _action_args(action).get("operation") == "native_api.transaction":
+        from tech_connector.services.dcc_execution_repair_service import DccExecutionRepairService
+
+        settings = dict(getattr(context.app_service, "settings", {}) or context.policy.get("settings") or {})
+        if settings.get("dcc_automatic_parameter_repair", True):
+            return DccExecutionRepairService(settings=settings).repair_action(action, result.to_dict(), context)
     plan = _default_repair_plan(action, result, context)
     return {
         "ok": False,
@@ -587,6 +492,171 @@ def _default_repair_action(action: dict[str, Any], result: SupervisedActionResul
     }
 
 
+def _matches_registered_inspection(query, source, *, evidence_only=False):
+    from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+
+    qargs, sargs = _action_args(query), _action_args(source)
+    if query.get("type") != "query_dcc" or source.get("type") != "execute_dcc":
+        return False
+    if not isinstance(qargs, dict) or not isinstance(sargs, dict) or qargs.get("host") != sargs.get("host"):
+        return False
+    writer = registered_dcc_operation(sargs.get("host"), sargs.get("operation"))
+    contract = getattr(writer, "inspection", {}) or {}
+    if not contract or qargs.get("operation") != contract.get("operation"):
+        return False
+    reader = registered_dcc_operation(qargs.get("host"), qargs.get("operation"))
+    if not reader or reader.mutates_project or not isinstance(sargs.get("params", {}), dict):
+        return False
+    values = {**writer.optional, **sargs.get("params", {})}
+    if not evidence_only and (contract.get("result_params") or contract.get("literal_params")):
+        # An uncertain write cannot supply an identity for its own retry.
+        return False
+    from .execution_contracts import inspection_inputs
+    expected = inspection_inputs(contract, values)
+    if expected is None:
+        return False
+    for name, path in (contract.get("result_params") or {}).items():
+        expected[name] = {"from_action": source["id"], "result_path": path}
+    return (qargs.get("session_port") == sargs.get("session_port")
+            and _outcome_equal(qargs.get("params", {}), expected))
+
+
+def _inspection_sources_for_graph(graph: dict[str, Any]) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    from tech_connector.game_engine.integration.dcc_operation_service import registered_dcc_operation
+
+    actions = {row["id"]:row for row in graph.get("actions") or []}
+    sources, errors = {}, []
+    for query in actions.values():
+        for source_id in query.get("inspection_source_actions") or []:
+            source = actions.get(source_id) or {}
+            args = source.get("args") or {}
+            registered = registered_dcc_operation(args.get("host"), args.get("operation")) if isinstance(args, dict) else None
+            if not getattr(registered, "idempotent", False) or not _matches_registered_inspection(query, source):
+                errors.append(f"{query['id']}: inspection recovery does not match an approved idempotent source action")
+                continue
+            query["depends_on"] = list(dict.fromkeys([*(query.get("depends_on") or []),source_id]))
+            sources.setdefault(query["id"],[]).append(source)
+    return sources, errors
+
+
+def _continuation_evidence(execution_id, graph, results, statuses, progress=None):
+    """Carry execution evidence into a saved part without copying script or geometry payloads."""
+    if not statuses:
+        return {}
+    summary = {"execution_id": execution_id, "requires_reconciliation": False, "details": {},
+               "completed_actions": [], "failed_actions": [], "skipped_actions": [], "inspection_actions": []}
+    for key, state in statuses.items():
+        status = state.get("status")
+        group = ("completed_actions" if status == "completed" else
+                 "inspection_actions" if status == "inspected_after_uncertain_write" else
+                 "skipped_actions" if status in {"skipped", "cancelled"} else "failed_actions")
+        summary[group].append(key)
+        if (results.get(key, {}).get("raw_result") or {}).get("requires_reconciliation"):
+            summary["requires_reconciliation"] = True
+
+    def targets(data):
+        if not isinstance(data, dict):
+            return {}
+        return {key: value for key, value in data.items() if isinstance(key, str) and
+                (key in {"name", "label", "path", "asset_id", "scene", "folder", "actor", "query", "mesh",
+                         "actors", "actor_specs", "objects", "target", "source"}
+                 or key.endswith(("_name", "_path", "_query", "_asset_id")))}
+
+    # Keep failures first and omit whole fields instead of cutting identifiers.
+    # The execution ID links back to the returned report and get_execution_report.
+    budget = 3600 - len(json.dumps(summary))
+    if budget < 0:
+        return {"execution_id": execution_id, "requires_reconciliation": summary["requires_reconciliation"],
+                "evidence_bounded": True, "omitted": "Action list exceeds the context limit. Inspect the full execution report."}
+    actions = {action["id"]: action for action in graph.get("actions") or []}
+    for key in summary["failed_actions"] + summary["inspection_actions"] + summary["completed_actions"]:
+        action = actions[key]
+        if action.get("type") not in {"execute_dcc", "query_dcc", "mcp_call_tool"}:
+            continue
+        args = _action_args(action)
+        result = results.get(key, {})
+        raw = result.get("raw_result") or {}
+        body = raw.get("failure_payload") or raw.get("result")
+        body = body if isinstance(body, dict) else {}
+        recovery = raw.get("recovery") or body.get("recovery")
+        fields = {
+            "host": args.get("host") or args.get("server"), "operation": args.get("operation") or args.get("tool"),
+            "session_port": raw.get("session_port") or (graph.get("dcc_session_ports") or {}).get(args.get("host")),
+            "requires_reconciliation": raw.get("requires_reconciliation"),
+            "error": raw.get("error") or result.get("error"), "failed_step": raw.get("failed_step") or body.get("failed_step"),
+            "recovery": {k: recovery.get(k) for k in ("status", "coverage_complete")} if isinstance(recovery, dict) else {},
+            "reconciliation": result.get("reconciliation"), "mismatches": body.get("mismatches"),
+            "approved_targets": targets(args.get("params")), "reported_targets": targets(body),
+            "next_action": ((progress or {}).get("steps", {}).get(key) or {}).get("next_action"),
+            "checks": controller_outcomes(result),
+        }
+        detail = {}
+        budget -= len(json.dumps(key)) + 6
+        for name, value in fields.items():
+            if value in (None, "", {}, []):
+                continue
+            size = len(json.dumps({name: value}, default=str))
+            if size > min(1800, budget):
+                summary["evidence_bounded"] = True
+                summary["omitted"] = "Large evidence fields omitted. Inspect results in the full execution report before reuse."
+                continue
+            detail[name] = value
+            budget -= size
+        if detail:
+            summary["details"][key] = detail
+    return summary
+
+
+def _bind_session_ports(graph, context, resolved=None):
+    """A later source may confirm an editor identity, never silently replace it."""
+    pins = {}
+    def pin(host, value):
+        if value in (None, ""):
+            return
+        key = str(host or "").strip().casefold()
+        if not key or type(value) not in (int, str) or not str(value).isascii() or not str(value).isdigit() or not 1 <= int(value) <= 65535:
+            raise ValueError("Invalid editor session binding.")
+        if pins.setdefault(key, int(value)) != int(value):
+            raise ValueError(f"Conflicting editor sessions for {key}. Reinspect the intended target.")
+    for source in (context.service("dcc_session_ports"), context.policy.get("dcc_session_ports"),
+                   graph.get("dcc_session_ports"), resolved):
+        if source is not None and not isinstance(source, dict):
+            raise ValueError("Editor sessions must be keyed by host.")
+        for host, port in (source or {}).items():
+            pin(host, port)
+    snapshot = graph.get("host_session_snapshot") or {}
+    if snapshot.get("host"):
+        pin(snapshot["host"], snapshot.get("port"))
+    for action in graph.get("actions", []):
+        if action.get("type") in ("execute_dcc", "query_dcc"):
+            args = _action_args(action)
+            host = args.get("host") or context.current_dcc_host
+            pin(host, args.get("session_port"))
+            if args.get("operation") == "native_api.transaction":
+                pin(host, (args.get("params") or {}).get("session_port"))
+    context.policy["dcc_session_ports"] = pins
+    if pins:
+        graph["dcc_session_ports"] = pins.copy()
+
+
+def _execution_scope(context):
+    # Keep client services, cancellation and source journals shared. Never leak
+    # temporary IDs or an earlier plan's selected port to a concurrent request.
+    scoped = copy.copy(context)
+    scoped.approved = context.approved is True
+    scoped.dry_run = context.dry_run is not False
+    scoped.policy = dict(context.policy)
+    scoped.services = dict(context.services)
+    return scoped
+
+
+def _conditional_dependency_error(graph: dict[str, Any]) -> str:
+    """Unbound single actions cannot inherit authority from a prior result."""
+    from .execution_conditions import has_conditions
+    if has_conditions(graph):
+        return "Unresolved conditional dependency. Review the prerequisite and branch before dispatch."
+    return ""
+
 class ActionExecutionEngine:
     def __init__(self, registry: ActionHandlerRegistry | None = None):
         self.registry = registry or default_action_handler_registry()
@@ -594,12 +664,48 @@ class ActionExecutionEngine:
 
     def _emit(self, context: ExecutionContext, event: ActionEvent) -> None:
         record = self._executions.setdefault(event.execution_id, {"events": []})
-        record.setdefault("events", []).append(event.to_dict())
+        try:
+            record.setdefault("events", []).append(event.to_dict())
+            from .execution_diagnostics import capture_event
+            capture_event(event.event_type, execution_id=event.execution_id, action_id=event.action_id,
+                          status=event.status)
+        except Exception as exc:
+            record.setdefault("observer_errors", []).append({
+                "event": event.event_type, "error": type(exc).__name__})
         if context.event_sink:
-            context.event_sink(event)
+            try:
+                context.event_sink(copy.deepcopy(event))
+            except Exception as exc:
+                # Observers do not participate in the execution transaction.
+                record.setdefault("observer_errors", []).append({
+                    "event": event.event_type, "error": type(exc).__name__})
 
-    def validate_plan(self, plan: dict[str, Any]) -> dict[str, Any]:
-        graph = normalize_action_graph(plan)
+    def validate_plan(self, plan: dict[str, Any], *, default_host: str = "",
+                      condition_review=None, project_root="") -> dict[str, Any]:
+        from .execution_conditions import bind_conditions
+        try:
+            graph = _dcc_plan(plan, default_host)
+            graph.pop("_condition_checks", None)
+            conditions = bind_conditions(graph, condition_review, project_root)
+            if conditions:
+                graph["_condition_checks"] = conditions
+        except ValueError as exc:
+            return {"valid": False, "errors": [str(exc)], "bindings_verified": False,
+                    "warnings": [], "graph": normalize_action_graph(plan), "order": [],
+                    "binding_failures": [], "output_links": []}
+        graph.pop("_approved_readbacks", None)
+        graph.pop("_request_checks", None)
+        graph.pop("_state_checks", None)
+        if graph.get("planner") == "deterministic_prompt_route" and any(
+            row.get("source") == "prompt_route_prerequisite_graph" for row in graph["actions"]
+        ):
+            from .prompt.prompt_route_service import bind_prerequisite_actions
+
+            try:
+                graph = normalize_action_graph({**graph, "actions": bind_prerequisite_actions(graph)})
+            except ValueError as exc:
+                return {"valid": False, "errors": [str(exc)], "bindings_verified": False,
+                        "warnings": [], "graph": graph, "order": [], "binding_failures": [], "output_links": []}
         validation = validate_action_graph(graph)
         registered_types = {str(action.get("type") or "") for action in graph.get("actions") or [] if self.registry.get(str(action.get("type") or ""))}
         errors = [
@@ -607,17 +713,98 @@ class ActionExecutionEngine:
             for error in list(validation.get("errors") or [])
             if not any(error.endswith(f"unknown action type {action_type!r}") for action_type in registered_types)
         ]
+        from .execution_acceptance import requirement_findings
+        errors.extend(requirement_findings(graph))
         warnings = list(validation.get("warnings") or [])
+        binding_failures = []
+        editor_calls = {}
+        dcc_bindings = {}
         for action in graph.get("actions") or []:
             handler = self.registry.get(action["type"])
+            if action["type"] == "execute_unreal_python":
+                errors.extend(f"{action['id']}: {finding}" for finding in _reviewed_script_errors(action))
+            if handler and handler.input_schema is not None and handler.input_schema != {}:
+                from .task_graph import binding_sites
+                from .execution_contracts import schema_issue
+                if not any(binding_sites({"args": action.get("args")})):
+                    issue = schema_issue(handler.input_schema, _action_args(action), "input")
+                    if issue:
+                        errors.append(f"{action['id']}: {issue}")
+            for expected in action.get("expected_outcomes") or []:
+                if isinstance(expected, dict):
+                    operators = expected.keys() & {"equals", "approx", "contains", "exists", "truthy", "measure"}
+                    if len(operators) != 1 or ("contains" in expected and expected["contains"] in (None, "")):
+                        errors.append(f"{action['id']}: outcome check needs one explicit comparison.")
+                    elif "measure" in expected:
+                        from .observation_report import valid_measurement
+                        if not valid_measurement(action["type"], expected):
+                            errors.append(f"{action['id']}: measurement needs a public numeric or Boolean query field.")
+                    elif any(type(expected[key]) is not bool for key in operators & {"exists", "truthy"}):
+                        errors.append(f"{action['id']}: existence and truth checks require a Boolean.")
+                    elif "exists" in expected and not expected.get("path"):
+                        errors.append(f"{action['id']}: an existence check requires a result path.")
+                elif not isinstance(expected, str) or not expected.strip():
+                    errors.append(f"{action['id']}: outcome check needs an observable expected value.")
             if not handler:
                 errors.append(f"{action['id']}: unsupported action type {action['type']!r}")
                 continue
+            if not callable(handler.execute_fn) and type(handler).execute is ActionHandler.execute:
+                errors.append(f"{action['id']}: the registered action has no executor.")
             # The executing registry is authoritative. Planner-provided metadata
             # must never weaken the permission contract for a registered action.
             action["mutability"] = handler.mutability
-            action["requires_approval"] = handler.mutability != MUTABILITY_READ_ONLY
+            action["requires_approval"] = (handler.mutability != MUTABILITY_READ_ONLY
+                                           or handler.approval_policy == "explicit" or action.get("requires_approval") is True)
+            if action["type"] in {"execute_dcc", "query_dcc"}:
+                host, operation, _, params, binding, findings = _bind_dcc_action(action, default_host)
+                if getattr(binding, "key", None):
+                    dcc_bindings[action["id"]] = binding
+                if host == "tech_connector":
+                    editor_calls[action["id"]] = (operation, params)
+                if findings:
+                    unknown = bool(host and operation and binding is None and operation != "native_api.transaction")
+                    binding_failures.append({
+                        "action_id": action["id"], "host": host, "operation": operation,
+                        "category": "unregistered_operation" if unknown else "contract_validation",
+                        "next_action": "resolve_dcc_capability" if unknown else "inspect_operation_contract",
+                        "findings": findings,
+                    })
+                errors.extend(f"{action['id']}: {finding}" for finding in findings)
+        from .operation_links import creation_conflicts, link_finding, output_links, projected_conflicts
+        for predicate in conditions.values():
+            reader = next(item for item in graph["actions"] if item["id"] == predicate["source"])
+            if reader.get("requires_approval") or reader["mutability"] != MUTABILITY_READ_ONLY:
+                errors.append(f"{reader['id']}: conditional observations must be read-only.")
+        _, inspection_errors = _inspection_sources_for_graph(graph)
+        errors.extend(inspection_errors)
         order = self._dependency_order(graph)
+        if order["valid"] and not errors:
+            by_key = {a["id"]: a for a in graph["actions"]}
+            ordered = [by_key[key] for key in order["order"]]
+            errors.extend(creation_conflicts(ordered, dcc_bindings))
+            errors.extend(projected_conflicts(ordered, dcc_bindings))
+        links = output_links(graph.get("actions", ()), dcc_bindings)
+        for link in links:
+            if link["state"] == "unsupported":
+                finding = link_finding(link)
+                errors.append(finding)
+                binding_failures.append({**link, "category": "invalid_output_reference",
+                                         "next_action": "inspect_operation_contract", "findings": [finding]})
+            elif link["state"] == "inspect":
+                # Legacy dynamic reads are resolved against the actual response before dispatch.
+                warnings.append(link_finding(link))
+        if editor_calls:
+            from tech_connector.services.engine_editor_operation_service import asset_reference_mismatch
+            for identifier, (operation, params) in editor_calls.items():
+                for parameter, ref in params.items():
+                    if not isinstance(ref, dict) or "from_action" not in ref:
+                        continue
+                    producer = editor_calls.get(str(ref["from_action"]))
+                    if producer and (mismatch := asset_reference_mismatch(
+                            producer[0], operation, type_id=producer[1].get("type_id"), parameter=parameter)):
+                        errors.append(f"{identifier}: {mismatch}")
+                        binding_failures.append({"action_id": identifier, "host": "tech_connector", "operation": operation,
+                            "category": "contract_validation", "next_action": "inspect_operation_contract", "findings": [mismatch]})
         if not order["valid"]:
             errors.extend(order["errors"])
         return {
@@ -626,13 +813,23 @@ class ActionExecutionEngine:
             "errors": errors,
             "warnings": warnings,
             "order": order.get("order", []),
+            "binding_failures": binding_failures,
+            "output_links": links,
+            "bindings_verified": not errors and all(link["state"] == "declared" for link in links),
             "graph": graph,
         }
 
     def analyze_approval_requirements(self, plan: dict[str, Any]) -> dict[str, Any]:
         graph = normalize_action_graph(plan)
         actions = graph.get("actions") or []
-        mutating = [a for a in actions if a.get("requires_approval")]
+        mutating = []
+        for row in actions:
+            handler = self.registry.get(row["type"])
+            if handler and (handler.mutability != MUTABILITY_READ_ONLY or handler.approval_policy == "explicit"):
+                row["mutability"] = handler.mutability
+                row["requires_approval"] = True
+            if row.get("requires_approval"):
+                mutating.append(row)
         mutation_details = []
         for action in mutating:
             args = dict(action.get("args") or {})
@@ -683,7 +880,8 @@ class ActionExecutionEngine:
         )
 
         ports = dict(
-            context.policy.get("dcc_session_ports")
+            graph.get("dcc_session_ports")
+            or context.policy.get("dcc_session_ports")
             or context.service("dcc_session_ports", {})
             or {}
         )
@@ -698,10 +896,19 @@ class ActionExecutionEngine:
         )
 
     def preflight_plan(self, plan: dict[str, Any], context: ExecutionContext | None = None) -> dict[str, Any]:
-        context = context or ExecutionContext(dry_run=True)
+        context = _execution_scope(context or ExecutionContext(dry_run=True))
         context.dry_run = True
-        validation = self.validate_plan(plan)
+        validation = self.validate_plan(
+            plan, default_host=context.current_dcc_host, project_root=context.project_root,
+            condition_review=context.services.get("condition_review"),
+        )
         approval = self.analyze_approval_requirements(validation["graph"])
+        if not validation["valid"] and _conditional_dependency_error(validation["graph"]):
+            return {
+                "valid": False, "validation": validation, "approval": approval,
+                "action_validations": [], "pipeline_preflight": {"ready": False},
+                "jira_task": {"ok": False}, "dry_run": True,
+            }
         action_validations = []
         for action in validation["graph"].get("actions") or []:
             handler = self.registry.get(action["type"])
@@ -709,6 +916,8 @@ class ActionExecutionEngine:
                 action_validations.append({"action_id": action["id"], "valid": False, "errors": ["unsupported action"]})
                 continue
             action_validations.append({"action_id": action["id"], **handler.validate(action, context)})
+        jira_check = self._jira_preflight(validation["graph"], context)
+
         live_mode = str(context.policy.get("pipeline_live_preflight") or "structural").casefold()
         pipeline_preflight = self._pipeline_preflight(
             validation["graph"], context, require_live_sessions=live_mode == "required",
@@ -716,21 +925,126 @@ class ActionExecutionEngine:
         return {
             "valid": (
                 validation["valid"]
-                and all(item.get("valid", True) for item in action_validations)
+                and all(item.get("valid") is True and not item.get("errors") for item in action_validations)
                 and pipeline_preflight["ready"]
+                and jira_check.get("ok", False)
             ),
             "validation": validation,
             "approval": approval,
             "action_validations": action_validations,
             "pipeline_preflight": pipeline_preflight,
+            "jira_task": jira_check,
             "dry_run": True,
         }
 
+    @staticmethod
+    def _jira_preflight(graph: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
+        if not graph.get("jira_task_snapshot"):
+            return {"ok": True, "status": "not_required"}
+        from tech_connector.services.jira_task_context_service import validate_jira_task_revision
+
+        settings = getattr(context.app_service, "settings", {}) if context.app_service else context.policy.get("settings") or {}
+        return validate_jira_task_revision(settings, graph["jira_task_snapshot"])
+
+    @staticmethod
+    def _session_preflight(graph: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
+        snapshot, ports = graph.get("host_session_snapshot") or {}, graph.get("dcc_session_ports") or {}
+        if not snapshot:
+            return {"ok": True, "status": "not_required"}
+        if snapshot.get("host") == "mcp" and not ports:
+            from .state_inspection import check_mcp_config
+            try:
+                check_mcp_config(snapshot, context.policy.get("mcp_config_path"))
+                if not snapshot.get("server") or not snapshot.get("session_id"):
+                    raise ValueError("Unbound MCP session.")
+            except (TypeError, ValueError, OSError, KeyError):
+                return {"ok": False, "error": "The MCP connection no longer matches the reviewed configuration."}
+            return {"ok": True, "host": "mcp"}
+        if snapshot.get("host") == "tech_connector" and not ports:
+            root = snapshot.get("project_dir")
+            if root and context.project_root and Path(root).resolve() == Path(context.project_root).resolve():
+                return {"ok": True, "host": "tech_connector"}
+            return {"ok": False, "error": "The Garden project no longer matches the reviewed workspace."}
+        if snapshot.get("host") in ports:
+            ports = {snapshot["host"]: ports[snapshot["host"]]}
+        if len(ports) != 1 or not any(snapshot.get(key) for key in ("pid", "process_id", "session_id", "project_dir", "scene")):
+            return {"ok": False, "error": "The saved host snapshot has no unambiguous session binding."}
+        from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+        host, port = next(iter(ports.items()))
+        if snapshot.get("host") and snapshot["host"] != host:
+            return {"ok":False, "error":"Reviewed host differs from the selected session."}
+        facade = (context.service("host_mcp_facade_factory") or HostMcpFacade)(host)
+        inspect_port = getattr(facade, "session_at", None)
+        rows = [inspect_port(port)] if callable(inspect_port) else facade.sessions().get("sessions") or []
+        current = next((row for row in rows if row.get("port") == port and row.get("ok") is True), {})
+        changed = [key for key in ("session_id", "project_dir", "project_path", "scene")
+                   if key in snapshot and snapshot[key] != current.get(key)]
+        if "pid" in snapshot or "process_id" in snapshot:
+            ids = [row[field] for row in (snapshot, current) for field in ("pid", "process_id") if field in row]
+            if (not current.get("pid") and not current.get("process_id")) or any(value != ids[0] for value in ids):
+                changed.append("pid")
+        return {"ok":bool(current) and not changed,"host":host,"session_port":port,"changed_fields":changed,
+                "error":"The selected application session or scene changed after planning. Review a fresh plan before editing." if not current or changed else ""}
+
+    @trace_execution
     def execute_plan(self, plan: dict[str, Any], execution_context: ExecutionContext | None = None) -> dict[str, Any]:
+        # Project coordination wraps the same executor; it cannot bypass any
+        # approval, host preflight, repair boundary or postcondition below.
+        context = _execution_scope(execution_context or ExecutionContext())
+        context.services.pop("_pending_write", None)
+        context.services.pop("_branch_check", None)
+        reference = plan.get("development_part")
+        if not reference:
+            return self._execute_plan(plan, context)
+        from tech_connector.services.development_project_service import DevelopmentProjectService
+        original = copy.deepcopy(plan)
+        try:
+            if _conditional_dependency_error(original) or context.services.get("condition_review") is not None:
+                review = self.validate_plan(
+                    original, default_host=context.current_dcc_host, project_root=context.project_root,
+                    condition_review=context.services.get("condition_review"),
+                )
+                if not review["valid"]:
+                    raise ValueError("; ".join(review["errors"]))
+            if not context.project_root or Path(reference["project_root"]).resolve() != Path(context.project_root).resolve():
+                raise ValueError("Development progress belongs to a different workspace.")
+            service = DevelopmentProjectService(context.project_root)
+            with service.execution_lease():
+                service.validate_graph(original)
+                approved = context.approved or not self.analyze_approval_requirements(plan)["approval_required"]
+                if approved and not context.dry_run:
+                    service.claim(original)
+                try:
+                    report = self._execute_plan(plan, context)
+                except Exception as exc:
+                    # Never automatically replay a partly executed graph just
+                    # because its coordinating process failed.
+                    report = {"status":"failed","error":str(exc),"results":{}}
+                try:
+                    project = report["development_project"] = service.record(original, report)
+                    if report["status"] == "completed" and project.get("status") == "blocked":
+                        report.update(status="partial_failure", project_state_error=(
+                            "The approved checks lack matching observations. Inspect before retrying."))
+                except Exception as exc:
+                    report.update(status="partial_failure",project_state_error=str(exc))
+                from .execution_acceptance import acceptance
+                if report["status"] != "completed":
+                    report["observations"] = {}
+                report["acceptance"] = acceptance(report, preview=context.dry_run)
+                return report
+        except (ValueError, KeyError) as exc:
+            return {"status":"rejected","validation":{"valid":False,"errors":[str(exc)]},"results":{}}
+
+    def _execute_plan(self, plan: dict[str, Any], execution_context: ExecutionContext | None = None) -> dict[str, Any]:
         context = execution_context or ExecutionContext()
-        graph = normalize_action_graph(plan)
+        graph = normalize_action_graph(copy.deepcopy(plan))
         execution_id = f"exec_{uuid.uuid4().hex[:10]}"
         plan_id = graph.get("plan_id") or f"plan_{uuid.uuid4().hex[:10]}"
+        # Retain recent diagnostics without holding every historical payload.
+        finished = [key for key, record in self._executions.copy().items() if "report" in record]
+        for key in finished[:-15]:
+            self._executions.pop(key, None)
         self._executions[execution_id] = {
             "execution_id": execution_id,
             "plan_id": plan_id,
@@ -738,7 +1052,11 @@ class ActionExecutionEngine:
             "cancellation_token": context.cancellation_token,
         }
         self._emit(context, ActionEvent("plan_validating", execution_id, plan_id, summary="Validating action plan"))
-        validation = self.validate_plan(graph)
+        validation = self.validate_plan(
+            copy.deepcopy(plan), default_host=context.current_dcc_host, project_root=context.project_root,
+            condition_review=context.services.get("condition_review"),
+        )
+        validation["graph"]["plan_id"] = plan_id
         if not validation["valid"]:
             report = self._final_report(execution_id, plan_id, graph, "rejected", validation, {}, {})
             self._executions[execution_id]["report"] = report
@@ -746,6 +1064,50 @@ class ActionExecutionEngine:
             return report
 
         graph = validation["graph"]
+        previous = context.services.get("branch_recovery")
+        try:
+            if "branch_recovery" in plan or "branch_recovery" in context.policy:
+                raise ValueError("Branch recovery must be supplied as a separate controller review.")
+            if previous is not None:
+                from .branch_recovery import BranchRecovery
+                if (not isinstance(previous, BranchRecovery) or not graph.get("_condition_checks")
+                        or not context.policy.get("submission_id")
+                        or not any(a["requires_approval"] for a in graph["actions"])):
+                    raise ValueError("Branch changes require a reviewed conditional graph and a fresh submission.")
+                context.services["branch_recovery"] = copy.deepcopy(previous)
+                context.policy["require_recoverable_writes"] = True
+            _bind_session_ports(graph, context)
+            from .request_postconditions import compile_request
+            if context.policy.get("readback_contracts"):
+                from .submission_recovery import approved_readbacks
+                graph["_approved_readbacks"] = approved_readbacks(graph, context.policy["readback_contracts"])
+            checks = compile_request(graph, context.policy)
+            if checks:
+                graph["_request_checks"] = checks
+            from .state_inspection import bind_state_checks, reviewed_assets
+            guarded, versions = reviewed_assets(
+                graph, project_root=context.project_root,
+                recoverable=bool(context.policy.get("require_recoverable_writes") or context.policy.get("submission_id")),
+                review=context.policy.pop("reviewed_asset_versions", None),
+            )
+            context.services["_asset_targets"] = guarded
+            context.services["_asset_versions"] = versions
+            state_checks = bind_state_checks(graph, context.policy.get("state_contracts"), context.project_root,
+                                             context.services.get("state_readers"),
+                                             discover=bool(context.policy.get("require_recoverable_writes")
+                                                           or context.policy.get("submission_id")
+                                                           and graph.get("host_session_snapshot")),
+                                             engine=self, context=context, readbacks=context.policy.get("readback_contracts"))
+            context.services["_state_checks"] = state_checks
+            context.services["_state_not_dispatched"] = set()
+            if state_checks or context.policy.get("require_recoverable_writes"):
+                from .submission_recovery import require_recoverable
+                require_recoverable(graph, context.policy.get("submission_id"), context.project_root)
+        except (TypeError, ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+            validation.update(valid=False, errors=[str(exc)])
+            report = self._final_report(execution_id, plan_id, graph, "rejected", validation, {}, {})
+            self._executions[execution_id]["report"] = report
+            return report
         self._emit(context, ActionEvent("plan_validated", execution_id, plan_id, status="ok", summary="Action plan validated"))
         approval = self.analyze_approval_requirements(graph)
         structural_preflight = self._pipeline_preflight(
@@ -774,9 +1136,79 @@ class ActionExecutionEngine:
 
         if context.dry_run:
             preflight = self.preflight_plan(graph, context)
-            report = self._final_report(execution_id, plan_id, graph, "dry_run", validation, approval, {}, preflight=preflight)
+            preview_status = "dry_run" if preflight["valid"] else "preflight_failed"
+            report = self._final_report(execution_id, plan_id, graph, preview_status, validation, approval, {}, preflight=preflight)
             self._executions[execution_id]["report"] = report
             return report
+
+        from contextlib import nullcontext
+        from .execution_journal import BusyTarget, hold_targets
+
+        guard = hold_targets(graph, context.project_root) if approval["approval_required"] else nullcontext()
+        try:
+            with guard:
+                return self._dispatch_validated(graph, context, execution_id, plan_id, validation, approval)
+        except BusyTarget as exc:
+            report = self._final_report(execution_id, plan_id, graph, "blocked", validation,
+                                        approval, {}, preflight={"ready": False, "error": str(exc)})
+            report["error"] = str(exc)
+            self._executions[execution_id]["report"] = report
+            return report
+
+    def _dispatch_validated(self, graph, context, execution_id, plan_id, validation, approval):
+        from .request_postconditions import observe
+
+        checks = graph.get("_request_checks")
+        session_check = self._session_preflight(graph, context)
+        if not session_check.get("ok"):
+            report = self._final_report(execution_id, plan_id, graph, "preflight_failed", validation,
+                                        approval, {}, preflight={"ready":False,"host_session":session_check})
+            self._executions[execution_id]["report"] = report
+            self._emit(context, ActionEvent("execution_completed", execution_id, plan_id, status="preflight_failed",
+                                           summary=session_check["error"], diagnostics=session_check))
+            return report
+        jira_check = self._jira_preflight(graph, context)
+        if not jira_check.get("ok"):
+            report = self._final_report(execution_id, plan_id, graph, "preflight_failed", validation,
+                                        approval, {}, preflight={"ready":False,"jira_task":jira_check})
+            self._executions[execution_id]["report"] = report
+            self._emit(context, ActionEvent("execution_completed", execution_id, plan_id, status="preflight_failed",
+                                           summary=jira_check.get("error") or "Jira task context changed", diagnostics=jira_check))
+            return report
+
+        if graph.get("dcc_context_snapshots") and approval["approval_required"]:
+            from tech_connector.services.dcc_development_context_service import validate_context_snapshots
+            dcc_check = validate_context_snapshots(graph["dcc_context_snapshots"])
+            if not dcc_check.get("ok"):
+                report = self._final_report(execution_id, plan_id, graph, "preflight_failed", validation,
+                    approval, {}, preflight={"ready": False, "dcc_context": dcc_check})
+                self._executions[execution_id]["report"] = report
+                self._emit(context, ActionEvent("execution_completed", execution_id, plan_id, status="preflight_failed",
+                    summary=dcc_check["error"], diagnostics=dcc_check))
+                return report
+
+        if graph.get('dcc_inspection_snapshots') and approval['approval_required']:
+            from tech_connector.services.prompt.prompt_context_request_service import validate_inspection_snapshots
+            inspection_check = validate_inspection_snapshots(
+                graph['dcc_inspection_snapshots'], project_root=context.project_root)
+            if not inspection_check.get('ok'):
+                report = self._final_report(execution_id, plan_id, graph, 'preflight_failed', validation,
+                    approval, {}, preflight={'ready':False, 'dcc_inspection':inspection_check})
+                self._executions[execution_id]['report'] = report
+                self._emit(context, ActionEvent('execution_completed', execution_id, plan_id, status='preflight_failed',
+                    summary=inspection_check['error'], diagnostics=inspection_check))
+                return report
+
+        if graph.get("unreal_context_snapshot") and approval["approval_required"]:
+            from tech_connector.services.unreal.unreal_development_context_service import validate_blueprint_context_snapshot
+            blueprint_check = validate_blueprint_context_snapshot(graph["unreal_context_snapshot"])
+            if not blueprint_check.get("ok"):
+                report = self._final_report(execution_id, plan_id, graph, "preflight_failed", validation,
+                    approval, {}, preflight={"ready": False, "blueprint_context": blueprint_check})
+                self._executions[execution_id]["report"] = report
+                self._emit(context, ActionEvent("execution_completed", execution_id, plan_id, status="preflight_failed",
+                    summary=blueprint_check["error"], diagnostics=blueprint_check))
+                return report
 
         live_mode = str(context.policy.get("pipeline_live_preflight") or "structural").casefold()
         if live_mode == "required":
@@ -795,19 +1227,131 @@ class ActionExecutionEngine:
                     diagnostics=live_preflight,
                 ))
                 return report
-            context.policy["dcc_session_ports"] = {
-                **dict(context.policy.get("dcc_session_ports") or {}),
-                **dict(live_preflight.get("resolved_session_ports") or {}),
-            }
+            try:
+                _bind_session_ports(graph, context, live_preflight.get("resolved_session_ports"))
+            except (TypeError, ValueError) as exc:
+                report = self._final_report(execution_id, plan_id, graph, "preflight_failed", validation,
+                                            approval, {}, preflight={"ready":False, "error":str(exc)})
+                report["error"] = str(exc)
+                self._executions[execution_id]["report"] = report
+                return report
 
+        journal = None
+        previous = context.services.pop("branch_recovery", None)
+        recovery = None
+        if previous is not None:
+            from .branch_recovery import inspect_branch
+            try:
+                recovery = inspect_branch(self, graph, context, previous, before_claim=True)
+            except Exception as exc:
+                validation.update(valid=False, errors=[f"Cannot resume the reviewed branch: {exc}"])
+                report = self._final_report(execution_id, plan_id, graph, "blocked", validation, approval, {})
+                self._executions[execution_id]["report"] = report
+                return report
+        submission = context.policy.get("submission_id")
+        if submission and approval["approval_required"]:
+            from .execution_journal import ExecutionJournal
+            journal = ExecutionJournal(submission, execution_id)
+            try:
+                duplicate = journal.claim(graph, context.project_root, context.policy.get("readback_contracts"),
+                                          recovery=recovery,
+                                          original_prompt=context.policy.get("original_prompt") or context.policy.get("goal"))
+            except Exception as exc:
+                duplicate = {"journal_error":type(exc).__name__}
+            if duplicate:
+                report = self._final_report(execution_id, plan_id, graph, "blocked", validation,
+                                            approval, {}, preflight={"ready":False,"submission":duplicate})
+                report["error"] = ("A continuation already owns the prior submission. Inspect it before retrying."
+                                   if "branch_already_claimed" in duplicate else
+                                   "Could not reserve this submission. No edits were dispatched." if "journal_error" in duplicate
+                                   else "This submission was already claimed. Inspect the prior run before resuming.")
+                self._executions[execution_id]["report"] = report
+                self._emit(context, ActionEvent("execution_completed", execution_id, plan_id,
+                           status="blocked", summary=report["error"]))
+                return report
+        if checks:
+            try:
+                if recovery is None:
+                    original = observe(self, graph, context, checks)
+                    if journal:
+                        journal.original_state(original)
+                else:
+                    original = recovery["original"]
+                    if original is None or observe(self, graph, context, checks) != original:
+                        raise ValueError("The protected baseline changed while switching branches.")
+            except Exception as exc:
+                validation.update(valid=False,errors=[f"Cannot verify original state: {exc}"])
+                if journal:
+                    try:
+                        journal.finish("preflight_failed")
+                    except Exception as error:
+                        validation["errors"].append(f"Cannot close submission: {type(error).__name__}")
+                report = self._final_report(execution_id,plan_id,graph,"preflight_failed",validation,approval,{})
+                self._executions[execution_id]["report"] = report
+                return report
         self._emit(context, ActionEvent("execution_started", execution_id, plan_id, status="running", summary="Executing action plan"))
         results: dict[str, Any] = {}
+        state_checks = context.services["_state_checks"]
+        state_evidence = dict(recovery["state"]) if recovery else {}
+        guarded = context.services["_asset_targets"]
+        versions = context.services["_asset_versions"]
+        context.services["_inspection_sources"] = (
+            {} if guarded or state_checks or context.policy.get("require_recoverable_writes")
+            else _inspection_sources_for_graph(graph)[0]
+        )
+        context.services["_executed_inspection_sources"] = {
+            source["id"]:None for sources in context.services["_inspection_sources"].values() for source in sources}
+        context.policy["_development_recovery_scope"] = {key:graph[key] for key in
+            ("host_session_snapshot","dcc_session_ports","jira_task_snapshot") if key in graph}
         statuses: dict[str, dict[str, Any]] = {}
-        order = validation["order"]
-        for action_id in order:
-            action = next(a for a in graph["actions"] if a["id"] == action_id)
-            failed_deps = [dep for dep in action.get("depends_on") or [] if statuses.get(dep, {}).get("status") not in {"completed", ACTION_STATUS_SUCCEEDED}]
+        from .task_graph import TaskGraph
+        tasks = TaskGraph(graph["actions"])
+        strict = bool(guarded or state_checks or context.policy.get("require_recoverable_writes"))
+        observable = {}
+        if journal and strict:
+            from .submission_recovery import recovery_readers
+            from .task_graph import binding_sites
+            for key in tasks.order:
+                if tasks.nodes[key].get("requires_approval"):
+                    for query in recovery_readers(tasks, key, graph.get("_approved_readbacks", {}),
+                                                  allow_destination=True):
+                        observable[query["id"]] = key
+        observations_to_refresh = {}
+        journal_problem = ""
+        halted_by = None
+
+        def reapply_inspected(source):
+            # Same handler, validation and final approval checks as the original
+            # dispatch. A failed recovery must not trigger recursive repairs.
+            handler = self.registry.get(source["type"])
+            return self._run_supervised_attempt(copy.deepcopy(source), handler, context, retry_count=1)
+
+        context.services["_reapply_inspected"] = reapply_inspected
+        for position, action_id in enumerate(validation["order"], 1):
+            action = tasks.nodes[action_id]
+            failed_deps = sorted(dep for dep in tasks.parents[action_id]
+                                 if statuses.get(dep, {}).get("status") not in {"completed", ACTION_STATUS_SUCCEEDED})
             if failed_deps:
+                recoverable = {source["id"] for source in graph["actions"] if source["id"] in failed_deps
+                               and (results.get(source["id"], {}).get("raw_result") or {}).get("requires_reconciliation")
+                               and _matches_registered_inspection(action, source)}
+                host = _action_args(action).get("host")
+                if (set(failed_deps) <= recoverable and action.get("expected_outcomes")
+                        and graph.get("host_session_snapshot") and host in (graph.get("dcc_session_ports") or {})
+                        and self._session_preflight(graph, context).get("ok") is True and not context.cancellation_token.cancelled):
+                    # Only the already-bound read is allowed. Its failure must never
+                    # enter the normal idempotent builder repair loop.
+                    query = {**action, "max_retries": 0}
+                    inspected = self.execute_action(query, context, execution_id=execution_id,
+                                                    plan_id=plan_id, previous_results=results)
+                    results[action_id] = inspected
+                    for dep in failed_deps:
+                        results[dep]["reconciliation"] = {
+                            "inspection_action": action_id, "checks_passed": inspected.get("ok") is True,
+                            "validation_results": inspected.get("validation_results", []),
+                        }
+                    statuses[action_id] = {"status": "inspected_after_uncertain_write", "result": inspected}
+                    continue
                 statuses[action_id] = {"status": "skipped", "reason": "failed dependency", "failed_dependencies": failed_deps}
                 self._emit(context, ActionEvent("action_skipped", execution_id, plan_id, action_id, action["type"], "skipped", "Skipped due to failed dependency", {"failed_dependencies": failed_deps}))
                 continue
@@ -815,13 +1359,222 @@ class ActionExecutionEngine:
                 statuses[action_id] = {"status": "cancelled", "reason": context.cancellation_token.reason}
                 self._emit(context, ActionEvent("execution_cancelled", execution_id, plan_id, action_id, action["type"], "cancelled", context.cancellation_token.reason))
                 break
-            result = self.execute_action(action, context, execution_id=execution_id, plan_id=plan_id, previous_results=results)
+            started = time.perf_counter()
+            if halted_by and action["requires_approval"]:
+                statuses[action_id] = {"status": "skipped", "reason": "earlier action failed",
+                                       "blocked_by": halted_by}
+                continue
+            if recovery and action_id in recovery["retained"]:
+                # No mutation, approval callback or provider output is replayed.
+                # Only a freshly observed creation identity can feed later bindings.
+                prior = {"ok": True, "status": "retained", "action_id": action_id,
+                         "action_type": action["type"], "dispatched": False}
+                if action_id in recovery["targets"]:
+                    prior["raw_result"] = {"result": {"asset_id": recovery["targets"][action_id]}}
+                results[action_id] = prior
+                statuses[action_id] = {"status": "completed", "retained": True, "result": prior}
+                continue
+            track = journal is not None and action["requires_approval"]
+            if track:
+                try:
+                    # Validation, binding, cancellation and state capture still
+                    # precede dispatch. A crash here must never imply a write.
+                    context.services["_state_not_dispatched"].add(action_id)
+                    capture = getattr(state_checks.get(action_id), "capture", None)
+                    journal.checkpoint(position, action, "not_dispatched",
+                                       measurement=capture() if capture else None)
+                    context.services["_pending_write"] = (journal, position, action, strict)
+                except Exception as exc:
+                    journal_problem = f"Cannot record the next write ({type(exc).__name__}). Dispatch stopped."
+                    statuses[action_id] = {"status":"blocked", "reason":journal_problem}
+                    break
+            try:
+                predicate = graph.get("_condition_checks", {}).get(action_id)
+                if recovery and action_id == recovery["first"]:
+                    # Reads and callbacks since claim may have changed the project.
+                    inspect_branch(self, graph, context, previous)
+                if predicate:
+                    from .execution_conditions import BranchCheck
+                    source = predicate["source"]
+                    context.services["_branch_check"] = BranchCheck(
+                        action_id, copy.deepcopy(tasks.nodes[source]), predicate,
+                        graph.get("dcc_session_ports") or {}, results[source], graph.get("host_session_snapshot"),
+                    )
+                result = self.execute_action(action, context, execution_id=execution_id, plan_id=plan_id, previous_results=results)
+            except Exception as exc:
+                # Preserve earlier receipts even if a provider throws during
+                # result normalization, diagnosis or repair.
+                result = {"ok":False, "status":"failed", "action_id":action_id, "action_type":action["type"],
+                          "error":str(exc), "retryable":False,
+                          "raw_result":{"ok":False, "requires_reconciliation":action["requires_approval"]}}
+            finally:
+                context.services.pop("_pending_write", None)
+                context.services.pop("_branch_check", None)
+            result["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
+            if predicate and result.get("ok") is True:
+                result["condition_observation"] = {
+                    "source": predicate["source"], "field": predicate["field"], "checked_before_dispatch": True,
+                }
+            if result.get("ok") is True and action_id in state_checks:
+                try:
+                    state_evidence[action_id] = state_checks[action_id].require("observed")
+                except Exception as exc:
+                    message = f"Could not confirm the reviewed state of {action_id} ({type(exc).__name__})."
+                    result.update(ok=False, status="failed", error=message, retryable=False)
+                    result["raw_result"] = {**(result.get("raw_result") or {}), "requires_reconciliation": True}
+            if not track and action_id in guarded and result.get("ok") is True:
+                from .state_inspection import asset_versions
+                try:
+                    versions.update(asset_versions(context.project_root, [guarded[action_id]]))
+                except Exception as exc:
+                    result.update(ok=False, status="failed", retryable=False,
+                                  error=f"Cannot confirm the edited asset ({type(exc).__name__}).")
+            if action_id in observable and result.get("ok") is True:
+                try:
+                    from .observation_report import _matches_read
+                    raw = result.get("raw_result") or {}
+                    field = "structured_content" if action["type"] == "mcp_read_tool" else "result"
+                    if (field not in raw or not _matches_read(
+                            action, result, raw, graph.get("dcc_session_ports") or {}, results=results)):
+                        raise ValueError("Observation provenance is missing.")
+                    query, measured = action, raw[field]
+                    if any(binding_sites(action)):
+                        from .submission_recovery import confirmed_creation
+                        query, measured = confirmed_creation(
+                            self, graph, context, tasks, observable[action_id], action, results, measured)
+                    digest = journal.record_inspection(action_id, measured)
+                    observations_to_refresh[action_id] = (position, digest, query)
+                except Exception as exc:
+                    result.update(ok=False, status="failed", retryable=False,
+                                  error=f"Cannot preserve the independent observation ({type(exc).__name__}).")
             results[action_id] = result
-            status = "completed" if result.get("ok") else result.get("status") or "failed"
+            if (result.get("ok") is True and action["type"] == "execute_dcc"
+                    and action["args"].get("host") == "unreal" and graph.get("host_session_snapshot")):
+                from .unreal.scene_transitions import reviewed_scene_scope
+                graph = reviewed_scene_scope(graph, [action_id])
+                context.policy["_development_recovery_scope"]["host_session_snapshot"] = graph["host_session_snapshot"]
+            if result.get("ok") is not True:
+                halted_by = halted_by or action_id
+                # Independent reads may still gather evidence. Disable any
+                # implicit mutation via a later read's repair strategy.
+                context.services["_inspection_sources"] = {}
+            status = "completed" if result.get("ok") is True else result.get("status") or "failed"
             statuses[action_id] = {"status": status, "execution_status": result.get("status"), "result": result}
-        final_status = self._overall_status(statuses, graph["actions"], context)
+            if track:
+                try:
+                    receipt = result.get("raw_result") or {}
+                    state = ("not_dispatched" if action_id in context.services["_state_not_dispatched"]
+                             else "uncertain" if receipt.get("requires_reconciliation")
+                             else "acknowledged" if result.get("ok") else "failed")
+                    version = {}
+                    if action_id in guarded and state == "acknowledged":
+                        from .state_inspection import asset_versions
+                        target = guarded[action_id]
+                        versions.update(asset_versions(context.project_root, [target]))
+                        version["version"] = (target, versions[target])
+                    journal.checkpoint(position, action, state, receipt=receipt,
+                                       observed_state=state_evidence.get(action_id), **version)
+                except Exception as exc:
+                    journal_problem = f"Write receipt unavailable ({type(exc).__name__}). Inspect before resuming."
+                    break
+        final_status = "partial_failure" if journal_problem else self._overall_status(statuses, graph["actions"], context)
+        if checks and final_status == "completed":
+            try:
+                observe(self,graph,context,checks,original)
+                validation["request_evidence"] = "constraints_observed"
+            except Exception as exc:
+                validation["request_evidence"] = "discrepancy"
+                validation["errors"] = [f"Request verification failed: {exc}"]
+                validation["valid"] = False
+                final_status = "partial_failure"
+        if guarded and final_status == "completed":
+            from .state_inspection import asset_versions
+            try:
+                if versions != asset_versions(context.project_root, versions.keys()):
+                    raise ValueError("A saved asset changed.")
+            except Exception as exc:
+                validation.update(valid=False, request_evidence="discrepancy", errors=[
+                    f"Cannot confirm the final native revisions ({type(exc).__name__})."])
+                final_status = "partial_failure"
+        if observations_to_refresh and final_status == "completed":
+            # A later operation may have undone an earlier success. The final
+            # observation is read-only and cannot trigger an editor repair.
+            from .request_postconditions import _read_state
+            from .execution_journal import fingerprint
+            last_write = max(i for i, key in enumerate(validation["order"], 1)
+                             if tasks.nodes[key].get("requires_approval"))
+            try:
+                for key, (position, digest, query) in observations_to_refresh.items():
+                    if position < last_write and fingerprint(
+                            _read_state(self, graph, context, query["args"], False, query["type"])) != digest:
+                        raise ValueError("A subsequent edit changed the measured state.")
+            except Exception as exc:
+                validation.update(valid=False, request_evidence="discrepancy", errors=[
+                    f"Cannot reconfirm {key} after the final edit ({type(exc).__name__})."])
+                final_status = "partial_failure"
+        if state_checks and final_status == "completed":
+            try:
+                for key, review in state_checks.items():
+                    review.require("observed", state_evidence[key])
+                validation["observed_states"] = dict(state_evidence)
+            except Exception as exc:
+                validation.update(valid=False, request_evidence="discrepancy", errors=[
+                    f"State or revision changed for {key} during execution ({type(exc).__name__})."])
+                final_status = "partial_failure"
+        snapshot = graph.get("host_session_snapshot") or {}
+        if final_status == "completed" and snapshot:
+            # A port can be reused while the last read is in flight. Keep
+            # its receipt for diagnosis, but never verify another session.
+            try:
+                if self._session_preflight(graph, context).get("ok") is not True:
+                    raise ValueError("Session changed")
+            except Exception as exc:
+                validation.update(valid=False, request_evidence="discrepancy", errors=[
+                    f"Cannot confirm the reviewed host session after execution ({type(exc).__name__}). "
+                    "Inspect the original target before retrying."])
+                final_status = "partial_failure"
         report = self._final_report(execution_id, plan_id, graph, final_status, validation, approval, results, statuses=statuses)
+        if recovery is not None:
+            report["branch_recovery"] = {k: recovery[k] for k in ("prior_execution_id", "retained", "first")}
+        if journal is not None:
+            try:
+                journal.finish("reconciliation_required" if report["outcome"]["state"] in {"reconciliation_required", "unverified"}
+                               else final_status)
+            except Exception as exc:
+                journal_problem = f"Unable to finalize local history ({type(exc).__name__}). Inspect before resuming."
+            if journal_problem:
+                report["status"] = final_status = "partial_failure"
+                report["observations"] = {}
+                report["error"] = journal_problem
+                report["outcome"].update(state="reconciliation_required", summary=journal_problem)
+                report["continuation"]["requires_reconciliation"] = True
+        from .execution_acceptance import acceptance
+        report["acceptance"] = acceptance(report, preview=context.dry_run)
+        if (report["acceptance"]["verified"]
+                and context.approved and not context.dry_run
+                and (getattr(context.app_service, "settings", {}) or context.policy.get("settings") or {}).get("ai_work_memory_enabled", True)
+                and graph.get("planning_review")):
+            # Advisory operation links only. Failure to learn must never
+            # turn a successful write into a request to repeat it.
+            try:
+                from tech_connector.services.prompt.observed_dependencies import observations
+                count = observations.observe(graph, report)
+                if count:
+                    report["observed_dependency_count"] = count
+            except Exception as exc:
+                report["dependency_observation_skipped"] = type(exc).__name__
+        context.services.pop("_reapply_inspected", None)
+        context.services.pop("_executed_inspection_sources",None)
         self._executions[execution_id]["report"] = report
+        # Writes (including failed partial writes) invalidate discovery hints.
+        # Independent edit preflight remains authoritative on the next plan.
+        try:
+            from tech_connector.services.continuous_project_context_service import project_context_monitor
+            for host in {(_action_args(action) or {}).get("host") for action in graph["actions"]
+                         if action.get("type") == "execute_dcc"} - {None}:
+                project_context_monitor().invalidate(host, (graph.get("dcc_session_ports") or {}).get(host))
+        except Exception as exc:
+            report["observer_errors"].append({"event":"inventory_invalidation", "error":type(exc).__name__})
         self._emit(context, ActionEvent("execution_completed", execution_id, plan_id, status=final_status, summary=f"Execution {final_status}", diagnostics={"status_counts": report["status_counts"]}))
         return report
 
@@ -834,14 +1587,26 @@ class ActionExecutionEngine:
         plan_id: str = "",
         previous_results: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        execution_context = _execution_scope(execution_context)
         action = normalize_action(action)
         previous_results = previous_results or {}
         handler = self.registry.require(action["type"])
         action = copy.deepcopy(action)
+        symbolic_inputs = action.get("args") or {}
         try:
+            if issue := _conditional_dependency_error(action):
+                from .execution_conditions import BranchCheck
+                branch = execution_context.services.get("_branch_check")
+                if (not isinstance(branch, BranchCheck) or branch.action_id != action["id"]
+                        or execution_id not in self._executions or "report" in self._executions[execution_id]):
+                    raise OutputReferenceResolutionError(issue)
             action["args"] = resolve_output_references(
-                action.get("args") or {}, previous_results, strict=True,
+                symbolic_inputs, previous_results, strict=True,
             )
+            if action.get("expected_outcomes"):
+                action["expected_outcomes"] = resolve_output_references(
+                    action["expected_outcomes"], previous_results, strict=True,
+                )
         except OutputReferenceResolutionError as exc:
             raw = {
                 "ok": False,
@@ -854,9 +1619,8 @@ class ActionExecutionEngine:
             )
             return supervised.to_dict()
         action["input"] = action["args"]
-        previous_pipeline_publisher = execution_context.services.get("_pipeline_event_publisher")
-        previous_execution_id = execution_context.policy.get("execution_id")
-        previous_plan_id = execution_context.policy.get("plan_id")
+        from .task_graph import resolved_inputs
+        protected = resolved_inputs(symbolic_inputs, action["args"])
         if execution_id and plan_id:
             execution_context.policy["execution_id"] = execution_id
             execution_context.policy["plan_id"] = plan_id
@@ -879,15 +1643,27 @@ class ActionExecutionEngine:
             execution_context.services["_pipeline_event_publisher"] = publish_pipeline_event
         if execution_id and plan_id:
             self._emit(execution_context, ActionEvent("action_started", execution_id, plan_id, action["id"], action["type"], "running", f"Running {action['type']}"))
-        max_retries = self._max_retries(action, handler, execution_context)
+        reviewed_state = execution_context.services.get("_state_checks", {})
+        strict_write = (action.get("requires_approval") and
+                        (reviewed_state or execution_context.services.get("_asset_targets")
+                         or execution_context.policy.get("require_recoverable_writes")))
+        # A reviewed conditional action cannot be silently rewritten on failure.
+        pinned = strict_write or execution_context.services.get("_branch_check") is not None
+        max_retries = 0 if pinned else self._max_retries(action, handler, execution_context)
         model_tiers = self._model_tiers(action, execution_context)
         repairs_per_tier = self._repairs_per_model_tier(action, execution_context)
         attempt = 0
         tier_index = 0
         tier_repair_attempts = 0
         escalation_history: list[dict[str, Any]] = []
+        repair_history: list[dict[str, Any]] = []
         last_supervised: SupervisedActionResult | None = None
+        attempted_inputs = []
         while True:
+            if execution_context.cancellation_token.cancelled:
+                result = {"ok": False, "status": "cancelled", "action_id": action["id"],
+                          "error": execution_context.cancellation_token.reason, "retryable": False}
+                break
             action.setdefault("execution_model_tier", model_tiers[min(tier_index, len(model_tiers) - 1)])
             if attempt and execution_id and plan_id:
                 self._emit(
@@ -903,6 +1679,7 @@ class ActionExecutionEngine:
                         {"attempt": attempt + 1, "previous": last_supervised.to_dict() if last_supervised else {}},
                     ),
                 )
+            attempted_inputs.append(copy.deepcopy(_action_args(action)))
             supervised = self._run_supervised_attempt(action, handler, execution_context, retry_count=attempt)
             supervised.model_tier = str(action.get("execution_model_tier") or "")
             supervised.model_attempt_count = tier_repair_attempts + 1
@@ -927,9 +1704,18 @@ class ActionExecutionEngine:
             ):
                 tier_index += 1
                 tier_repair_attempts = 0
-                escalation = self._escalate_model_tier(action, supervised, model_tiers[tier_index], execution_context)
+                escalation = self._escalate_model_tier(copy.deepcopy(action), supervised, model_tiers[tier_index], execution_context)
                 escalation_history.append(escalation)
-                action = self._apply_repair(action, escalation)
+                try:
+                    action = self._apply_repair(action, escalation, protected=protected)
+                except ValueError as exc:
+                    supervised.retryable = False
+                    supervised.execution_status = ACTION_STATUS_BLOCKED
+                    supervised.unresolved_blocker = str(exc)
+                    result = supervised.to_dict()
+                    break
+                supervised.model_tier = action["execution_model_tier"]
+                supervised.escalation_history = list(escalation_history)
                 if execution_id and plan_id:
                     self._emit(
                         execution_context,
@@ -944,8 +1730,13 @@ class ActionExecutionEngine:
                             escalation,
                         ),
                     )
-                attempt += 1
-                continue
+                # A reasoning-tier change is not a repair. In particular the
+                # default escalation only changes a label; replaying a failed
+                # creation here can duplicate assets and consume the entire
+                # retry budget without ever consulting a repair provider.
+                if not any(_outcome_equal(_action_args(action), args) for args in attempted_inputs):
+                    attempt += 1
+                    continue
             if execution_id and plan_id:
                 self._emit(
                     execution_context,
@@ -960,8 +1751,10 @@ class ActionExecutionEngine:
                         supervised.to_dict(),
                     ),
                 )
-            repair = handler.repair(action, supervised, execution_context)
-            if not repair or repair.get("ok") is False:
+            repair = handler.repair(copy.deepcopy(action), supervised, execution_context)
+            if not repair or repair.get("ok") is not True or not _infer_action_success(repair):
+                if repair and repair.get("requires_reconciliation"):
+                    supervised.raw_result["requires_reconciliation"] = True
                 supervised.retryable = False
                 supervised.execution_status = ACTION_STATUS_BLOCKED
                 supervised.unresolved_blocker = str((repair or {}).get("error") or supervised.unresolved_blocker or "No grounded repair was available.")
@@ -970,7 +1763,25 @@ class ActionExecutionEngine:
                 supervised.supporting_evidence.append({"kind": "repair", "summary": supervised.unresolved_blocker, "data": repair or {}})
                 result = supervised.to_dict()
                 break
-            action = self._apply_repair(action, repair)
+            try:
+                revised = self._apply_repair(action, repair, protected=protected)
+                # A registered inspection can be repeated after its approved
+                # builder was actually reapplied. A new explanation is not a fix.
+                evidence = repair.get("evidence") or {}
+                refreshed = (handler.mutability == MUTABILITY_READ_ONLY
+                             and isinstance(evidence, dict) and evidence.get("source_actions")
+                             and evidence.get("results")
+                             and context_bound_sources(execution_context, action, evidence))
+                if not refreshed and any(_outcome_equal(_action_args(revised), args) for args in attempted_inputs):
+                    raise ValueError("Repair repeated an attempted input without a new observation.")
+                action = revised
+            except ValueError as exc:
+                supervised.retryable = False
+                supervised.execution_status = ACTION_STATUS_BLOCKED
+                supervised.unresolved_blocker = str(exc)
+                result = supervised.to_dict()
+                break
+            repair_history.append({"summary": repair.get("summary"), "evidence": repair.get("evidence")})
             supervised.supporting_evidence.append({"kind": "repair", "summary": str(repair.get("summary") or "Applied targeted repair."), "data": repair})
             if execution_id and plan_id:
                 self._emit(
@@ -988,22 +1799,16 @@ class ActionExecutionEngine:
                 )
             attempt += 1
             tier_repair_attempts += 1
+        if repair_history:
+            result["repair_history"] = repair_history
+        if result.get("ok") and action["id"] in execution_context.services.get("_executed_inspection_sources",{}):
+            # Retain only the current graph's repairable builders, with the
+            # actual resolved dependency values used in their successful run.
+            execution_context.services["_executed_inspection_sources"][action["id"]] = copy.deepcopy(action)
         if execution_id and plan_id:
             event_type = "action_completed" if result.get("ok") else "action_failed"
             status = "completed" if result.get("ok") else "failed"
             self._emit(execution_context, ActionEvent(event_type, execution_id, plan_id, action["id"], action["type"], status, f"{action['type']} {status}", result))
-        if previous_pipeline_publisher is None:
-            execution_context.services.pop("_pipeline_event_publisher", None)
-        else:
-            execution_context.services["_pipeline_event_publisher"] = previous_pipeline_publisher
-        if previous_execution_id is None:
-            execution_context.policy.pop("execution_id", None)
-        else:
-            execution_context.policy["execution_id"] = previous_execution_id
-        if previous_plan_id is None:
-            execution_context.policy.pop("plan_id", None)
-        else:
-            execution_context.policy["plan_id"] = previous_plan_id
         return result
 
     def _run_supervised_attempt(
@@ -1015,7 +1820,10 @@ class ActionExecutionEngine:
         retry_count: int,
     ) -> SupervisedActionResult:
         try:
-            preflight = handler.validate(action, context)
+            from .execution_contracts import check_receipt, schema_issue
+            issue = schema_issue(handler.input_schema, _action_args(action), "input")
+            preflight = ({"valid": False, "errors": [issue]} if issue
+                         else handler.validate(copy.deepcopy(action), context))
         except Exception as exc:
             raw = {
                 "ok": False,
@@ -1025,24 +1833,107 @@ class ActionExecutionEngine:
                 "validation": {"valid": False, "errors": [str(exc)]},
             }
             return self._normalize_action_result(action, handler, raw, context=context, retry_count=retry_count)
-        if not preflight.get("valid", True):
-            raw = {"ok": False, "error": "action validation failed", "validation": preflight}
+        if not isinstance(preflight, dict) or preflight.get("valid") is not True or preflight.get("errors"):
+            raw = {"ok": False, "error": "action validation failed",
+                   "validation":{**(preflight if isinstance(preflight, dict) else {}), "valid":False}}
             return self._normalize_action_result(action, handler, raw, context=context, retry_count=retry_count)
         try:
-            raw_result = handler.execute(action, context)
-            if raw_result is None:
-                raw_result = {"ok": True}
-            elif not isinstance(raw_result, dict):
-                raw_result = {"ok": True, "output": raw_result}
+            if handler.mutability != MUTABILITY_READ_ONLY or handler.approval_policy == "explicit" or action.get("requires_approval"):
+                if not context.approved or context.dry_run:
+                    return self._normalize_action_result(action, handler, {
+                        "ok":False, "requires_confirmation":True, "status":"approval_required",
+                        "error":"A reviewed change requires approval before dispatch."},
+                        context=context, retry_count=retry_count)
+                scope = context.policy.get("_development_recovery_scope") or {}
+                if scope.get("host_session_snapshot"):
+                    check = self._session_preflight(scope, context)
+                    if check.get("ok") is not True:
+                        return self._normalize_action_result(action, handler, {
+                            "ok":False, "status":"stale_context", "error":check.get("error"),
+                            "retryable":False, "requires_replan":True}, context=context, retry_count=retry_count)
+            if context.cancellation_token.cancelled:
+                return self._normalize_action_result(action, handler, {
+                    "ok":False, "status":"cancelled", "retryable":False,
+                    "error":context.cancellation_token.reason}, context=context, retry_count=retry_count)
+            review = context.services.get("_state_checks", {}).get(action["id"])
+            guarded_target = context.services.get("_asset_targets", {}).get(action["id"])
+            if review or guarded_target:
+                try:
+                    if review:
+                        if not _outcome_equal(_action_args(action), review.contract["write_args"]):
+                            raise ValueError("The resolved inputs differ from the reviewed write.")
+                        review.require("unchanged")
+                    if guarded_target:
+                        from .state_inspection import asset_versions
+                        current = asset_versions(context.project_root, [guarded_target])
+                        if current[guarded_target] != context.services["_asset_versions"][guarded_target]:
+                            raise ValueError("The reviewed source or sidecar changed.")
+                except Exception as exc:
+                    return self._normalize_action_result(action, handler, {
+                        "ok": False, "state_preflight_failed": True, "status": "stale_context",
+                        "retryable": False, "requires_replan": True,
+                        "error": f"Cannot confirm the reviewed baseline ({type(exc).__name__}). No write dispatched.",
+                    }, context=context, retry_count=retry_count)
+            # A handler may normalize its local arguments. Its changes can
+            # never redefine the acceptance checks used by the supervisor.
+            request = copy.deepcopy(action)
+            from contextlib import nullcontext
+            with review.guard() if review and hasattr(review, "guard") else nullcontext():
+                if _conditional_dependency_error(action):
+                    branch = context.services.get("_branch_check")
+                    try:
+                        if branch is None or branch.action_id != action["id"]:
+                            raise ValueError("Missing current conditional observation.")
+                        branch.require(branch.first)
+                        branch.require_current(self, context)
+                    except Exception as exc:
+                        return self._normalize_action_result(action, handler, {
+                            "ok": False, "status": "condition_not_satisfied", "retryable": False,
+                            "error": f"Conditional dispatch stopped: {exc}", "requires_replan": True,
+                        }, context=context, retry_count=retry_count)
+                pending = context.services.pop("_pending_write", None)
+                if pending is not None:
+                    journal, position, source, strict = pending
+                    if source["id"] != action["id"]:
+                        raise ValueError("Dispatch does not match the pending action.")
+                    from .submission_recovery import before_dispatch
+                    phase = before_dispatch(source, context.project_root) if strict else "dispatch_pending"
+                    journal.checkpoint(position, source, phase)
+                    context.services["_state_not_dispatched"].discard(action["id"])
+                elif (context.policy.get("require_recoverable_writes") and
+                      (action.get("requires_approval") or handler.mutability != MUTABILITY_READ_ONLY)):
+                    return self._normalize_action_result(action, handler, {
+                        "ok": False, "retryable": False, "status": "approval_required",
+                        "error": "A recoverable write must be dispatched by its reviewed plan.",
+                    }, context=context, retry_count=retry_count)
+                raw_result = handler.execute(request, context)
+            if handler.mutability == MUTABILITY_READ_ONLY and type(raw_result) in (bool, int, float, str, list):
+                # A local reader can return the value itself, including False or zero.
+                # Require an explicit output contract, then run the usual schema
+                # and exact-value checks. A bare write acknowledgement never qualifies.
+                checks = action.get("expected_outcomes") or _action_args(action).get("expected_outcomes")
+                if any(isinstance(check, dict) and check.get("path") == "output" and "equals" in check
+                       for check in _as_list(checks)):
+                    raw_result = {"ok": True, "output": raw_result}
+            if not isinstance(raw_result, dict) or not raw_result:
+                raw_result = {"ok": False, "error": "Handler returned no structured execution receipt.",
+                              "retryable": False, "requires_reconciliation": handler.mutability != MUTABILITY_READ_ONLY}
             else:
-                raw_result = dict(raw_result)
-                raw_result["ok"] = _infer_action_success(raw_result)
+                raw_result = check_receipt(raw_result, mutating=handler.mutability != MUTABILITY_READ_ONLY,
+                                           output_schema=handler.output_schema)
+                if raw_result.get("ok") and action.get("type") == "query_dcc":
+                    from .observation_report import inspection_conflict
+                    conflict = inspection_conflict(_action_args(action), raw_result,
+                                                   context.policy.get("dcc_session_ports") or {})
+                    if conflict:
+                        raw_result.update(ok=False, retryable=False, error=conflict)
         except Exception as exc:
             raw_result = {
                 "ok": False,
                 "error": str(exc),
                 "exception_type": type(exc).__name__,
                 "exception_message": str(exc),
+                "requires_reconciliation": handler.mutability != MUTABILITY_READ_ONLY,
                 "traceback": traceback.format_exc(),
             }
         return self._normalize_action_result(action, handler, raw_result, context=context, retry_count=retry_count)
@@ -1081,8 +1972,18 @@ class ActionExecutionEngine:
         )
         result.validation_results = self._collect_validation_results(action, raw)
         if result.success:
-            result.validation_results.extend(self._validate_expected_outcomes(action, raw, result))
+            # A host may include diagnostic validations and even propose
+            # expectations. Neither can certify the reviewed plan's checks.
+            declared = action.get("expected_outcomes") or (action.get("args") or {}).get("expected_outcomes")
+            for check in self._validate_expected_outcomes(action, raw, result):
+                check["validation_origin"] = "controller" if declared else "host"
+                result.validation_results.append(check)
         result.failure_category = self._classify_failure(raw, result)
+        if (handler.mutability != MUTABILITY_READ_ONLY and result.success
+                and result.failure_category in {FAILURE_VALIDATION, FAILURE_OUTCOME}):
+            # Keep the known failure separate from the decision about replay.
+            # An acknowledged edit with a failed check still requires inspection.
+            raw["requires_reconciliation"] = result.raw_result["requires_reconciliation"] = True
         result.success = bool(result.success and not result.failure_category)
         result.retryable = self._is_retryable(action, raw, result)
         if result.success:
@@ -1096,6 +1997,11 @@ class ActionExecutionEngine:
         else:
             result.execution_status = ACTION_STATUS_FAILED
         result.diagnosis = self._diagnose_failure(raw, result)
+        if raw.get("requires_reconciliation"):
+            result.diagnosis = self._diagnosis_with_detail(
+                "The host may have applied the edit. Inspect the target in the same session before resuming.",
+                result.diagnosis,
+            )
         if not result.success and not result.unresolved_blocker:
             result.unresolved_blocker = result.diagnosis or result.exception_message or "Action did not satisfy its execution contract."
         if not result.success:
@@ -1106,13 +2012,16 @@ class ActionExecutionEngine:
         collected: list[dict[str, Any]] = []
         for item in _as_list(raw.get("validation_results")):
             if isinstance(item, dict):
-                collected.append(dict(item))
+                row = dict(item)
+                if row.get("type") == "outcome":
+                    row["validation_origin"] = "host"
+                collected.append(row)
         validation = raw.get("validation")
         if isinstance(validation, dict):
             collected.append(
                 {
                     "name": "technical_validation",
-                    "passed": bool(validation.get("valid", validation.get("ok", True))),
+                    "passed": _validation_passed(validation),
                     "errors": list(validation.get("errors") or []),
                     "warnings": list(validation.get("warnings") or []),
                 }
@@ -1127,8 +2036,8 @@ class ActionExecutionEngine:
             )
         return collected
 
+    @staticmethod
     def _validate_expected_outcomes(
-        self,
         action: dict[str, Any],
         raw: dict[str, Any],
         supervised: SupervisedActionResult,
@@ -1142,17 +2051,44 @@ class ActionExecutionEngine:
                 contains = expected.get("contains")
                 found, observed = _result_path_state(raw, path) if path else (True, raw)
                 passed = True
-                if "equals" in expected:
-                    passed = found and observed == expected_value
+                if "measure" in expected:
+                    from .observation_report import valid_measurement
+                    passed = found and valid_measurement(action["type"], expected, observed)
+                elif "equals" in expected:
+                    # JSON Booleans are distinct from numbers, including inside arrays and objects.
+                    passed = found and _outcome_equal(observed, expected_value)
+                elif "approx" in expected:
+                    def approximately(actual, wanted):
+                        if isinstance(wanted,list):
+                            return bool(wanted) and isinstance(actual,(list,tuple)) and len(actual) == len(wanted) and all(approximately(a,b) for a,b in zip(actual,wanted))
+                        try:
+                            tolerance = expected.get("tolerance", 1e-6)
+                            if any(type(v) not in (int, float) or not math.isfinite(v)
+                                   for v in (actual, wanted, tolerance)):
+                                return False
+                            return math.isclose(actual, wanted, rel_tol=0, abs_tol=tolerance)
+                        except (TypeError,ValueError,OverflowError):
+                            return False
+                    from tech_connector.game_engine.integration.dcc_operation_service import normalize_inspection_expected
+                    try:
+                        wanted = normalize_inspection_expected(expected["approx"], expected.get("normalize_expected") or "")
+                        passed = found and approximately(observed,wanted)
+                    except (ValueError, TypeError):
+                        passed = False
                 elif contains is not None:
-                    passed = found and str(contains) in _text_from(observed)
+                    if isinstance(observed, dict):
+                        passed = found and isinstance(contains, str) and contains in observed
+                    elif isinstance(observed, (list, tuple)):
+                        passed = found and any(_outcome_equal(item, contains) for item in observed)
+                    else:
+                        passed = found and isinstance(observed, str) and isinstance(contains, str) and contains in observed
                 elif "exists" in expected:
                     passed = found is bool(expected.get("exists"))
                 elif "truthy" in expected:
                     expected_truth = bool(expected.get("truthy"))
                     passed = found and bool(observed) is expected_truth
                 else:
-                    passed = _truthy_result(expected)
+                    passed = False
                 results.append(
                     {
                         "name": str(expected.get("name") or name),
@@ -1169,7 +2105,7 @@ class ActionExecutionEngine:
                     {
                         "name": name,
                         "type": "outcome",
-                        "passed": text.casefold() in haystack.casefold() if text else True,
+                        "passed": bool(text.strip()) and text.strip() == haystack.strip(),
                         "expected": expected,
                         "observed": haystack,
                     }
@@ -1177,10 +2113,12 @@ class ActionExecutionEngine:
         return results
 
     def _classify_failure(self, raw: dict[str, Any], result: SupervisedActionResult) -> str:
+        if raw.get("requires_reconciliation"):
+            return "unverified_mutation"
         if raw.get("requires_confirmation") or raw.get("status") == "confirmation_required":
             return FAILURE_CONFIRMATION
         nested_error_text = _collect_error_text(raw)
-        validation_failures = [item for item in result.validation_results if not bool(item.get("passed", item.get("ok", item.get("valid", True))))]
+        validation_failures = [item for item in result.validation_results if not _validation_passed(item)]
         if validation_failures:
             if any(item.get("type") == "outcome" for item in validation_failures):
                 return FAILURE_OUTCOME
@@ -1254,22 +2192,28 @@ class ActionExecutionEngine:
         return ""
 
     def _is_retryable(self, action: dict[str, Any], raw: dict[str, Any], result: SupervisedActionResult) -> bool:
-        if raw.get("retryable") is not None:
-            return bool(raw.get("retryable"))
-        if result.failure_category in {FAILURE_CONFIRMATION, FAILURE_PERMISSION, FAILURE_NON_RETRYABLE}:
+        if raw.get("requires_reconciliation") or result.failure_category in {
+            FAILURE_CONFIRMATION, FAILURE_PERMISSION, FAILURE_NON_RETRYABLE
+        }:
             return False
+        if raw.get("requires_replan") or raw.get("status") == "cancelled":
+            return False
+        if raw.get("retryable") is not None:
+            return raw.get("retryable") is True
         if bool(action.get("destructive") or action.get("requires_confirmation")) and result.retry_count > 0:
             return False
         return result.failure_category in {FAILURE_EXECUTION, FAILURE_VALIDATION, FAILURE_OUTCOME, FAILURE_ENVIRONMENT, FAILURE_DEPENDENCY}
 
     def _diagnose_failure(self, raw: dict[str, Any], result: SupervisedActionResult) -> str:
         detail = self._failure_detail(raw, result)
+        if raw.get("requires_reconciliation") and result.failure_category == "unverified_mutation":
+            return detail
         if result.failure_category == FAILURE_CONFIRMATION:
             return "User confirmation is required before this action can continue."
         if result.failure_category == FAILURE_OUTCOME:
             failed = [
                 item for item in result.validation_results
-                if not bool(item.get("passed", True))
+                if not _validation_passed(item)
             ]
             names = ", ".join(
                 str(item.get("name")) for item in failed if item.get("name")
@@ -1290,7 +2234,7 @@ class ActionExecutionEngine:
         if result.failure_category == FAILURE_VALIDATION:
             failed = [
                 item for item in result.validation_results
-                if not bool(item.get("passed", item.get("ok", item.get("valid", True))))
+                if not _validation_passed(item)
             ]
             names = ", ".join(
                 str(item.get("name") or "validation") for item in failed
@@ -1320,11 +2264,7 @@ class ActionExecutionEngine:
                 "The action was blocked by a permission or access error.",
                 detail,
             )
-        if result.exception_message:
-            return result.exception_message
-        if result.stderr:
-            return result.stderr
-        return str(raw.get("error") or raw.get("status") or "")
+        return detail or str(raw.get("status") or "")
 
     @staticmethod
     def _failure_detail(raw: dict[str, Any], result: SupervisedActionResult) -> str:
@@ -1335,7 +2275,10 @@ class ActionExecutionEngine:
         :return: Bounded failure detail.
         """
 
+        # Prefer the original failure over an error added by receipt validation.
         candidates = [
+            raw.get("exception_message"),
+            raw.get("stderr"),
             result.exception_message,
             result.stderr,
             _collect_error_text(raw),
@@ -1344,7 +2287,10 @@ class ActionExecutionEngine:
         for candidate in candidates:
             lines = [line.strip() for line in str(candidate or "").splitlines() if line.strip()]
             if lines:
-                return lines[-1][:500]
+                detail = lines[-1]
+                if result.exception_type and result.exception_type.casefold() not in detail.casefold():
+                    detail = f"{result.exception_type}: {detail}"
+                return detail[:500]
         return result.exception_type[:500]
 
     @staticmethod
@@ -1402,7 +2348,7 @@ class ActionExecutionEngine:
             return True
         failed_validations = [
             item for item in result.validation_results
-            if not bool(item.get("passed", item.get("ok", item.get("valid", True))))
+            if not _validation_passed(item)
         ]
         if len(failed_validations) > 1:
             return True
@@ -1419,7 +2365,6 @@ class ActionExecutionEngine:
             "ok": True,
             "summary": f"Escalated repair reasoning to {next_tier}.",
             "model_tier": next_tier,
-            "args": {"execution_model_tier": next_tier},
             "failure_category": result.failure_category,
             "diagnosis": result.diagnosis,
         }
@@ -1427,17 +2372,19 @@ class ActionExecutionEngine:
         if model_escalation and hasattr(model_escalation, "escalate_action"):
             custom = model_escalation.escalate_action(action, result.to_dict(), next_tier, context)
             if isinstance(custom, dict):
+                # A tier label or a self-reported repair is no proof of progress.
+                # Only an accepted delta can change the inputs of the next run.
                 escalation.update(custom)
+                if (custom.get("ok") is not True or not _infer_action_success(custom)
+                        or custom.get("repaired", True) is not True):
+                    escalation.pop("action", None)
+                    escalation.pop("args", None)
+                escalation["model_tier"] = next_tier
         return escalation
 
-    def _apply_repair(self, action: dict[str, Any], repair: dict[str, Any]) -> dict[str, Any]:
-        patched = copy.deepcopy(action)
-        if isinstance(repair.get("action"), dict):
-            patched.update(repair["action"])
-        if isinstance(repair.get("args"), dict):
-            patched.setdefault("args", {})
-            patched["args"].update(repair["args"])
-            patched["input"] = patched["args"]
+    def _apply_repair(self, action: dict[str, Any], repair: dict[str, Any], *, protected=None) -> dict[str, Any]:
+        from .task_graph import merge_repair
+        patched = merge_repair(action, repair, protected=protected)
         if repair.get("model_tier"):
             patched["execution_model_tier"] = str(repair["model_tier"])
         return patched
@@ -1464,31 +2411,9 @@ class ActionExecutionEngine:
         return (self._executions.get(execution_id) or {}).get("report") or {}
 
     def _dependency_order(self, graph: dict[str, Any]) -> dict[str, Any]:
-        actions = graph.get("actions") or []
-        ids = {a["id"] for a in actions}
-        incoming = {a["id"]: set(a.get("depends_on") or []) for a in actions}
-        outgoing = {a["id"]: [] for a in actions}
-        errors = []
-        for action_id, deps in incoming.items():
-            for dep in list(deps):
-                if dep not in ids:
-                    errors.append(f"{action_id}: missing dependency {dep!r}")
-                else:
-                    outgoing[dep].append(action_id)
-        if errors:
-            return {"valid": False, "errors": errors, "order": []}
-        queue = [a["id"] for a in actions if not incoming[a["id"]]]
-        order = []
-        while queue:
-            current = queue.pop(0)
-            order.append(current)
-            for child in outgoing[current]:
-                incoming[child].discard(current)
-                if not incoming[child]:
-                    queue.append(child)
-        if len(order) != len(actions):
-            return {"valid": False, "errors": ["Action dependency graph contains a cycle."], "order": order}
-        return {"valid": True, "errors": [], "order": order}
+        from .task_graph import TaskGraph
+        tasks = TaskGraph(graph.get("actions") or [])
+        return {"valid": not tasks.errors, "errors": tasks.errors, "order": tasks.order}
 
     def _overall_status(self, statuses: dict[str, dict[str, Any]], actions: list[dict[str, Any]], context: ExecutionContext) -> str:
         if context.cancellation_token.cancelled:
@@ -1498,7 +2423,8 @@ class ActionExecutionEngine:
         failed_statuses = {"failed", ACTION_STATUS_FAILED, ACTION_STATUS_BLOCKED, ACTION_STATUS_AWAITING_CONFIRMATION, ACTION_STATUS_ROLLED_BACK}
         if any(v.get("status") in failed_statuses for v in statuses.values()):
             return "partial_failure" if any(v.get("status") == "completed" for v in statuses.values()) else "failed"
-        return "completed" if len(statuses) == len(actions) else "partial"
+        return ("completed" if len(statuses) == len(actions) and all(
+            v.get("status") in {"completed", ACTION_STATUS_SUCCEEDED} for v in statuses.values()) else "partial")
 
     def _final_report(
         self,
@@ -1518,7 +2444,92 @@ class ActionExecutionEngine:
         for item in statuses.values():
             key = item.get("status", "unknown")
             counts[key] = counts.get(key, 0) + 1
+        from tech_connector.services.diagnostic_service import log_ui_event
+        from .execution_progress import execution_progress, outcome_summary
+        from .execution_acceptance import acceptance
+        from .execution_diagnostics import capture_event, capturing
+        observations, discrepancies, progress = {}, {}, {}
+        try:
+            progress = execution_progress(graph, results, statuses)
+            outcome = outcome_summary(graph, status, progress, observed_states=validation.get("observed_states"))
+            outcome["request_evidence"] = validation.get("request_evidence","operation_checks_only")
+            if constraints := graph.get("_request_checks"):
+                outcome["request_scope"] = {
+                    "assignments":sum(len(row["expected"]) for row in constraints),
+                    "protected":sum(len(row["preserve"]) + len(row.get("protected_paths",())) for row in constraints),
+                    "assignment_only":any(row.get("assignment_scope") for row in constraints),
+                }
+                if outcome["state"]=="checks_passed" and outcome["request_evidence"]=="constraints_observed":
+                    scope = outcome["request_scope"]
+                    if scope["assignment_only"]:
+                        outcome["summary"] = (f"Verified {scope['assignments']} requested assignment(s) "
+                                              f"and {scope['protected']} preservation check(s).")
+                    else:
+                        outcome["summary"] = "The inspected constraints passed. Other parts of the request may still need verification."
+            if outcome["request_evidence"] == "discrepancy":
+                outcome.update(state="reconciliation_required",summary=validation["errors"][0])
+            if status == "completed" and statuses:
+                observations = observed_fields(graph, results, statuses)
+            if status in ("failed", "partial_failure"):
+                discrepancies = field_discrepancies(graph, results, statuses)
+            continuation = _continuation_evidence(execution_id, graph, results, statuses, progress)
+            if outcome["request_evidence"] == "discrepancy":
+                continuation["requires_reconciliation"] = True
+        except Exception as exc:
+            # Never lose already dispatched receipts or invite another write
+            # because a reader returned a malformed evidence envelope.
+            uncertain = any(a.get("requires_approval") and a.get("id") in results
+                            for a in graph.get("actions") or [])
+            continuation = {"execution_id": execution_id, "requires_reconciliation": uncertain}
+            outcome = {"state": "reconciliation_required" if uncertain else "unverified",
+                       "summary": "Evidence could not be evaluated. Inspect recorded results before retrying.",
+                       "evidence_error": type(exc).__name__}
+        if capturing():
+            capture_event("graph", execution_id=execution_id, status=status, outcome=outcome["state"],
+                          payload={"actions": graph.get("actions") or [],
+                                   "request_checks": graph.get("_request_checks") or [],
+                                   "receipts": {key: row.get("raw_result") for key, row in results.items()},
+                                   "errors": validation.get("errors") or [],
+                                   "progress": progress, "outcome": outcome})
+        trace = []
+        for action in graph.get("actions") or []:
+            args = _action_args(action)
+            args = args if isinstance(args, dict) else {}
+            result = results.get(action["id"], {})
+            raw = result.get("raw_result") or {}
+            checks = controller_outcomes(result)
+            if capturing():
+                capture_event("step_result", execution_id=execution_id, action_id=action["id"],
+                              elapsed_ms=result.get("elapsed_ms"), retries=result.get("retry_count", 0),
+                              status=statuses.get(action["id"], {}).get("status", "not_run"),
+                              payload={"checks":checks, "reconciliation":result.get("reconciliation")})
+            trace.append({
+                "id": action["id"], "type": action["type"], "host": args.get("host") or args.get("server"),
+                "operation": args.get("operation") or args.get("tool"),
+                "status": statuses.get(action["id"], {}).get("status", "not_run"),
+                "failure_category": result.get("failure_category") or raw.get("failure_category"),
+                "requires_reconciliation": bool(raw.get("requires_reconciliation")),
+                "request_id": raw.get("request_id"), "elapsed_ms": result.get("elapsed_ms"),
+                "checks_passed": sum(row.get("passed") is True for row in checks),
+                "checks_total": len(checks), "retries": result.get("retry_count", 0),
+                "reconciliation_action": (result.get("reconciliation") or {}).get("inspection_action"),
+            })
+        log_ui_event("execution_validation", execution_id=execution_id, plan_id=plan_id,
+                     status=status, outcome=outcome["state"], validation_errors=len(validation.get("errors") or []),
+                     binding_failures=[{k: row[k] for k in ("action_id", "category", "next_action")}
+                                       for row in validation.get("binding_failures", [])[:20]],
+                     action_count=len(trace), actions=trace[:80])
         return {
+            "observer_errors": self._executions.get(execution_id, {}).get("observer_errors", []),
+            "action_trace": trace,
+            "acceptance": acceptance({"status": status, "outcome": outcome, "validation": validation,
+                                      "continuation": continuation, "discrepancies": discrepancies},
+                                     preview=status == "dry_run"),
+            "outcome": outcome,
+            "task_progress": progress,
+            "observations": observations,
+            "discrepancies": discrepancies,
+            "continuation": continuation,
             "execution_id": execution_id,
             "plan_id": plan_id,
             "status": status,
@@ -1741,11 +2752,72 @@ def default_action_handler_registry() -> ActionHandlerRegistry:
     return registry
 
 
+def _search_scoped_files(args, context, query, roots):
+    """Resolve the entire reviewed set before reading any source. Never widen a failed lookup."""
+    from tech_connector.services.prompt.context_candidates import (
+        _project_evidence_path, _read_project_source, _relevant_evidence,
+    )
+
+    scope = args.get("scope")
+    single, many = args.get("target_file"), args.get("target_files")
+    if scope in ("active", "active_file", "current_file") and not single:
+        single = context.active_file
+    if scope == "selected_files" or many is not None:
+        if (single or scope == "exact_file" or not isinstance(many, (tuple, list)) or not many):
+            return {"ok": False, "error": "The selected file list is missing or ambiguous."}
+        targets = list(many)
+    else:
+        targets = [single]
+    paths = []
+    for name in targets:
+        path = _project_evidence_path(name, roots) if isinstance(name, str) and name.strip() else None
+        if not path or path in paths:
+            return {"ok": False, "error": "Each selected file must resolve uniquely inside this project."}
+        paths.append(path)
+    editor = context.service("active_editor") or {}
+    active = _project_evidence_path(editor.get("path"), roots)
+    sections = []
+    coverage = []
+    for path in paths:
+        use_editor = path == active and "buffer_text" in editor
+        try:
+            if use_editor:
+                if editor.get("buffer_truncated"):
+                    return {"ok": False, "error": "The selected editor snapshot is incomplete."}
+                source = editor["buffer_text"]
+            else:
+                source = _read_project_source(path)
+                if not source and path.stat().st_size:
+                    return {"ok": False, "error": f"Cannot inspect the complete text of {path.name}."}
+            if not isinstance(source, str):
+                raise ValueError("Invalid text snapshot")
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": f"Cannot inspect {path.name} ({type(exc).__name__})."}
+        text, extent = _relevant_evidence(source, query, cursor=editor.get("cursor_line") if use_editor else None)
+        coverage.append({"path": str(path), "source": "editor" if use_editor else "disk", **extent})
+        sections.append(f"File: {path}\n{text}")
+    evidence = "\n\n".join(sections)
+    return {"ok": True, "query": query, "evidence": evidence, "answer": evidence,
+            "files": coverage, "truncated": any(item["truncated"] for item in coverage)}
+
+
 def _handle_search_project(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
     from tech_connector.services.project_search_service import gather_project_search_context, build_deterministic_project_search_answer
     args = _action_args(action)
     query = str(args.get("query") or "")
-    evidence = gather_project_search_context(query, active_path=context.active_file, limit=int(args.get("limit") or 80))
+    # An explicit project is a boundary even when the service also indexes other projects.
+    roots = list(context.project_roots or ())
+    if context.project_root and context.project_root not in roots:
+        roots.insert(0, context.project_root)
+    if not roots:
+        roots = context.roots()
+    if (args.get("scope") in ("exact_file", "selected_files", "active", "active_file", "current_file")
+            or args.get("target_file") or args.get("target_files") is not None):
+        return _search_scoped_files(args, context, query, roots)
+    evidence = gather_project_search_context(
+        query, active_path=context.active_file, limit=int(args.get("limit") or 80),
+        requested_project_roots=roots or None,
+    )
     return {"ok": True, "query": query, "evidence": evidence, "answer": build_deterministic_project_search_answer(query, context.active_file, evidence)}
 
 
@@ -1754,6 +2826,8 @@ def _handle_open_file(action: dict[str, Any], context: ExecutionContext) -> dict
     path = args.get("path") or args.get("query")
     if context.dry_run:
         return {"ok": True, "dry_run": True, "path": path}
+    if context.window is None and context.policy.get("defer_editor_navigation"):
+        return {"ok":True,"path":str(path),"ui_action":{"type":"open_file","path":str(path),"line":1}}
     if context.window and hasattr(context.window, "open_code_file"):
         context.window.open_code_file(str(path))
         return {"ok": True, "path": str(path)}
@@ -1772,6 +2846,8 @@ def _handle_open_symbol(action: dict[str, Any], context: ExecutionContext) -> di
     line = int(symbol.get("lineno") or symbol.get("start_line") or 1)
     if context.dry_run:
         return {"ok": True, "dry_run": True, "path": path, "line": line, "symbol": symbol}
+    if context.window is None and context.policy.get("defer_editor_navigation"):
+        return {"ok":True,"path":path,"line":line,"symbol":symbol,"ui_action":{"type":"open_file","path":path,"line":line}}
     if context.window and hasattr(context.window, "_open_or_focus_file_at_line"):
         context.window._open_or_focus_file_at_line(path, line)
         return {"ok": True, "path": path, "line": line, "symbol": symbol}
@@ -2091,12 +3167,27 @@ def _register_ingested_repository(
 def _handle_resolve_dcc_capability(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
     args = _action_args(action)
     request = args.get("request") or args.get("query") or ""
+    host = str(args.get("host") or context.current_dcc_host or "").strip().casefold()
+    if host:
+        from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+        result = HostMcpFacade(host).resolve_api_request(str(request))
+        return {
+            "ok": result.get("ok") is True,
+            "status": "resolved" if result.get("ok") is True else "unresolved",
+            "host": host,
+            "result": result,
+            "requires_replan": True,
+            "next_tool": f"{host.replace('3dsmax', 'max').replace('_', '')}_api_gateway",
+        }
     service = context.service("project_intelligence")
     if service and hasattr(service, "resolve_unreal_capability"):
         result = service.resolve_unreal_capability(request)
-        return {"ok": bool(result), "result": result}
-    from tech_connector.services.unreal.capability_graph_service import resolve_unreal_capability
-    return {"ok": True, "result": resolve_unreal_capability(str(request), context.project_root or ".")}
+    else:
+        from tech_connector.services.unreal.capability_graph_service import resolve_unreal_capability
+        result = resolve_unreal_capability(str(request), context.project_root or ".")
+    resolved = isinstance(result, dict) and bool(result.get("resolution")) and result.get("success") is not False
+    return {"ok": resolved, "status": "resolved" if resolved else "unresolved", "result": result}
 
 
 def _handle_validate_dcc_call(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
@@ -2110,6 +3201,118 @@ def _handle_validate_dcc_call(action: dict[str, Any], context: ExecutionContext)
     from tech_connector.services.unreal.capability_graph_service import validate_unreal_graph_call
     result = validate_unreal_graph_call(str(name), payload, context.project_root or ".")
     return {"ok": bool(result.get("valid")), "result": result}
+
+
+def _dcc_plan(plan, default_host=""):
+    """Resolve aliases once so all reviewers, inspections and writers see the same target."""
+    from .task_graph import same_value
+
+    graph = normalize_action_graph(plan)
+    originals = plan.get("actions") or [] if isinstance(plan, dict) else plan.actions
+    for original, action in zip(originals, graph["actions"]):
+        if action["type"] not in {"execute_dcc", "query_dcc"}:
+            continue
+        args = action["args"]
+        if not isinstance(args, dict):
+            raise ValueError(f"{action['id']}: DCC arguments must be an object.")
+        if isinstance(original, dict):
+            for alias in ("args", "input", "payload", "arguments"):
+                if original.get(alias) is not None and not same_value(original[alias], args):
+                    raise ValueError(f"{action['id']}: conflicting DCC argument envelopes.")
+        normalized = _dcc_inputs(args, default_host)
+        for alias in ("arguments", "payload"):
+            action.pop(alias, None)
+        action["args"] = action["input"] = normalized
+    return graph
+
+
+def _dcc_inputs(args, default_host):
+    from .task_graph import same_value
+
+    contract = args.get("operation_contract") or {}
+    if not isinstance(contract, dict):
+        raise ValueError("DCC operation contract must be an object.")
+    execution = args.get("execution_context") or contract.get("execution_context") or {}
+    if not isinstance(execution, dict):
+        raise ValueError("DCC execution context must be an object.")
+    host = str(args.get("host") or execution.get("host") or contract.get("execution_host")
+               or contract.get("host") or default_host).strip().lower()
+    operation = str(args.get("operation") or args.get("target_identifier") or contract.get("capability")
+                    or contract.get("operation") or "").strip()
+    params = args.get("params", args.get("payload", {}))
+    if not isinstance(params, dict):
+        raise ValueError("DCC parameters must be an object.")
+    if "payload" in args and not same_value(params, args["payload"]):
+        raise ValueError("Conflicting DCC params and payload.")
+    params = dict(params)
+    if args.get("code") is not None:
+        if "code" in params and not same_value(params["code"], args["code"]):
+            raise ValueError("Conflicting DCC script inputs.")
+        params["code"] = args["code"]
+    if not operation and params.get("code") and host in {"maya", "blender", "houdini"}:
+        operation = "script.run"
+    resolved = dict(args, host=host, operation=operation)
+    if params or "payload" in args or "params" in args:
+        resolved["params"] = params
+    resolved.pop("payload", None)
+    resolved.pop("code", None)
+    return resolved
+
+
+def _bind_dcc_action(action, default_host="", *, force_query=False, dispatch=False):
+    """Resolve the same host, callable and argument contract for review and dispatch."""
+    from tech_connector.game_engine.integration.dcc_operation_service import (
+        registered_dcc_operation, validate_dcc_operation_arguments,
+    )
+
+    args = _action_args(action)
+    if not isinstance(args, dict):
+        return "", "", "", {}, None, ["DCC arguments must be an object."]
+    try:
+        args = _dcc_inputs(args, default_host)
+    except ValueError as exc:
+        return args.get("host"), args.get("operation"), "", {}, None, [str(exc)]
+    contract = args.get("operation_contract") or {}
+    host, operation = args["host"], args["operation"]
+    requested = str(args.get("callable") or args.get("callable_name") or contract.get("callable") or "").strip()
+    params = args.get("params", {})
+    registered = registered_dcc_operation(host, operation)
+    query = force_query or action.get("type") == "query_dcc" or str(args.get("operation_mode") or "").lower() == "query"
+    if registered is None and host and operation and requested and contract:
+        from tech_connector.game_engine.integration.operation_contract_service import operation_contracts
+        # Compiled pipelines can reference additional host-specific registered adapters.
+        bound = next((row for row in operation_contracts(host=host)
+                      if row.operation == operation and row.callable == requested and row.executable), None)
+        if bound:
+            findings = [f"Missing required parameter: {key}" for key in bound.required if key not in params]
+            findings += [f"Unexpected parameter: {key}" for key in params.keys() - set(bound.required) - set(bound.optional)]
+            if query and bound.mutates_project:
+                findings.append("A read-only action cannot execute a mutating operation.")
+            return host, operation, requested, params, bound, findings
+    findings = validate_dcc_operation_arguments(
+        host, operation, params, explicit_target=action.get("source") == "canonical_prompt_plan",
+        allow_result_references=not dispatch,
+    )
+    if registered and requested and requested != registered.function:
+        findings.append(f"The requested callable does not match {host}:{operation}.")
+    if query and (operation == "native_api.transaction" or registered and registered.mutates_project):
+        findings.append("A read-only action cannot execute a mutating operation.")
+    return host, operation, requested, params, registered, findings
+
+
+def _synchronous_dcc_receipt(host, operation, value, *, verified=True, mutating=True, **metadata):
+    """Use one completion contract for synchronous dispatches we control.
+
+    Do not infer completion for MCP, pending work or other external receipts.
+    Outcome checks on the returned value are still performed by the controller.
+    """
+    from .execution_contracts import result_problem
+    problem = result_problem(value, mutating=mutating)
+    if verified is not True or value is None or (mutating and (value is False or value == {})):
+        problem = problem or "No confirmed result for the dispatched operation."
+    return {"ok": not problem, "status": "failed" if problem else "completed",
+            **({"error":problem, "requires_reconciliation":mutating} if problem else {}),
+            "host": host, "operation": operation, "result": value, **metadata}
 
 
 def _handle_execute_dcc(
@@ -2132,19 +3335,41 @@ def _handle_execute_dcc(
     from tech_connector.game_engine.integration.dcc_execution_service import build_dcc_execution_request, default_dcc_execution_adapters
 
     args = _action_args(action)
+    host, operation, callable_name, params, binding, parameter_errors = _bind_dcc_action(
+        action, context.current_dcc_host, force_query=force_query, dispatch=True,
+    )
+    if parameter_errors:
+        if host and operation and binding is None and operation != "native_api.transaction":
+            from tech_connector.game_engine.integration.dcc_operation_service import (
+                build_dcc_capability_gap_plan, registered_dcc_operation,
+            )
+            if registered_dcc_operation(host, operation) is None:
+                gap = build_dcc_capability_gap_plan(
+                    host, operation, original_request=str(context.policy.get("original_prompt") or ""),
+                )
+                return {"ok": False, "status": "capability_gap", "error": gap["block_reason"],
+                        "capability_gap": gap, "validation_findings": parameter_errors, "requires_replan": True}
+        return {"ok": False, "status": "validation_failed", "retryable": False, "error": "; ".join(parameter_errors)}
     operation_contract = dict(args.get("operation_contract") or {})
     execution_context = dict(args.get("execution_context") or operation_contract.get("execution_context") or {})
-    host = str(args.get("host") or execution_context.get("host") or operation_contract.get("execution_host") or context.current_dcc_host or "").strip()
-    operation = str(args.get("operation") or args.get("target_identifier") or operation_contract.get("capability") or "").strip()
-    callable_name = str(args.get("callable") or args.get("callable_name") or "").strip()
-    params = dict(args.get("params") or args.get("payload") or {})
-    if args.get("code") is not None:
-        params["code"] = args.get("code")
-    if not operation and params.get("code") and host in {"maya", "blender", "houdini"}:
-        operation = "script.run"
     query_only = force_query or str(args.get("operation_mode") or "").lower() == "query"
+    if binding is not None:
+        operation_contract["mutates_project"] = binding.mutates_project
 
-    settings = getattr(context.app_service, "settings", {}) if context.app_service is not None else {}
+    settings = (getattr(context.app_service, "settings", {}) if context.app_service is not None
+                else context.policy.get("settings") or {})
+    if host == "tech_connector" and operation.startswith("editor."):
+        return _dispatch_editor_operation(
+            context, host, operation, params,
+            query_only=query_only,
+            receipt_for=_synchronous_dcc_receipt,
+        )
+    if operation == "native_api.transaction":
+        return _dispatch_native_transaction(
+            context, args, host, params,
+            query_only=query_only,
+            settings=settings,
+        )
     try:
         from tech_connector.services.dcc_transport_service import (
             dcc_transport_preference,
@@ -2157,170 +3382,37 @@ def _handle_execute_dcc(
         external_mcp_providers = None
 
     if transport_preference.startswith("mcp:"):
-        if not query_only and not context.approved:
-            return {
-                "ok": False,
-                "status": "approval_required",
-                "error": f"Approval is required before external MCP `{transport_preference[4:]}` mutates {host}.",
-            }
-        server_name = transport_preference[4:]
-        providers = external_mcp_providers(settings, host) if callable(external_mcp_providers) else []
-        provider = next((item for item in providers if item.get("server") == server_name), None)
-        if provider is None:
-            return {
-                "ok": False,
-                "status": "provider_unavailable",
-                "error": f"Selected external MCP server `{server_name}` is no longer configured for {host}.",
-            }
-        from tech_connector.services.native_mcp_client_service import NativeMcpClientService
-
-        client = NativeMcpClientService(provider["config"])
-        listing = client.list_tools(server_name, timeout=float(args.get("timeout") or 15.0))
-        if not listing.get("ok"):
-            return {
-                "ok": False,
-                "status": "provider_unavailable",
-                "provider": server_name,
-                "error": listing.get("error") or "The selected external MCP server did not answer.",
-            }
-
-        def normalized_tool_name(value: object) -> str:
-            return re.sub(r"[^a-z0-9]+", "_", str(value or "").casefold()).strip("_")
-
-        candidates = [operation, callable_name, operation.rsplit(".", 1)[-1], callable_name.rsplit(".", 1)[-1]]
-        wanted = {normalized_tool_name(value) for value in candidates if value}
-        external_tools = [dict(tool) for tool in listing.get("tools", [])]
-        from tech_connector.services.dcc_mcp_composite_inventory_service import (
-            composite_mcp_tool_descriptors,
-            execute_composite_mcp_tool,
+        return _dispatch_external_mcp(
+            context, args, host, operation, callable_name, params,
+            query_only=query_only,
+            settings=settings,
+            transport_preference=transport_preference,
+            external_mcp_providers=external_mcp_providers,
         )
 
-        available_tools = external_tools + composite_mcp_tool_descriptors(host)
-        matched_descriptor = next(
-            (
-                tool
-                for tool in available_tools
-                if normalized_tool_name(tool.get("name")) in wanted
-            ),
-            None,
+    from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+    registered = dcc_operation_registry(host).get(operation)
+    if registered is not None:
+        if query_only and registered.mutates_project:
+            return {"ok":False,"error":"A mutating DCC operation cannot run through the read-only query action."}
+    # Callable identity is evidence for binding, never a transport selector.
+    pipeline_route = bool(args.get("operation_contract")) or host in (context.policy.get("dcc_session_ports") or {})
+    if registered is not None and (pipeline_route or context.window is None or registered.function.startswith("bridge.")
+                                   or (host == "desktop" and operation == "window.inspect")):
+        pipeline_route = True
+        callable_name = registered.function
+        operation_contract = {**operation_contract, "mutates_project":bool(registered.mutates_project)}
+        params = {**dict(registered.optional), **params}
+        if context.dry_run:
+            return {"ok":True,"status":"preview","host":host,"operation":operation,"params":params,"mutations_executed":False}
+    if pipeline_route and operation_contract and callable_name and not context.dry_run:
+        return _dispatch_pipeline_operation(
+            context, action, host, operation, callable_name, params,
+            query_only=query_only,
+            operation_contract=operation_contract,
+            receipt_for=_synchronous_dcc_receipt,
+            output_path=temp_output_path,
         )
-        matched = str((matched_descriptor or {}).get("name") or "")
-        if not matched:
-            return {
-                "ok": False,
-                "status": "capability_gap",
-                "provider": server_name,
-                "error": (
-                    f"Selected MCP `{server_name}` does not expose an exact tool for "
-                    f"`{operation or callable_name}`. Switch this host to Auto/Bridge or choose an MCP-native tool."
-                ),
-            }
-        if str((matched_descriptor or {}).get("source") or "") == "tech_connector_overlay":
-            annotations = dict((matched_descriptor or {}).get("annotations") or {})
-            read_only = bool(annotations.get("readOnlyHint") or annotations.get("read_only_hint"))
-            if query_only and not read_only:
-                return {
-                    "ok": False,
-                    "status": "approval_required",
-                    "provider": server_name,
-                    "tool": matched,
-                    "error": "The selected composite MCP tool is not read-only.",
-                }
-            payload = execute_composite_mcp_tool(
-                host,
-                matched,
-                params,
-                approved=bool(context.approved),
-            )
-            result = {
-                "ok": bool(payload.get("ok", True)),
-                "status": "completed" if payload.get("ok", True) else "failed",
-                "tool": matched,
-                "structured_content": payload,
-                "read_only": read_only,
-                "source": "tech_connector_overlay",
-            }
-        else:
-            result = client.call_tool(
-                server_name,
-                matched,
-                params,
-                timeout=float(args.get("timeout") or 30.0),
-                require_read_only=query_only,
-            )
-        result.setdefault("provider", server_name)
-        result.setdefault("transport", "mcp")
-        result.setdefault("host", host)
-        return result
-
-    if operation_contract and callable_name and not context.dry_run:
-        mutates_project = bool(operation_contract.get("mutates_project", action.get("requires_approval")))
-        if mutates_project and not query_only and not context.approved:
-            return {
-                "ok": False,
-                "status": "approval_required",
-                "error": f"Approval is required before `{host}:{operation}` mutates the host project.",
-            }
-
-        def resolve_runtime_values(value: Any) -> Any:
-            if isinstance(value, dict):
-                return {key: resolve_runtime_values(item) for key, item in value.items()}
-            if isinstance(value, list):
-                return [resolve_runtime_values(item) for item in value]
-            if isinstance(value, str) and "${pipeline_workspace}" in value:
-                configured = str(context.policy.get("pipeline_workspace") or "").strip()
-                workspace = Path(configured) if configured else temp_output_path(
-                    "artifacts", subdir="dcc_pipelines"
-                ).parent
-                workspace.mkdir(parents=True, exist_ok=True)
-                return value.replace("${pipeline_workspace}", str(workspace).replace("\\", "/"))
-            return value
-
-        from tech_connector.game_engine.integration.pipeline_operation_runtime_service import (
-            execute_pipeline_operation,
-        )
-
-        session_ports = dict(
-            context.policy.get("dcc_session_ports")
-            or context.service("dcc_session_ports", {})
-            or {}
-        )
-        session_port = session_ports.get(host)
-        retry_attempts = max(0, int(context.policy.get("dcc_retry_attempts", 1)))
-        try:
-            result = execute_pipeline_operation(
-                host,
-                operation,
-                callable_name,
-                resolve_runtime_values(params),
-                session_port=int(session_port) if session_port not in (None, "") else None,
-                timeout_seconds=float(context.policy.get(
-                    "dcc_timeout_seconds",
-                    300.0 if host == "maya" and operation == "animation.fbx_to_engine" else 120.0,
-                )),
-                cancel_token=context.cancellation_token,
-                telemetry_sink=context.service("_pipeline_event_publisher"),
-                retry_attempts=retry_attempts,
-                retry_safe=not mutates_project,
-                execution_id=str(context.policy.get("execution_id") or ""),
-            )
-        except Exception as exc:
-            return {
-                "ok": False,
-                "status": "failed",
-                "error": str(exc),
-                "host": host,
-                "operation": operation,
-                "session_port": session_port,
-            }
-        return {
-            "ok": True,
-            "status": "completed",
-            "host": host,
-            "operation": operation,
-            "session_port": session_port,
-            "result": result,
-        }
 
     route_decision = {
         "route": "dcc_query" if query_only else "dcc_execute",
@@ -2383,8 +3475,20 @@ def _handle_execute_dcc(
     else:
         dispatch_result = adapter.execute(request, request_context)
     result_data = dispatch_result.to_dict()
+    if registered and dispatch_result.status in {"success", "completed", "ok"}:
+        # The UI adapter wraps the native response. Canonical result paths
+        # address the same native fields when running through a window.
+        body = dispatch_result.raw_result
+        if body is None and not registered.mutates_project:
+            body = dispatch_result.structured_data
+        return _synchronous_dcc_receipt(host, operation, body,
+            verified=dispatch_result.structured_data.get("ok", True),
+            mutating=registered.mutates_project, request=request.to_dict(), dispatch_result=result_data)
     return {
-        "ok": dispatch_result.status in {"success", "completed", "ok", "preview", "confirmation_required"},
+        "requires_reconciliation": bool(not query_only and not context.dry_run and
+            dispatch_result.status not in {"success", "completed", "ok", "confirmation_required",
+                                           "missing_slots", "blocked", "preview", "preview_only"}),
+        "ok": dispatch_result.status in {"success", "completed", "ok"},
         "status": dispatch_result.status,
         "request": request.to_dict(),
         "result": result_data,
@@ -2399,36 +3503,56 @@ def _handle_execute_dcc_capability(action: dict[str, Any], context: ExecutionCon
     service = context.service("project_intelligence")
     if service and hasattr(service, "execute_unreal_capability"):
         result = service.execute_unreal_capability(request, payload, dry_run=context.dry_run)
-        return {"ok": bool(result), "result": result}
-    from tech_connector.services.unreal.capability_graph_service import execute_unreal_capability
-    result = execute_unreal_capability(str(request), payload, context.project_root or ".", dry_run=context.dry_run)
-    return {"ok": bool(result.get("success")), "result": result}
+    else:
+        from tech_connector.services.unreal.capability_graph_service import execute_unreal_capability
+        result = execute_unreal_capability(str(request), payload, context.project_root or ".", dry_run=context.dry_run)
+    success = isinstance(result, dict) and result.get("success") is True
+    return {"ok": success, "result": result}
+
+
+def _reviewed_script_errors(action):
+    from tech_connector.game_engine.integration.dcc_operation_service import validate_dcc_operation_arguments
+    args = _action_args(action)
+    if not isinstance(args, dict):
+        return ["Script inputs must be an object."]
+    timeout = args.get("timeout", 30)
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        return ["A positive finite timeout is required."]
+    return validate_dcc_operation_arguments("unreal", "script.run",
+        {k:v for k,v in args.items() if k != "timeout"}, allow_result_references=False)
 
 
 def _handle_execute_unreal_python(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
+    from .execution_contracts import check_receipt
     args = _action_args(action)
-    code = args.get("code") or ""
+    errors = _reviewed_script_errors(action)
+    if errors:
+        return {"ok":False, "status":"validation_failed", "error":" ".join(errors)}
     if context.dry_run:
-        return {"ok": True, "dry_run": True, "code_preview": str(code)[:500]}
+        return {"ok": True, "dry_run": True, "code_preview": args["code"][:500]}
     bridge = context.service("unreal_bridge")
-    if bridge and hasattr(bridge, "execute_python"):
-        response = bridge.execute_python(str(code), timeout=float(args.get("timeout") or 30.0))
-        if isinstance(response, dict):
-            return {
-                "ok": bool(response.get("ok")),
-                "output": response.get("data") if response.get("ok") else response.get("error"),
-                "response": response,
-            }
-        if isinstance(response, tuple) and len(response) >= 2:
-            ok, output = response[0], response[1]
-            return {"ok": bool(ok), "output": output}
-        return {"ok": bool(response), "output": response}
-    return {"ok": False, "error": "No Unreal bridge adapter is available."}
+    if not bridge or not hasattr(bridge, "execute_python"):
+        return {"ok": False, "error": "No Unreal bridge adapter is available."}
+    response = bridge.execute_python(args["code"], timeout=float(args.get("timeout", 30)))
+    if isinstance(response, dict):
+        envelope = dict(response)
+        if "data" in response:
+            envelope.setdefault("result", response["data"])
+    elif isinstance(response, tuple) and len(response) == 2:
+        envelope = {"ok":response[0], "result":response[1]}
+    else:
+        envelope = {"ok":response is True}
+    receipt = check_receipt(envelope, mutating=True)
+    if receipt["ok"] is not True:
+        receipt.update(requires_reconciliation=True, retryable=False)
+    receipt["output"] = receipt.get("output", receipt.get("result", receipt.get("error")))
+    receipt["response"] = response
+    return receipt
 
 
 def _mcp_config_path(action: dict[str, Any], context: ExecutionContext) -> str:
     args = _action_args(action)
-    explicit = str(args.get("config") or "").strip()
+    explicit = str(context.policy.get("mcp_config_path") or args.get("config") or "").strip()
     if explicit:
         return explicit
     settings = getattr(context.app_service, "settings", {}) if context.app_service is not None else {}
@@ -2518,7 +3642,7 @@ def _handle_download_or_ingest_asset(action: dict[str, Any], context: ExecutionC
         return {"ok": False, "error": "No candidate selected or empty candidate list."}
     candidate = candidates[idx]
     cache_root = args.get("cache_root") or str(temp_output_path("assets", subdir="asset_cache"))
-    approved = bool(args.get("approved") or context.approved)
+    approved = context.approved is True
     target_host = args.get("target_host") or ""
     destination = args.get("destination") or ""
     return download_asset_candidate(

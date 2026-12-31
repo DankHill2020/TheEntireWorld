@@ -25,9 +25,16 @@ class HeightField:
     heights: tuple[float, ...]
     origin: Vec3 = (0.0, 0.0, 0.0)
     attributes: dict[str, tuple[float, ...]] = field(default_factory=dict)
+    cell_size_z: float | None = None
+
+    @property
+    def spacing_z(self) -> float:
+        return self.cell_size if self.cell_size_z is None else self.cell_size_z
 
     def __post_init__(self) -> None:
-        if self.width < 2 or self.depth < 2 or self.cell_size <= 0.0:
+        if self.width < 2 or self.depth < 2 or any(
+            not math.isfinite(step) or step <= 0.0 for step in (self.cell_size, self.spacing_z)
+        ):
             raise ValueError("Heightfields require at least 2x2 samples and a positive cell size.")
         if len(self.heights) != self.width * self.depth:
             raise ValueError("Heightfield sample count does not match width and depth.")
@@ -36,7 +43,10 @@ class HeightField:
                 raise ValueError(f"Heightfield attribute {name} has an invalid sample count.")
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        result = asdict(self)
+        if self.cell_size_z is None:
+            result.pop("cell_size_z")
+        return result
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "HeightField":
@@ -44,6 +54,7 @@ class HeightField:
             width=int(data["width"]),
             depth=int(data["depth"]),
             cell_size=float(data["cell_size"]),
+            cell_size_z=float(data["cell_size_z"]) if data.get("cell_size_z") is not None else None,
             heights=tuple(float(value) for value in data["heights"]),
             origin=tuple(float(value) for value in data.get("origin", (0, 0, 0)))[:3],
             attributes={
@@ -54,7 +65,7 @@ class HeightField:
 
     def _sample_values(self, values: tuple[float, ...], x: float, z: float) -> float:
         local_x = (x - self.origin[0]) / self.cell_size
-        local_z = (z - self.origin[2]) / self.cell_size
+        local_z = (z - self.origin[2]) / self.spacing_z
         local_x = max(0.0, min(self.width - 1.0, local_x))
         local_z = max(0.0, min(self.depth - 1.0, local_z))
         x0, z0 = int(math.floor(local_x)), int(math.floor(local_z))
@@ -68,6 +79,27 @@ class HeightField:
         high = at(x0, z1) * (1.0 - tx) + at(x1, z1) * tx
         return low * (1.0 - tz) + high * tz
 
+    def resample(self, width: int, depth: int) -> "HeightField":
+        """Resample the entire field, preserving its origin and both endpoints on each axis."""
+        if width < 2 or depth < 2:
+            raise ValueError("Resampling requires at least two samples on each axis.")
+        if (width, depth) == (self.width, self.depth):
+            return self
+        step_x = self.cell_size * (self.width - 1) / (width - 1)
+        step_z = self.spacing_z * (self.depth - 1) / (depth - 1)
+
+        def resize(samples):
+            if (self.width - 1) % (width - 1) == 0 and (self.depth - 1) % (depth - 1) == 0:
+                dx, dz = (self.width - 1) // (width - 1), (self.depth - 1) // (depth - 1)
+                return tuple(samples[z * self.width + x] for z in range(0, self.depth, dz)
+                             for x in range(0, self.width, dx))
+            return tuple(self._sample_values(samples, self.origin[0] + x * step_x, self.origin[2] + z * step_z)
+                         for z in range(depth) for x in range(width))
+
+        return HeightField(width, depth, step_x, resize(self.heights), self.origin,
+                           {key: resize(rows) for key, rows in self.attributes.items()},
+                           None if step_z == step_x else step_z)
+
     def sample_height(self, x: float, z: float) -> float:
         return self.origin[1] + self._sample_values(self.heights, x, z)
 
@@ -78,8 +110,8 @@ class HeightField:
     def sample_normal(self, x: float, z: float) -> Vec3:
         step = self.cell_size
         dx = self.sample_height(x + step, z) - self.sample_height(x - step, z)
-        dz = self.sample_height(x, z + step) - self.sample_height(x, z - step)
-        normal = (-dx / (2.0 * step), 1.0, -dz / (2.0 * step))
+        dz = self.sample_height(x, z + self.spacing_z) - self.sample_height(x, z - self.spacing_z)
+        normal = (-dx / (2.0 * step), 1.0, -dz / (2.0 * self.spacing_z))
         length = math.sqrt(sum(value * value for value in normal)) or 1.0
         return tuple(value / length for value in normal)
 

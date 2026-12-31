@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import socket
+import time
 from pathlib import Path
 from typing import Any
 
@@ -238,6 +239,73 @@ def gimp3_bridge_batch_expression() -> str:
     )
 
 
+def _read_pixels(path, image_format=None):
+    """Decode on the controller from the actual file. Never trust the bridge's success bit."""
+    from PIL import Image
+
+    source = Path(path).expanduser()
+    if not source.is_absolute() or not source.is_file():
+        raise ValueError("A readback requires an absolute image path")
+    before = source.stat()
+    with Image.open(source) as image:
+        if image_format and image.format != image_format:
+            raise ValueError("The file's codec differs from its requested format")
+        if image.mode not in {"1", "L", "LA", "P", "RGB", "RGBA"} or getattr(image, "n_frames", 1) != 1:
+            raise ValueError("Multiframe and high-precision images require an independent native reader")
+        pixels = image.convert("RGBA")
+    after = source.stat()
+    if (before.st_mtime_ns, before.st_size, before.st_ino) != (after.st_mtime_ns, after.st_size, after.st_ino):
+        raise ValueError("The image changed while checking its pixels")
+    return pixels
+
+
+def _same_pixels(a, b):
+    """Compare decoded samples, excluding codec metadata such as DPI and compression."""
+    if a.mode != b.mode or a.size != b.size:
+        return False
+    from PIL import ImageChops
+
+    with ImageChops.difference(a, b) as differences:
+        return all(low == high == 0 for low, high in
+                   (differences.getextrema() if len(a.getbands()) > 1 else [differences.getextrema()]))
+
+
+def _inspect_conversions(files, target_format):
+    if not isinstance(files, list) or not files:
+        raise ValueError("A conversion needs a nonempty list of input files")
+    ext = str(target_format).strip().lower().lstrip(".")
+    formats = {"png": "PNG", "bmp": "BMP", "tiff": "TIFF", "tif": "TIFF", "tga": "TGA",
+               "jpg": "JPEG", "jpeg": "JPEG"}
+    if ext not in formats:
+        raise ValueError("Unsupported conversion format")
+    seen = set()
+    for item in files:
+        source = Path(item).expanduser()
+        output = source.with_suffix("." + ext)
+        if output.resolve() in seen or source.samefile(output):
+            raise ValueError("A converted image needs a distinct, unambiguous destination")
+        seen.add(output.resolve())
+        with _read_pixels(source) as native, _read_pixels(output, formats[ext]) as converted:
+            if not _same_pixels(native, converted):
+                raise ValueError("Converted pixels differ. Lossy or color-managed output requires explicit tolerances.")
+    return {"verified_files": len(seen)}
+
+
+def _inspect_packed_channels(roughness_path, metallic_path, ao_path, output_path):
+    """Verify grayscale maps pixel-for-pixel in the writer's R, G, B channel order."""
+    with _read_pixels(output_path) as packed:
+        for i, path in enumerate((roughness_path, metallic_path, ao_path)):
+            if Path(path).samefile(output_path):
+                raise ValueError("The packed output replaced a source image")
+            with _read_pixels(path) as image:
+                red = image.getchannel(0)
+                if any(not _same_pixels(red, image.getchannel(c)) for c in (1, 2)):
+                    raise ValueError("Colored input needs a host-specific luminance comparison")
+                if not _same_pixels(packed.getchannel(i), red):
+                    raise ValueError("The packed texture differs from its source map in channel " + "RGB"[i])
+    return {"matched_channels": ["roughness", "metallic", "ao"]}
+
+
 class GimpBridge:
     """GIMP Python-Fu bridge via socket IPC on localhost."""
 
@@ -277,7 +345,7 @@ class GimpBridge:
         )
         return discover_open_ports(candidates, host=host)
 
-    def execute_python_fu(self, script_code: str, host: str = "127.0.0.1", port: int | None = None) -> dict[str, Any]:
+    def execute_python_fu(self, script_code: str, host: str = "127.0.0.1", port: int | None = None, timeout: float = 5.0) -> dict[str, Any]:
         """Send Python-Fu script to active GIMP process."""
         target_port = port or self.find_port(host)
         if not target_port:
@@ -289,23 +357,67 @@ class GimpBridge:
             }
         ).encode("utf-8")
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(5.0)
-            s.connect((host, target_port))
-            s.sendall(payload)
-            response = s.recv(65536)
-            s.close()
+            deadline = time.monotonic() + max(.01, float(timeout))
+            with socket.create_connection((host, target_port), timeout=max(.01, float(timeout))) as s:
+                s.sendall(payload)
+                chunks, total = [], 0
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("GIMP bridge reached its request deadline")
+                    s.settimeout(remaining)
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total > 8 * 1024 * 1024:
+                        raise ValueError("GIMP bridge response exceeded its 8 MiB budget")
+                response = b"".join(chunks)
             data = json.loads(response.decode("utf-8", errors="replace"))
             return data
-        except Exception:
+        except Exception as exc:
             return {
                 "ok": False,
-                "error": "No live GIMP Python-Fu bridge accepted the command.",
+                "error": "GIMP Python-Fu request failed: " + str(exc)[:400],
             }
 
+    def execute_python(self, script_code: str, timeout: float = 10.0, *, port: int | None = None) -> dict[str, Any]:
+        """Preserve explicit results and printed evidence across legacy hosts."""
+        source = f'''def _tc_capture_execution():
+    import contextlib, io, json
+    buffer = io.StringIO()
+    namespace = {{key: value for key, value in globals().items() if key != "result" and not key.startswith("_tc_")}}
+    with contextlib.redirect_stdout(buffer):
+        exec({str(script_code)!r}, namespace, namespace)
+    return json.dumps({{"schema": "tech_connector.gimp_python_execution.v1", "stdout": buffer.getvalue(), "result": namespace.get("result")}}, default=str)
+try:
+    result = _tc_capture_execution()
+finally:
+    del _tc_capture_execution
+'''
+        response = self.execute_python_fu(source, timeout=timeout, port=port)
+        if not response.get("ok"):
+            return response
+        try:
+            value = response.get("result") or response.get("output")
+            value = json.loads(value) if isinstance(value, str) else value
+            if not isinstance(value, dict) or value.get("schema") != "tech_connector.gimp_python_execution.v1":
+                raise ValueError("GIMP did not return its Python execution receipt")
+            return {"ok": True, "result": value["result"] if value.get("result") is not None else value.get("stdout", ""),
+                "python_stdout": value.get("stdout", ""), "stdout": value.get("stdout", "")}
+        except (ValueError, TypeError) as exc:
+            return {"ok": False, "error": str(exc)}
+
     def execute(self, code: str, timeout: float = 10.0) -> tuple[bool, str]:
-        result = self.execute_python_fu(code)
-        return bool(result.get("ok")), str(result.get("result") or result.get("output") or result.get("error") or "")
+        result = self.execute_python(code, timeout=timeout)
+        value = result.get("result") if result.get("ok") else result.get("error")
+        return bool(result.get("ok")), value if isinstance(value, str) else json.dumps(value, default=str) if value is not None else ""
+
+    def execute_on_port(self, code: str, port: int, timeout: float = 10.0) -> tuple[bool, str]:
+        response = self.execute_python(code, port=int(port), timeout=timeout)
+        value = response.get("result") if response.get("ok") else response.get("error")
+        return bool(response.get("ok")), value if isinstance(value, str) else json.dumps(value, default=str) if value is not None else ""
 
     def execute_command(
         self,
@@ -323,14 +435,26 @@ class GimpBridge:
                 str(params.get("roughness_path") or ""), str(params.get("metallic_path") or ""),
                 str(params.get("ao_path") or ""), str(params.get("output_path") or ""), port=port,
             )
+        elif command == "inspect_conversions":
+            try:
+                return True, json.dumps(_inspect_conversions(params.get("files"), params.get("target_format", "tga")))
+            except (ImportError, ValueError, OSError, TypeError) as exc:
+                return False, str(exc)
+        elif command == "inspect_packed_channels":
+            try:
+                return True, json.dumps(_inspect_packed_channels(
+                    params.get("roughness_path"), params.get("metallic_path"),
+                    params.get("ao_path"), params.get("output_path")))
+            except (ImportError, ValueError, OSError, TypeError) as exc:
+                return False, str(exc)
         elif command == "script_run":
-            result = self.execute_python_fu(str(params.get("code") or ""), port=port)
+            result = self.execute_python(str(params.get("code") or ""), port=port)
         else:
             return False, f"Unknown GIMP bridge command: {command}"
-        return bool(result.get("ok")), str(result.get("result") or result.get("output") or result.get("error") or "")
+        value = result.get("result", result.get("output")) if result.get("ok") else result.get("error")
+        return bool(result.get("ok")), value if isinstance(value, str) else json.dumps(value, default=str) if value is not None else ""
 
     def session_info(self, port: int | None = None, timeout: float = 3.0) -> dict:
-        del timeout
         port = int(port or self.find_port() or 0)
         if not port:
             return {"ok": False, "error": "No GIMP bridge found."}
@@ -349,10 +473,11 @@ except Exception:
         version = ""
 result = json.dumps({"pid": os.getpid(), "version": version})
 """
-        response = self.execute_python_fu(code, port=port)
+        response = self.execute_python_fu(code, port=port, timeout=timeout)
         ok = bool(response.get("ok"))
         raw = response.get("result") or response.get("output") or response.get("error") or ""
         data = parse_session_output(raw)
+        ok = ok and type(data.get("pid")) is int and data["pid"] > 0 and bool(str(data.get("version") or "").strip())
         data.update({"ok": ok, "port": port})
         if not ok:
             data.setdefault("error", str(raw))

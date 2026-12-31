@@ -7,11 +7,13 @@ whether its implementation lives in Python, the AIStudioBridge plugin, or a
 declared domain C++ wrapper requirement.
 """
 
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 import ast
 from functools import lru_cache
 import json
+import logging
 import re
 import sqlite3
 
@@ -24,6 +26,7 @@ PLUGIN_CPP_PATH = ROOT / "plugins" / "AIStudioBridge" / "Source" / "AIStudioBrid
 
 @lru_cache(maxsize=8)
 def build_unreal_capability_inventory(project_root: str | None = None) -> dict[str, Any]:
+    from tech_connector.services.dcc_argument_schema_service import operation_argument_schema
     from tech_connector.services.unreal.capability_registry import UNREAL_CAPABILITIES
     from tech_connector.services.unreal.cpp_domain_wrapper_requirements_service import (
         DOMAIN_WRAPPER_REQUIREMENTS,
@@ -71,12 +74,16 @@ def build_unreal_capability_inventory(project_root: str | None = None) -> dict[s
             "function": op.function,
             "required": list(op.required),
             "optional": dict(op.optional),
+            "input_schema": operation_argument_schema(op),
+            "execution_mode": op.execution_mode,
+            "execution_host": op.execution_host,
+            **({"delegation": dict(op.delegation)} if op.delegation else {}),
             "mutates_project": op.mutates_project,
             "description": op.description,
             "location": "plugin" if plugin_function in plugin_by_function else "python",
             "plugin_function": plugin_function,
             "source": "tech_connector.services.unreal.unreal_operation_service.UNREAL_OPERATIONS",
-            "implementation_state": "implemented",
+            "implementation_state": "user_delegated" if op.execution_mode == "user_delegated" else "implemented",
         }
 
     capability_rows = {
@@ -150,6 +157,18 @@ def build_unreal_capability_inventory(project_root: str | None = None) -> dict[s
                 "operation": alias if alias in operation_rows else "",
                 "capability": alias if alias in capability_rows else "",
             }
+
+    # The action runner dispatches these aliases through the registered operation.
+    # Publish the same arguments and handoff state on the qualified alias too.
+    for item in (*capability_rows.values(), *alias_rows.values()):
+        target = operation_rows.get(item.get("operation"))
+        if target:
+            for field in ("input_schema", "required", "optional", "mutates_project",
+                          "execution_host", "execution_mode", "delegation"):
+                if field in target:
+                    item[field] = target[field]
+            if target["execution_mode"] == "user_delegated":
+                item["implementation_state"] = "user_delegated"
 
     callables, lookup, lookup_index, lookup_collisions = _build_unified_callable_lookup(
         operations=operation_rows,
@@ -254,8 +273,8 @@ def build_unreal_capability_inventory(project_root: str | None = None) -> dict[s
 
 def resolve_unreal_inventory_item(name: str, project_root: str | None = None) -> dict[str, Any]:
     inventory = build_unreal_capability_inventory(project_root)
-    query = str(name or "")
-    canonical_key = (inventory.get("lookup") or {}).get(query)
+    query = str(name or "").strip()
+    canonical_key = query if query in inventory["callables"] else inventory["lookup"].get(query)
     if canonical_key:
         item = (inventory.get("callables") or {}).get(canonical_key)
         if item:
@@ -267,12 +286,13 @@ def resolve_unreal_inventory_item(name: str, project_root: str | None = None) ->
                 "inventory_ok": inventory["ok"],
                 "ambiguous_alternates": (inventory.get("lookup_index") or {}).get(query, [])[1:],
             }
-    base_api_item = _resolve_base_unreal_python_api_item(query, project_root)
+    native_name = query.removeprefix("base_unreal_python_api.")
+    base_api_item = _resolve_base_unreal_python_api_item(native_name, project_root)
     if base_api_item:
         return {
             "ok": True,
             "section": "base_unreal_python_api",
-            "canonical_key": f"base_unreal_python_api.{query}",
+            "canonical_key": f"base_unreal_python_api.{native_name}",
             "item": base_api_item,
             "inventory_ok": inventory["ok"],
             "ambiguous_alternates": [],
@@ -283,7 +303,7 @@ def resolve_unreal_inventory_item(name: str, project_root: str | None = None) ->
             haystack = json.dumps(row, default=str).lower()
             if lowered and lowered in haystack:
                 matches.append({"section": row.get("inventory_section"), "key": key, "item": row})
-    return {"ok": bool(matches), "query": query, "matches": matches[:25], "inventory_ok": inventory["ok"]}
+    return {"ok": False, "query": query, "matches": matches[:25], "inventory_ok": inventory["ok"]}
 
 
 def _build_unified_callable_lookup(
@@ -340,7 +360,10 @@ def _build_unified_callable_lookup(
     for key, candidates in lookup_candidates.items():
         ordered = []
         seen = set()
-        for _, canonical_key in sorted(candidates, key=lambda pair: (pair[0], pair[1])):
+        # Bare keys outrank aliases. Break ties using the declared order of
+        # providers, so a same-named capability cannot mask a typed operation.
+        for _, canonical_key in sorted(candidates, key=lambda pair: (
+                pair[0], priorities.get(pair[1].split(".", 1)[0], 100), pair[1])):
             if canonical_key in seen:
                 continue
             seen.add(canonical_key)
@@ -453,35 +476,42 @@ def _discover_unreal_tools_functions() -> dict[str, dict[str, Any]]:
     return rows
 
 
-def _count_base_unreal_python_api(project_root: str | None = None) -> int:
-    from tech_connector.services.unreal.unreal_api_index_service import (
-        load_cached_unreal_api_records,
-    )
+def _reflection_rows(project_root, columns, clause="", params=()):
+    """Stream only this project's Unreal rows, even with a shared intelligence directory."""
+    from tech_connector.bridges.unreal.unreal_intelligence import resolve_db_path, resolve_project_root
 
-    names = set(load_cached_unreal_api_records())
+    db = resolve_db_path(project_root)
+    if not db.is_file():
+        return
     try:
-        from tech_connector.bridges.unreal.unreal_intelligence import resolve_db_path
-    except Exception:
-        return len(names)
-    db_path = resolve_db_path(project_root)
-    if not db_path.is_file():
-        return len(names)
-    try:
-        conn = sqlite3.connect(str(db_path))
-        try:
-            names.update(
-                str(row[0])
-                for row in conn.execute(
-                    "SELECT qualified_name FROM python_api WHERE dcc=?",
-                    ("Unreal",),
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as conn:
+            conn.row_factory = sqlite3.Row
+            project = conn.execute("SELECT id FROM projects WHERE root_path=?",
+                                   (str(resolve_project_root(project_root)),)).fetchone()
+            if project:
+                # Columns and clause are fixed by the callers. User input is always bound.
+                yield from conn.execute(
+                    f"SELECT {columns} FROM python_api WHERE project_id=? AND dcc='Unreal' {clause}",
+                    (project["id"], *params),
                 )
-                if row and row[0]
-            )
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        pass
-    return len(names)
+    except sqlite3.Error as error:
+        logging.getLogger(__name__).warning("Could not read Unreal reflection index %s: %s", db, error)
+
+
+def reflected_unreal_names(project_root=None, terms=()):
+    """Use the covering name index without loading any schemas or docstrings."""
+    clause = " ".join("AND instr(lower(qualified_name), ?) > 0" for _ in terms)
+    for row in _reflection_rows(project_root, "qualified_name", clause, terms):
+        if row[0]:
+            yield row[0]
+
+
+def _count_base_unreal_python_api(project_root: str | None = None) -> int:
+    from tech_connector.services.unreal.unreal_api_index_service import load_cached_unreal_api_records
+
+    documented = load_cached_unreal_api_records()
+    # The database enforces a unique name per project and host.
+    return len(documented) + sum(name not in documented for name in reflected_unreal_names(project_root))
 
 
 def _base_unreal_python_api_provider_status(
@@ -530,75 +560,17 @@ def _load_base_unreal_python_api(project_root: str | None = None, *, limit: int 
     still part of the canonical inventory, but loading every row into normal
     planning payloads causes timeouts and enormous traces.
     """
-    try:
-        from tech_connector.bridges.unreal.unreal_intelligence import resolve_db_path
-    except Exception:
+    if limit <= 0:
         return {}
-    db_path = resolve_db_path(project_root)
-    if not db_path.is_file():
-        return {}
-    rows: dict[str, dict[str, Any]] = {}
-    try:
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
-        try:
-            if limit <= 0:
-                return rows
-            cursor = conn.execute(
-                "SELECT qualified_name, object_type, signature, docstring, source, tags_json, metadata_json "
-                "FROM python_api WHERE dcc=? ORDER BY qualified_name LIMIT ?",
-                ("Unreal", int(limit)),
-            )
-            for row in cursor:
-                qualified = str(row["qualified_name"] or "")
-                if not qualified:
-                    continue
-                rows[qualified] = {
-                    "kind": "base_unreal_python_api",
-                    "name": qualified,
-                    "function": qualified,
-                    "object_type": row["object_type"],
-                    "signature": row["signature"],
-                    "docstring": row["docstring"],
-                    "location": "base_unreal_api",
-                    "source": row["source"],
-                    "tags": _json_loads(row["tags_json"], []),
-                    "metadata": _json_loads(row["metadata_json"], {}),
-                    "implementation_state": "documented_or_reflected",
-                }
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return {}
-    return rows
+    return _reflection_items(project_root, "ORDER BY qualified_name LIMIT ?", (int(limit),))
 
 
-def _resolve_base_unreal_python_api_item(name: str, project_root: str | None = None) -> dict[str, Any] | None:
-    if not name:
-        return None
-    try:
-        from tech_connector.bridges.unreal.unreal_intelligence import resolve_db_path
-    except Exception:
-        return None
-    db_path = resolve_db_path(project_root)
-    row = None
-    if db_path.is_file():
-        try:
-            conn = sqlite3.connect(str(db_path))
-            conn.row_factory = sqlite3.Row
-            try:
-                row = conn.execute(
-                    "SELECT qualified_name, object_type, signature, docstring, source, tags_json, metadata_json "
-                    "FROM python_api WHERE dcc=? AND qualified_name=? LIMIT 1",
-                    ("Unreal", name),
-                ).fetchone()
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            row = None
-    if row:
-        qualified = str(row["qualified_name"] or "")
-        return {
+def _reflection_items(project_root, clause, params):
+    columns = "qualified_name, object_type, signature, docstring, source, tags_json, metadata_json"
+    items = {}
+    for row in _reflection_rows(project_root, columns, clause, params):
+        qualified = row["qualified_name"]
+        items[qualified] = {
             "kind": "base_unreal_python_api",
             "name": qualified,
             "function": qualified,
@@ -611,6 +583,47 @@ def _resolve_base_unreal_python_api_item(name: str, project_root: str | None = N
             "metadata": _json_loads(row["metadata_json"], {}),
             "implementation_state": "documented_or_reflected",
         }
+    return items
+
+
+def reflected_unreal_items(names, project_root=None):
+    """Batch exact lookups independently of the ranked search budget."""
+    pending = list(dict.fromkeys(names))
+    result = {}
+    for index in range(0, len(pending), 500):
+        page = pending[index:index + 500]
+        placeholders = ",".join("?" for _ in page)
+        result.update(_reflection_items(project_root, f"AND qualified_name IN ({placeholders})", page))
+    return result
+
+
+def unreal_reflection_hints(names, *, terms=(), limit=0, project_root=None):
+    """Supply public signatures as discovery evidence. Verify live before invoking."""
+    explicit = list(dict.fromkeys(
+        name for name in names if re.fullmatch(r"unreal(?:\.[A-Za-z]\w*)+", name)))
+    items = reflected_unreal_items(explicit, project_root)
+    words = [term for term in terms if re.fullmatch(r"[a-z][a-z0-9]*", term)]
+    if limit and len(words) >= 2:
+        # Match all the terms in a name. Searching every inherited docstring
+        # here would inflate results and hide the member the user asked about.
+        query = "qualified_name : (" + " AND ".join(f'"{word}"' for word in words) + ")"
+        items.update(_reflection_items(project_root,
+            "AND id IN (SELECT rowid FROM python_api_fts WHERE python_api_fts MATCH ?) LIMIT ?",
+            (query, limit)))
+    return [
+        {"name": name, "host": "unreal", "version": None, "family": item.get("object_type"),
+         "source": "project_reflection", "signature": item.get("signature") or "",
+         "requires_live_schema": True}
+        for name, item in items.items() if re.fullmatch(r"unreal(?:\.[A-Za-z]\w*)+", name)
+    ]
+
+
+def _resolve_base_unreal_python_api_item(name: str, project_root: str | None = None) -> dict[str, Any] | None:
+    if not name:
+        return None
+    reflected = reflected_unreal_items([name], project_root)
+    if name in reflected:
+        return reflected[name]
 
     from tech_connector.services.unreal.unreal_api_index_service import (
         resolve_cached_unreal_api_item,
@@ -633,6 +646,7 @@ def _resolve_base_unreal_python_api_item(name: str, project_root: str | None = N
         "metadata": {
             "docs_version": cached.get("docs_version"),
             "source_kind": cached.get("source_kind"),
+            "requires_live_schema": bool(cached.get("requires_live_schema") or not cached.get("signature")),
             "cache_file": cached.get("cache_file"),
         },
         "implementation_state": "documented_or_reflected",

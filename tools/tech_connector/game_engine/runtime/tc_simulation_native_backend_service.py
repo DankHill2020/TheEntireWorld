@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from struct import Struct
 import time
 from typing import Any
 
@@ -19,6 +20,10 @@ from tech_connector.game_engine.runtime.tc_simulation_native_volume_service impo
     step_native_sparse_volumes,
     synchronize_native_sparse_volumes,
 )
+
+
+# Position and velocity buffers are contiguous native-endian float64 triples.
+_XYZ = Struct("=3d")
 
 
 @dataclass
@@ -79,13 +84,13 @@ class NativeParticleBuffers:
         self.adhesion[view] = [float(getattr(materials.get(item.material), "adhesion", 0.0)) for item in particles]
 
     def download(self, world: Any) -> None:
-        # ndarray.tolist performs the scalar conversion in C and is materially faster
-        # than iterating NumPy row views for the object-model compatibility boundary.
-        positions = self.positions[:self.count].tolist()
-        velocities = self.velocities[:self.count].tolist()
+        # Stream Python tuples directly. Two full list-of-lists copies used to
+        # stay live for the whole transfer and could trigger a collection mid-tick.
+        positions = _XYZ.iter_unpack(self.positions[:self.count])
+        velocities = _XYZ.iter_unpack(self.velocities[:self.count])
         for particle, position, velocity in zip(world.particles, positions, velocities):
-            particle.position = tuple(position)
-            particle.velocity = tuple(velocity)
+            particle.position = position
+            particle.velocity = velocity
 
     @property
     def memory_bytes(self) -> int:
@@ -164,15 +169,8 @@ def execute_native_cpu(compiled: Any, world: Any, dt: float) -> dict[str, Any]:
         synchronize_gpu_sparse_volumes(world)
     supported, reasons = native_backend_support(world)
     if not supported:
-        synchronize_native_particles(world)
-        synchronize_native_sparse_volumes(world)
-        from tech_connector.game_engine.runtime.tc_simulation_ir_service import execute_compiled_reference
-        started = time.perf_counter()
-        execute_compiled_reference(compiled, world, dt)
-        elapsed = (time.perf_counter() - started) * 1000.0
-        return {"execution_backend": "reference_cpu", "fallback_reasons": reasons,
-                "stage_ms": {"reference_fallback": elapsed}, "memory_bytes": 0,
-                "dispatches": 1, "buffer_residency": "host_objects"}
+        from .tc_simulation_ir_service import execute_simulation_fallback
+        return execute_simulation_fallback(compiled, world, dt, "native_cpu", reasons)
 
     from tech_connector.game_engine.runtime.tc_effect_system_service import finish_effect_step, prepare_effect_step
 
@@ -227,23 +225,21 @@ def execute_native_cpu(compiled: Any, world: Any, dt: float) -> dict[str, Any]:
     kernel_metrics = {"integration_ms": 0.0, "constraint_ms": 0.0, "collision_ms": 0.0,
                       "material_neighbor_ms": 0.0, "material_pairs": 0, "self_collision_pairs": 0,
                       "constraint_iterations_executed": 0}
-    neighbor_particles = [
-        particle for particle in world.particles
-        if particle.alive and str(getattr(particle, "phase", "")).lower() not in {
-            "cloth", "softbody", "rigid_cluster"
-        }
-    ]
-    used_material_names = {particle.material for particle in neighbor_particles}
-    material_neighbors_enabled = any(
-        material is not None and (material.viscosity > 0.0 or material.cohesion > 0.0)
-        for name in used_material_names for material in (world.materials.get(name),)
+    interacting = {
+        name for name, material in world.materials.items()
+        if material is not None and (material.viscosity > 0.0 or material.cohesion > 0.0)
+    }
+    material_neighbors_enabled = bool(interacting) and any(
+        particle.alive and particle.material in interacting
+        and str(getattr(particle, "phase", "")).lower() not in {"cloth", "softbody", "rigid_cluster"}
+        for particle in world.particles
     )
     for substep_index in range(substeps):
         world._field_time_seconds = world.time_seconds + substep_index * sub_dt
         receipt = _step_buffers(
             buffers, constraint_buffers, world, sub_dt, constraint_iterations,
             material_neighbors_enabled=material_neighbors_enabled,
-            execution_profile=str(compiled.profile.name),
+            execution_profile=str(compiled.profile.name), substeps=substeps,
         )
         for key in kernel_metrics:
             kernel_metrics[key] += receipt[key]
@@ -321,6 +317,7 @@ def _step_buffers(
     *,
     material_neighbors_enabled: bool,
     execution_profile: str,
+    substeps: int,
 ) -> dict[str, float | int]:
     count = buffers.count
     empty = {"integration_ms": 0.0, "constraint_ms": 0.0, "collision_ms": 0.0,
@@ -337,11 +334,14 @@ def _step_buffers(
     acceleration = _field_acceleration(
         world, position, velocity, buffers.mass[view], buffers.charge[view], buffers.radii[view]
     )
-    acceleration += _particle_interaction_acceleration(
-        world, position, buffers.mass[view], buffers.charge[view], buffers.alive[view]
-    )
-    velocity[dynamic] += acceleration[dynamic] * dt
-    position[dynamic] += velocity[dynamic] * dt
+    if world.interactions.enabled:
+        acceleration += _particle_interaction_acceleration(
+            world, position, buffers.mass[view], buffers.charge[view], buffers.alive[view]
+        )
+    # NumPy boolean indexing gathers temporary arrays even when every row is active.
+    rows = slice(None) if dynamic.all() else dynamic
+    velocity[rows] += acceleration[rows] * dt
+    position[rows] += velocity[rows] * dt
     integration_ms = (time.perf_counter() - started) * 1000.0
     collision_normal = np.zeros_like(position)
     collision_friction = np.zeros(count, dtype=np.float64)
@@ -367,8 +367,11 @@ def _step_buffers(
         "stylized": 7.5e-4, "realtime": 7.5e-4,
         "photoreal": 2.5e-4, "cinematic": 1.0e-5,
     }.get(str(execution_profile).lower(), 2.5e-4)
-    convergence_tolerance = max(
-        1.0e-6, float(getattr(world.scale, "distance_unit_meters", 1.0)) * profile_tolerance
+    # The tolerance is in metres, while displacement is in scene units. A
+    # relaxed Jacobi pass can move a vertex by just a fraction of the residual.
+    # Account for shared constraints before declaring convergence.
+    convergence_tolerance = profile_tolerance / (
+        float(world.scale.distance_unit_meters) * constraint_buffers.relaxation_bound * substeps
     )
     self_collision_active = bool(world.self_collision)
     for _ in range(max(1, int(constraint_iterations))):
@@ -408,8 +411,8 @@ def _step_buffers(
         collision_restitution, collision_surface_velocity, collided, dt,
     )
     collision_ms += (time.perf_counter() - started) * 1000.0
-    velocity[dynamic] = (position[dynamic] - previous[dynamic]) / max(1.0e-12, dt)
-    velocity[dynamic] *= np.maximum(0.0, 1.0 - buffers.damping[view][dynamic] * dt)[:, None]
+    velocity[rows] = (position[rows] - previous[rows]) / max(1.0e-12, dt)
+    velocity[rows] *= np.maximum(0.0, 1.0 - buffers.damping[view][rows] * dt)[:, None]
     if np.any(collided):
         surface_velocity = collision_surface_velocity[collided]
         selected_velocity = velocity[collided] - surface_velocity
@@ -542,22 +545,25 @@ def _closest_point_triangle(point: Any, first: Any, second: Any, third: Any) -> 
 
 def _field_acceleration(world: Any, position, velocity, masses, charges, radii) -> Any:
     acceleration = np.zeros_like(position)
-    indices = np.arange(len(position), dtype=np.float64)
     for force in world.fields:
         if not getattr(force, "enabled", True):
             continue
         kind = str(force.field_type or "gravity").lower()
         vector = np.asarray(force.vector, dtype=np.float64)
-        center = np.asarray(force.center, dtype=np.float64)
-        delta = position - center
-        distance = np.linalg.norm(delta, axis=1)
         radius = max(0.0, float(force.radius))
-        inner = min(radius, max(0.0, float(getattr(force, "inner_radius", 0.0))))
-        falloff = np.ones(len(position)) if radius <= 0.0 else np.maximum(
-            0.0, 1.0 - np.maximum(0.0, distance - inner) / max(1.0e-12, radius - inner)
-        ) ** max(0.01, float(getattr(force, "falloff_power", 1.0)))
-        contribution = np.zeros_like(position)
-        if kind in {"gravity", "wind", "uniform"}:
+        uniform = kind in {"gravity", "wind", "uniform"}
+        if uniform and radius == 0.0:
+            # One constant row broadcasts over all particles, including the acceleration cap.
+            falloff = np.ones(1)
+        else:
+            center = np.asarray(force.center, dtype=np.float64)
+            delta = position - center
+            distance = np.linalg.norm(delta, axis=1)
+            inner = min(radius, max(0.0, float(getattr(force, "inner_radius", 0.0))))
+            falloff = np.ones(len(position)) if radius <= 0.0 else np.maximum(
+                0.0, 1.0 - np.maximum(0.0, distance - inner) / max(1.0e-12, radius - inner)
+            ) ** max(0.01, float(getattr(force, "falloff_power", 1.0)))
+        if uniform:
             gust = 1.0 + float(getattr(force, "gust_strength", 0.0)) * math.sin(
                 float(getattr(force, "frequency", 1.0))
                 * float(getattr(world, "_field_time_seconds", world.time_seconds)) * math.tau + float(force.seed)
@@ -581,6 +587,7 @@ def _field_acceleration(world: Any, position, velocity, masses, charges, radii) 
             tangent = _normalized_rows(np.cross(np.broadcast_to(axis, delta.shape), delta), (1.0, 0.0, 0.0))
             contribution = tangent * (float(force.strength) * falloff)[:, None]
         elif kind == "turbulence":
+            indices = np.arange(len(position), dtype=np.float64)
             phase = float(force.seed) * 17.17 + indices * 0.754877666
             sample = position * max(1.0e-6, float(getattr(force, "noise_scale", 1.0)))
             time_phase = float(getattr(world, "_field_time_seconds", world.time_seconds)) * max(
@@ -625,6 +632,8 @@ def _field_acceleration(world: Any, position, velocity, masses, charges, radii) 
                 -2.0 * np.cross(np.broadcast_to(omega, velocity.shape), velocity)
                 - np.cross(np.broadcast_to(omega, relative.shape), np.cross(np.broadcast_to(omega, relative.shape), relative))
             ) * falloff[:, None]
+        else:
+            continue
         maximum = max(0.0, float(getattr(force, "max_acceleration", 0.0)))
         if maximum > 0.0:
             lengths = np.linalg.norm(contribution, axis=1)

@@ -5,11 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
+from .asset_metadata_service import _write_asset_json
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 
@@ -100,6 +100,24 @@ def defaults_for(type_id: str) -> dict[str, Any]:
     }[type_id]()
 
 
+def _check_settings_version(properties: Mapping[str, Any]) -> None:
+    if not isinstance(properties, Mapping):
+        raise ValueError("Project settings properties must be a record.")
+    # The product version in project.version is independent of the settings format.
+    version = properties.get("version", 1)
+    if type(version) not in (int, str) or version not in (1, "1"):
+        raise ValueError(f"Unsupported project settings version: {version}")
+
+
+def _patch_settings(base: dict[str, Any], changes: Mapping[str, Any]) -> None:
+    """Keep sibling values and extension fields when a settings panel edits one field."""
+    for key, value in changes.items():
+        if isinstance(base.get(key), dict) and isinstance(value, Mapping):
+            _patch_settings(base[key], value)
+        else:
+            base[key] = deepcopy(value)
+
+
 class GameplayFoundationService:
     def __init__(self, project_root: str | Path, database: AssetDatabase) -> None:
         self.project_root = Path(project_root).expanduser().resolve()
@@ -109,7 +127,32 @@ class GameplayFoundationService:
     def create_project_settings(self, name: str = "ProjectSettings", *, properties: Mapping[str, Any] | None = None, folder: str | Path = "Settings"):
         existing = [row for row in self.database.list_assets() if row.asset_type == "tc.project_settings"]
         if existing: raise ValueError("A project can have only one Project Settings asset.")
-        return self._create("tc.project_settings", name, properties, folder)
+        settings = project_settings_defaults()
+        _patch_settings(settings, properties or {})
+        dependencies = self._settings_dependencies(settings)
+        return self.operations._create_document("tc.project_settings", name, folder, settings, dependencies)
+
+    def _settings_dependencies(self, settings: Mapping[str, Any], asset_id: str = "") -> list[tuple[str, str]]:
+        """Reject broken built-in links before publishing either the file or its dependency edges."""
+        _check_settings_version(settings)
+        for section, fields in project_settings_defaults().items():
+            if not isinstance(fields, dict):
+                continue
+            values = settings.get(section, {})
+            if not isinstance(values, Mapping):
+                raise ValueError(f"Project settings section {section} must be a record.")
+            for key in fields:
+                if key.endswith("_asset_id") and not isinstance(values.get(key, ""), str):
+                    raise ValueError(f"{section}.{key} must be an asset ID or an empty string.")
+        references = _references("tc.project_settings", settings)
+        targets = {ref: self.database.asset(ref) for ref, _ in references}
+        for subject, reference, types in _expected_references("tc.project_settings", settings):
+            target = targets.get(reference)
+            if reference == asset_id or target is None or not target.source_path.is_file():
+                raise ValueError(f"{subject} needs an existing project asset: {reference}")
+            if types and target.asset_type not in types:
+                raise ValueError(f"{subject} requires {', '.join(sorted(types))}, not {target.asset_type}.")
+        return [(ref, kind) for ref, kind in references if ref != asset_id and targets[ref] is not None]
 
     def create_schema(self, name: str, *, fields: Sequence[Mapping[str, Any]] = (), parent_schema_id: str = "", folder: str | Path = "Assets/Data/Schemas"):
         return self._create("tc.data_schema", name, {"fields": list(fields), "parent_schema_id": parent_schema_id}, folder)
@@ -142,10 +185,17 @@ class GameplayFoundationService:
 
     def update(self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False) -> dict[str, Any]:
         record, payload = self._load(asset_id)
-        properties = defaults_for(record.asset_type) if replace else self.properties(asset_id)
-        properties.update(deepcopy(dict(values or {}))); payload["properties"] = properties
+        properties = defaults_for(record.asset_type)
+        if not replace:
+            properties.update(deepcopy(dict(payload.get("properties") or {})))
+        if record.asset_type == "tc.project_settings":
+            _patch_settings(properties, values or {})
+            dependencies = self._settings_dependencies(properties, asset_id)
+        else:
+            properties.update(deepcopy(dict(values or {})))
+            dependencies = [(ref, kind) for ref, kind in _references(record.asset_type, properties) if self.database.asset(ref) is not None and ref != asset_id]
+        payload["properties"] = properties
         self._write(record.source_path, payload)
-        dependencies = [(ref, kind) for ref, kind in _references(record.asset_type, properties) if self.database.asset(ref) is not None and ref != asset_id]
         self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata, dependencies=dependencies)
         return properties
 
@@ -157,7 +207,7 @@ class GameplayFoundationService:
                 issues.append(GameplayFoundationIssue("error", "missing_reference", f"Referenced asset does not exist: {reference}", reference))
         for subject, reference, expected in _expected_references(record.asset_type, values):
             target = self.database.asset(reference) if reference else None
-            if target is not None and target.asset_type not in expected:
+            if expected and target is not None and target.asset_type not in expected:
                 issues.append(GameplayFoundationIssue("error", "reference_type", f"{subject} requires {', '.join(sorted(expected))}, not {target.asset_type}.", subject))
         if record.asset_type in {"tc.data_schema", "tc.struct"}:
             try: self.resolve_schema(asset_id)
@@ -197,22 +247,12 @@ class GameplayFoundationService:
         return self.database.store_derived(asset_id, f"gameplay_foundation:{platform}:{quality}", json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(), metadata={"type_id": record.asset_type, "platform": platform, "quality": quality}, extension=".tcdata")
 
     def convert_unreal(self, exported_data: Mapping[str, Any], *, folder: str | Path = "Assets/Data/Converted/Unreal") -> dict[str, Any]:
-        created = []; mapping = {}
-        for row in exported_data.get("data_assets") or []:
-            name = str(row.get("name") or "UnrealDataAsset"); fields = _infer_fields(dict(row.get("values") or row.get("properties") or {}))
-            schema = self.create_schema(name + "Schema", fields=fields, folder=Path(folder) / "Schemas")
-            asset = self.create_data_asset(name, schema_asset_id=schema.asset_id, values=dict(row.get("values") or row.get("properties") or {}), folder=folder)
-            created += [schema.asset_id, asset.asset_id]; mapping[str(row.get("object_path") or name)] = asset.asset_id
-        return {"provider": "unreal", "version": str(exported_data.get("engine_version") or ""), "asset_ids": created, "source_to_asset": mapping}
+        from .asset_batch_readback import publish_conversion
+        return publish_conversion(self, "convert_unreal_data_assets", exported_data, folder)
 
     def convert_unity(self, exported_data: Mapping[str, Any], *, folder: str | Path = "Assets/Data/Converted/Unity") -> dict[str, Any]:
-        created = []; mapping = {}
-        for row in exported_data.get("scriptable_objects") or []:
-            name = str(row.get("name") or "ScriptableObject"); values = dict(row.get("fields") or row.get("values") or {})
-            schema = self.create_schema(str(row.get("type") or name) + "Schema", fields=_infer_fields(values), folder=Path(folder) / "Schemas")
-            asset = self.create_data_asset(name, schema_asset_id=schema.asset_id, values=values, folder=folder)
-            created += [schema.asset_id, asset.asset_id]; mapping[str(row.get("guid") or name)] = asset.asset_id
-        return {"provider": "unity", "version": str(exported_data.get("unity_version") or ""), "asset_ids": created, "source_to_asset": mapping}
+        from .asset_batch_readback import publish_conversion
+        return publish_conversion(self, "convert_unity_scriptable_objects", exported_data, folder)
 
     def _create(self, type_id: str, name: str, properties: Mapping[str, Any] | None, folder: str | Path):
         receipt = self.operations.create_asset(type_id, name, folder=folder, properties=defaults_for(type_id))
@@ -228,6 +268,13 @@ class GameplayFoundationService:
         record = self._require(asset_id)
         try: payload = json.loads(record.source_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc: raise ValueError(f"Unreadable authored asset: {record.source_path}") from exc
+        if record.asset_type == "tc.project_settings":
+            schema = "tech_connector.asset.project_settings.v1"
+            if not isinstance(payload, dict) or payload.get("schema", schema) != schema:
+                raise ValueError("Unsupported project settings schema.")
+            if payload.get("type_id", record.asset_type) != record.asset_type or payload.get("asset_id", asset_id) != asset_id:
+                raise ValueError("Project settings identity does not match the asset registry.")
+            _check_settings_version(payload.get("properties", {}))
         return record, payload
 
     def _validate_values(self, schema_id: str, values: Mapping[str, Any]) -> list[GameplayFoundationIssue]:
@@ -240,7 +287,7 @@ class GameplayFoundationService:
 
     @staticmethod
     def _write(path: Path, payload: Mapping[str, Any]) -> None:
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp"); temporary.write_text(json.dumps(dict(payload), indent=2, sort_keys=True) + "\n", encoding="utf-8"); os.replace(temporary, path)
+        _write_asset_json(path, payload)
 
 
 def validate_foundation_asset(type_id: str, values: Mapping[str, Any]) -> list[GameplayFoundationIssue]:
@@ -316,6 +363,8 @@ def _expected_references(type_id: str, values: Mapping[str, Any]) -> list[tuple[
     if type_id == "tc.project_settings":
         nested_specs = (
             ("startup.default_level_asset_id", "startup", "default_level_asset_id", frozenset({"tc.level"})),
+            ("startup.loading_level_asset_id", "startup", "loading_level_asset_id", frozenset({"tc.level"})),
+            ("gameplay.game_instance_asset_id", "gameplay", "game_instance_asset_id", frozenset()),
             ("gameplay.ruleset_asset_id", "gameplay", "ruleset_asset_id", frozenset({"tc.game_ruleset"})),
             ("gameplay.default_character_asset_id", "gameplay", "default_character_asset_id", frozenset({"tc.character_definition", "tc.prefab"})),
             ("gameplay.input_map_asset_id", "gameplay", "input_map_asset_id", frozenset({"tc.input_map"})),
@@ -339,6 +388,37 @@ def _matches_type(value: Any, kind: str) -> bool:
         "asset_ref": lambda row: isinstance(row, str), "enum": lambda row: isinstance(row, (str, int)),
         "struct": lambda row: isinstance(row, Mapping), "array": lambda row: isinstance(row, list), "map": lambda row: isinstance(row, Mapping),
     }.get(kind, lambda _row: False)(value)
+
+
+def _plan_conversion(plan, payload):
+    unity = plan.provider == "unity"
+    pairs = []
+    occurrences = {}
+    for row in payload.get("scriptable_objects" if unity else "data_assets") or []:
+        name = str(row.get("name") or ("ScriptableObject" if unity else "UnrealDataAsset"))
+        source = str(row.get("guid" if unity else "object_path") or name)
+        if unity:
+            values = dict(row.get("fields") or row.get("values") or {})
+            schema_name = str(row.get("type") or name)
+        else:
+            values = dict(row.get("values") or row.get("properties") or {})
+            schema_name = name
+        # Unity instances may share a class but carry distinct inferred field defaults.
+        # Only disambiguate within this export. Existing files must still block data creation.
+        index = occurrences[schema_name] = occurrences.get(schema_name, 0) + 1
+        suffix = f"_{index}" if index > 1 else ""
+        schema = plan.reserve("tc.data_schema", schema_name + "Schema" + suffix, subfolder="Schemas")
+        data = plan.reserve("tc.data", name, source)
+        pairs.append((schema, data, values))
+    plan.bind()
+    for schema, data, values in pairs:
+        definition = {**data_schema_defaults(), "fields": _infer_fields(values)}
+        properties = {**data_asset_defaults(), "schema_asset_id": plan.ids[schema], "values": values}
+        plan.document(schema, "tech_connector.asset.data_schema.v1", definition, _references("tc.data_schema", definition))
+        plan.document(data, "tech_connector.asset.data.v1", properties, _references("tc.data", properties))
+    version = str(payload.get("unity_version" if unity else "engine_version") or "")
+    return {"provider": plan.provider, "version": version, "asset_ids": list(plan.ids.values()),
+            "source_to_asset": plan.mapping}
 
 
 def _infer_fields(values: Mapping[str, Any]) -> list[dict[str, Any]]:

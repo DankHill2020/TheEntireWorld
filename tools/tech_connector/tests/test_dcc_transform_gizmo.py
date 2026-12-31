@@ -219,5 +219,49 @@ class DccTransformGizmoTests(unittest.TestCase):
         self.assertEqual(len(calls), first_count)
 
 
+class TestUnrealViewportCommands(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock
+        from tech_connector.ui.dcc_viewer.mesh_painter.host_viewport_commands import HostViewportCommandsMixin
+
+        self.commands = HostViewportCommandsMixin()
+        self.path = "/Game/Courtyard:Level.Hero's Lamp"
+        self.actor = Mock()
+        self.actor.get_path_name.return_value = self.path
+        self.actor.get_actor_location.return_value = SimpleNamespace(x=8, y=4, z=9)
+        self.editor = Mock()
+        self.editor.get_all_level_actors.return_value = [self.actor]
+        self.unreal = SimpleNamespace(
+            EditorLevelLibrary=self.editor,
+            Vector=lambda *values: values,
+            Rotator=lambda *values: values,
+            MathLibrary=Mock(),
+        )
+
+    def run_command(self, source):
+        with patch.dict("sys.modules", unreal=self.unreal):
+            exec(compile(source, "<viewport command>", "exec"), {})
+
+    def test_translate_and_select_only_the_requested_actor(self):
+        self.run_command(self.commands._unreal_translate_actor_code(self.path, (-3, 7, 4)))
+        self.actor.set_actor_location.assert_called_once_with((5, 11, 13), False, False)
+        self.run_command(self.commands._unreal_select_actor_code(self.path))
+        self.editor.set_selected_level_actors.assert_called_with([self.actor])
+
+    def test_set_only_present_channels(self):
+        self.run_command(self.commands._unreal_set_actor_transform_code(
+            self.path, None, None, (1, 2, 3), None, (1, 0, 0), (0, 0, 1)
+        ))
+        self.actor.set_actor_scale3d.assert_called_once_with((1, 2, 3))
+        self.actor.set_actor_location.assert_not_called()
+        self.actor.set_actor_rotation.assert_not_called()
+
+    def test_missing_actor_leaves_selection_untouched(self):
+        self.editor.get_all_level_actors.return_value = []
+        with self.assertRaisesRegex(RuntimeError, "Actor does not exist"):
+            self.run_command(self.commands._unreal_select_actor_code("absent"))
+        self.editor.set_selected_level_actors.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

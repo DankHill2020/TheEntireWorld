@@ -27,6 +27,8 @@ from tech_connector.game_engine.deformation.blend_shape import (
 )
 from tech_connector.game_engine.scene.federated_scene_service import FederatedSceneDocument
 
+from .asset_metadata_service import _write_asset_json as _write_asset_json  # historical module export
+from tech_connector.services.project_edit.publication import write_reviewed_file
 from .asset_database_service import AssetDatabase
 from .asset_operations_service import AssetOperationReceipt, AssetOperationsService
 from .asset_type_registry import AssetTypeRegistry, builtin_asset_type_registry
@@ -74,6 +76,225 @@ class StarterCharacterGeometry:
     joint_ids: tuple[str, ...]
 
 
+def _texture_settings():
+    return {"color_space": "srgb", "generate_mips": True, "compression": "color", "max_size": 2048}
+
+
+def _starter_skeleton_properties(bones):
+    return {
+        "bones": bones,
+        "sockets": [
+            {"name": "weapon_r", "bone": "tc_r_hand", "transform": {"position": [0.08, 0.0, 0.0]}},
+            {"name": "weapon_l", "bone": "tc_l_hand", "transform": {"position": [-0.08, 0.0, 0.0]}},
+            {"name": "camera_head", "bone": "tc_head", "transform": {"position": [0.0, 0.08, 0.04]}},
+        ],
+        "retarget_pose": {"name": "TC_A_Pose", "forward_axis": "+Z", "up_axis": "+Y"},
+        "preserve_bones": [
+            "tc_root", "tc_hips", "tc_head", "tc_l_hand", "tc_r_hand", "tc_l_ankle", "tc_r_ankle",
+        ],
+        "template_id": "tc_biped_v1",
+    }
+
+
+def _starter_material_properties(variant, texture_id):
+    return {
+        # Pixel presentation is an unlit material plus palette/pixel-snap
+        # metadata. "toon" is a presentation lighting mode, not a
+        # cookable material shading model.
+        "shading_model": "unlit" if variant == "pixel_8bit" else "subsurface_profile",
+        "base_color": "#287fc2", "roughness": 0.48, "metalness": 0.02,
+        "subsurface_color": "#ff9b88", "subsurface_weight": 0.32,
+        "clear_coat": 0.12, "clear_coat_roughness": 0.24, "sheen": 0.08,
+        "scatter_radius_mm": [1.2, 0.55, 0.28],
+        "melanin": 0.34, "hemoglobin": 0.42, "vascularity": 0.18,
+        "micro_normal_strength": 0.22, "detail_normal_strength": 0.35,
+        "dual_lobe_specular": [0.62, 0.38],
+        "wrinkle_driver_source": "facs_facial_rig",
+        "surface_profile": "tc_skin_balanced_v1",
+        "palette": ["#10283d", "#287fc2", "#7dc8f5", "#f0f5f7"] if variant == "pixel_8bit" else [],
+        "pixel_snap": variant == "pixel_8bit", "two_sided": False,
+        "base_color_texture": texture_id,
+        "texture_mapping": {"mode": "triplanar", "scale": 2.6, "blend_sharpness": 5.0},
+    }
+
+
+def _starter_ik_rig_properties(bones, skeleton_id, ik_chains):
+    return {
+        "skeleton_id": skeleton_id, "retarget_root": "tc_hips", "chains": ik_chains,
+        "skeleton_bones": bones,
+        "goals": [
+            {"name": str(chain["goal"]), "chain": str(chain["name"]), "space": "world"}
+            for chain in ik_chains
+        ],
+    }
+
+
+def _starter_control_rig_properties(skeleton_id):
+    return {
+        "skeleton_id": skeleton_id,
+        "controls": _starter_controls(),
+        "variables": {
+            "foot_ik_weight": {"type": "float", "default": 1.0},
+            "look_at_weight": {"type": "float", "default": 0.0},
+            "face_weight": {"type": "float", "default": 1.0},
+        },
+        "graph": {
+            "nodes": [
+                {"id": "BodyControls", "title": "Body and IK Controls", "opcode": "control"},
+                {"id": "FaceControls", "title": "Face Controls", "opcode": "control"},
+                {"id": "OutputPose", "title": "Output Pose", "opcode": "output_pose"},
+            ],
+            "connections": [
+                {"source": "BodyControls", "target": "OutputPose"},
+                {"source": "FaceControls", "target": "OutputPose"},
+            ],
+        },
+        "lod_policy": {
+            "minimum_lod": 0,
+            "disabled_nodes": {"2": ["FaceControls"], "3": ["FaceControls", "BodyControls"]},
+        },
+    }
+
+
+def _starter_mesh_properties(skeleton_id, material_id, bones, geometry, variant, mesh_source):
+    return {
+        "skeleton_id": skeleton_id, "skin_binding_id": "",
+        "source_geometry": str(mesh_source),
+        "sections": [{
+            "id": "body", "material_slot": "StarterBody", "material_id": material_id,
+            "visible": True,
+        }],
+        "lods": recommended_mesh_lods(4 if variant == "standard" else 3),
+        "bone_lods": generate_bone_lods(
+            bones, count=4 if variant == "standard" else 3,
+            preserve_bones=["tc_root", "tc_hips", "tc_head", "tc_l_hand", "tc_r_hand"],
+        ),
+        "performance_profile": "mobile" if variant == "pixel_8bit" else "balanced",
+        "bounds": {"minimum": [-1.12, -0.02, -0.34], "maximum": [1.12, 1.94, 0.40]},
+        "presentation_variants": {
+            "standard": {"mesh": str(mesh_source), "material": "builtin:starter_mannequin"},
+            "pixel_8bit": {"mesh": str(mesh_source), "material": "builtin:starter_mannequin_pixel", "vertex_snap": 0.015625},
+            "side_2_5d": {"mesh": str(mesh_source), "material": "builtin:starter_mannequin", "plane_axis": "z"},
+        },
+        "active_presentation_variant": variant,
+        "geometry_channels": {"positions": True, "normals": True, "uv0": True, "tangents": "cook"},
+        "deformation_quality": "smooth_four_influence",
+        "morph_targets": _starter_face_morph_targets(geometry),
+    }
+
+
+def _starter_binding_properties(mesh_id, skeleton_id, bones, geometry, variant, mesh_source):
+    return {
+        "mesh_id": mesh_id, "skeleton_id": skeleton_id,
+        "influences": [
+            {"id": bone["id"], "name": bone["id"], "parent": bone["parent"]}
+            for bone in bones
+        ],
+        "vertex_weights": [
+            {
+                "vertex_index": index,
+                "weights": {geometry.joint_ids[joint_index]: weight for joint_index, weight in influences},
+            }
+            for index, influences in enumerate(geometry.influences)
+        ],
+        "max_influences": 4, "normalize": True,
+        "topology": {"vertex_count": len(geometry.vertices), "triangle_count": len(geometry.triangles), "source": str(mesh_source)},
+        "performance_profile": "mobile" if variant == "pixel_8bit" else "balanced",
+        "weight_profiles": {
+            "smooth_default": {"maximum_influences": 4, "source": "generated_v4"},
+            "mobile": {"maximum_influences": 2, "source": "derived_at_cook"},
+        },
+    }
+
+
+def _starter_physics_properties(skeleton_id, mesh_id, physics_setup):
+    return {
+        "skeleton_id": skeleton_id, "skeletal_mesh_id": mesh_id,
+        "preset": "balanced", "bodies": physics_setup.bodies,
+        "constraints": physics_setup.constraints,
+        "animation_binding": physics_setup.animation_binding,
+        "physical_animation": {"enabled": True, "blend": 0.0, "recovery_seconds": 0.35},
+        "solver": {"iterations": 8, "substeps": 2},
+    }
+
+
+def _starter_request(name="TC_Starter_Mannequin", visual_style="stylized_pbr", dimensionality="3d",
+                     folder="Assets/Characters/Starter"):
+    return _safe_name(name), _presentation_variant(visual_style, dimensionality), Path(folder)
+
+
+def _plan_starter(review, params):
+    """Reserve all sibling identities, including the mesh/skin backlink, before writing."""
+    from .asset_schema_service import merge_asset_properties, merge_import_settings
+    from .asset_batch_readback import _key
+    from tech_connector.services.state_inspection import _project_target
+
+    name, variant, folder = _starter_request(**params)
+    registry = builtin_asset_type_registry()
+
+    def destination(group, filename):
+        return _project_target(review.root, str(review.root / folder / group / filename))
+
+    mesh_source = destination("Source", f"{name}_{variant}.obj")
+    texture = destination("Textures", STARTER_ALBEDO_SOURCE.name)
+    source = STARTER_ALBEDO_SOURCE.resolve(strict=True)
+    texture_data = source.read_bytes()
+    settings = merge_import_settings("tc.texture", _texture_settings())
+    metadata = {"import_source": str(source), "import_source_modified_ns": source.stat().st_mtime_ns,
+                "importer_settings": settings}
+    roles = {
+        "skeleton": ("Rig", "SK", "tc.skeleton"),
+        "material": ("Materials", "M", "tc.material"),
+        "ik": ("Rig", "IK", "tc.ik_rig"),
+        "control": ("Rig", "CR", "tc.control_rig"),
+        "skin": ("Mesh", "SKIN", "tc.skin_binding"),
+        "mesh": ("Mesh", "SKM", "tc.skeletal_mesh"),
+        "physics": ("Physics", "PHYS", "tc.physics_asset"),
+    }
+    paths = {role: destination(group, prefix + "_" + name + registry.require(kind).extensions[0])
+             for role, (group, prefix, kind) in roles.items()}
+    ids = {role: _key(review.publication, path) for role, path in paths.items()}
+    ids["texture"] = review.reserve_import(texture, "tc.texture", texture_data, metadata)
+    rows = expanded_tc_rig_template_joints() + _starter_facial_corrective_rows()
+    bones = _skeleton_bones(rows)
+    geometry = generate_starter_mannequin_geometry()
+    review.sources[mesh_source] = _obj_bytes(geometry, variant)
+    physics = automatic_physics_asset(
+        _physics_joint_graph(rows), root_joint="tc_hips", preset="balanced", include_leaf_joints=False)
+    skeleton = ids["skeleton"]
+    values = {
+        "skeleton": _starter_skeleton_properties(bones),
+        "material": _starter_material_properties(variant, ids["texture"]),
+        "ik": _starter_ik_rig_properties(bones, skeleton, _starter_ik_chains()),
+        "control": _starter_control_rig_properties(skeleton),
+        "mesh": _starter_mesh_properties(skeleton, ids["material"], bones, geometry, variant, mesh_source),
+        "skin": _starter_binding_properties(ids["mesh"], skeleton, bones, geometry, variant, mesh_source),
+        "physics": _starter_physics_properties(skeleton, ids["mesh"], physics),
+    }
+    values["mesh"]["skin_binding_id"] = ids["skin"]
+    edges = {
+        "skeleton": [], "material": [(ids["texture"], "base_color")],
+        "ik": [(skeleton, "skeleton")], "control": [(skeleton, "skeleton")], "skin": [(skeleton, "skeleton")],
+        "mesh": [(skeleton, "skeleton"), (ids["skin"], "skin_binding"), (ids["material"], "material")],
+        "physics": [(skeleton, "skeleton"), (ids["mesh"], "skeletal_mesh")],
+    }
+    for role, path in paths.items():
+        kind = roles[role][2]
+        doc = {"type_id": kind, "name": roles[role][1] + "_" + name,
+               "schema": "tech_connector.asset." + kind[3:] + ".v1",
+               "properties": merge_asset_properties(kind, values[role])}
+        review.documents[path] = (doc, {}, sorted(edges[role]))
+    # Keep the established receipt order even though the skin is registered before the mesh.
+    order = ["skeleton", "texture", "material", "ik", "control", "mesh", "skin", "physics"]
+    if texture not in review.documents:
+        order.remove("texture")
+    return StarterCharacterReceipt(
+        skeleton, ids["mesh"], ids["skin"], ids["material"], ids["texture"], ids["ik"],
+        ids["control"], ids["physics"], str(mesh_source), str(texture), len(geometry.vertices),
+        len(geometry.triangles), len(bones), variant, tuple(ids[role] for role in order),
+    )
+
+
 class StarterCharacterService:
     def __init__(
         self,
@@ -94,7 +315,20 @@ class StarterCharacterService:
         dimensionality: str = "3d",
         folder: str | Path = "Assets/Characters/Starter",
     ) -> StarterCharacterReceipt:
+        from tech_connector.services.state_inspection import _file_identity, _project_target
+        from ..integration.native_editor_undo_service import NativeEditorUndoJournal
+        from ..integration.native_editor_operation_service import NativeRollbackIncomplete, _confirmed_assets
+
+        from .asset_batch_readback import active_review, publish
+        review = active_review("create_starter_character", self.project_root)
+        if review:
+            if _starter_request(name, visual_style, dimensionality, folder) != _starter_request(**review.params):
+                raise ValueError("The character or its presentation changed after review.")
+            publish(self.database, review.documents)
+            return review.character
+
         safe_name = _safe_name(name)
+        _project_target(self.project_root, str(self.project_root / folder / "Source" / "character.obj"))
         rows = expanded_tc_rig_template_joints() + _starter_facial_corrective_rows()
         bones = _skeleton_bones(rows)
         geometry = generate_starter_mannequin_geometry()
@@ -102,194 +336,117 @@ class StarterCharacterService:
         mesh_source = self.project_root / Path(folder) / "Source" / f"{safe_name}_{variant}.obj"
         if mesh_source.exists():
             raise FileExistsError(mesh_source)
-        mesh_source.parent.mkdir(parents=True, exist_ok=True)
-        _write_obj(mesh_source, geometry, variant)
+        mesh_bytes = _write_obj(mesh_source, geometry, variant)
+        mesh_identity = _file_identity(mesh_source)
+        journal = NativeEditorUndoJournal(self.project_root, self.database)
+        before = set(self.database.asset_ids())
+        checkpoint = journal.begin("native.create_starter_character", {"name": safe_name})
+        outer = getattr(self.database._capture, "assets", None)
         created: list[str] = []
-        try:
-            skeleton = self.operations.create_asset(
-                "tc.skeleton", f"SK_{safe_name}", folder=Path(folder) / "Rig", properties={
-                    "bones": bones,
-                    "sockets": [
-                        {"name": "weapon_r", "bone": "tc_r_hand", "transform": {"position": [0.08, 0.0, 0.0]}},
-                        {"name": "weapon_l", "bone": "tc_l_hand", "transform": {"position": [-0.08, 0.0, 0.0]}},
-                        {"name": "camera_head", "bone": "tc_head", "transform": {"position": [0.0, 0.08, 0.04]}},
-                    ],
-                    "retarget_pose": {"name": "TC_A_Pose", "forward_axis": "+Z", "up_axis": "+Y"},
-                    "preserve_bones": [
-                        "tc_root", "tc_hips", "tc_head", "tc_l_hand", "tc_r_hand", "tc_l_ankle", "tc_r_ankle",
-                    ],
-                    "template_id": "tc_biped_v1",
-                },
-            )
-            created.append(skeleton.asset_id)
-            texture, texture_created = self._shared_starter_texture(Path(folder) / "Textures")
-            if texture_created:
-                created.append(texture.asset_id)
-            material = self.operations.create_asset(
-                "tc.material", f"M_{safe_name}", folder=Path(folder) / "Materials", properties={
-                    # Pixel presentation is an unlit material plus palette/pixel-snap
-                    # metadata. "toon" is a presentation lighting mode, not a
-                    # cookable material shading model.
-                    "shading_model": "unlit" if variant == "pixel_8bit" else "subsurface_profile",
-                    "base_color": "#287fc2", "roughness": 0.48, "metalness": 0.02,
-                    "subsurface_color": "#ff9b88", "subsurface_weight": 0.32,
-                    "clear_coat": 0.12, "clear_coat_roughness": 0.24, "sheen": 0.08,
-                    "scatter_radius_mm": [1.2, 0.55, 0.28],
-                    "melanin": 0.34, "hemoglobin": 0.42, "vascularity": 0.18,
-                    "micro_normal_strength": 0.22, "detail_normal_strength": 0.35,
-                    "dual_lobe_specular": [0.62, 0.38],
-                    "wrinkle_driver_source": "facs_facial_rig",
-                    "surface_profile": "tc_skin_balanced_v1",
-                    "palette": ["#10283d", "#287fc2", "#7dc8f5", "#f0f5f7"] if variant == "pixel_8bit" else [],
-                    "pixel_snap": variant == "pixel_8bit", "two_sided": False,
-                    "base_color_texture": texture.asset_id,
-                    "texture_mapping": {"mode": "triplanar", "scale": 2.6, "blend_sharpness": 5.0},
-                },
-            )
-            created.append(material.asset_id)
-            self.database.set_dependencies(material.asset_id, [(texture.asset_id, "base_color")])
-            ik_chains = _starter_ik_chains()
-            ik_rig = self.operations.create_asset(
-                "tc.ik_rig", f"IK_{safe_name}", folder=Path(folder) / "Rig", properties={
-                    "skeleton_id": skeleton.asset_id, "retarget_root": "tc_hips", "chains": ik_chains,
-                    "skeleton_bones": bones,
-                    "goals": [
-                        {"name": str(chain["goal"]), "chain": str(chain["name"]), "space": "world"}
-                        for chain in ik_chains
-                    ],
-                },
-            )
-            created.append(ik_rig.asset_id)
-            self.database.set_dependencies(ik_rig.asset_id, [(skeleton.asset_id, "skeleton")])
-            control_rig = self.operations.create_asset(
-                "tc.control_rig", f"CR_{safe_name}", folder=Path(folder) / "Rig", properties={
-                    "skeleton_id": skeleton.asset_id,
-                    "controls": _starter_controls(),
-                    "variables": {
-                        "foot_ik_weight": {"type": "float", "default": 1.0},
-                        "look_at_weight": {"type": "float", "default": 0.0},
-                        "face_weight": {"type": "float", "default": 1.0},
-                    },
-                    "graph": {
-                        "nodes": [
-                            {"id": "BodyControls", "title": "Body and IK Controls", "opcode": "control"},
-                            {"id": "FaceControls", "title": "Face Controls", "opcode": "control"},
-                            {"id": "OutputPose", "title": "Output Pose", "opcode": "output_pose"},
-                        ],
-                        "connections": [
-                            {"source": "BodyControls", "target": "OutputPose"},
-                            {"source": "FaceControls", "target": "OutputPose"},
-                        ],
-                    },
-                    "lod_policy": {
-                        "minimum_lod": 0,
-                        "disabled_nodes": {"2": ["FaceControls"], "3": ["FaceControls", "BodyControls"]},
-                    },
-                },
-            )
-            created.append(control_rig.asset_id)
-            self.database.set_dependencies(control_rig.asset_id, [(skeleton.asset_id, "skeleton")])
-            mesh = self.operations.create_asset(
-                "tc.skeletal_mesh", f"SKM_{safe_name}", folder=Path(folder) / "Mesh", properties={
-                    "skeleton_id": skeleton.asset_id, "skin_binding_id": "",
-                    "source_geometry": str(mesh_source),
-                    "sections": [{
-                        "id": "body", "material_slot": "StarterBody", "material_id": material.asset_id,
-                        "visible": True,
-                    }],
-                    "lods": recommended_mesh_lods(4 if variant == "standard" else 3),
-                    "bone_lods": generate_bone_lods(
-                        bones, count=4 if variant == "standard" else 3,
-                        preserve_bones=["tc_root", "tc_hips", "tc_head", "tc_l_hand", "tc_r_hand"],
-                    ),
-                    "performance_profile": "mobile" if variant == "pixel_8bit" else "balanced",
-                    "bounds": {"minimum": [-1.12, -0.02, -0.34], "maximum": [1.12, 1.94, 0.40]},
-                    "presentation_variants": {
-                        "standard": {"mesh": str(mesh_source), "material": "builtin:starter_mannequin"},
-                        "pixel_8bit": {"mesh": str(mesh_source), "material": "builtin:starter_mannequin_pixel", "vertex_snap": 0.015625},
-                        "side_2_5d": {"mesh": str(mesh_source), "material": "builtin:starter_mannequin", "plane_axis": "z"},
-                    },
-                    "active_presentation_variant": variant,
-                    "geometry_channels": {"positions": True, "normals": True, "uv0": True, "tangents": "cook"},
-                    "deformation_quality": "smooth_four_influence",
-                    "morph_targets": _starter_face_morph_targets(geometry),
-                },
-            )
-            created.append(mesh.asset_id)
-            binding = self.operations.create_asset(
-                "tc.skin_binding", f"SKIN_{safe_name}", folder=Path(folder) / "Mesh", properties={
-                    "mesh_id": mesh.asset_id, "skeleton_id": skeleton.asset_id,
-                    "influences": [
-                        {"id": bone["id"], "name": bone["id"], "parent": bone["parent"]}
-                        for bone in bones
-                    ],
-                    "vertex_weights": [
-                        {
-                            "vertex_index": index,
-                            "weights": {geometry.joint_ids[joint_index]: weight for joint_index, weight in influences},
-                        }
-                        for index, influences in enumerate(geometry.influences)
-                    ],
-                    "max_influences": 4, "normalize": True,
-                    "topology": {"vertex_count": len(geometry.vertices), "triangle_count": len(geometry.triangles), "source": str(mesh_source)},
-                    "performance_profile": "mobile" if variant == "pixel_8bit" else "balanced",
-                    "weight_profiles": {
-                        "smooth_default": {"maximum_influences": 4, "source": "generated_v4"},
-                        "mobile": {"maximum_influences": 2, "source": "derived_at_cook"},
-                    },
-                },
-            )
-            created.append(binding.asset_id)
-            self.database.set_dependencies(binding.asset_id, [(skeleton.asset_id, "skeleton")])
-            _update_properties(self.database, mesh.asset_id, {"skin_binding_id": binding.asset_id})
-            self.database.set_dependencies(mesh.asset_id, [
-                (skeleton.asset_id, "skeleton"), (binding.asset_id, "skin_binding"),
-                (material.asset_id, "material"),
-            ])
-            physics_setup = automatic_physics_asset(
-                _physics_joint_graph(rows), root_joint="tc_hips", preset="balanced", include_leaf_joints=False,
-            )
-            physics = self.operations.create_asset(
-                "tc.physics_asset", f"PHYS_{safe_name}", folder=Path(folder) / "Physics", properties={
-                    "skeleton_id": skeleton.asset_id, "skeletal_mesh_id": mesh.asset_id,
-                    "preset": "balanced", "bodies": physics_setup.bodies,
-                    "constraints": physics_setup.constraints,
-                    "animation_binding": physics_setup.animation_binding,
-                    "physical_animation": {"enabled": True, "blend": 0.0, "recovery_seconds": 0.35},
-                    "solver": {"iterations": 8, "substeps": 2},
-                },
-            )
-            created.append(physics.asset_id)
-            self.database.set_dependencies(physics.asset_id, [
-                (skeleton.asset_id, "skeleton"), (mesh.asset_id, "skeletal_mesh"),
-            ])
-            return StarterCharacterReceipt(
-                skeleton.asset_id, mesh.asset_id, binding.asset_id,
-                material.asset_id, texture.asset_id, ik_rig.asset_id, control_rig.asset_id,
-                physics.asset_id, str(mesh_source), str(texture.destination_path),
-                len(geometry.vertices), len(geometry.triangles), len(bones), variant,
-                tuple(created),
-            )
-        except Exception:
-            priority = {
-                "tc.physics_asset": 0, "tc.skeletal_mesh": 1, "tc.skin_binding": 2,
-                "tc.ik_rig": 3, "tc.control_rig": 3, "tc.material": 4, "tc.texture": 5, "tc.skeleton": 6,
-            }
-            ordered = sorted(
-                created,
-                key=lambda asset_id: priority.get(
-                    self.database.asset(asset_id).asset_type if self.database.asset(asset_id) else "", 9
-                ),
-            )
-            for asset_id in ordered:
-                if self.database.asset(asset_id) is None:
-                    continue
+        with self.database.track_registrations() as registrations:
+            try:
+                receipt = self._create_character_assets(safe_name, rows, bones, geometry, variant, folder, mesh_source, created)
+                if mesh_identity != _file_identity(mesh_source) or mesh_source.read_bytes() != mesh_bytes:
+                    raise RuntimeError("The starter mesh was replaced during character creation.")
+                _, owned = _confirmed_assets(journal, registrations, before)
+                if owned != set(created):
+                    raise RuntimeError("Starter registrations do not match the new assets.")
+            except Exception as exc:
                 try:
-                    self.operations.delete_asset(asset_id, _record_undo=False)
-                except Exception:
-                    pass
-            mesh_source.unlink(missing_ok=True)
-            raise
+                    if mesh_identity != _file_identity(mesh_source):
+                        raise RuntimeError("The starter mesh was edited outside this operation.")
+                    self._remove_created_assets(created, checkpoint=checkpoint, registrations=registrations,
+                                                before=before, journal=journal)
+                    write_reviewed_file(mesh_source, mesh_bytes, None)
+                except Exception as conflict:
+                    raise NativeRollbackIncomplete(
+                        f"Starter character changed during creation. Inspect checkpoint {checkpoint}: {conflict}"
+                    ) from exc
+                journal.discard(checkpoint)
+                raise
+        if outer is not None:
+            outer.include(registrations)
+            outer.created_sources[str(mesh_source)] = {
+                "sha256": hashlib.sha256(mesh_bytes).hexdigest(), "identity": list(mesh_identity),
+            }
+        journal.discard(checkpoint)
+        return receipt
+
+    def _create_character_assets(self, safe_name, rows, bones, geometry, variant, folder, mesh_source, created):
+        skeleton = self.operations.create_asset(
+            "tc.skeleton", f"SK_{safe_name}", folder=Path(folder) / "Rig",
+            properties=_starter_skeleton_properties(bones),
+        )
+        created.append(skeleton.asset_id)
+        texture, texture_created = self._shared_starter_texture(Path(folder) / "Textures")
+        if texture_created:
+            created.append(texture.asset_id)
+        material = self.operations.create_asset(
+            "tc.material", f"M_{safe_name}", folder=Path(folder) / "Materials",
+            properties=_starter_material_properties(variant, texture.asset_id),
+        )
+        created.append(material.asset_id)
+        self.database.set_dependencies(material.asset_id, [(texture.asset_id, "base_color")])
+        ik_chains = _starter_ik_chains()
+        ik_rig = self.operations.create_asset(
+            "tc.ik_rig", f"IK_{safe_name}", folder=Path(folder) / "Rig",
+            properties=_starter_ik_rig_properties(bones, skeleton.asset_id, ik_chains),
+        )
+        created.append(ik_rig.asset_id)
+        self.database.set_dependencies(ik_rig.asset_id, [(skeleton.asset_id, "skeleton")])
+        control_rig = self.operations.create_asset(
+            "tc.control_rig", f"CR_{safe_name}", folder=Path(folder) / "Rig",
+            properties=_starter_control_rig_properties(skeleton.asset_id),
+        )
+        created.append(control_rig.asset_id)
+        self.database.set_dependencies(control_rig.asset_id, [(skeleton.asset_id, "skeleton")])
+        mesh = self.operations.create_asset(
+            "tc.skeletal_mesh", f"SKM_{safe_name}", folder=Path(folder) / "Mesh",
+            properties=_starter_mesh_properties(skeleton.asset_id, material.asset_id, bones, geometry, variant, mesh_source),
+        )
+        created.append(mesh.asset_id)
+        binding = self.operations.create_asset(
+            "tc.skin_binding", f"SKIN_{safe_name}", folder=Path(folder) / "Mesh",
+            properties=_starter_binding_properties(mesh.asset_id, skeleton.asset_id, bones, geometry, variant, mesh_source),
+        )
+        created.append(binding.asset_id)
+        self.database.set_dependencies(binding.asset_id, [(skeleton.asset_id, "skeleton")])
+        _update_properties(self.database, mesh.asset_id, {"skin_binding_id": binding.asset_id})
+        self.database.set_dependencies(mesh.asset_id, [
+            (skeleton.asset_id, "skeleton"), (binding.asset_id, "skin_binding"),
+            (material.asset_id, "material"),
+        ])
+        physics_setup = automatic_physics_asset(
+            _physics_joint_graph(rows), root_joint="tc_hips", preset="balanced", include_leaf_joints=False,
+        )
+        physics = self.operations.create_asset(
+            "tc.physics_asset", f"PHYS_{safe_name}", folder=Path(folder) / "Physics",
+            properties=_starter_physics_properties(skeleton.asset_id, mesh.asset_id, physics_setup),
+        )
+        created.append(physics.asset_id)
+        self.database.set_dependencies(physics.asset_id, [
+            (skeleton.asset_id, "skeleton"), (mesh.asset_id, "skeletal_mesh"),
+        ])
+        return StarterCharacterReceipt(
+            skeleton.asset_id, mesh.asset_id, binding.asset_id,
+            material.asset_id, texture.asset_id, ik_rig.asset_id, control_rig.asset_id,
+            physics.asset_id, str(mesh_source), str(texture.destination_path),
+            len(geometry.vertices), len(geometry.triangles), len(bones), variant,
+            tuple(created),
+        )
+
+    def _remove_created_assets(self, created: list[str], *, checkpoint=None, registrations=None, before=None, journal=None) -> None:
+        """Rollback only the exact registrations made by this creation."""
+        from ..integration.native_editor_operation_service import _confirmed_assets
+
+        if not checkpoint or journal is None or registrations is None or before is None:
+            raise ValueError("Starter rollback requires the original registration evidence.")
+        states, owned = _confirmed_assets(journal, registrations, before)
+        if owned != set(created) or owned != set(states):
+            raise RuntimeError("Unconfirmed starter asset registration. Preserve the files for inspection.")
+        if owned:
+            journal.commit(checkpoint, created=owned, expected_states=states)
+            journal.undo(checkpoint, rollback=True)
 
     def _shared_starter_texture(self, folder: Path) -> tuple[AssetOperationReceipt, bool]:
         """Import once, then reuse the immutable built-in texture by content hash."""
@@ -314,18 +471,15 @@ class StarterCharacterService:
                 ), False
         receipt = self.operations.import_asset(
             STARTER_ALBEDO_SOURCE, folder=folder, type_id="tc.texture",
-            conflict_policy="replace" if destination.is_file() else "error",
-            importer_settings={
-                "color_space": "srgb", "generate_mips": True,
-                "compression": "color", "max_size": 2048,
-            },
+            conflict_policy="error",
+            importer_settings=_texture_settings(),
         )
         return receipt, True
 
     def attach_to_level(
         self,
         document: FederatedSceneDocument,
-        receipt: StarterCharacterReceipt,
+        receipt: StarterCharacterReceipt | None = None,
     ) -> dict[str, bytes]:
         body_rows = expanded_tc_rig_template_joints()
         rows = body_rows + _starter_facial_corrective_rows()
@@ -542,7 +696,7 @@ def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGe
 
 
 def _skeleton_bones(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
+    bones = [
         {
             "id": str(row["id"]), "name": str(row["id"]), "parent": str(row.get("parent") or ""),
             "semantic_role": str(row.get("slot") or row.get("face_slot") or "helper"),
@@ -551,6 +705,15 @@ def _skeleton_bones(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+    if any("r" in row or "jo" in row for row in rows):
+        import numpy as np
+        from ..authoring.rig_evaluation_service import _quaternion_from_column_matrix
+        from ..authoring.tc_rig_template_service import _joint_matrix
+
+        for bone, row in zip(bones, rows):
+            axes = np.asarray(_joint_matrix(row)).reshape(4, 4)[:3, :3]
+            bone["reference_rotation"] = _quaternion_from_column_matrix(axes.T).tolist()
+    return bones
 
 
 def _capsule_distance(
@@ -670,14 +833,6 @@ def _prepared_implicit_gradient(
         delta_y * inverse_y / length,
         delta_z * inverse_z / length,
     )
-    epsilon = 0.002
-    return tuple(
-        (
-            _capsule_distance(tuple(point[i] + (epsilon if i == axis else 0.0) for i in range(3)), first, second, radii)
-            - _capsule_distance(tuple(point[i] - (epsilon if i == axis else 0.0) for i in range(3)), first, second, radii)
-        ) / (2.0 * epsilon)
-        for axis in range(3)
-    )
 
 
 def _march_implicit_humanoid(
@@ -731,7 +886,7 @@ def _march_implicit_humanoid(
         vertices.append(point)
         return found
 
-    def add_triangle(first: tuple[float, float, float], second: tuple[float, float, float], third: tuple[float, float, float]) -> None:
+    def add_triangle(first, second, third, outward):
         edge_a = tuple(second[index] - first[index] for index in range(3))
         edge_b = tuple(third[index] - first[index] for index in range(3))
         normal = (
@@ -740,11 +895,20 @@ def _march_implicit_humanoid(
             edge_a[0] * edge_b[1] - edge_a[1] * edge_b[0],
         )
         center = tuple((first[index] + second[index] + third[index]) / 3.0 for index in range(3))
+        # Preserve the historical order of vertex creation. Existing weight
+        # and morph channels address these indices directly.
         gradient = _prepared_implicit_gradient(center, prepared_primitives)
-        if sum(normal[index] * gradient[index] for index in range(3)) < 0.0:
+        swapped = sum(normal[index] * gradient[index] for index in range(3)) < 0.0
+        if swapped:
             second, third = third, second
         triangle = (vertex_id(first), vertex_id(second), vertex_id(third))
         if len(set(triangle)) == 3:
+            # At a capsule seam the nearest analytic gradient can oppose
+            # the actual polygon. Orient by the tetrahedron's own linear
+            # field: every inside-to-outside edge crosses its plane outward.
+            reverse = sum(a * b for a, b in zip(normal, outward)) < 0.0
+            if reverse != swapped:
+                triangle = (triangle[0], triangle[2], triangle[1])
             triangles.append(triangle)
 
     for y_index in range(counts[1] - 1):
@@ -759,12 +923,13 @@ def _march_implicit_humanoid(
                     outside = [index for index in indices if values[index] > 0.0]
                     if len(inside) in {0, 4}:
                         continue
+                    outward = tuple(b - a for a, b in zip(points[inside[0]], points[outside[0]]))
                     if len(inside) == 1:
                         samples = [intersect(inside[0], value) for value in outside]
-                        add_triangle(samples[0], samples[1], samples[2])
+                        add_triangle(samples[0], samples[1], samples[2], outward)
                     elif len(inside) == 3:
                         samples = [intersect(outside[0], value) for value in inside]
-                        add_triangle(samples[0], samples[2], samples[1])
+                        add_triangle(samples[0], samples[2], samples[1], outward)
                     else:
                         first, second = inside
                         third, fourth = outside
@@ -772,8 +937,8 @@ def _march_implicit_humanoid(
                         b = intersect(first, fourth)
                         c = intersect(second, third)
                         d = intersect(second, fourth)
-                        add_triangle(a, c, d)
-                        add_triangle(a, d, b)
+                        add_triangle(a, c, d, outward)
+                        add_triangle(a, d, b, outward)
     return tuple(vertices), tuple(triangles)
 
 
@@ -1214,7 +1379,13 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
             set_keyframe(graph, "tc_guard", joint(f"tc_{side}_forearm"), "rotateY", frame, elbow)
 
 
-def _write_obj(path: Path, geometry: StarterCharacterGeometry, variant: str) -> None:
+def _write_obj(path: Path, geometry: StarterCharacterGeometry, variant: str) -> bytes:
+    data = _obj_bytes(geometry, variant)
+    write_reviewed_file(path, None, data)
+    return data
+
+
+def _obj_bytes(geometry: StarterCharacterGeometry, variant: str) -> bytes:
     lines = [f"# TC Starter Mannequin ({variant})", "o TC_Starter_Mannequin"]
     lines.extend(f"v {x:.9g} {y:.9g} {z:.9g}" for x, y, z in geometry.vertices)
     lines.extend(f"vt {u:.9g} {v:.9g}" for u, v in geometry.uvs)
@@ -1223,9 +1394,7 @@ def _write_obj(path: Path, geometry: StarterCharacterGeometry, variant: str) -> 
         f"f {a + 1}/{a + 1}/{a + 1} {b + 1}/{b + 1}/{b + 1} {c + 1}/{c + 1}/{c + 1}"
         for a, b, c in geometry.triangles
     )
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    return (os.linesep.join(lines) + os.linesep).encode("utf-8")
 
 
 def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
@@ -1408,11 +1577,16 @@ def _update_properties(database: AssetDatabase, asset_id: str, values: dict[str,
     record = database.asset(asset_id)
     if record is None:
         raise KeyError(asset_id)
-    payload = json.loads(record.source_path.read_text(encoding="utf-8"))
+    previous = record.source_path.read_bytes()
+    tracked = getattr(database._capture, "assets", None)
+    original = (tracked or {}).get(asset_id)
+    if (hashlib.sha256(previous).hexdigest() != record.content_hash or
+            original and (record.content_hash != original["content_hash"] or record.revision != original["revision"])):
+        raise ValueError("A concurrent edit changed the starter mesh before binding.")
+    payload = json.loads(previous)
     payload.setdefault("properties", {}).update(values)
-    temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, record.source_path)
+    content = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    write_reviewed_file(record.source_path, previous, content)
     database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata)
 
 

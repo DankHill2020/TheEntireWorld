@@ -5,10 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from .asset_metadata_service import _write_asset_json
+from .asset_family_types import RENDERING_ASSET_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -17,14 +18,6 @@ from tech_connector.game_engine.runtime.rendering_product_runtime_service import
 
 RENDERING_ASSET_SCHEMA = "tech_connector.rendering_asset.v1"
 RENDERING_RUNTIME_SCHEMA = "tech_connector.rendering_runtime.v1"
-RENDERING_ASSET_TYPES = frozenset({
-    "tc.material_function", "tc.shader_function", "tc.material_parameter_collection",
-    "tc.texture_2d", "tc.texture_cube", "tc.texture_array", "tc.volume_texture",
-    "tc.virtual_texture", "tc.render_target", "tc.texture_atlas", "tc.channel_pack",
-    "tc.color_lut", "tc.environment_hdri", "tc.light_profile", "tc.decal_material",
-    "tc.post_process_material", "tc.light_function", "tc.render_pipeline_profile",
-    "tc.color_management_profile", "tc.shader_library", "tc.bake_set",
-})
 
 
 @dataclass(frozen=True)
@@ -73,9 +66,7 @@ class RenderingAssetService:
         properties.update(deepcopy(dict(values or {})))
         payload = {"schema": RENDERING_ASSET_SCHEMA, "type_id": record.asset_type,
                    "name": record.source_path.name.split(".", 1)[0], "properties": properties}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        _write_asset_json(record.source_path, payload)
         self._register_dependencies(record, properties)
         return properties
 

@@ -4,4 +4,9 @@ The implementation lives in ``tech_connector.services.reasoning.rag_sufficiency_
 Keep this root import path for older callers while avoiding duplicate logic.
 """
 
-from tech_connector.services.reasoning.rag_sufficiency_service import *  # noqa: F401,F403
+from tech_connector.services.reasoning.rag_sufficiency_service import (
+    Any as Any, RagSufficiencyResult as RagSufficiencyResult, annotations as annotations,
+    build_rag_evidence_packet as build_rag_evidence_packet, dataclass as dataclass,
+    evaluate_project_rag_sufficiency as evaluate_project_rag_sufficiency, field as field,
+    re as re, render_rag_sufficiency_summary as render_rag_sufficiency_summary,
+)

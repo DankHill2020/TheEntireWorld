@@ -27,9 +27,14 @@ class DeterministicPhysicsRecorder:
             raise ValueError("Physics recording capacity must be at least two frames.")
         self.frames: deque[PhysicsFrame] = deque(maxlen=int(capacity))
 
-    def record(self, frame: int, state: dict[str, Any], inputs: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()) -> PhysicsFrame:
+    def record(self, frame: int, state: dict[str, Any],
+               inputs: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+               *, expected_state_hash: str | None = None) -> PhysicsFrame:
         snapshot = deepcopy(state)
         item = PhysicsFrame(int(frame), snapshot, tuple(deepcopy(list(inputs))), _canonical_hash(snapshot))
+        # Reject a corrupt snapshot before a full rollback buffer evicts a valid frame.
+        if expected_state_hash is not None and item.state_hash != expected_state_hash:
+            raise ValueError(f"Authoritative physics frame {frame} failed its state hash.")
         if self.frames and item.frame <= self.frames[-1].frame:
             raise ValueError("Recorded physics frame numbers must increase monotonically.")
         self.frames.append(item)

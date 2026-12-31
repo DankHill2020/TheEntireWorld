@@ -6,18 +6,23 @@ from copy import deepcopy
 import math
 from typing import Any, Mapping
 
+from .fracture_collection import evaluate_fracture, sample_field, damage_threshold
 
-def execute_physics_product(type_id: str, properties: Mapping[str, Any], context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+
+def execute_physics_product(type_id: str, properties: Mapping[str, Any], context: Mapping[str, Any] | None = None,
+                            *, collection: Mapping[str, Any] | None = None) -> dict[str, Any]:
     values = deepcopy(dict(properties or {})); runtime = deepcopy(dict(context or {})); resolved = str(type_id).casefold()
     handlers = {"tc.collision_profile": _collision, "tc.collision_channel_set": _channels,
                 "tc.physical_material_mask": _material_mask, "tc.joint_profile": _joint,
-                "tc.destructible_asset": _destructible, "tc.fracture_collection": _fracture,
-                "tc.physics_field": _field, "tc.vehicle_tire": _tire,
+                "tc.destructible_asset": _destructible, "tc.fracture_collection": evaluate_fracture,
+                "tc.physics_field": sample_field, "tc.vehicle_tire": _tire,
                 "tc.vehicle_drive_profile": _drive, "tc.buoyancy_profile": _buoyancy}
     handler = handlers.get(resolved)
     if handler is None: raise ValueError(f"No portable physics runtime is registered for {type_id}.")
+    outcome = handler(values, runtime, collection) if handler is _destructible else handler(values, runtime)
     return {"schema": "tech_connector.physics_product_execution.v1", "type_id": resolved,
-            "status": "succeeded", "runtime_state": runtime, **handler(values, runtime)}
+            "status": "succeeded", "runtime_state": runtime, "execution_scope": "property_evaluation",
+            "scene_modified": False, **outcome}
 
 
 def _vec3(value: Any) -> list[float]:
@@ -44,19 +49,13 @@ def _joint(values, runtime):
     return {"joint_type": str(values.get("joint_type") or "six_dof"), "drive_force": max(-limit, min(limit, force)), "limits": deepcopy(dict(values.get("limits") or {})), "break_thresholds": deepcopy(dict(values.get("break_thresholds") or {}))}
 
 
-def _destructible(values, runtime):
-    damage = max(0.0, float(runtime.get("damage", 0.0))); settings = dict(values.get("damage") or {}); threshold = max(0.0, float(settings.get("threshold", 1.0))); accumulated = max(0.0, float(runtime.get("accumulated_damage", 0.0))) + damage
-    return {"damage": accumulated, "broken": accumulated >= threshold, "threshold": threshold, "fracture_collection_asset_id": str(values.get("fracture_collection_asset_id") or "")}
-
-
-def _fracture(values, runtime):
-    strain = max(0.0, float(runtime.get("strain", 0.0))); pieces = [deepcopy(dict(row)) for row in values.get("pieces") or () if isinstance(row, Mapping)]; released = [str(row.get("id") or i) for i, row in enumerate(pieces) if strain >= float(row.get("strain_threshold", 1.0))]
-    return {"piece_count": len(pieces), "released_piece_ids": released, "cluster_count": len(values.get("clusters") or ())}
-
-
-def _field(values, runtime):
-    parameters = dict(values.get("parameters") or {}); magnitude = float(parameters.get("magnitude", 1.0)); direction = _vec3(parameters.get("direction", (0, 1, 0))); point = _vec3(runtime.get("point")); shape = dict(values.get("shape") or {}); origin = _vec3(shape.get("origin")); radius = max(1e-9, float(shape.get("radius", math.inf))); distance = math.dist(point, origin); falloff = max(0.0, 1.0 - distance / radius) if math.isfinite(radius) else 1.0
-    return {"field_type": str(values.get("field_type") or "force"), "value": [v * magnitude * falloff for v in direction], "inside": distance <= radius}
+def _destructible(values, runtime, collection):
+    if collection is None:
+        raise ValueError("Resolve the fracture collection through the physics product service before execution.")
+    threshold = damage_threshold(values)
+    outcome = evaluate_fracture(collection, runtime, threshold_floor=threshold)
+    return {**outcome, "damage": max(outcome["fracture_state"]["damage_by_piece"].values()),
+            "threshold": threshold, "fracture_collection_asset_id": values["fracture_collection_asset_id"]}
 
 
 def _tire(values, runtime):

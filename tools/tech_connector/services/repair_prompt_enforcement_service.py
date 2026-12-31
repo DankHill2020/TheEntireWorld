@@ -1189,6 +1189,22 @@ def _initial_state_validation_guidance(owned_requirements: list[str], context_re
     return ''
 
 
+def _requires_dependency_layers(text: str) -> bool:
+    """Recognize grouped readiness constraints without imposing a traversal order."""
+    if not re.search(r"\b(?:dependenc(?:y|ies)|depends?|prerequisites?|topological)\b", text):
+        return False
+    if re.search(r"\b(?:depth[- ]first|dfs)\b|\bpreserv\w*\s+root\s+and\s+dependency\s+order\b", text):
+        return False
+    # Grouping and readiness can occur in either order. They must describe
+    # the same instruction, rather than separate errors in a repair packet.
+    for clause in re.split(r"[.?!;\n]", text):
+        if not re.search(r"\b(?:batch(?:es)?|layers?|waves?)\b", clause):
+            continue
+        if re.search(r"\b(?:topological|runnable|ready|independent|unblocked)\b", clause):
+            return True
+    return False
+
+
 def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: bool = True) -> str:
     """Derive compact standard-algorithm invariants from approved requirements.
 
@@ -1282,16 +1298,7 @@ def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: 
             '- At index i, the running total must equal sum(values[i:]), including values[i]. Test that total against budget BEFORE subtracting values[i] for the next iteration.',
             '- Return the first fitting index. If no suffix fits, including empty input or zero budget with positive sizes, return None. Do not return an index after checking an empty suffix.',
         ])
-    dependency_graph = (
-        "depend" in text
-        and bool(re.search(
-            r'\b(?:topological|runnable|ready)\s+(?:batches|layers)\b'
-            r'|\b(?:batches|layers)\s+of\s+(?:runnable|ready|independent)\b',
-            text,
-        ))
-        and not re.search(r'\bdepth[- ]first\b|\bpreserv\w*\s+root\s+and\s+dependency\s+order\b', text)
-    )
-    if dependency_graph:
+    if _requires_dependency_layers(text):
         guidance.extend([
             "- Build the complete node set from mapping keys and every dependency value.",
             "- Normalize into a new `remaining` mapping of node -> copied dependency set and initialize `completed` plus a result list.",

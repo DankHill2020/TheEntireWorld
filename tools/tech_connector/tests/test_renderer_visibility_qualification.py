@@ -48,6 +48,18 @@ def test_gpu_morph_profile_requires_sparse_gpu_execution_and_bounded_memory(tmp_
     assert receipt["private_memory_peak_growth_bytes"] == 80_000
     assert receipt["render_maximum_ms"] == 0.42
 
+    # The current renderer leaves neutral buffers untouched. An expression
+    # following a neutral tick must still upload its own weights.
+    for row in rows:
+        if not row["gpu_morphed_draws"]:
+            row["gpu_morph_weight_updates"] = 0
+    profile.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    assert summarize_gpu_morph_profile(profile)["qualified"]
+    assert rows[-3]["gpu_morphed_draws"] and not rows[-4]["gpu_morphed_draws"]
+    rows[-3]["gpu_morph_weight_updates"] = 0
+    profile.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    assert not summarize_gpu_morph_profile(profile)["checks"]["small_weight_buffer_updated"]
+
 
 def test_gpu_morph_profile_rejects_cpu_fallback_and_resource_growth(tmp_path):
     profile = tmp_path / "gpu_morph_failed.jsonl"

@@ -24,7 +24,7 @@ from tech_connector.game_engine.runtime.engine_runtime_experience_service import
     runtime_goal_options,
     runtime_target_options,
 )
-from tech_connector.game_engine.runtime.tc_simulation_ir_service import BACKENDS, EXECUTION_PROFILES
+from tech_connector.game_engine.runtime.tc_simulation_ir_service import EXECUTION_PROFILES, simulation_backend_statuses
 from tech_connector.ui.design_system import set_ui_role
 from tech_connector.ui.icons import configure_button
 from tech_connector.ui.ux_polish import ContextRecipeCard, WorkflowRecipe, apply_property_guidance, apply_widget_discoverability
@@ -69,14 +69,16 @@ class SimulationRuntimeSetupDialog(QDialog):
             self.quality_combo.addItem(profile.replace("_", " ").title(), profile)
         self.backend_combo = QComboBox()
         self.backend_combo.addItem("Automatic (Recommended)", "auto")
-        for backend_id, capability in BACKENDS.items():
+        for capability in simulation_backend_statuses():
+            backend_id = capability["backend_id"]
             label = backend_id.replace("_", " ").title()
-            if not capability.available:
+            if not capability["available"]:
                 label += " (Not installed)"
             self.backend_combo.addItem(label, backend_id)
             model_item = self.backend_combo.model().item(self.backend_combo.count() - 1)
-            if model_item is not None and not capability.available:
+            if model_item is not None and not capability["available"]:
                 model_item.setEnabled(False)
+                model_item.setToolTip(capability["reason"])
         self.tick_rate = QSpinBox()
         self.tick_rate.setRange(15, 240)
         self.tick_rate.setSuffix(" Hz")

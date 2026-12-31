@@ -10,6 +10,15 @@ import argparse
 import json
 from pathlib import Path
 
+# Direct mayapy launches may start outside the depot with an empty PYTHONPATH.
+if __package__ in {None, ""}:
+    import sys as _sys
+
+    _tools_root = str(Path(__file__).resolve().parents[2])
+    if _tools_root not in _sys.path:
+        _sys.path.insert(0, _tools_root)
+    del _tools_root, _sys
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)

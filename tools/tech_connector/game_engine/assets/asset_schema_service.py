@@ -137,6 +137,8 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("validation_rule_set_asset_id", "Validation Rules", "", "Rules that must pass before release."),
         AssetPropertyDescriptor("notes", "Release Notes", "", "Intent, compatibility, and known limitations."),
     ),
+
+    # Editable geometry, LODs and deformation
     "tc.editable_mesh": (
         AssetPropertyDescriptor("source_asset_id", "Source Asset", "", "DCC Scene or interchange asset that owns provenance."),
         AssetPropertyDescriptor("topology", "Topology", {"vertices": [], "faces": []}, "Editable polygon vertices and faces."),
@@ -203,6 +205,8 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("evaluation_mode", "Evaluation", "automatic", "Automatic, CPU, GPU, source-proxy, or baked."),
         AssetPropertyDescriptor("fallback_policy", "Fallback", "bake", "Bake, cache, disable, or error for unsupported deformers."),
     ),
+
+    # Rig definitions, controls and retargeting
     "tc.rig_definition": (
         AssetPropertyDescriptor("source_asset_id", "Source Scene", "", "DCC Scene that owns provenance for the converted rig."),
         AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Canonical skeleton driven by this rig."),
@@ -331,6 +335,8 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("target_pose", "Target Retarget Pose", {}, "Target alignment pose."),
         AssetPropertyDescriptor("root_settings", "Root Motion", {}, "Scale, translation, rotation, and root-motion transfer settings."),
     ),
+
+    # Procedural generation and level authoring
     "tc.procedural_graph": (
         AssetPropertyDescriptor("graph", "Procedural Graph", {}, "Non-destructive point, instance, mesh, terrain, and shape-grammar node graph."),
         AssetPropertyDescriptor("exposed_parameters", "Exposed Parameters", [], "Typed graph inputs shown on graph instances and tools."),
@@ -444,6 +450,8 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("render_settings", "Render Settings", {"resolution": [1920, 1080], "format": "png", "output_directory": "Renders", "use_camera_cuts": True, "frame_handles": 0, "temporal_samples": 1, "spatial_samples": 1, "motion_blur": True, "include_audio": True, "burn_in": False, "overwrite_existing": False}, "Validated render-queue defaults shared by preview and final output."),
         AssetPropertyDescriptor("source_extensions", "Source Extensions", [], "Lossless Unreal or Unity constructs awaiting native replacement."),
     ),
+
+    # Materials, textures and rendering
     "tc.material": (
         AssetPropertyDescriptor("material_version", "Material Version", 2, "Versioned material authoring schema."),
         AssetPropertyDescriptor("preset", "Preset", "default_lit", "Editable starting point; presets never lock authored values."),
@@ -486,6 +494,9 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("limbus_strength", "Limbus Strength", 0.0, "Darkening strength around the outer iris ring."),
         AssetPropertyDescriptor("iris_parallax", "Iris Parallax", 0.0, "Apparent iris depth beneath the corneal surface."),
         AssetPropertyDescriptor("caustic_strength", "Iris Caustics", 0.0, "Light focusing response across the iris."),
+        AssetPropertyDescriptor("dual_scattering", "Dual Scattering", 0.0, "Multiple scattering response for hair."),
+        AssetPropertyDescriptor("longitudinal_roughness", "Longitudinal Roughness", 0.0, "Roughness along each strand."),
+        AssetPropertyDescriptor("azimuthal_roughness", "Azimuthal Roughness", 0.0, "Roughness around each strand."),
         AssetPropertyDescriptor("wetness", "Wetness", 0.0, "Dynamic moisture response for tearline, mouth, teeth, and tongue."),
         AssetPropertyDescriptor("sheen", "Sheen", 0.0, "Grazing-angle cloth/fiber response."),
         AssetPropertyDescriptor("anisotropy", "Anisotropy", 0.0, "Directional highlight response for hair and brushed surfaces."),
@@ -653,6 +664,8 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("padding", "Padding", 16, "Dilation around UV islands."),
         AssetPropertyDescriptor("samples", "Samples", 64, "Bake sample count."),
     ),
+
+    # Animation, skeletons and character surfaces
     "tc.procedural_animation_profile": (
         AssetPropertyDescriptor("limbs", "Grounded Limbs", [], "Two-bone IK limb definitions with root, joint, end, pole, and ground-probe settings."),
         AssetPropertyDescriptor("pelvis_smoothing", "Pelvis Smoothing", 14.0, "Response speed for pelvis compensation."),
@@ -939,6 +952,8 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("collision_layers", "Collision Layers", {}, "Named collision response matrix."),
     ),
     "tc.vehicle_rig": (
+        AssetPropertyDescriptor("version", "Rig Version", 1, "Version of the portable vehicle rig.", True),
+        AssetPropertyDescriptor("chassis_binding", "Chassis", "", "Optional chassis node shared with the host rig."),
         AssetPropertyDescriptor("mass", "Mass", 1350.0, "Vehicle chassis mass in kilograms."),
         AssetPropertyDescriptor("center_of_mass_offset", "Center of Mass Offset", [0.0, -0.35, 0.0], "Local chassis center-of-mass adjustment."),
         AssetPropertyDescriptor("maximum_steer_angle", "Maximum Steer Angle", 32.0, "Maximum front-wheel steering angle in degrees."),
@@ -1675,10 +1690,18 @@ def default_asset_properties(type_id: str) -> dict[str, Any]:
     return {item.key: deepcopy(item.default) for item in asset_property_schema(type_id)}
 
 
+def _apply_overrides(defaults: dict[str, Any], values: dict[str, Any] | None) -> dict[str, Any]:
+    """Both callers own fresh defaults. Isolate any mutable overrides as well."""
+    defaults.update(deepcopy(dict(values or {})))
+    return defaults
+
+
 def merge_asset_properties(type_id: str, values: dict[str, Any] | None) -> dict[str, Any]:
-    result = default_asset_properties(type_id)
-    result.update(deepcopy(dict(values or {})))
-    return result
+    if str(type_id).casefold() == "tc.vehicle_rig":
+        from ..runtime.tc_vehicle_dynamics_service import normalize_vehicle_rig
+
+        return normalize_vehicle_rig(values if values is not None else {}, allow_empty=True)
+    return _apply_overrides(default_asset_properties(type_id), values)
 
 
 _IMPORT_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -1697,6 +1720,4 @@ def default_import_settings(type_id: str) -> dict[str, Any]:
 
 
 def merge_import_settings(type_id: str, values: dict[str, Any] | None) -> dict[str, Any]:
-    result = default_import_settings(type_id)
-    result.update(deepcopy(dict(values or {})))
-    return result
+    return _apply_overrides(default_import_settings(type_id), values)

@@ -18,8 +18,13 @@ _NAMES={
 @contextmanager
 def disabled_solution_compilers() -> Iterator[list[str]]:
     """Disable source synthesis only; preserve verifiers and ordinary source validation."""
-    modules=[importlib.import_module('tech_connector.services.'+name) for name in
-        ('project_edit_workflow_part_03','project_edit_workflow_runtime_repair','record_contract_service')]
+    modules = [importlib.import_module('tech_connector.services.' + name) for name in (
+        'project_edit.repair.contracts',
+        'project_edit.repair.delegation',
+        'project_edit.repair.hosts',
+        'project_edit_workflow_runtime_repair',
+        'record_contract_service',
+    )]
     originals={name:getattr(module,name) for module in modules for name in _NAMES if hasattr(module,name)}
     originals['compile_record_contract']=modules[-1].compile_record_contract
     def unchanged(files: list, *_args: Any, **_kwargs: Any) -> tuple[list,list]:

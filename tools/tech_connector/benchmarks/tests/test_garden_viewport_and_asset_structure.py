@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -21,6 +22,7 @@ from tech_connector.ui.game_engine.asset_structure_view import (
     AssetStructureViewerWidget, has_structure, structure_rows,
 )
 from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
+from tech_connector.ui.dcc_viewer.mesh_painter.workers import FederatedSceneLoadWorker
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_02 import ThreeDMeshPainterViewportMixin02
 from tech_connector.ui.dcc_viewer.mesh_painter.geometry import FBXMeshModel, interactive_frame_sample_ms
 from tech_connector.ui.dcc_viewer.gpu_viewport import DynamicEffectGeometry
@@ -333,6 +335,115 @@ class GardenViewportAndStructureTests(unittest.TestCase):
                 self.assertNotEqual("Sphere_Primitive_Demo", viewport.mesh.name)
             finally:
                 viewport.close()
+
+    def test_scene_load_rejects_late_apply_and_reports_apply_exceptions_once(self) -> None:
+        viewport = ThreeDMeshPainterViewport()
+        results = []
+        viewport.scene_load_finished.connect(lambda ok, path, message, elapsed: results.append((ok, message)))
+        try:
+            viewport._pending_federated_scene_revision = viewport._scene_lifecycle.revision
+            viewport._scene_lifecycle.mark_dirty()
+            with patch.object(viewport, "load_federated_scene_file", side_effect=ValueError("Invalid mesh")) as apply:
+                viewport._capture_federated_scene_load("Level.tcscene", True, {}, "", 4.0)
+                apply.assert_not_called()
+                self.assertTrue(viewport._scene_lifecycle.dirty)
+                self.assertEqual(1, len(results))
+                self.assertFalse(results[0][0])
+                self.assertIn("edits were kept", results[0][1])
+                viewport._pending_federated_scene_revision = viewport._scene_lifecycle.revision
+                with self.assertLogs(level="ERROR"):
+                    viewport._capture_federated_scene_load("Level.tcscene", True, {}, "", 4.0)
+                self.assertEqual([(False, "Invalid mesh")], results[1:])
+        finally:
+            # Never publish this test's synthetic unsaved edits to the user's recovery area.
+            viewport._scene_lifecycle.mark_clean()
+            viewport.close()
+
+    def test_multilayer_scene_uses_authored_transforms_and_does_not_rewrite_asset_records(self) -> None:
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "Part.obj"
+            source.write_text("v 0 0 120\nv 10 0 120\nv 0 10 130\nf 1 2 3\n", encoding="utf-8")
+            scene = source.with_suffix(".tcscene")
+            document = FederatedSceneDocument(name="Layered")
+            entities = [
+                {
+                    "name": "CharacterPart", "entity_id": "one",
+                    "asset_instance": {"asset_id": "keep", "source": str(source)},
+                    "render": {"mesh": str(source), "skin_binding": "rig", "surface_role": "cloth"},
+                    "transform": {"rotation": [-90, 0, 0], "scale": [0.01] * 3},
+                },
+                {"name": "Standalone", "entity_id": "two", "render": {"mesh": str(source)}},
+            ]
+            document.metadata["runtime_world"] = {"figure": {}, "entities": entities}
+            save_federated_scene(scene, document)
+            worker = FederatedSceneLoadWorker(str(scene))
+            payload = {}
+            worker.finished.connect(lambda ok, data, msg, ms: payload.update(data))
+            worker.run()
+            self.assertIn(str(source), payload["runtime_source_models"])
+            self.assertIn(str(source), payload["runtime_preview_models"])
+            viewport = ThreeDMeshPainterViewport()
+            try:
+                viewport.viewport_camera.target = (800, 100, 500)
+                viewport.gpu_viewport_enabled = True
+                with patch.object(FBXMeshModel, "from_obj", side_effect=AssertionError("re-read on UI thread")):
+                    loaded, message = viewport.load_federated_scene_file(str(scene), interactive=False, _preloaded=payload)
+                self.assertTrue(loaded, message)
+                self.assertEqual(entities, viewport._runtime_world_state["entities"])
+                self.assertEqual(2, len(viewport.mesh.scene_proxy_objects))
+                self.assertEqual("keep", viewport.mesh.scene_proxy_objects[0]["asset_id"])
+                self.assertAlmostEqual(1.2, viewport.mesh.vertices[0].y)
+                self.assertAlmostEqual(1.3, viewport.mesh.vertices[2].y)
+                self.assertLess(abs(viewport.viewport_camera.target[0]), 2)
+                self.assertTrue(viewport.mesh.default_pose_matches_topology())
+                self.assertEqual(1, viewport.mesh.default_pose.revision)
+                self.assertFalse(getattr(viewport.mesh, "sample_albedo_path", ""))
+            finally:
+                viewport.close()
+
+    def test_legacy_runtime_actor_ids_survive_reopen_and_duplicate_names(self) -> None:
+        viewport = ThreeDMeshPainterViewport()
+        try:
+            def load(path):
+                viewport._federated_scene_path = path
+                viewport._runtime_world_state = {"entities": [
+                    {"name": "Actor", "role": "prop", "entity_id": "original", "render": {"mesh": "builtin:cube"}},
+                    {"name": "Actor", "role": "prop", "render": {"mesh": "builtin:cube"}},
+                    {"name": "Actor", "role": "prop", "render": {"mesh": "builtin:cube"}},
+                    {"name": "Actor", "role": "pickup", "render": {"mesh": "builtin:cube"}},
+                ]}
+                viewport._assign_missing_scene_actor_ids()
+                return [row["entity_id"] for row in viewport._runtime_world_state["entities"]]
+
+            first = load("Level.tcscene")
+            self.assertEqual(first, load("Level.tcscene"))
+            self.assertEqual(4, len(set(first)))
+            self.assertEqual("original", first[0])
+            self.assertNotEqual(first[1:], load("Other.tcscene")[1:])
+        finally:
+            viewport.close()
+
+    def test_software_viewport_keeps_floor_spanning_the_near_plane(self) -> None:
+        viewport = ThreeDMeshPainterViewport()
+        try:
+            viewport.gpu_viewport_enabled = False
+            viewport.canvas.resize(600, 400)
+            viewport.viewport_camera.eye = (0.0, 3.0, -6.0)
+            viewport.viewport_camera.target = (0.0, 0.0, 0.0)
+            viewport.viewport_camera.up = (0.0, 1.0, 0.0)
+            viewport._runtime_world_state = {
+                "template_contract": {},
+                "entities": [{
+                    "name": "Floor", "render": {"mesh": "builtin:cube", "base_color": [0.95, 0.1, 0.1]},
+                    "transform": {"position": [0, -0.5, 0], "scale": [80, 1, 80]},
+                }],
+            }
+            viewport._restore_runtime_world_proxies()
+            image = viewport.canvas.grab().toImage()
+            sample = image.pixelColor(image.width() // 3, image.height() * 2 // 3)
+            self.assertGreater(sample.red(), sample.blue() * 2)
+        finally:
+            viewport.close()
 
     def test_game_template_runtime_level_replaces_stale_scene_proxies(self) -> None:
         viewport = ThreeDMeshPainterViewport()

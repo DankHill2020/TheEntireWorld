@@ -3,6 +3,7 @@ from __future__ import annotations
 """Executed inside Unreal Editor to verify installed 5.8 feature surfaces."""
 
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -136,8 +137,11 @@ def _production_control_rig_fixture(asset) -> dict:
     if not callable(qualify_execution):
         raise RuntimeError("The bridge Control Rig runtime qualification helper is unavailable.")
     execution = json.loads(qualify_execution(asset.get_path_name()))
-    output_error = float(execution.get("observable_output_error", float("inf")))
-    output_changed = bool(execution.get("observable_output_changed"))
+    output_error = execution.get("observable_output_error")
+    if type(output_error) not in (int, float) or not math.isfinite(output_error) or output_error < 0:
+        raise RuntimeError("Control Rig execution returned missing or invalid observable output error.")
+    output_changed = execution.get("observable_output_changed") is True
+    executed = execution.get("executed") is True
     return {
         "hierarchy": True,
         "hierarchy_controller": True,
@@ -148,12 +152,14 @@ def _production_control_rig_fixture(asset) -> dict:
         "graph_link_count": link_count,
         "generated_class": generated_class is not None,
         "vm_recompiled": True,
-        "vm_executed": bool(execution.get("executed")),
+        "vm_executed": executed,
         "observable_output_changed": output_changed,
         "observable_output_error": float(output_error),
         "production_scale": len(bone_keys) >= 20 and len(graph_nodes) >= 40,
         "runtime_execution": execution,
-        "passed": bool(execution.get("ok")),
+        # Match AIStudioBridgeLibraryCharacterQualification.inl even for stale bridge builds.
+        "passed": (execution.get("ok") is True and executed and output_changed
+                   and output_error <= 0.01 and generated_class is not None),
     }
 
 
@@ -259,7 +265,7 @@ def main() -> None:
     if callable(chaos_function):
         try:
             chaos_runtime = json.loads(chaos_function())
-            chaos_runtime["status"] = "passed" if chaos_runtime.get("ok") else "failed"
+            chaos_runtime["status"] = "passed" if chaos_runtime.get("ok") is True else "failed"
         except Exception as exc:
             chaos_runtime = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
 
@@ -272,6 +278,7 @@ def main() -> None:
     passed = all(groups[name]["status"] == "passed" for name in required_groups)
     passed = passed and all(methods[owner][name] for owner, name in required_methods)
     passed = passed and asset_roundtrip["status"] == "passed"
+    passed = passed and chaos_runtime["status"] == "passed"
     report = {
         "schema": "tech_connector.unreal_animation_physics_api.v1",
         "status": "passed" if passed else "partial",

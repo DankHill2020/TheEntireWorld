@@ -32,6 +32,38 @@ Tech Connector ships verified definitions for vendor-published MCPs where a safe
 
 ## Built-in coverage
 
+### Free open-source options
+
+**MCP and Agent Tools > Explore free open-source MCP options…** opens an
+offline catalog also available from each application's MCP connection dialog.
+It includes PinWright, UE-MCP and Monolith for Unreal; DCC-MCP Blender and
+Kleer001 Blender MCP; DCC-MCP Maya; and optional DCC-MCP Core infrastructure.
+These are community projects, separately labeled from official vendor servers.
+Their root source licenses were verified as MIT on December 10, 2026. DCC-MCP
+Blender's Blender Extensions ZIP is separately GPL-3.0-or-later.
+
+The catalog bundles setup information, source/license links and compatibility
+notes. It does not install or start third-party code, enable plugins, generate
+guessed ports/tokens, or claim live qualification. Managed installation still
+requires a pinned release, dependency/notice review and real host testing.
+Use an upstream setup for the chosen provider and import its actual generated
+configuration through the existing manager. Keep a preferred provider per
+application to avoid redundant server discovery. Existing Tech Connector
+bridges remain available.
+
+The same offline list is available through the existing API:
+
+```python
+options = api.dcc.open_source_mcp_options(host="unreal")
+for key, option in options.items():
+    print(option["name"], option["license"], option["source_url"])
+```
+
+Source license evidence is not a claim that dependencies or release binaries
+have been audited, or that a provider works in every supported application
+version. Unlicensed projects and paid/proprietary MCP services are excluded
+from this optional catalog. No existing imported server is removed.
+
 Tech Connector provides managed MCP definitions for its knowledge service and the supported DCC and engine bridges:
 
 - Maya

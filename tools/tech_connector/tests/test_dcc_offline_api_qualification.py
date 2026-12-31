@@ -17,15 +17,20 @@ def test_every_host_passes_offline_official_api_qualification() -> None:
     assert report["schema"] == OFFLINE_API_QUALIFICATION_SCHEMA
     assert report["live_host_claim"] is False
     assert report["workflow_catalog"]["valid"] is True
+    from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
+    from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+    expected_count = sum(len(dcc_operation_registry(host)) for host in MCP_HOSTS)
+    assert expected_count >= 476
     assert report["summary"] == {
         "host_count": 11,
         "offline_api_qualified": 11,
         "failed": 0,
-        "official_reference_count": 28027,
-        "typed_operation_count": 330,
+        "official_reference_count": 28027 + 216615,
+        "typed_operation_count": expected_count,
         "workflow_count": 11,
         "live_host_verified": 0,
     }
+    assert sum(row["typed_operation_count"] for row in report["hosts"]) == report["summary"]["typed_operation_count"]
     assert all(row["status"] == "offline_api_qualified" for row in report["hosts"])
     assert all(not row["gates"] for row in report["hosts"])
     assert all(row["reference_samples"] for row in report["hosts"])

@@ -1,0 +1,58 @@
+# Garden rendering from an artist's edit to a displayed frame
+
+[Original review and seven art directions](render-review.md) · [Rendering, lighting and FX register](render.tsv) · [Solver evidence](foundation.md) · [Roadmap](roadmap.md)
+
+**Decision for the renderer team.** Keep the current Windows player as a reference implementation. Make its decisions visible, then separate the editable policies from the device work. Establish reproducible frames before adding expensive rendering techniques. The following findings come from source inspection. Visual symptoms are predictions to investigate. No new images, performance samples, hardware runs or artist trials were produced here.
+
+## 1. What a production look needs to preserve
+
+Imagine a dark station with a moving character, a luminous exit and steam crossing a bright doorway. The art director needs the sign readable, the face recognizable, the steam lit and the silhouette clean during a cut. A designer may turn the same location into a graphic, two-tone environment. Both versions should preserve gameplay cues independently of display size, effects density or shadow budget.
+
+Garden already describes an extensive [presentation profile](../authoring/presentation_profile_service.py#L63). The [compile plan](../authoring/presentation_profile_service.py#L273) calculates an internal resolution and display scale, suggests passes and lists selected limitations. Cinematic planning can request twice the viewport dimensions. The [ordinary native render-scale path](../native/src/tc_gpu_renderer.cpp#L615) caps its multiplier at one. Integer output has [separate sizing and letterboxing](../native/src/tc_gpu_renderer.cpp#L752). A plan for a larger image cannot establish supersampling in the player.
+
+**Artist control.** For each setting, show authored value, effective value, source of the override, target limit and frame result. Let the director classify a property as essential, substitutable with a named alternative, or optional. A low tier can reduce steam resolution while retaining its silhouette or replace dynamic exit lighting with an authored emissive mask. Changes to platform settings should leave the original profile intact. Save a camera, frame, lighting state and reference crop with the look.
+
+## 2. Geometry, texture delivery and large scenes
+
+There is real parallel visibility work. The [native draw preparation](../native/src/tc_gpu_renderer.cpp#L1207) gathers render-resident entities, sorts them and resolves imported meshes before the [parallel frustum tests](../native/src/tc_gpu_renderer.cpp#L1245). Distance limits and camera-owner handling also influence visibility. On a cold scene, early mesh resolution can cost time even for geometry later rejected. A count of culled objects alone cannot identify that cost.
+
+The [world loader](../native/src/tc_runtime_core.cpp#L3298) prefetches files and tracks cell state. The [frame renderer](../native/src/tc_gpu_renderer.cpp#L533) periodically computes a signature over the asset set, skin bindings and morph data. A signature change [clears multiple caches together](../native/src/tc_gpu_renderer.cpp#L583) and schedules the next probe 120 frames later. This protects against stale content across travel. It also couples a small content revision to unrelated texture, mesh and skin resources. The probe interval is measured in frames, so the waiting time varies with frame rate. This route does not demonstrate immediate, per-resource invalidation or physical memory eviction at cell unload.
+
+[Material texture loading](../native/src/tc_gpu_renderer.cpp#L1688) can decode an entire image into RGBA bytes, upload it and generate mip levels on demand. A 4096 × 4096 image alone requires 64 MiB for that temporary four-byte-per-pixel buffer. This is arithmetic, not measured peak memory. A memory budget needs to account for pending decodes, staging buffers, resident mip levels and deferred releases simultaneously.
+
+**Next boundary.** Keep bounds, proxy geometry and asset revisions cheaply accessible. Select detail before heavy decoding. Schedule reads, decoding, transfer and GPU retirement as separate operations. Budget visible textures by screen coverage and art priority, including a protected minimum for signs and characters. Unreal's texture streamer demonstrates why deciding desired mip levels and fitting them to the available pool are distinct operations. [Unreal texture streaming](https://dev.epicgames.com/documentation/en-us/unreal-engine/texture-streaming-overview-for-unreal-engine)
+
+## 3. Surface fidelity and light selection
+
+**A shared texture can inherit the wrong color interpretation.** [Material bindings](../native/src/tc_gpu_renderer.cpp#L717) ask for sRGB base color and emission, and linear normals, roughness and metallic data. The [cache lookup](../native/src/tc_gpu_renderer.cpp#L1691) uses the asset ID alone. The [texture format and cached view](../native/src/tc_gpu_renderer.cpp#L1723) depend on the original sRGB argument. When the same asset is used in both roles, draw order can determine which interpretation later bindings receive. Qualify a shared grayscale image as both color and roughness with reversed object order. Expose decoding and channel interpretation in the material inspector. Use distinct compatible views or reject ambiguous use at import. [Microsoft color-space guidance](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/converting-data-color-space)
+
+**Shadow quality depends on who wins a slot.** The [local light selector](../native/src/tc_gpu_renderer.cpp#L2215) ranks enabled candidates by intensity multiplied by range and breaks ties by entity ID. It applies a global capacity before [allocating local shadows](../native/src/tc_gpu_renderer.cpp#L2248). Distant lights can displace a dim but essential lamp near the player. Let artists isolate selected lights, see rejected candidates, link receivers and reserve a small budget for gameplay cues. Rank remaining lights by projected contribution with stable thresholds across frames.
+
+The [sun projection](../native/src/tc_gpu_renderer.cpp#L648) uses a fixed 60 × 60 orthographic footprint around the camera target. [Spot shadows](../native/src/tc_gpu_renderer.cpp#L2139) iterate prepared casters per active light. The [point path](../native/src/tc_gpu_renderer.cpp#L2168) additionally checks range. Show coverage, texel size, caster counts and shadow time per light. Allow alternatives such as a baked environment with one dynamic character shadow, cascade coverage for an outdoor camera, or intentionally stepped graphic shadows. Keep off-camera casters where they actually affect visible receivers.
+
+## 4. Motion, reconstruction and display
+
+The [vertex shader](../native/src/tc_gpu_renderer.cpp#L141) resolves skinning once. It reconstructs previous local position from the current result by adjusting groom displacement, then applies previous object and camera matrices. A prior skinned or facial pose is not independently evaluated in this expression. A stationary actor swinging an arm or changing expression can therefore need motion that the [velocity output](../native/src/tc_gpu_renderer.cpp#L286) misses.
+
+Garden's [temporal resolve](../native/src/tc_gpu_renderer.cpp#L309) reprojects history and clamps it to a local color range. The shader checks image bounds but does not compare previous and current depth. [Frame allocation](../native/src/tc_gpu_renderer.cpp#L1805) retains matched-size history targets. Distinguish keeping memory allocated from accepting previous imagery after a cut, teleport or camera switch. Provide a debug view for motion, history validity and newly uncovered surfaces. Compare a moving face, crossing foliage, hand-drawn stepped poses and a hard cut against a history-disabled reference. [Unreal temporal reconstruction](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)
+
+Another subtle coupling concerns the edge of the screen. Both [material samplers](../native/src/tc_gpu_renderer.cpp#L433) use wrapping. The [material filtering preference](../native/src/tc_gpu_renderer.cpp#L694) binds the sampler also used for the [neighborhood and bloom taps](../native/src/tc_gpu_renderer.cpp#L310). Samples beyond one edge can reach the opposite edge. Give screen passes their own edge handling. A bright strip on the left should not illuminate the right. Preserve the [separate UI composition](../native/src/tc_gpu_renderer.cpp#L773) so retro texture choices need not impair text.
+
+## 5. Effects, debugging and replaceable stages
+
+The [FX debugger](../runtime/tc_fx_debugger_service.py#L146) advances the selected solver and [records emitter state](../runtime/tc_fx_debugger_service.py#L223). The [FX render plan](../rendering/render_graph_service.py#L201) describes resource access and passes. Its [qualification method](../rendering/render_graph_service.py#L317) checks graph validity, declared queues and sharing metadata. A compute queue appearing in that plan cannot establish that compute overlapped graphics or that a particle contributed a visible pixel.
+
+Show four independent views for each effect. Trace the event and emitter, inspect simulated particles and rejected spawns, identify submitted geometry and buffers, then isolate the final contribution including depth rejection and overdraw. Allow a level-wide capture ranked by GPU time, fill cost and memory. Include offscreen systems, individual quality substitutions, pooling and warmup. Niagara offers a useful precedent for inspecting live systems and preserving a snapshot. [Niagara debugging](https://dev.epicgames.com/documentation/en-us/unreal-engine/debugging-and-optimization-in-niagara-effects-for-unreal-engine)
+
+Garden can already replace a registered [simulation executor](../runtime/tc_simulation_ir_service.py#L140). The [C++ frame](../native/src/tc_gpu_renderer.cpp#L665) still directly schedules shadows, surface drawing, reconstruction and display. Start with a supported pass between lighting and display. Require named inputs, size, format, color space, history lifetime, output ownership, scheduling restrictions, fallback and diagnostic labels. Let a developer install a contour pass using depth and normals without changing the platform backend. Require the player to surface the actual pass execution. [Unity custom render passes](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/render-graph-introduction.html)
+
+## 6. Proposed evidence before promotion
+
+| Trial | Capture and pass condition |
+| --- | --- |
+| Material and lighting | Reverse draw order, vary competing lights and reimport one map. The approved material channels and critical light remain stable. Report unrelated reloads. |
+| Motion and effects | Record 300 frames including a camera cut, skin motion and layered steam. No old-view history on the first cut frame. Explain every missing emitter by trace stage. |
+| World traversal | Repeat the same route ten times with cold and warm caches recorded separately. Log actual allocations, releases, mip residency and frame-time percentiles. Meet declared budgets without monotonic retained growth. |
+| Artistic control | Build two distinct looks on the same level, toggle a custom pass and restore defaults. Match approved regions in preview and packaged captures within predefined tolerances. Preserve unrelated assets and HUD legibility. |
+
+Use [existing frame counters](../native/src/tc_gpu_renderer.cpp#L895) as a starting point. Keep CPU wall times, GPU timestamp measurements, allocation estimates and observed bytes separate. Report effective resolution beside each timing so an automatic scale reduction cannot masquerade as an equally detailed faster frame.

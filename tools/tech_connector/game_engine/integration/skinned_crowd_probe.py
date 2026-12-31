@@ -1,7 +1,9 @@
 """Stress actual DCC skin draws on Windows without modifying the source package.
 
-This is a repeated-instance GPU probe, not representative game content or
-multi-character animation/AI qualification.
+The package probe measures repeated-instance GPU draws. For independently
+clocked characters use add_animated_crowd and review_animated_crowd around
+a native gameplay replay. For actual movement, use add_navigating_characters
+on the source world, compile it and check routes with review_navigating_crowd.
 """
 
 from __future__ import annotations
@@ -103,6 +105,219 @@ def author_crowd_manifest(source: Path, destination: Path | None, count: int,
     if destination is not None:
         destination.write_text(manifest, encoding="utf-8")
     return manifest
+
+
+def add_animated_crowd(source: Path, destination: Path, count: int, *,
+                       clip: str, source_actor: str = "Player", spacing: float = 1.8) -> list[str]:
+    """Add independently clocked actors to a disposable native gameplay manifest.
+
+    Keep the source player's gameplay graph and each attached skinned section.
+    The additional characters animate in place. They do not inherit the player's
+    input, collision bodies or gameplay tags. Share all geometry and clip data.
+    """
+    if source.resolve() == destination.resolve() or destination.parent.resolve() != source.parent.resolve():
+        raise ValueError("Use a separate manifest beside the source to preserve relative asset paths")
+    if type(count) is not int or not 1 <= count <= 512 or not math.isfinite(spacing) or spacing <= 0:
+        raise ValueError("Supply a positive spacing and 1 to 512 additional actors")
+    if any(not name or any(ord(c) < 32 for c in name) for name in (clip, source_actor)):
+        raise ValueError("Expected a clip and source actor identifier")
+    rows = [line.split("\t") for line in source.read_text(encoding="utf-8").splitlines()]
+    entities = {r[1] for r in rows if r[0] == "ENTITY"}
+    records = {(r[0], r[1]): r for r in rows if len(r) > 1}
+    scene = [r for r in rows if r[0] == "SCENEID"]
+    rig = records.get(("ANIMATION", clip), [])
+    transform = records.get(("TRANSFORM", source_actor), [])
+    if len(scene) != 1 or len(scene[0]) < 2 or len(rig) < 4 or len(transform) < 11 or source_actor not in entities:
+        raise ValueError("Expected an actor and a real clip in a scene-bound manifest")
+    # Include only parts that follow the same skeleton. Exclude unrelated props.
+    parts = [source_actor]
+    for part in parts:
+        for row in rows:
+            if row[0] != "ATTACH" or len(row) < 3 or row[2] != part:
+                continue
+            render = records.get(("RENDER", row[1]), [])
+            if len(render) > 15 and records.get(("SKIN", render[15]), [])[3:4] == [rig[3]]:
+                if row[1] in parts:
+                    raise ValueError("Repeated or cyclic character attachment")
+                parts.append(row[1])
+    for part in parts:
+        render = records.get(("RENDER", part), [])
+        if (part not in entities or len(records.get(("TRANSFORM", part), [])) < 11 or
+                len(render) <= 15 or records.get(("SKIN", render[15]), [])[3:4] != [rig[3]]):
+            raise ValueError(f"Clip and rendered skin disagree for {part}")
+    width = math.ceil(math.sqrt(count))
+    names = []
+    for index in range(count):
+        actor = f"CrowdRig_{index:03d}"
+        copies = {part: (actor if i == 0 else f"{actor}__Part{i}") for i, part in enumerate(parts)}
+        if not entities.isdisjoint(copies.values()):
+            raise ValueError("Crowd actor already exists")
+        names.append(actor)
+        offset_x = (index % width - (min(width, count - index // width * width) - 1) / 2) * spacing
+        offset_z = spacing * (1 + index // width)
+        for part, name in copies.items():
+            position = records["TRANSFORM", part].copy()
+            position[1] = name
+            position[2] = str(float(position[2]) + offset_x)
+            position[4] = str(float(position[4]) + offset_z)
+            render = records["RENDER", part].copy()
+            render[1] = name
+            if len(render) > 35:
+                render[35] = "0"  # Only the actual player owns the first-person camera.
+            rows.extend((["ENTITY", name], position, render))
+            if part != source_actor:
+                link = records["ATTACH", part]
+                rows.append(["ATTACH", name, copies[link[2]], *link[3:]])
+        speed = _crowd_rate(index, count)
+        rows.append(["GRAPH", "begin", actor + "_start", "animation.play", "crowd", "0", clip, "restart", actor])
+        rows.append(["GRAPH", "begin", actor + "_rate", "animation.set_speed", "crowd", "0", str(speed), actor])
+    identity = json.dumps([scene[0][1], source_actor, clip, count, spacing], separators=(",", ":"))
+    scene[0][1] = hashlib.sha256(identity.encode()).hexdigest()[:24]
+    with destination.open("x", encoding="utf-8", newline="\n") as stream:
+        for row in rows:
+            stream.write("\t".join(row) + "\n")
+    return names
+
+
+def review_animated_crowd(review: dict, actors: list[str], clip: str) -> dict:
+    """Check each requested clock against the replay. Camera visibility is separate."""
+    motion = review["character_motion"]
+    frames = review["frames"]
+    issues = []
+    if not actors or len(set(actors)) != len(actors) or frames < 2 or not review.get("images"):
+        raise ValueError("Expected distinct actor names, recorded frames and render captures")
+    by_name = {actor["name"]: actor for actor in motion["actors"].values()}
+    if motion.get("pose_checked_frames") != frames or motion.get("pose_conflict_frames") != 0:
+        issues.append("Could not establish exclusive ownership of each character pose.")
+    poses = set()
+    for index, name in enumerate(actors):
+        actor = by_name.get(name)
+        if not actor or actor["frames"] != frames or actor["clips"] != {clip: frames}:
+            issues.append(f"{name} did not play {clip} for the entire recording.")
+            continue
+        pose = actor.get("poses") or {}
+        if len(pose) != 1 or sum(pose.values()) != frames or not poses.isdisjoint(pose):
+            issues.append(f"{name} has missing, changing or shared pose data.")
+        poses.update(pose)
+        rate = _crowd_rate(index, len(actors))
+        if not actor["advancing_frames"] or not math.isclose(
+                actor["playback_speed"]["median"], rate, abs_tol=1e-6):
+            issues.append(f"{name} did not advance at the requested playback rate.")
+    if len(actors) > 1 and not motion["same_clip_distinct_speed_frames"]:
+        issues.append("No concurrent playback of the same clip with different speeds.")
+    return {"actors_requested": len(actors), "unique_poses": len(poses),
+            "independent_playback": not issues, "issues": issues}
+
+
+def review_navigating_crowd(review: dict, intents: list[dict], *, walk_clip: str,
+                            idle_clip: str = "", follow_terrain: bool = False, agent_height: float = 1.8,
+                            goal_platform: str = "", minimum_carry_m: float = 0.0,
+                            minimum_shuttle_rides: int = 0) -> dict:
+    """Check authored world goals, including deck-local movement and optional minimum transport."""
+    names = [str(row.get("character_id") or row.get("id") or "").strip() for row in intents]
+    frames = review["frames"]
+    if (not names or not all(names) or len(set(names)) != len(names)
+            or not walk_clip or frames < 2 or not review.get("images")):
+        raise ValueError("Expected distinct walkers, a walk clip, recorded frames and render captures")
+    motion = review["character_motion"]
+    actors = {actor["name"]: actor for actor in motion["actors"].values()}
+    separation = motion.get("crowd_separation") or {}
+    issues = []
+    reached = 0
+    if motion["pose_conflict_frames"] or (len(names) > 1 and motion["pose_checked_frames"] != frames):
+        issues.append("The characters did not have independent poses for the entire replay.")
+    if separation.get("overlap_frames", 0) or (len(names) > 1 and separation.get("frames") != frames):
+        issues.append("The replay did not establish continuous separation between walkers.")
+    for name, route in zip(names, intents):
+        actor = actors.get(name) or {}
+        nav = actor.get("navigation") or {}
+        if nav.get("frames") != frames or actor.get("frames") != frames or not nav.get("final_xz"):
+            issues.append(f"{name} is missing continuous route or position data.")
+            continue
+        goal = [float(route["goal"][i]) for i in (0, 2)]
+        start = [float(route["position"][i]) for i in (0, 2)]
+        target_y = float(route["goal"][1])
+        platform = route.get("goal_platform", goal_platform)
+        minimum_carry = float(route.get("minimum_carry_m", minimum_carry_m))
+        rides = route.get("minimum_shuttle_rides", minimum_shuttle_rides)
+        if type(rides) is not int or rides < 0:
+            raise ValueError("Expected a non-negative number of distinct shuttle rides.")
+        if not math.isfinite(minimum_carry) or minimum_carry < 0 or (minimum_carry and not platform and not rides):
+            raise ValueError("Specify a goal platform to verify a non-negative minimum carry distance.")
+        radius = float(route.get("radius", .5))
+        stop = float(route.get("stop_distance", min(.08, radius * .25)))
+        if sum((actor.get("poses") or {}).values()) != frames:
+            issues.append(f"{name} is missing pose data.")
+        if review.get("mesh_contacts_requested"):
+            mesh = actor.get("mesh_contact") or {}
+            expected = frames if review["mesh_contacts_requested"] == "all" else len(review["images"])
+            if mesh.get("supported_captures") != expected or not mesh.get("contact_captures"):
+                issues.append(f"{name} lacks captured mesh contact evidence.")
+            if mesh.get("penetrating_captures"):
+                issues.append(f"{name} penetrated a support during the walk.")
+            if mesh.get("unsupported_captures"):
+                issues.append(f"{name} lost mesh contact during an expected plant.")
+        for side, foot in (actor.get("feet") or {}).items():
+            if (foot.get("peak_drift_m") or 0.) > .02:
+                issues.append(f"{name} slid on its {side} support during a plant.")
+            if (foot.get("peak_penetration_m") or 0.) > .01:
+                issues.append(f"{name}'s {side} foot penetrated the support.")
+        if nav["failed_frames"]:
+            issues.append(f"{name} reported a route failure.")
+        terrain = route.get("follow_terrain", follow_terrain or bool(nav.get("terrain_frames")))
+        height_error = 0.0
+        if terrain:
+            if (nav.get("terrain_frames") != frames or nav.get("missing_support_frames")
+                    or nav.get("max_ground_error_m", math.inf) > 1e-4):
+                issues.append(f"{name} is missing continuous support along the route.")
+            requested_height = float(route.get("agent_height", agent_height))
+            if (nav.get("agent_height") is not None or requested_height != 1.8) and (
+                    nav.get("agent_height") is None or nav.get("support_frames") != frames
+                    or not math.isclose(nav["agent_height"], requested_height, abs_tol=1e-5)):
+                issues.append(f"{name} did not establish the requested clearance and support.")
+        needs_walk = math.dist(start, goal) > stop or (terrain and abs(float(route["position"][1]) - target_y) > stop)
+        deck = nav.get("platform") or {}
+        if platform or deck:
+            if (not terrain or not platform or deck.get("name") != platform or deck.get("frames") != frames
+                    or not deck.get("riding_frames") or deck.get("wrong_support_frames") != 0
+                    or deck.get("max_transform_error_m", math.inf) > 1e-4
+                    or not deck.get("initial_goal") or math.dist(deck["initial_goal"], [goal[0], target_y, goal[1]]) > 1e-4):
+                issues.append(f"{name} did not establish its original target and support on {platform or 'the deck'}.")
+                continue
+            if review.get("mesh_contacts_requested") and not deck.get("arrival_contact_captures"):
+                issues.append(f"{name} has no measured skin contact on {platform} after arrival.")
+            if deck["max_arrival_drift_m"] > .02:
+                issues.append(f"{name} drifted on {platform} after arriving.")
+            if deck["measured_carry_m"] + 1e-5 < minimum_carry:
+                issues.append(f"{name} did not ride {platform} for the requested distance.")
+            goal, target_y = nav["goal_xz"], nav["goal_y"]
+        if rides or nav.get("shuttle_travel_m"):
+            distances = list((nav.get("shuttle_travel_m") or {}).values())
+            if (not terrain or sum(value > 1e-5 for value in distances) < rides
+                    or sum(distances) + 1e-5 < minimum_carry or nav.get("max_carriage_error_m", math.inf) > 1e-4):
+                issues.append(f"{name} did not establish the requested movement with the shuttles.")
+        if terrain and nav.get("terrain_goal_frames"):
+            if (nav["terrain_goal_frames"] != frames or nav.get("authored_goal_y") is None
+                    or abs(nav["authored_goal_y"] - target_y) > 1e-5):
+                issues.append(f"{name} did not keep the original goal on the deforming surface.")
+            target_y = nav["goal_y"]
+        if terrain:
+            height_error = abs(nav["final_y"] - target_y) if nav.get("final_y") is not None else math.inf
+        distance = math.hypot(math.dist(nav["final_xz"], goal), height_error)
+        if not nav["final_arrived"] or not distance <= stop + 1e-5:
+            issues.append(f"{name} did not reach the requested destination.")
+        else:
+            reached += 1
+        if needs_walk and (
+                not nav.get("relative_travel_xz", nav["travel_xz"]) or not nav["moving_clips"].get(walk_clip)):
+            issues.append(f"{name} did not walk along the route with {walk_clip}.")
+        if idle_clip and actor.get("final_clip") != idle_clip:
+            issues.append(f"{name} did not play {idle_clip} after arriving. Record a longer replay.")
+    return {"actors_requested": len(names), "reached": reached, "verified": not issues, "issues": issues}
+
+
+def _crowd_rate(index: int, count: int) -> float:
+    return 0.7 + 0.6 * (index + 1) / (count + 1)
 
 
 def author_unicode_mesh_source(scene: Path) -> dict[str, str]:

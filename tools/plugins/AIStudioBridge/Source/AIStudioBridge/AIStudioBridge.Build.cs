@@ -5,6 +5,9 @@ public class AIStudioBridge : ModuleRules
     public AIStudioBridge(ReadOnlyTargetRules Target) : base(Target)
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+        // Keep heavy editor domains separate; unity compilation defeats the
+        // bounded-memory split and makes small bridge updates rebuild everything.
+        bUseUnity = false;
 
         PublicDependencyModuleNames.AddRange(new string[]
         {
@@ -36,8 +39,12 @@ public class AIStudioBridge : ModuleRules
             "BehaviorTreeEditor",
             "NiagaraEditor",
             "PhysicsUtilities",
+            "SkeletalMeshEditor",
             "PoseSearch",
             "PoseSearchEditor",
+            "LevelSequence",
+            "MovieScene",
+            "UniversalObjectLocator",
             "Slate",
             "SlateCore"
         });

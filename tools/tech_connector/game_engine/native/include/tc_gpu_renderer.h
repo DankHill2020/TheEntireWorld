@@ -6,10 +6,28 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 
 namespace tc::runtime {
+
+// Computed only for requested gameplay captures. Distances are in meters,
+// positions are in the same absolute world units used by the scene.
+struct MeshContactSummary {
+    static constexpr double tolerance_m = 0.01;
+    std::size_t sections{}, vertices{}, supported_vertices{}, contact_vertices{}, penetrating_vertices{};
+    double min_clearance_m{};
+    EntityId support_id{};
+    WorldVector3 worst_point{}, support_position{};
+    std::string worst_joint;
+    std::map<std::string, double> joint_min_m;
+};
+
+struct MeshContactReport {
+    double elapsed_ms{};
+    std::unordered_map<std::string, MeshContactSummary> poses;
+};
 
 namespace detail {
 inline float pacing_adjusted_gpu_ms(float timestamp_ms,float present_wait_ms,bool vsync) noexcept {
@@ -30,6 +48,7 @@ struct RenderBackendCapabilities {
 };
 
 struct GpuRenderProfile {
+    std::size_t fx_draws{}, fx_particles{};
     float gpu_ms{0.0F};
     float render_scale{1.0F};
     int render_width{0};
@@ -80,6 +99,7 @@ struct GpuRenderProfile {
     std::size_t gpu_morph_influences{0};
     std::size_t gpu_morph_weight_updates{0};
     std::size_t gpu_morph_buffer_bytes{0};
+    std::size_t fiber_instances{},fiber_fallbacks{},fiber_culled{},fiber_uploads{};
 };
 
 struct GpuAdapterInfo {
@@ -88,6 +108,11 @@ struct GpuAdapterInfo {
     std::uint32_t device_id{0};
     std::uint64_t dedicated_video_memory_bytes{0};
     bool software{false};
+};
+
+struct EditorCamera {
+    WorldVector3 eye, target, up;
+    float vertical_fov{};
 };
 
 class GpuRenderer {
@@ -104,6 +129,13 @@ public:
     void set_ui_scale(float scale) noexcept;
     bool render(const World& world, std::string& error,
                 const std::filesystem::path* capture_before_present = nullptr);
+#if defined(_WIN32)
+    void set_editor_camera(const EditorCamera* camera) noexcept;
+    void set_mesh_contact_diagnostic(bool enabled, bool every_frame = false) noexcept;
+    [[nodiscard]] const MeshContactReport* mesh_contacts() const noexcept;
+    void reset_scene() noexcept;
+    bool read_bgra(void* destination, std::size_t size, std::string& error);
+#endif
     bool capture_bmp(const std::filesystem::path& path, std::string& error);
     [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] GpuRenderProfile profile() const noexcept;

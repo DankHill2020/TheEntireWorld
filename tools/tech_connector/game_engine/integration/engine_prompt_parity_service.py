@@ -192,6 +192,7 @@ NATIVE_EDITOR_PARITY_MAP: dict[str, str] = {
     "asset.create_by_class_path": "native.create_asset",
     "asset.array_add_object_reference": "native.add_asset_array_reference",
     "asset.array_remove_object_reference": "native.remove_asset_array_reference",
+    "asset.inspect_array_reference": "native.inspect_array_reference",
     "asset.inspect_reflected": "native.inspect_asset_reflection",
     "asset.set_reflected_property": "native.set_properties",
     "assets.dependencies": "native.asset_dependency_graph",
@@ -211,6 +212,9 @@ NATIVE_EDITOR_PARITY_MAP: dict[str, str] = {
     "blueprint.probe_node_action": "native.probe_gameplay_graph_operation",
     "blueprint.probe_selected_actions": "native.gameplay_graph_operation_catalog",
     "blueprint.scan": "native.resolve_gameplay_class",
+    "blueprint.development_context": "native.inspect_gameplay_development_context",
+    "blueprint.evaluate_boolean_gate": "native.evaluate_gameplay_boolean_gate",
+    "blueprint.set_boolean_expression": "native.set_gameplay_boolean_expression",
     "blueprint.search_node_actions": "native.gameplay_graph_operation_catalog",
     "blueprint.set_breakpoint": "native.begin_gameplay_class_debug_session",
     "blueprint.set_property": "native.set_properties",
@@ -223,6 +227,8 @@ NATIVE_EDITOR_PARITY_MAP: dict[str, str] = {
     "input.add_mapping": "native.add_input_mapping",
     "input.create_action": "native.create_input_action",
     "gameplay.create_gameplay_ability": "native.create_gameplay_ability",
+    "gameplay.create_spatial_game": "native.create_spatial_game",
+    "gameplay.inspect_spatial_game": "native.inspect_spatial_game",
     "gameplay.create_stamina_component": "native.create_stamina_component",
     "gameplay.integrate_stamina_character": "native.integrate_stamina_character",
     "gameplay.prototype_from_template": "native.prototype_gameplay_from_template",
@@ -234,6 +240,8 @@ NATIVE_EDITOR_PARITY_MAP: dict[str, str] = {
     "level.set_selected_actors": "native.set_selected_level_actors",
     "material.inspect": "native.resolve_material",
     "material.create": "native.create_material",
+    "material.create_instance": "native.create_material_instance",
+    "material.inspect_instance": "native.resolve_material",
     "material.create_from_spec": "native.create_material_from_spec",
     "material.create_parameterized_pbr": "native.create_parameterized_pbr_material",
     "metasound.create_sine_tone_source": "native.create_sine_tone_source",
@@ -311,6 +319,8 @@ NATIVE_EDITOR_PARITY_MAP: dict[str, str] = {
     "retarget.create_from_template": "native.create_ik_retargeter_from_template",
     "runtime.inject_key": "native.inject_native_play_input",
     "runtime.inspect_character": "native.inspect_native_play_character",
+    "skeletal.configure_distance_lods": "native.configure_character_distance_lods",
+    "skeletal.inspect_lods": "native.inspect_character_distance_lods",
     "runtime.pie_begin": "native.begin_native_play_session",
     "runtime.pie_end": "native.end_native_play_session",
     "runtime.pie_status": "native.native_play_status",
@@ -370,14 +380,188 @@ NATIVE_INHERENT_PARITY: dict[str, str] = {
     "anim_graph.wire_state_machine_to_output_pose": "Native controller layers always feed the final pose graph.",
     "asset.save": "Native asset mutations commit atomically and have no dirty-package save step.",
     "level.save": "Native level mutations commit atomically and have no dirty-map save step.",
+    "script.run": "Native scripting calls TCEditorAPI in Python directly. Unreal editor-thread scripts require porting and fresh review.",
     "project.unreal_engine_association": "The native engine does not require an Unreal EngineAssociation.",
     "project.unreal_command_path": "The native engine ships its own player/editor tools and does not require UnrealEditor-Cmd.",
     "project.unreal_install_path": "The native engine does not depend on an Unreal installation.",
+    "verification.inspect_project_settings": "Native editor settings require no Unreal plugin, descriptor or startup registration.",
     "project.ensure_unreal_python_plugin": "Native editor scripting is built in and requires no Unreal Python plugin.",
     "project.install_unreal_bridge": "Native editor operations are in-process and require no Unreal bridge plugin.",
     "project.build_unreal_bridge": "Native editor operations are in-process and require no Unreal bridge build.",
     "project.add_unreal_startup_script": "Native project automation is registered directly and requires no Unreal startup script.",
 }
+
+
+# These are discovery hints for the planner, never dispatch aliases. They identify
+# actual editor operations and the work still needed to match the Unreal behavior.
+# In particular a native checkpoint, object ID or graph cannot use Unreal arguments.
+NATIVE_WORKFLOW_ALTERNATIVES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "runtime.inspect_spatial_game": (
+        "Read the saved level and replay player controls to inspect score, time, HUD, outcomes and restart. "
+        "The replay runs a new native session and cannot inspect an existing PIE window.",
+        ("native.inspect_spatial_game", "native.inspect_level_runtime_replay"),
+    ),
+    "verification.inspect_effect": (
+        "Resolve authored assets and inspect the project snapshot. Engine-specific relationships and saved "
+        "package checks still require the corresponding native reader.",
+        ("native.project_snapshot", "native.inspect_authored_asset"),
+    ),
+    "asset.inspect_presence": (
+        "Resolve each authored destination by type, name and folder. A failed lookup alone cannot prove deletion.",
+        ("native.project_snapshot", "native.inspect_authored_asset"),
+    ),
+    "assets.preview_static_mesh_lods": (
+        "Inspect the source mesh and plan an existing optimization profile. Native profiles use separate asset IDs.",
+        ("native.inspect_static_mesh_runtime", "native.plan_geometry_optimization"),
+    ),
+    "assets.configure_static_mesh_lods": (
+        "Author a reduction profile. Actual geometry generation and screen thresholds require separate backend verification.",
+        ("native.create_geometry_optimization_profile", "native.set_properties", "native.validate_geometry_optimization"),
+    ),
+    "assets.inspect_static_mesh_lods": (
+        "Compare the optimization plan with native mesh geometry. This cannot attest to an Unreal LOD audit.",
+        ("native.plan_geometry_optimization", "native.inspect_static_mesh_runtime"),
+    ),
+    "assets.undo_static_mesh_lods": (
+        "Use the exact native profile edit token and verify the restored profile. Never substitute the latest editor edit.",
+        ("native.undo_last_editor_operation", "native.inspect_asset_reflection"),
+    ),
+    "blueprint.author_paired_gate": (
+        "Implement occupant tracking and restart in a gameplay graph. A boolean gate alone cannot verify physical overlap.",
+        ("native.create_gameplay_class", "native.apply_gameplay_graph_spec", "native.validate_gameplay_class"),
+    ),
+    "blueprint.author_path_echo": (
+        "The native graph needs a compatible recorder, transform replay and a separate runtime check.",
+        ("native.inspect_gameplay_development_context", "native.apply_gameplay_graph_spec", "native.validate_gameplay_class"),
+    ),
+    "blueprint.bind_animation_blueprint": (
+        "Check skeleton compatibility, bind a native controller and verify the exact character component separately.",
+        ("native.inspect_asset_reflection", "native.update_character_asset", "native.validate_character_asset"),
+    ),
+    "blueprint.inspect_animation_binding": (
+        "Follow native character component references to the controller. There is no compiled Blueprint class.",
+        ("native.inspect_gameplay_development_context", "native.inspect_asset_reflection"),
+    ),
+    "blueprint.create_spline_sweep": (
+        "Create editable geometry with a path and profile. Sweep generation and runtime rebuild require explicit implementation.",
+        ("native.create_canonical_geometry", "native.validate_canonical_geometry"),
+    ),
+    "blueprint.inspect_spline_sweep": (
+        "Inspect and validate the authored geometry. Runtime rebuilding and rendered output need separate evidence.",
+        ("native.get_canonical_geometry", "native.validate_canonical_geometry"),
+    ),
+    "blueprint.inspect_variable": (
+        "Resolve the owning class and compare the exact declaration and default against the inherited values.",
+        ("native.resolve_gameplay_class", "native.inspect_asset_reflection"),
+    ),
+    "input.create_mapping_context": (
+        "Native contexts live inside Input Maps. Preserve existing action bindings when updating the reviewed map.",
+        ("native.inspect_asset_reflection", "native.update_input_map", "native.input_map_audit"),
+    ),
+    "input.inspect_mapping_context": (
+        "Read the saved map and group bindings by context. Check duplicate keys and references separately.",
+        ("native.inspect_asset_reflection", "native.find_project_references"),
+    ),
+    "level.assign_material_slot": (
+        "Resolve the actor and material, then update only the reviewed level component. Slot identity needs separate validation.",
+        ("native.resolve_level_actor", "native.resolve_material", "native.set_properties", "native.resolve_level_actor"),
+    ),
+    "level.create_replay_room": (
+        "Populate a validation level. Possession, replay, plate occupancy and the exit require a playable graph and runtime tests.",
+        ("native.create_validation_world", "native.apply_playable_world_part", "native.inspect_playable_world"),
+    ),
+    "level.inspect_actor": (
+        "Resolve actors individually. A native actor query requires a unique match, including for selection.",
+        ("native.selected_level_actors", "native.resolve_level_actor"),
+    ),
+    "level.inspect_material_slot": (
+        "Follow the resolved component material to its native inheritance chain and compare the requested slot.",
+        ("native.resolve_level_actor", "native.resolve_material"),
+    ),
+    "level.inspect_procedural_mesh_save": (
+        "Reopen the level and its geometry. Match native identities and compare saved sections against the prior inspection.",
+        ("native.inspect_authored_asset", "native.resolve_level_actor", "native.get_canonical_geometry"),
+    ),
+    "level.place_mesh_actors": (
+        "Create and bind each native mesh actor individually. Batch rollback and transforms need explicit checks.",
+        ("native.create_level_actor", "native.set_level_actor_render_mesh", "native.resolve_level_actor"),
+    ),
+    "level.place_player_pawn": (
+        "Place a playable character and check the player assignment in a native play session.",
+        ("native.apply_playable_world_part", "native.inspect_playable_world", "native.inspect_native_play_character"),
+    ),
+    "level.preview_procedural_mesh_save": (
+        "Inspect the actor and linked geometry. Native saves require a fresh source revision before an edit.",
+        ("native.resolve_level_actor", "native.get_canonical_geometry"),
+    ),
+    "level.save_procedural_mesh": (
+        "Commit geometry as its own asset and check the level reference. There is no single level-package save.",
+        ("native.update_canonical_geometry", "native.get_canonical_geometry", "native.resolve_level_actor"),
+    ),
+    "physics.probe_collision_trace": (
+        "Transform the ray into mesh space and check its collision profile separately. This does not query a live editor world.",
+        ("native.resolve_level_actor", "native.execute_static_mesh_runtime", "native.execute_physics_product"),
+    ),
+    "physics.set_collision_responses": (
+        "Author a dedicated response profile and assign it to the component. Avoid editing a shared profile in place.",
+        ("native.create_physics_product", "native.set_level_actor_collision_profile", "native.resolve_level_actor"),
+    ),
+    "retarget.assign_missing_root": (
+        "Check for an empty root and a valid skeleton bone before editing the rig. Recheck the existing chains.",
+        ("native.inspect_ik_rig", "native.inspect_bone_hierarchy", "native.set_properties", "native.inspect_ik_rig"),
+    ),
+    "runtime.inspect_actor_state": (
+        "Resolve the entity in a native play session. Character readback does not cover arbitrary Blueprint properties.",
+        ("native.native_play_status", "native.inspect_native_play_character"),
+    ),
+    "sequencer.apply_character_handoff": (
+        "Update native sequence sections and verify the transition. Root motion transfer still requires runtime evidence.",
+        ("native.get_level_sequence", "native.update_level_sequence", "native.validate_level_sequence", "native.evaluate_level_sequence"),
+    ),
+    "sequencer.inspect_actor_binding_repair": (
+        "Compare the original binding ID with the repaired sequence and resolve the exact referenced actor.",
+        ("native.get_level_sequence", "native.resolve_level_actor"),
+    ),
+    "sequencer.inspect_character_handoff": (
+        "Inspect the tracks and evaluate the section boundary. Runtime possession and root transfer remain separate.",
+        ("native.get_level_sequence", "native.evaluate_level_sequence"),
+    ),
+    "sequencer.inspect_character_handoff_result": (
+        "Compare authored sections against the reviewed edit and sample the boundary before checking runtime motion.",
+        ("native.get_level_sequence", "native.validate_level_sequence", "native.evaluate_level_sequence"),
+    ),
+    "sequencer.preview_actor_binding_repair": (
+        "Read the sequence and replacement actor. Establish a single broken reference before proposing a change.",
+        ("native.get_level_sequence", "native.validate_level_sequence", "native.resolve_level_actor"),
+    ),
+    "sequencer.preview_character_handoff": (
+        "Inspect the exact native section range and check animation compatibility and conflicting transform tracks.",
+        ("native.get_level_sequence", "native.validate_animation_asset", "native.validate_level_sequence"),
+    ),
+    "sequencer.repair_actor_binding": (
+        "Replace only the reviewed actor reference and recheck binding identity, tracks and unrelated sections.",
+        ("native.get_level_sequence", "native.resolve_level_actor", "native.update_level_sequence", "native.validate_level_sequence"),
+    ),
+}
+
+
+def _workflow_issues(operation_key: str) -> list[dict[str, str]]:
+    """Reject incomplete, missing or unsafe candidate steps before reporting a workflow."""
+    from tech_connector.game_engine.integration.native_editor_operation_service import native_editor_operation
+    from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+
+    reason, steps = NATIVE_WORKFLOW_ALTERNATIVES[operation_key]
+    source = UNREAL_OPERATIONS.get(operation_key)
+    issues = []
+    if not reason.strip() or len(steps) < 2:
+        issues.append({"code": "incomplete_native_workflow", "capability": operation_key, "message": reason})
+    for step in steps:
+        operation = native_editor_operation(step)
+        if operation is None or operation.key != step:
+            issues.append({"code": "missing_native_workflow_operation", "capability": operation_key, "message": step})
+        elif source and not source.mutates_project and operation.mutates_project:
+            issues.append({"code": "mutating_inspection_step", "capability": operation_key, "message": step})
+    return issues
 
 
 def unreal_native_parity_classification(operation_key: str) -> dict[str, str]:
@@ -406,10 +590,33 @@ def unreal_native_parity_classification(operation_key: str) -> dict[str, str]:
             "target": "",
             "reason": NATIVE_INHERENT_PARITY[operation_key],
         }
+    if operation_key in NATIVE_WORKFLOW_ALTERNATIVES:
+        issues = _workflow_issues(operation_key)
+        if issues:
+            return {"status": "native_gap", "target": "", "reason": issues[0]["code"] + " " + issues[0]["message"]}
+        reason, _ = NATIVE_WORKFLOW_ALTERNATIVES[operation_key]
+        return {"status": "requires_native_workflow", "target": "", "reason": reason}
     return {
         "status": "native_gap",
         "target": "",
         "reason": "No verified native equivalent has been paired yet.",
+    }
+
+
+def summarize_native_parity(status_counts: dict[str, int]) -> dict[str, int]:
+    """Count workflow candidates as outstanding until their behavior is independently verified."""
+    paired = status_counts.get("implemented", 0) + status_counts.get("implemented_via_native_editor_api", 0)
+    shared = status_counts.get("implemented_via_shared_platform", 0)
+    inherent = status_counts.get("native_semantics_inherent", 0)
+    workflows = status_counts.get("requires_native_workflow", 0)
+    gaps = status_counts.get("native_gap", 0) + workflows
+    return {
+        "native_explicitly_paired": paired,
+        "native_shared_platform": shared,
+        "native_semantics_inherent": inherent,
+        "native_workflow_count": workflows,
+        "native_parity_gaps": gaps,
+        "native_parity_unclassified": sum(status_counts.values()) - paired - shared - inherent - gaps,
     }
 
 
@@ -434,12 +641,16 @@ def engine_prompt_parity_report() -> dict[str, Any]:
     for row in operation_classifications:
         status = str(row["status"])
         status_counts[status] = status_counts.get(status, 0) + 1
+        if status == "requires_native_workflow":
+            _, steps = NATIVE_WORKFLOW_ALTERNATIVES[row["unreal_operation"]]
+            row["candidate_operations"] = list(steps)
     return {
         "schema": ENGINE_PROMPT_PARITY_SCHEMA,
         "capability_count": len(rows),
         "paired_implemented": len(rows) - len(gaps),
         "gaps": gaps,
         "capabilities": rows,
+        **summarize_native_parity(status_counts),
         "native_editor_pair_count": len(NATIVE_EDITOR_PARITY_MAP),
         "native_editor_pairs": [
             {"unreal_operation": unreal, "native_operation": native, "status": "implemented"}
@@ -523,10 +734,19 @@ def validate_engine_prompt_parity() -> list[dict[str, str]]:
                 "capability": unreal_operation,
                 "message": native_operation,
             })
+    for operation_key in NATIVE_WORKFLOW_ALTERNATIVES:
+        issues.extend(_workflow_issues(operation_key))
     categories = [
         set(capability.unreal_operation for capability in ENGINE_PROMPT_CAPABILITIES.values()),
         set(NATIVE_EDITOR_PARITY_MAP), set(SHARED_PLATFORM_PARITY), set(NATIVE_INHERENT_PARITY),
+        set(NATIVE_WORKFLOW_ALTERNATIVES),
     ]
+    for key in sorted(set(UNREAL_OPERATIONS).difference(*categories)):
+        issues.append({
+            "code": "unpaired_unreal_operation",
+            "capability": key,
+            "message": "No native parity classification is registered for this operation.",
+        })
     for index, category in enumerate(categories):
         for other in categories[index + 1:]:
             for operation_key in sorted(category & other):
@@ -535,7 +755,7 @@ def validate_engine_prompt_parity() -> list[dict[str, str]]:
                     "capability": operation_key,
                     "message": "An Unreal operation must have exactly one native parity category.",
                 })
-    for operation_key in {*SHARED_PLATFORM_PARITY, *NATIVE_INHERENT_PARITY} - set(UNREAL_OPERATIONS):
+    for operation_key in {*SHARED_PLATFORM_PARITY, *NATIVE_INHERENT_PARITY, *NATIVE_WORKFLOW_ALTERNATIVES} - set(UNREAL_OPERATIONS):
         issues.append({
             "code": "missing_classified_unreal_operation",
             "capability": operation_key,
@@ -549,9 +769,11 @@ __all__ = [
     "ENGINE_PROMPT_PARITY_SCHEMA",
     "NATIVE_EDITOR_PARITY_MAP",
     "NATIVE_INHERENT_PARITY",
+    "NATIVE_WORKFLOW_ALTERNATIVES",
     "SHARED_PLATFORM_PARITY",
     "EnginePromptCapability",
     "engine_prompt_parity_report",
+    "summarize_native_parity",
     "unreal_native_parity_classification",
     "validate_engine_prompt_parity",
 ]

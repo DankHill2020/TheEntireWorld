@@ -9,10 +9,16 @@ optional live database has not been populated for the current working folder.
 """
 
 from functools import lru_cache
+import logging
 import json
 import os
 from pathlib import Path
 from typing import Any
+
+from tech_connector.services.official_api_reference_service import (
+    INDEX_PATH,
+    iter_api_member_references,
+)
 
 
 TOOLS_ROOT = Path(__file__).resolve().parents[3]
@@ -49,7 +55,7 @@ def _read_records(path: Path) -> list[dict[str, Any]]:
 
 @lru_cache(maxsize=8)
 def load_cached_unreal_api_records(version: str = DEFAULT_VERSION) -> dict[str, dict[str, Any]]:
-    """Load and merge the canonical class/type index and cached member index."""
+    """Prefer parsed signatures, then fill gaps with version-matched Epic references."""
     rows: dict[str, dict[str, Any]] = {}
     for source_kind, path in (
         ("official_docs_index", resolve_unreal_api_index_path(version)),
@@ -65,6 +71,29 @@ def load_cached_unreal_api_records(version: str = DEFAULT_VERSION) -> dict[str, 
             row["docs_version"] = str(version)
             row["cache_file"] = str(path)
             rows[qualified_name] = row
+
+    # A custom cache is an isolated snapshot. Never mix in bundled definitions.
+    if rows and resolve_unreal_api_cache_root() == DEFAULT_CACHE_ROOT:
+        member_file = str(INDEX_PATH.with_name("api_members_unreal.json"))
+        try:
+            for member in iter_api_member_references("unreal"):
+                name = member["name"]
+                if member["version"] != str(version) or name in rows or not name.startswith("unreal."):
+                    continue
+                rows[name] = {
+                    "qualified_name": name,
+                    "object_type": member["family"],
+                    "title": name,
+                    "url": member["url"],
+                    "source_kind": "official_docs_reference",
+                    "docs_version": member["version"],
+                    "cache_file": member_file,
+                    "requires_live_schema": True,
+                    "signature": "",
+                    "summary": "",
+                }
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            logging.getLogger(__name__).warning("Unreal supplemental API index unavailable: %s", exc)
     return rows
 
 

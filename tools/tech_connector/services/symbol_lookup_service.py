@@ -68,7 +68,7 @@ class TechConnectorSymbolLookupProvider(SymbolLookupProvider):
     def _connect(self):
         if not self.db_path.exists():
             raise FileNotFoundError(str(self.db_path))
-        uri = self.db_path.resolve().as_uri() + "?mode=ro&immutable=1"
+        uri = self.db_path.resolve().as_uri() + "?mode=ro"
         conn = sqlite3.connect(uri, timeout=10, uri=True)
         try:
             conn.execute("PRAGMA query_only = ON")
@@ -331,7 +331,7 @@ class _SymbolHotCache:
         self._load()
 
     def _load(self) -> None:
-        uri = self.db_path.resolve().as_uri() + "?mode=ro&immutable=1"
+        uri = self.db_path.resolve().as_uri() + "?mode=ro"
         conn = sqlite3.connect(uri, timeout=30, uri=True)
         try:
             conn.row_factory = sqlite3.Row
@@ -420,8 +420,15 @@ class _SymbolHotCache:
 def _cached_symbol_rows(db_path: Path, query: SymbolQuery, terms: list[str]) -> list[dict[str, Any]] | None:
     try:
         resolved = db_path.resolve()
+        # Committed updates may still be in SQLite's WAL. The main file's
+        # timestamp alone cannot identify a current snapshot in that case.
+        journal = resolved.with_name(resolved.name + "-wal")
+        if journal.is_file() and journal.stat().st_size:
+            with _CACHE_LOCK:
+                _SYMBOL_CACHES.pop(str(resolved), None)
+            return None  # use the normal read-only SQLite lookup
         mtime_ns = resolved.stat().st_mtime_ns
-    except Exception:
+    except OSError:
         return None
     key = str(resolved)
     with _CACHE_LOCK:

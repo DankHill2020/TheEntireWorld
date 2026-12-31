@@ -22,13 +22,15 @@ def create_animation_fx_review_session(
     scenario: str, reviewer_id: str = "",
 ) -> dict[str, Any]:
     """Create an empty human session; no result is pre-filled or inferred."""
+    from .manifest_readback import publish_collection, reserved_session_id
+
     participant = str(participant_id).strip()
     if not participant:
         raise ValueError("A participant ID is required for a human review session.")
     if not str(build_id).strip() or not str(scenario).strip():
         raise ValueError("Human review sessions require a build ID and scenario.")
     session = {
-        "schema": SCHEMA, "session_id": f"afx_{uuid4().hex}",
+        "schema": SCHEMA, "session_id": reserved_session_id(f"afx_{uuid4().hex}"),
         "status": "awaiting_human_review", "participant_id": participant,
         "reviewer_id": str(reviewer_id).strip(), "build_id": str(build_id).strip(),
         "scenario": str(scenario).strip(), "created_at": _now(),
@@ -36,7 +38,7 @@ def create_animation_fx_review_session(
         "duration_seconds": 0.0, "ratings": {}, "critical_issues": [], "notes": "",
     }
     path = _sessions(root) / f"{session['session_id']}.json"
-    _write(path, session)
+    publish_collection(path, session, _write)
     return {**session, "path": str(path)}
 
 

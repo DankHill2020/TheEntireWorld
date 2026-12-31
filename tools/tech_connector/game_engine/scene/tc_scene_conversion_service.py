@@ -294,7 +294,7 @@ def _scene_snapshot_bridge(provider: str) -> Any:
 
 def capture_blender_native_scene_asset(port: int, *, cancel_event: Any = None) -> Any:
     """Capture a loaded Blender character into TC's packed native scene contract."""
-    from tech_connector.bridges.blender.blender_bridge import BlenderBridge
+    from tech_connector.bridges.blender.blender_bridge import BlenderBridge, _native_scene_capture_code
     from tech_connector.game_engine.scene.native_fbx_service import NativeFbxAsset
 
     _raise_if_cancelled(cancel_event)
@@ -303,12 +303,7 @@ def capture_blender_native_scene_asset(port: int, *, cancel_event: Any = None) -
         manifest_path = root / "scene.json"
         float_path = root / "scene.f32"
         uint_path = root / "scene.u32"
-        code = "\n".join((
-            "import json",
-            "from tech_connector.game_engine.integration.blender_fbx_extract import extract",
-            f"extract('__TECH_CONNECTOR_CURRENT_SCENE__', {str(manifest_path)!r}, {str(float_path)!r}, {str(uint_path)!r})",
-            "print(json.dumps({'ok': True}))",
-        ))
+        code = _native_scene_capture_code(manifest_path, float_path, uint_path)
         ok, payload = BlenderBridge().execute_on_port(
             code,
             port=int(port),
@@ -336,6 +331,14 @@ def capture_blender_native_scene_asset(port: int, *, cancel_event: Any = None) -
         )
 
 
+def _export_character_fbx(bridge: Any, code: str, port: int, path: Path, host: str, cancel_event: Any) -> None:
+    """Check the exported file before its temporary directory is used for ingestion."""
+    ok, payload = bridge.execute_on_port(code, port=int(port), timeout=300.0)
+    _raise_if_cancelled(cancel_event)
+    if not ok or not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError(f"{host} character bake failed: {payload}")
+
+
 def capture_motionbuilder_native_scene_asset(port: int, *, cancel_event: Any = None) -> Any:
     """Bake the loaded MotionBuilder character to FBX and ingest its complete native contract."""
     from tech_connector.bridges.motionbuilder.motionbuilder_bridge import MotionBuilderBridge
@@ -353,14 +356,7 @@ def capture_motionbuilder_native_scene_asset(port: int, *, cancel_event: Any = N
             f"ok = bool(application.FileExport({str(fbx_path)!r}) if hasattr(application, 'FileExport') else application.FileSave({str(fbx_path)!r}, options))",
             "print(json.dumps({'ok': ok}))",
         ))
-        ok, payload = MotionBuilderBridge().execute_on_port(
-            code,
-            port=int(port),
-            timeout=300.0,
-        )
-        _raise_if_cancelled(cancel_event)
-        if not ok or not fbx_path.is_file() or fbx_path.stat().st_size <= 0:
-            raise RuntimeError(f"MotionBuilder character bake failed: {payload}")
+        _export_character_fbx(MotionBuilderBridge(), code, port, fbx_path, "MotionBuilder", cancel_event)
         return import_native_fbx(fbx_path)
 
 
@@ -380,14 +376,7 @@ def capture_max_native_scene_asset(port: int, *, cancel_event: Any = None) -> An
             "ok = bool(rt.exportFile(target, rt.name('noPrompt'), selectedOnly=False, using=rt.FBXEXP))",
             "print(json.dumps({'ok': ok, 'path': target}))",
         ))
-        ok, payload = MaxBridge().execute_on_port(
-            code,
-            port=int(port),
-            timeout=300.0,
-        )
-        _raise_if_cancelled(cancel_event)
-        if not ok or not fbx_path.is_file() or fbx_path.stat().st_size <= 0:
-            raise RuntimeError(f"3ds Max character bake failed: {payload}")
+        _export_character_fbx(MaxBridge(), code, port, fbx_path, "3ds Max", cancel_event)
         return import_native_fbx(fbx_path)
 
 
@@ -420,14 +409,7 @@ def capture_houdini_native_scene_asset(port: int, *, cancel_event: Any = None) -
             "    rop.destroy() if rop is not None else None",
             "print(json.dumps({'ok': ok, 'error': error}))",
         ))
-        ok, payload = HoudiniBridge().execute_on_port(
-            code,
-            port=int(port),
-            timeout=300.0,
-        )
-        _raise_if_cancelled(cancel_event)
-        if not ok or not fbx_path.is_file() or fbx_path.stat().st_size <= 0:
-            raise RuntimeError(f"Houdini character bake failed: {payload}")
+        _export_character_fbx(HoudiniBridge(), code, port, fbx_path, "Houdini", cancel_event)
         return import_native_fbx(fbx_path)
 
 
@@ -737,13 +719,27 @@ def _maya_topology_cache_key(
     mesh_targets: list[str],
     include_animation: bool,
 ) -> tuple[Any, ...] | None:
-    scene_path = Path(str(inventory.get("scene") or ""))
-    scene_identity = str(scene_path.resolve()).lower() if scene_path.is_file() else "<untitled>"
+    scene = str(inventory.get("scene") or "")
+    scene_path = Path(scene)
+    revision = inventory.get("structure_revision")
+    if revision is None or revision == "":
+        # Older bridges only expose whole-scene changes. Never reuse an
+        # unsaved mesh or treat a missing revision as structural revision zero.
+        if inventory.get("scene_modified") or not scene or not scene_path.is_file():
+            return None
+        try:
+            saved = scene_path.stat()
+        except OSError:
+            return None
+        token = ("saved", inventory.get("scene_revision"), saved.st_mtime_ns, saved.st_size)
+    else:
+        token = int(revision)
+    scene_identity = str(scene_path.resolve()).lower() if scene else "<untitled>"
     return (
         int(port),
         int(inventory.get("process_id", 0) or 0),
         scene_identity,
-        int(inventory.get("structure_revision", 0) or 0),
+        token,
         tuple(mesh_targets),
         bool(include_animation),
     )
@@ -1345,7 +1341,7 @@ def _generate_native_character_controls(
         auto_map_character,
         validate_character_definition,
     )
-    from tech_connector.game_engine.integration.tc_rigging_host_adapter import TCRiggingHostAdapter
+    from tech_connector.game_engine.authoring.tc_rigging_host_adapter import TCRiggingHostAdapter
 
     adapter = TCRiggingHostAdapter(graph)
     joints = adapter.scene_joints()
@@ -1483,7 +1479,7 @@ def _rebuild_recognized_mapping_rig(
         auto_map_character,
         validate_character_definition,
     )
-    from tech_connector.game_engine.integration.tc_rigging_host_adapter import TCRiggingHostAdapter
+    from tech_connector.game_engine.authoring.tc_rigging_host_adapter import TCRiggingHostAdapter
 
     candidate = EditableRigGraph()
     candidate.metadata = copy.deepcopy(graph.metadata)

@@ -1662,13 +1662,11 @@ def set_t_pose(
     along world X while each fitted leg becomes
     vertical in front view without removing its side-view knee prebend.
     """
-    if not joint_map:
-        try:
-            top_joints = joints_util.find_skinned_or_top_joints(namespace='')
-            if top_joints:
-                joint_map = guess_joint_map_from_root(top_joints[0])
-        except Exception:
-            pass
+    if not joint_map and not any((pelvis, l_upperarm, r_upperarm, l_clav, r_clav,
+                                  l_elbow, r_elbow, l_hand, r_hand)):
+        joint_map, _ = create_rig_mapping(root_joint=None)
+        if not joint_map:
+            raise RuntimeError("No skeleton found for Set T-Pose.")
 
     leg_chains = {
         "l": [None, None, None, None, None],
@@ -1721,7 +1719,11 @@ def set_t_pose(
             l_elbow, r_elbow, l_hand, r_hand,
         ) + tuple(leg_chains["l"]) + tuple(leg_chains["r"]),
     )
-    snapshot_holder = pelvis if pelvis and cmds.objExists(pelvis) else (pose_joints[0] if pose_joints else None)
+    if not pose_joints:
+        raise RuntimeError("No mapped joints found for Set T-Pose.")
+    from maya_tools.Rigging.placement.joint_mapping import _common_mapped_root
+    pose_root = _common_mapped_root(pose_joints)
+    snapshot_holder = pelvis if pelvis and cmds.objExists(pelvis) else pose_joints[0]
 
     def _snap_rfl_helpers():
         report = {
@@ -1735,9 +1737,21 @@ def set_t_pose(
             return report
         try:
             from maya_tools.Rigging import joint_placer
-            return joint_placer.snap_all_reverse_foot_helpers_after_t_pose(
-                shoe_meshes=shoe_meshes
+            # Detached helpers belong to a namespace. Require a unique origin
+            # on the posed branch before resolving anything in that namespace.
+            namespace = pose_root.rsplit("|", 1)[-1].rpartition(":")[0]
+            origin = joint_placer._find_template_joint("origin", namespace)
+            if not origin or not (pose_root == origin or pose_root.startswith(origin + "|")):
+                return dict(report, skipped=True, reason="no_unique_mapped_origin")
+            result = joint_placer.snap_reverse_foot_helpers_to_deformation_skeleton(
+                namespace=namespace, shoe_meshes=shoe_meshes
             )
+            if result.get("snapped_sides"):
+                report.update(skeleton_count=1, reports=[result])
+            else:
+                report.update(skipped=True, reason="no_complete_helpers",
+                              missing=result.get("missing", []))
+            return report
         except Exception as exc:
             cmds.warning(
                 "T-pose completed, but reverse-foot snapping failed: " + str(exc)
@@ -1827,11 +1841,11 @@ def set_t_pose(
     leg_report = _prepare_legs_for_t_pose(leg_chains, pelvis=pelvis)
     # RFL snapping is an explicit user option. The mesh-based pivot fit accepts
     # optional footwear geometry, while deformation-joint placement stays put.
-    rfl_report = _snap_rfl_helpers()
     authored_channel_report = _validate_t_pose_authored_channels(
         authored_channel_snapshot,
         pelvis=pelvis,
     )
+    rfl_report = _snap_rfl_helpers()
     _store_t_pose_snapshot(snapshot_holder, pose_joints)
     return {
         "skipped": False,
@@ -2157,7 +2171,7 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
     def is_twist_bone(name):
         return "twist" in name or "roll" in name
 
-    all_joints = cmds.listRelatives(root_joint, ad=True, type="joint") or []
+    all_joints = cmds.listRelatives(root_joint, ad=True, type="joint", fullPath=True) or []
     all_joints = list(reversed(all_joints))
     all_joints.insert(0, root_joint)
 
@@ -2214,8 +2228,7 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
     side_prefix = {"l": "Left", "r": "Right"}
 
     for jnt in all_joints:
-        name = jnt.lower()
-        short_name = normalized_short_name(jnt)
+        name = short_name = normalized_short_name(jnt)
 
         def set_slot(slot):
             if slot in joint_map and not joint_map[slot].get("joint"):
@@ -2254,10 +2267,10 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
         if "spine" in name or "spn" in name:
             spines.append(jnt)
 
-        elif "origin" in name or "root" in name:
+        elif jnt == root_joint and matches_alias(jnt, {"origin", "root"}):
             set_slot("Reference")
 
-        elif "pelvis" in name:
+        elif matches_alias(jnt, {"pelvis", "hips", "hip"}):
             set_slot("Hips")
 
         elif "hipswing" in name or "hip_swing" in name:
@@ -2283,33 +2296,27 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
         elif matches_alias(jnt, {"r_hand", "hand_r", "right_hand", "righthand"}) and "ik" not in short_name:
             set_slot("RightHand")
 
-        elif ("l_thigh" in name or "thigh_l" in name or "l_upperleg" in name):
-            set_slot("LeftUpLeg")
-
-        elif ("l_knee" in name or "knee_l" in name or "calf_l" in name or "l_lowerleg" in name):
-            set_slot("LeftLeg")
-
-        elif "l_ankle" in name or "ankle_l" in name or "foot_l" in name and "ik" not in name:
-            set_slot("LeftFoot")
-
-        elif "l_toe" in name and "tip" not in name or "ball_l" in name:
-            set_slot("LeftToeBase")
-
-        elif ("r_thigh" in name or "thigh_r" in name or "r_upperleg" in name):
-            set_slot("RightUpLeg")
-
-        elif ("r_knee" in name or "knee_r" in name or "calf_r" in name or "r_lowerleg" in name):
-            set_slot("RightLeg")
-
-        elif "r_ankle" in name or "ankle_r" in name or "foot_r" in name and "ik" not in name:
-            set_slot("RightFoot")
-        elif "r_toe" in name and "tip" not in name or "ball_r" in name:
-            set_slot("RightToeBase")
-
-        if "neck" in name:
+        elif matches_alias(jnt, {"neck", "neck_01", "neck_02", "neck_03"}):
             necks.append(jnt)
-        elif "head" in name:
+        elif matches_alias(jnt, {"head", "head_01"}):
             set_slot("Head")
+        else:
+            # Match complete tokens. "ball_leaf_r" starts with "ball_l" but
+            # belongs to the opposite foot and is not its articulation pivot.
+            for side, prefix in side_prefix.items():
+                for slot, labels in (
+                    ("UpLeg", ("thigh", "upperleg", "upper_leg")),
+                    ("Leg", ("knee", "calf", "lowerleg", "lower_leg", "shin")),
+                    ("Foot", ("ankle", "foot")),
+                    ("ToeBase", ("toe", "toebase", "toe_base", "ball")),
+                ):
+                    aliases = {alias for label in labels for alias in (
+                        f"{side}_{label}", f"{label}_{side}",
+                        f"{prefix.lower()}_{label}", f"{prefix.lower()}{label}"
+                    )}
+                    if matches_alias(jnt, aliases):
+                        set_slot(prefix + slot)
+                        break
 
         for side_prefix_str, side in [("l_", "Left"), ("r_", "Right")]:
             if name.startswith(side_prefix_str):
@@ -2317,53 +2324,102 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
                     if finger.lower() in name:
                         fingers[side][finger].append(jnt)
             elif name.endswith("_" + side[0].lower()):
-                for finger in fingers[side].keys():
-                    if not len(fingers[side][finger]):
-                        if cmds.objExists(f"{finger.lower()}_metacarpal_{side[0].lower()}"):
-                            fingers[side][finger].append(f"{finger.lower()}_metacarpal_{side[0].lower()}")
-                        if cmds.objExists(f"{finger.lower()}_01_{side[0].lower()}"):
-                            fingers[side][finger].append(f"{finger.lower()}_01_{side[0].lower()}")
-                            fingers[side][finger].append(f"{finger.lower()}_02_{side[0].lower()}")
-                            fingers[side][finger].append(f"{finger.lower()}_03_{side[0].lower()}")
+                for finger in fingers[side]:
+                    if name.startswith(finger.lower() + "_"):
+                        fingers[side][finger].append(jnt)
 
-    for i, spine in enumerate(spines):
-        key = "Spine" if i == 0 else f"Spine{i}"
-        if key in joint_map and not joint_map[key].get("joint"):
-            joint_map[key]["joint"] = spine
+    for base_slot, chain in (("Spine", spines), ("Neck", necks)):
+        for index, joint in enumerate(chain):
+            key = f"{base_slot}{index}" if index else base_slot
+            if key in joint_map and not joint_map[key].get("joint"):
+                joint_map[key]["joint"] = joint
 
-    for i, neck in enumerate(necks):
-        key = "Neck" if i == 0 else f"Neck{i}"
-        if key in joint_map and not joint_map[key].get("joint"):
-            joint_map[key]["joint"] = neck
+    def digit_order(node):
+        leaf = normalized_short_name(node)
+        numbers = re.findall(r"\d+", leaf)
+        return ("metacarpal" not in leaf, int(numbers[-1]) if numbers else 99)
 
     for side in ["Left", "Right"]:
         for finger in ["Thumb", "Index", "Middle", "Ring", "Pinky"]:
             joints_list = fingers[side][finger]
             if not joints_list:
                 continue
-            if "_metacarpal_" not in joints_list[0]:
-                joints_sorted = sorted(joints_list, key=lambda x: x.lower())
-            else:
-                joints_sorted = joints_list
-            if "Thumb" not in finger:
-                in_hand_key = f"{side}InHand{finger}"
-                if in_hand_key in joint_map and not joint_map[in_hand_key].get("joint"):
-                    joint_map[in_hand_key]["joint"] = joints_sorted[0]
-            else:
-                if len(joints_list) > 4:
-                    thumb4_key = f"{side}Hand{finger}4"
-                else:
-                    thumb4_key = f"{side}Hand{finger}3"
-                joint_map[thumb4_key]["joint"] = joints_sorted[-1]
-            for i in range(1, min(5, len(joints_sorted))):
-                num = i
-                if "Thumb" in finger:
-                    num = i - 1
-                key = f"{side}Hand{finger}{i}"
-                if key in joint_map and not joint_map[key].get("joint"):
-                    joint_map[key]["joint"] = joints_sorted[num]
-                    
+            ordered = sorted(joints_list, key=digit_order)
+            if len({digit_order(node) for node in ordered}) != len(ordered):
+                cmds.warning(f"Ambiguous {side} {finger} chain. Map it manually.")
+                continue
+            # Studio digits have an extra proximal segment except for thumbs.
+            # Suffix-named skeletons can omit the metacarpal entirely.
+            first = normalized_short_name(ordered[0])
+            if finger != "Thumb" and (
+                "metacarpal" in first or len(ordered) >= 5
+                or (len(ordered) == 4 and re.fullmatch(r"[lr]_\w+_01", first))
+            ):
+                metacarpal = ordered.pop(0)
+                key = f"{side}InHand{finger}"
+                if key in joint_map:
+                    joint_map[key]["joint"] = metacarpal
+            for index, node in enumerate(ordered[:4], 1):
+                key = f"{side}Hand{finger}{index}"
+                if key in joint_map:
+                    joint_map[key]["joint"] = node
+
     return joint_map
+
+
+def digit_slots():
+    """Ordered studio roles and HIK slots, including non-thumb metacarpals."""
+    for side, prefix in (("Left", "l"), ("Right", "r")):
+        for finger in ("Thumb", "Index", "Middle", "Ring", "Pinky"):
+            slots = [f"{side}Hand{finger}{i}" for i in range(1, 5)]
+            if finger != "Thumb":
+                slots.insert(0, f"{side}InHand{finger}")
+            yield f"{prefix}_{finger.lower()}", slots
+
+
+def hierarchy_joint_paths(root):
+    """Index both qualified and bare leaves without guessing between duplicates."""
+    paths = {}
+    joints = cmds.listRelatives(root, ad=True, type="joint", fullPath=True) or []
+    for node in [root] + joints:
+        leaf = node.rsplit("|", 1)[-1]
+        for key in {node, leaf, leaf.rsplit(":", 1)[-1]}:
+            paths[key] = node if key not in paths else ""
+    return paths
+
+
+def face_role_nodes(face_map):
+    """Associate complete UI arcs and single landmarks with studio labels."""
+    roles = {}
+
+    def collect(defaults, values):
+        for key, default in defaults.items():
+            value = values.get(key)
+            if not value:
+                continue
+            if key == "joint" and default:
+                roles[default] = value
+            elif key == "joints" and len(value) == len(default):
+                roles.update(zip(default, value))
+            elif isinstance(default, dict) and isinstance(value, dict):
+                collect(default, value)
+
+    collect(populate_default_face_map_from_scene(), face_map or {})
+    return roles
+
+
+def resolve_face_mapping(face_map, resolve):
+    """Resolve only node fields, retaining list order and HIK metadata."""
+    result = {}
+    for key, value in face_map.items():
+        if key == "joint":
+            value = resolve(value) if value else ""
+        elif key == "joints":
+            value = [node for node in map(resolve, value or []) if node]
+        elif isinstance(value, dict):
+            value = resolve_face_mapping(value, resolve)
+        result[key] = value
+    return result
 
 
 def create_rig_mapping(root_joint="origin"):
@@ -2376,7 +2432,9 @@ def create_rig_mapping(root_joint="origin"):
     :param root_joint: Optional root joint name. If None, auto-detected from scene.
     :return: (body_joint_map dict, face_joint_map dict)
     """
-    if root_joint is None or not cmds.objExists(root_joint):
+    if root_joint and any(token in root_joint for token in "*?[]"):
+        raise RuntimeError(f"Expected an exact HIK Reference: {root_joint}")
+    if root_joint is None or (root_joint == "origin" and not cmds.objExists(root_joint)):
         top_joints = joints_util.find_skinned_or_top_joints(namespace='')
         if not top_joints:
             print(
@@ -2385,10 +2443,19 @@ def create_rig_mapping(root_joint="origin"):
                 )
             )
             return None, None
+        if len(top_joints) != 1:
+            raise RuntimeError("Multiple skeleton roots found. Specify the HIK Reference joint.")
         root_joint = top_joints[0]
 
+    roots = cmds.ls(root_joint, type="joint", long=True) or []
+    if len(roots) != 1:
+        raise RuntimeError(f"Ambiguous or missing skeleton root: {root_joint}")
+    root_joint = roots[0]
     body_joint_map = guess_joint_map_from_root(root_joint)
-    face_joint_map = populate_default_face_map_from_scene()
+    body_joint_map["Reference"]["joint"] = root_joint
+    paths = hierarchy_joint_paths(root_joint)
+    face_joint_map = resolve_face_mapping(populate_default_face_map_from_scene(),
+                                          lambda name: paths.get(name, ""))
     return body_joint_map, face_joint_map
 
 

@@ -1,4 +1,6 @@
+import hashlib
 from pathlib import Path
+from urllib.parse import unquote
 from types import SimpleNamespace
 import json
 
@@ -16,6 +18,7 @@ from tech_connector.game_engine.authoring.game_template_service import (
     _template_default_state_mismatches,
     audit_game_template_parity,
     available_game_templates,
+    preview_template_world,
     resolve_game_quality_profile,
     resolve_game_template,
 )
@@ -41,6 +44,20 @@ def _character() -> SimpleNamespace:
 def _world(template_id: str, variant_id: str) -> dict:
     recipe = resolve_game_template(template_id, variant_id)
     return _runtime_world(recipe, "stylized_pbr", "locomotion", _character(), resolve_game_quality_profile("balanced"))
+
+
+def test_editor_preview_has_repeatable_unique_actor_ids_and_no_project_assets():
+    for template in available_game_templates():
+        args = (template["template_id"], template["variant_id"])
+        preview = preview_template_world(*args)
+        ids = [entity["entity_id"] for entity in preview["entities"]]
+        assert all(ids) and len(set(ids)) == len(ids)
+        assert ids == [entity["entity_id"] for entity in preview_template_world(*args)["entities"]]
+        assert not preview["locomotion_controller_asset_id"]
+    adventure = preview_template_world("third_person", "none")
+    surface_colors = [tuple(e["render"]["base_color"]) for e in adventure["entities"]
+                      if e["role"] == "walkable_surface"]
+    assert len(set(surface_colors)) == 6
 
 
 def test_catalog_matches_current_unreal_character_template_variants():
@@ -89,12 +106,11 @@ def test_catalog_templates_have_authored_maps_materials_and_presentation(templat
     world = _world(template_id, variant_id)
     level_map = world["level_map"]
     assert level_map["enabled"] is True
-    assert level_map["minimap_enabled"] is True
     assert len(level_map["landmarks"]) >= 4
     landmark_ids = {row["id"] for row in level_map["landmarks"]}
     assert set(level_map["objective_route"]) <= landmark_ids
     assert level_map["recovery_zones"]
-    assert "minimap" in world["ui"]["widgets"]
+    assert ("minimap" in world["ui"]["widgets"]) is level_map["minimap_enabled"]
     material_paths = [
         Path(entity["render"]["source_texture"])
         for entity in world["entities"]
@@ -113,6 +129,49 @@ def test_catalog_templates_have_authored_maps_materials_and_presentation(templat
         row["event"] for row in bindings if row["asset_type"] == "effect"
     }
     assert any(row["operation"] == "audio.play" for row in world["begin_play"])
+
+
+def test_every_catalog_template_has_an_authored_minimum_viable_loop():
+    showcase = {
+        ("third_person", "none"), ("first_person", "arena_shooter"),
+        ("fighting", "versus"), ("side_scroller", "platformer"),
+        ("vehicle", "time_trial"),
+    }
+    for template in available_game_templates():
+        key = (template["template_id"], template["variant_id"])
+        loop = _world(*key)["vertical_slice"]
+        assert loop["authored_profile"] is True
+        assert loop["objective_seconds"] >= 60
+        assert len(loop["steps"]) >= 3
+        assert loop["success"] and loop["failure"] and loop["restart"]
+        if key in showcase:
+            assert loop["status"] == "five_minute_slice"
+            assert loop["scope"] == "showcase_vertical_slice"
+            assert loop["objective_seconds"] >= 300
+        else:
+            assert loop["status"] == "minimum_viable_template"
+            assert loop["scope"] == "minimum_viable_product"
+
+
+def test_survival_horror_has_readable_corridor_and_genre_specific_presentation():
+    world = _world("first_person", "survival_horror")
+    entities = {entity["name"]: entity for entity in world["entities"]}
+    assert {
+        "CorridorLeftWall", "CorridorRightWall", "CorridorCeiling",
+        "IntakeBulkhead", "ServicePartitionLeft", "ServicePartitionRight",
+        "AutomaticDoor", "Stalker",
+    } <= set(entities)
+    assert world["rendering"]["exposure"] >= 0.8
+    assert entities["EmergencyLight"]["light"]["intensity"] < 2.0
+    assert world["level_map"]["map_id"] == "maintenance_corridor"
+    assert world["level_map"]["objective_route"][-2:] == ["stalker_zone", "exit_door"]
+    assert world["level_map"]["minimap_enabled"] is False
+    assert "minimap" not in world["ui"]["widgets"]
+    sources = {Path(asset["source"]).name for asset in world["assets"]}
+    assert "maintenance_horror_ambience_v1.wav" in sources
+    assert "maintenance_horror_fx_v1.json" in sources
+    assert "reactor_arena_theme_v1.wav" not in sources
+    bindings = world["presentation_event_bindings"]
     assert all(row["runtime_event_prefix"] for row in bindings)
     assert any(
         row["operation"] == "presentation.event_fx"
@@ -360,6 +419,12 @@ def test_project_validation_rejects_a_missing_required_template_operation(tmp_pa
     assert customized["template_validation"]["default_state_matches"] is False
     assert "template_default_state_modified" in {row["code"] for row in customized["issues"]}
 
+    runtime["entities"] = [entity for entity in runtime["entities"] if entity["name"] != "TrailBeacon3"]
+    save_federated_scene(level.source_path, document, blobs=blobs)
+    unreachable = service.validate_project(receipt.ruleset_asset_id, receipt.build_profile_asset_id)
+    assert not unreachable["ready_to_play"]
+    assert "unreachable_pickup_goal" in {row["code"] for row in unreachable["issues"]}
+
 
 def test_template_name_preflight_finds_unindexed_partial_files_and_exact_boundaries(tmp_path):
     database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
@@ -590,6 +655,15 @@ def test_generated_non_character_projects_validate_honestly(
         ]
         assert max(authored_uv_values) > 1.0  # Preserve source tiling instead of planar clamping.
     if (template_id, variant_id) == ("pixel_platformer", "8bit"):
+        manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
+        records = [line.split("\t") for line in manifest.splitlines() if line.startswith(("RENDER\t", "ASSET\t"))]
+        ground = next(row for row in records if row[:2] == ["RENDER", "Ground"])
+        assert "pixel_tile" in ground
+        assert any(row[:3] == ["ASSET", ground[10], "texture"] and "pixel_moss_tile" in row[3] for row in records)
+        coin = next(row for row in records if row[:2] == ["RENDER", "Coin1"])
+        assert "unlit" in coin
+        assert any(row[:3] == ["ASSET", coin[2], "mesh"] and row[3].endswith(".obj") for row in records)
+        assert any(row[:3] == ["ASSET", coin[14], "texture"] and row[3].endswith(".png") for row in records)
         materials = MaterialService(tmp_path, database)
         assert materials.resolve(receipt.character_material_asset_id).properties["shading_model"] == "unlit"
         assert materials.compile(receipt.character_material_asset_id).path.is_file()
@@ -615,6 +689,35 @@ def test_generated_non_character_projects_validate_honestly(
         manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
         assert "UICANVAS\t" in manifest
         assert sum(line.startswith("UIWIDGET\t") for line in manifest.splitlines()) == len(authored_widgets)
+    manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
+    # Validate the authored files and the shader bindings. A filename suffix
+    # alone can match an unrelated texture or reject a multi-map material.
+    records = [line.split("\t") for line in manifest.splitlines()]
+    assets = {Path(unquote(r[3])): (r[1], r[4], r[2]) for r in records if r[0] == "ASSET"}
+    surfaces = {unquote(r[1]): r for r in records if r[0] == "RENDER"}
+    preview = preview_template_world(template_id, variant_id)
+    artwork = [e for e in preview["entities"]
+               if e.get("render", {}).get("material_source") == "starter_template_art"]
+    assert artwork
+    checked = set()
+    for actor in artwork:
+        render = actor["render"]
+        row = surfaces[actor["name"]]
+        channels = ("base_color_texture", "normal_texture", "roughness_texture",
+                    "metallic_texture", "emission_texture")
+        assert render["source_texture"] == render["base_color_texture"]
+        bindings = [(2, "mesh"), *enumerate(channels, start=10)]
+        for column, key in bindings:
+            if key not in render or render[key].startswith("builtin:"):
+                continue
+            source = Path(render[key])
+            asset_id, digest, asset_type = assets[source]
+            if source not in checked:
+                assert asset_type == ("mesh" if key == "mesh" else "texture")
+                assert source.suffix == (".obj" if key == "mesh" else ".png")
+                assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
+                checked.add(source)
+            assert row[column] == asset_id, (actor["name"], key)
     if (template_id, variant_id) in {
         ("third_person", "none"), ("first_person", "arena_shooter"),
         ("fighting", "versus"), ("side_scroller", "platformer"),
@@ -623,7 +726,6 @@ def test_generated_non_character_projects_validate_honestly(
         manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
         assert "\taudio\t" in manifest and "_theme_v1.wav" in manifest
         assert "\teffect\t" in manifest and "_fx_v1.json" in manifest
-        assert "\ttexture\t" in manifest and "_tile_v1.png" in manifest
         assert "audio.play" in manifest
         assert "presentation.event_fx" in manifest
     if (template_id, variant_id) == ("first_person", "survival_horror"):
@@ -637,9 +739,10 @@ def test_generated_non_character_projects_validate_honestly(
         assert "LIGHT\tPlayerFlashlight\t0\t-0.08\t1" in manifest
         assert "\t8\t1\t0.266\tspot\t18\t22\t36\t1" in manifest
         assert "\tspot\t18\t22\t36\t1" in manifest
-        assert "ATTACH\tPlayerFlashlight\tPlayer\t0\t1.55\t0.28\t0\t0\t0\t1" in manifest
+        # The skinned player's -90 degree bind rotation must not steer the camera beam.
+        assert "ATTACH\tPlayerFlashlight\tRuntimeCamera\t0\t-0.05\t0.26\t0\t0\t0\t1" in manifest
         assert "LIGHT\tEmergencyLight" in manifest
-        assert "\t1\t0.08\t0.025\t5\t0\t0.266\tpoint\t12\t24.12\t36\t1" in manifest
+        assert "\t1\t0.16\t0.08\t1.65\t0\t0.266\tpoint\t8\t24.12\t36\t1" in manifest
         assert "BEHAVIORTREE\tStalkerDecision\tStalker\troot" in manifest
         assert "BEHAVIORNODE\tStalkerDecision\troot\tselector\t0\t0\tchase\tinvestigate\tpatrol" in manifest
         assert "BEHAVIORCOND\tStalkerDecision\tchase\tStalker.target_visible\tgreater\t0.5" in manifest
@@ -661,6 +764,49 @@ def test_vehicle_template_compiles_native_drive_and_follow_camera_operations():
     assert {"throttle", "brake", "steer", "handbrake", "headlights", "reset_vehicle"} <= set(
         world["input_bindings"]
     )
+
+
+@pytest.mark.parametrize("recipe", [
+    "vehicle/none", "vehicle/time_trial", "vehicle/offroad", "virtual_reality/standard", "handheld_ar/standard",
+])
+def test_non_character_pawns_never_inherit_an_imported_character_axis_correction(recipe):
+    with_character = _world(*recipe.split("/"))
+    preview = preview_template_world(recipe)
+    for world in (with_character, preview):
+        pawn = next(actor for actor in world["entities"] if actor["role"] in {
+            "player_vehicle", "xr_origin", "ar_session",
+        })
+        assert pawn["transform"]["rotation"] == [0.0, 0.0, 0.0]
+        assert not pawn.get("render", {}).get("skin_binding")
+
+
+def test_course_floor_supports_every_trigger_and_the_braking_zone_in_both_looks():
+    for style in ("", "8-bit"):
+        world = preview_template_world("vehicle", "time_trial", visual_style=style)
+        floor = next(e for e in world["entities"] if e["role"] == "walkable_surface")
+        gates = [e for e in world["entities"] if e["role"] == "race_checkpoint"]
+        assert len(gates) == 6
+        for offset, axis in enumerate((0, 2)):
+            center = floor["transform"]["position"][axis]
+            extent = floor["transform"]["scale"][axis] * floor["collider"]["half_extents"][axis]
+            for gate in gates:
+                trigger = gate["collider"]["half_extents"][axis]
+                assert abs(gate["transform"]["position"][axis] - center) + trigger <= extent
+            for zone in world["level_map"]["recovery_zones"]:
+                assert center - extent <= zone["bounds"][offset]
+                assert center + extent >= zone["bounds"][offset + 2]
+
+
+def test_material_binding_follows_roles_without_overwriting_custom_meshes():
+    from tech_connector.game_engine.authoring.template_environment import add_starter_art
+
+    recipe = resolve_game_template("vehicle", "time_trial")
+    vehicle = {"name": "Runabout", "role": "player_vehicle", "render": {"mesh": "builtin:cube"}}
+    custom = {"name": "PlayerVehicle", "role": "player_vehicle", "render": {"mesh": "custom.obj"}}
+    world = {"entities": [vehicle, custom], "rendering": {}}
+    add_starter_art(world, Path("Art"), recipe, courtyard=False)
+    assert vehicle["render"]["mesh"].endswith(".obj")
+    assert custom["render"] == {"mesh": "custom.obj"}
 
 
 def test_time_trial_template_adds_native_checkpoint_and_lap_operation():
@@ -916,6 +1062,203 @@ def test_standalone_platformers_have_native_assists_and_authored_course(template
     assert world["movement_constraints"] == {"player": "Player", "locked_axis": "z", "plane_origin": 0.0}
     assert sum(entity.get("role") == "platforming_obstacle" for entity in world["entities"]) == 4
     assert world["template_contract"]["runtime_status"] == "playable_core"
+
+
+@pytest.mark.parametrize("template_id, variant_id", [
+    ("pixel_platformer", "8bit"), ("side_scroller", "platformer"), ("third_person", "side_scroller"),
+])
+def test_scoring_route_tracks_real_coins_and_keeps_health_separate(template_id, variant_id):
+    world = preview_template_world(template_id, variant_id, "8b")
+    actors = {e["name"]: e for e in world["entities"]}
+    coins = {name for name, e in actors.items() if e["role"] == "pickup"}
+    assert len(coins) == 5
+    assert all(actors[name]["render"]["emission_texture"] for name in coins)
+    assert actors["HealthPickup"]["role"] == "health_pickup"
+    inventory = _implicit_item_graphs(world["entities"], [])
+    assert any(op["arguments"][1:4] == ["HealthPickup", "health_potion", "health"] for _, op in inventory)
+    collector = next(node for node in world["tick"] if node["operation"] == "gameplay.collect_pickups")
+    assert collector["arguments"][2:] == [len(coins), "objective_tracker", "All coins collected!"]
+    hud = {w["id"]: w for w in world["ui_document"]["widgets"]}
+    assert hud["pickup_counter"]["secondary_binding"] == "Player.pickup_goal"
+    assert "coins" in hud["objective_tracker"]["text"]
+    markers = {m["id"]: m for m in world["level_map"]["landmarks"]}
+    route = [markers[key] for key in world["level_map"]["objective_route"]]
+    assert route[0]["actor"] == "Player" and route[-1]["kind"] == "goal"
+    assert {m["actor"] for m in route[1:]} == coins
+    assert all(m["position"] == actors[m["actor"]]["transform"]["position"] for m in route)
+
+
+@pytest.mark.parametrize("template,variant", [
+    ("third_person", "none"), ("third_person", "combat"), ("third_person", "platforming"),
+    ("first_person", "none"), ("playable_sandbox", "standard"),
+])
+def test_courtyard_starters_bind_pbr_maps_and_preserve_gameplay_across_looks(template, variant):
+    world = preview_template_world(template, variant)
+    actors = {e["name"]: e for e in world["entities"]}
+    assets = {row["source"]: row["type"] for row in world["assets"]}
+    assert len(assets) == len(world["assets"])
+    for name in ("Ground", "Ramp"):
+        render = actors[name]["render"]
+        assert render["surface_role"] == "tile"
+        assert render["base_color_texture"] == render["source_texture"]
+        assert render["roughness_texture"] != render["base_color_texture"]
+        for key in ("normal_texture", "base_color_texture", "roughness_texture"):
+            assert assets[render[key]] == "texture"
+    assert assets[actors["Ramp"]["render"]["metallic_texture"]] == "texture"
+    assert actors["Ground"]["render"]["metallic"] == 0
+    scenery = [e for e in actors.values() if e["role"] == "scenery"]
+    assert 0 < len(scenery) <= 3
+    assert all("collider" not in e and not e["render"]["casts_shadow"] for e in scenery)
+
+    def gameplay(rows):
+        return [
+            (e["entity_id"], e.get("transform"), e.get("collider"), e.get("rigid_body"))
+            for e in rows if e["role"] != "scenery"
+        ]
+
+    for settings in ({"quality_profile": "low_spec"}, {"visual_style": "8-bit"}):
+        alternate = preview_template_world(template, variant, **settings)
+        assert gameplay(world["entities"]) == gameplay(alternate["entities"])
+        layers = [e for e in alternate["entities"] if e["role"] == "scenery"]
+        assert len({e["render"]["mesh"] for e in layers}) == 1
+        if settings.get("visual_style"):
+            assert all("normal_texture" not in e.get("render", {}) for e in alternate["entities"])
+            assert alternate["rendering"]["pixel_sky"]
+
+
+def test_courtyard_dresses_renamed_surfaces_and_leaves_authored_meshes_alone():
+    from tech_connector.game_engine.authoring.template_environment import add_courtyard_art
+
+    def tile(name, finish, mesh="builtin:cube"):
+        return {"name": name, "role": "walkable_surface", "render": {"mesh": mesh, "surface_role": finish}}
+
+    world = {"rendering": {}, "entities": [
+        tile("Promenade", "paving"), tile("Start", "incline"), tile("Ramp", "incline", "own.obj"),
+    ]}
+    add_courtyard_art(world, Path("Art"), pixel=False)
+    floor, slope, custom = world["entities"][:3]
+    assert floor["render"]["metallic"] == 0
+    assert slope["render"]["metallic_texture"]
+    assert custom == tile("Ramp", "incline", "own.obj")
+
+
+def test_starter_meshes_have_valid_normals_uvs_and_portable_texture_references():
+    meshes = set()
+    for recipe in available_game_templates():
+        for style in ("", "8-bit"):
+            world = preview_template_world(recipe["qualified_id"], visual_style=style)
+            assets = {row["source"]: row["type"] for row in world["assets"]}
+            assert len(assets) == len(world["assets"])
+            for actor in world["entities"]:
+                render = actor.get("render", {})
+                if actor["role"] == "scenery":
+                    assert "collider" not in actor and "rigid_body" not in actor
+                    assert render["casts_shadow"] is False
+                mesh = render.get("mesh", "")
+                if actor.get("item") or actor["role"] in {"enemy", "pickup", "route_goal", "platforming_obstacle"}:
+                    # A pixel tile can keep its cube. No visible gameplay piece
+                    # should fall back to an untextured primitive.
+                    assert mesh and (not mesh.startswith("builtin:") or render.get("base_color_texture")), (
+                        recipe["qualified_id"], style, actor["name"]
+                    )
+                if mesh and not mesh.startswith("builtin:"):
+                    assert assets[mesh] == "mesh"
+                    meshes.add(Path(mesh))
+                for channel, source in render.items():
+                    if channel.endswith("_texture"):
+                        # Character sources are bound later by create_project, never in a world preview.
+                        if not source and actor["role"] in {"player", "fighter_opponent"}:
+                            assert channel == "base_color_texture"
+                            continue
+                        assert assets[source] == "texture" and Path(source).is_file()
+            floors = [e["render"] for e in world["entities"] if e["role"] == "walkable_surface"]
+            if world["rendering"].get("render_look") == "pixel_8bit":
+                assert all("normal_texture" not in e.get("render", {}) for e in world["entities"])
+                assert all(f["surface_role"] == "pixel_tile" for f in floors)
+            else:
+                floor = floors[0]
+                assert floor["base_color_texture"] == floor["source_texture"]
+                assert floor["surface_role"] == "tile"
+                assert len({floor[key] for key in ("base_color_texture", "normal_texture", "roughness_texture")}) == 3
+    assert meshes
+    for mesh in meshes:
+        counts = {"v": 0, "vt": 0, "vn": 0}
+        triangles = 0
+        for line in mesh.read_text(encoding="ascii").splitlines():
+            tag, *values = line.split()
+            if tag in counts:
+                counts[tag] += 1
+                if tag == "vn":
+                    assert sum(float(v) ** 2 for v in values) == pytest.approx(1, abs=0.001)
+            elif tag == "f":
+                assert len(values) >= 3
+                triangles += len(values) - 2
+                for vertex in values:
+                    indices = vertex.split("/")
+                    assert len(indices) == 3
+                    assert all(0 < int(i) <= size for i, size in zip(indices, counts.values()))
+        assert triangles > 0
+
+
+def test_pixel_look_changes_materials_and_lighting_without_changing_any_gameplay():
+    tiles = set()
+    for row in available_game_templates():
+        args = row["template_id"], row["variant_id"]
+        original = preview_template_world(*args)
+        retro = preview_template_world(*args, visual_style="8-bit")
+        for key in ("tick", "begin_play", "input_bindings", "gameplay_state", "level_map", "template_contract"):
+            assert retro[key] == original[key], (args, key)
+        assert [e["entity_id"] for e in retro["entities"]] == [e["entity_id"] for e in original["entities"]]
+        rendering = retro["rendering"]
+        assert rendering["render_look"] == "pixel_8bit"
+        assert rendering["palette_limit"] == 32
+        assert rendering["dithering"] == "ordered"
+        assert rendering["texture_filter"] == "nearest"
+        assert not rendering["dynamic_resolution"] and not rendering["realistic_sky"]
+        surfaces = [e["render"] for e in retro["entities"] if e.get("render", {}).get("surface_role") == "pixel_tile"]
+        assert surfaces, args
+        for surface in surfaces:
+            assert surface["base_color_texture"] == surface["source_texture"]
+            tiles.add(Path(surface["base_color_texture"]))
+    assert len(tiles) >= 3
+    for tile in tiles:
+        data = tile.read_bytes()
+        # PNG IHDR records width, height, bits per index and indexed-color type.
+        assert data[:8] == b"\x89PNG\r\n\x1a\n"
+        assert data[16:26] == bytes.fromhex("00000010 00000010 08 03")
+        assert len(data) < 1024
+
+
+def test_explicit_looks_use_the_selected_resolution_and_keep_the_scene_lights():
+    def render(style):
+        return preview_template_world("third_person", "none", style, "balanced")["rendering"]
+
+    photo = render("photoreal")
+    assert photo["render_look"] == "filmic"
+    assert photo["dynamic_resolution"]
+    assert not photo.get("palette_limit")
+    assert render("cel shaded")["render_look"] == "graphic"
+    assert render("8b") == render("pixel_8bit")
+    retro = render("16-bit")
+    assert retro["render_look"] == "pixel_16bit"
+    assert (retro["output_width"], retro["output_height"], retro["palette_limit"]) == (426, 240, 256)
+    assert retro["lighting_profile"] == photo["lighting_profile"]
+    assert retro["quality_profile"] == "balanced"
+    assert retro["dynamic_resolution"] is False
+
+
+def test_leaving_pixel_look_restores_desktop_resolution_and_disables_pixel_sky():
+    from tech_connector.game_engine.rendering.lighting_profile_service import apply_render_look
+
+    for quality in ("", "high", "low_spec"):
+        pixel = preview_template_world("third_person", "none", "8-bit", quality)["rendering"]
+        assert pixel["pixel_sky"]
+        restored = apply_render_look(pixel, "filmic")
+        desktop = resolve_game_quality_profile(quality or "balanced")
+        assert (restored["output_width"], restored["output_height"]) == (desktop.output_width, desktop.output_height)
+        assert not restored.get("pixel_sky")
+        assert not restored.get("palette_limit")
+        assert restored.get("texture_filter", "linear") == "linear"
 
 
 def test_pixel_platformer_forces_pixel_perfect_runtime_presentation():

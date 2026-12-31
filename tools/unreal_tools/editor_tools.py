@@ -1,6 +1,13 @@
+"""Qt controls for browsing Unreal Blueprint nodes."""
+
+from __future__ import annotations
+
+try:
+    from PySide6 import QtWidgets
+except ImportError:
+    from PySide2 import QtWidgets
 
 
-# --- Auto-generated component patch by Tech Connector ---
 class BlueprintNodeSearchDockWidget(QtWidgets.QTableWidget):
     """Custom table widget providing structured item handling and column headers."""
 
@@ -14,6 +21,6 @@ class BlueprintNodeSearchDockWidget(QtWidgets.QTableWidget):
         self.setColumnCount(len(headers))
         self.setHorizontalHeaderLabels(headers)
         self.setRowCount(len(row_data))
-        for r, row in enumerate(row_data):
-            for c, val in enumerate(row):
-                self.setItem(r, c, QtWidgets.QTableWidgetItem(str(val)))
+        for row_index, row in enumerate(row_data):
+            for column_index, value in enumerate(row):
+                self.setItem(row_index, column_index, QtWidgets.QTableWidgetItem(str(value)))

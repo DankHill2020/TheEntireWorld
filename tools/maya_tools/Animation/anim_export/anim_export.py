@@ -5,7 +5,8 @@ import maya.mel as mel
 import os
 import sys
 tools_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-sys.path.append(tools_dir)
+if tools_dir not in sys.path:
+    sys.path.append(tools_dir)
 from maya_tools.Animation.anim_export import anim_export_utils
 from maya_tools.Animation.anim_export.fbx_export_core import export_fbx_with_settings
 from maya_tools.Utilities import joints
@@ -102,7 +103,7 @@ def export_animation(maya_file, export_path, namespace, start_frame, end_frame, 
             else:
                 try:
                     cmds.select(nodes)
-                except:
+                except Exception:
                     cmds.select(d=1)
                     for node in nodes:
                         if cmds.objExists(node):
@@ -314,7 +315,7 @@ def import_reference_and_strip_namespace_test(namespace, root):
                 cmds.namespace(removeNamespace=ns, mergeNamespaceWithRoot=True)
             except RuntimeError as e:
                 cmds.warning(f"Failed to remove namespace '{ns}': {e}")
-        except:
+        except Exception:
             pass
 
     top_level_ns = namespace.split(':')[0]

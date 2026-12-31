@@ -10,6 +10,11 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
+from tech_connector.services.project_edit.source.symbols import (
+    _parse_repair_source,
+    _render_repaired_source,
+)
+
 
 def _repair_recursive_mapping_contracts(
     generated_files: list[tuple[str, str, str]],
@@ -44,9 +49,8 @@ def _repair_recursive_mapping_contracts(
         }
         if not target_names:
             continue
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         changed: set[str] = set()
         for function in [
@@ -240,8 +244,7 @@ def _repair_recursive_mapping_contracts(
                 import_index,
                 ast.ImportFrom(module="copy", names=[ast.alias(name="deepcopy")], level=0),
             )
-        ast.fix_missing_locations(tree)
-        corrected = ast.unparse(tree).rstrip() + "\n"
+        corrected = _render_repaired_source(tree)
         try:
             compile(corrected, path, "exec")
         except (SyntaxError, ValueError):
@@ -274,9 +277,8 @@ def _runtime_test_production_repair_targets(
     for path, _original, source in generated_files:
         if Path(path).name.startswith("test_"):
             continue
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         for class_node in tree.body:
             if not isinstance(class_node, ast.ClassDef):
@@ -299,9 +301,8 @@ def _runtime_test_production_repair_targets(
     for path, _original, source in generated_files:
         if not Path(path).name.startswith("test_"):
             continue
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -479,9 +480,8 @@ def {target_name}(graph: dict[str, object]) -> tuple[tuple[str, ...], ...]:
     updated = list(generated_files)
     notes: list[str] = []
     for index, (path, original, source) in enumerate(updated):
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         matches = [
             node
@@ -492,8 +492,7 @@ def {target_name}(graph: dict[str, object]) -> tuple[tuple[str, ...], ...]:
         if len(matches) != 1:
             continue
         tree.body[tree.body.index(matches[0])] = replacement
-        ast.fix_missing_locations(tree)
-        repaired = ast.unparse(tree).rstrip() + "\n"
+        repaired = _render_repaired_source(tree)
         compile(repaired, path, "exec")
         if repaired == source:
             continue
@@ -732,9 +731,8 @@ class {target_name}:
     updated = list(generated_files)
     notes: list[str] = []
     for index, (path, original, source) in enumerate(updated):
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         matches = [
             node
@@ -744,8 +742,7 @@ class {target_name}:
         if len(matches) != 1:
             continue
         tree.body[tree.body.index(matches[0])] = replacement
-        ast.fix_missing_locations(tree)
-        repaired = ast.unparse(tree).rstrip() + "\n"
+        repaired = _render_repaired_source(tree)
         compile(repaired, path, "exec")
         if repaired == source:
             continue
@@ -976,9 +973,8 @@ def {target_name}(
     updated = list(generated_files)
     notes: list[str] = []
     for index, (path, original, source) in enumerate(updated):
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         matches = [
             node
@@ -989,8 +985,7 @@ def {target_name}(
         if len(matches) != 1:
             continue
         tree.body[tree.body.index(matches[0])] = replacement
-        ast.fix_missing_locations(tree)
-        repaired = ast.unparse(tree).rstrip() + "\n"
+        repaired = _render_repaired_source(tree)
         compile(repaired, path, "exec")
         if repaired == source:
             continue
@@ -1240,9 +1235,8 @@ def {decode_name}(data: bytes | bytearray | str) -> Envelope:
     notes: list[str] = []
     replaced: set[str] = set()
     for index, (path, original, source) in enumerate(updated):
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         for node_index, node in enumerate(tree.body):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1254,8 +1248,7 @@ def {decode_name}(data: bytes | bytearray | str) -> Envelope:
             replaced.add(node.name)
         if not ({encode_name, decode_name} & replaced):
             continue
-        ast.fix_missing_locations(tree)
-        repaired = ast.unparse(tree).rstrip() + "\n"
+        repaired = _render_repaired_source(tree)
         compile(repaired, path, "exec")
         if repaired == source:
             continue
@@ -1412,9 +1405,8 @@ def _repair_ephemeral_builtin_patch_targets(
     for index, (path, original, source) in enumerate(updated):
         if str(Path(path).resolve()) != str(Path(harness_path).resolve()):
             continue
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         removed_mocks: set[str] = set()
         for test in [
@@ -1468,8 +1460,7 @@ def _repair_ephemeral_builtin_patch_targets(
             ] or [ast.Pass()]
         if not removed_mocks:
             continue
-        ast.fix_missing_locations(tree)
-        repaired = ast.unparse(tree).rstrip() + "\n"
+        repaired = _render_repaired_source(tree)
         compile(repaired, path, "exec")
         updated[index] = (path, original, repaired)
         notes.append(
@@ -1513,9 +1504,8 @@ def _repair_missing_constructor_state(
         }
         if not owned:
             continue
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
+        tree = _parse_repair_source(path, source)
+        if tree is None:
             continue
         changed: list[str] = []
         for class_node in [
@@ -1580,8 +1570,7 @@ def _repair_missing_constructor_state(
             )
         if not changed:
             continue
-        ast.fix_missing_locations(tree)
-        repaired = ast.unparse(tree).rstrip() + "\n"
+        repaired = _render_repaired_source(tree)
         compile(repaired, path, "exec")
         updated[index] = (path, original, repaired)
         notes.append(
@@ -1814,23 +1803,16 @@ def _registered_contract_proven_requirement_ids(
     requirement_ledger: object,
     verified_contracts: object,
 ) -> tuple[str, ...]:
-    """Return requirement IDs covered by a complete registered proof.
+    """Only an independently checked requirement-to-test binding can confer credit."""
+    from tech_connector.services.project_edit_truth_service import EditEvidence
 
-    Registered compilers activate only when every clause of their task-level
-    contract is present, and their verifier executes that full contract. A
-    successful proof therefore covers the complete approved requirement ledger.
-    """
-
-    if not tuple(verified_contracts or ()):
+    if not isinstance(verified_contracts, EditEvidence) or verified_contracts.errors:
         return ()
     if not isinstance(requirement_ledger, (list, tuple)):
         return ()
-    return tuple(dict.fromkeys(
-        str(row.get("id") or row.get("requirement_id") or "")
-        for row in requirement_ledger
-        if isinstance(row, Mapping)
-        and str(row.get("id") or row.get("requirement_id") or "")
-    ))
+    ids = (str(row.get("id") or row.get("requirement_id") or "")
+           for row in requirement_ledger if isinstance(row, Mapping))
+    return tuple(dict.fromkeys(key for key in ids if key and verified_contracts.requirement_tests.get(key)))
 
 
 from tech_connector.services.project_edit_workflow_runtime_contracts import (

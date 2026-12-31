@@ -48,35 +48,41 @@ def generate_noise_heightfield(
     lacunarity: float = 2.0,
     gain: float = 0.5,
     origin: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    source_resolution: tuple[int, int] | None = None,
 ) -> HeightField:
     if width < 2 or depth < 2:
         raise ValueError("Procedural terrain requires at least a 2x2 heightfield.")
     if octaves < 1 or frequency <= 0.0 or lacunarity <= 0.0:
         raise ValueError("Terrain noise requires positive frequency, lacunarity, and octaves.")
+    source_width, source_depth = source_resolution or (width, depth)
+    stride_x = (source_width - 1) / (width - 1)
+    stride_z = (source_depth - 1) / (depth - 1)
     heights: list[float] = []
     moisture: list[float] = []
     temperature: list[float] = []
     for z in range(depth):
         for x in range(width):
+            source_x, source_z = x * stride_x, z * stride_z
             value = 0.0
             weight = 1.0
             normalization = 0.0
             octave_frequency = frequency
             for octave in range(octaves):
-                value += _value_noise(x * octave_frequency, z * octave_frequency, seed + octave * 7919) * weight
+                value += _value_noise(source_x * octave_frequency, source_z * octave_frequency, seed + octave * 7919) * weight
                 normalization += weight
                 weight *= gain
                 octave_frequency *= lacunarity
             normalized = value / max(1e-8, normalization)
             heights.append(normalized * amplitude)
-            moisture.append((_value_noise(x * frequency * 0.55, z * frequency * 0.55, seed + 104729) + 1.0) * 0.5)
+            moisture.append((_value_noise(source_x * frequency * 0.55, source_z * frequency * 0.55, seed + 104729) + 1.0) * 0.5)
             latitude = abs((z / max(1, depth - 1)) * 2.0 - 1.0)
-            temperature_noise = _value_noise(x * frequency * 0.3, z * frequency * 0.3, seed + 130363) * 0.15
+            temperature_noise = _value_noise(source_x * frequency * 0.3, source_z * frequency * 0.3, seed + 130363) * 0.15
             temperature.append(max(0.0, min(1.0, 1.0 - latitude + temperature_noise)))
     return HeightField(
         width=width,
         depth=depth,
-        cell_size=float(cell_size),
+        cell_size=float(cell_size) * stride_x,
+        cell_size_z=None if stride_z == stride_x else float(cell_size) * stride_z,
         heights=tuple(heights),
         origin=origin,
         attributes={"moisture": tuple(moisture), "temperature": tuple(temperature)},
@@ -117,6 +123,7 @@ def thermal_erode_heightfield(
         width=width,
         depth=depth,
         cell_size=heightfield.cell_size,
+        cell_size_z=heightfield.cell_size_z,
         heights=tuple(heights),
         origin=heightfield.origin,
         attributes=dict(heightfield.attributes),
@@ -185,7 +192,8 @@ def hydraulic_erode_heightfield(
                     accumulated_flow[index] += transfer
                     direction_x[index] += transfer * dx
                     direction_z[index] += transfer * dz
-                    local_slope[index] = max(local_slope[index], difference / max(1.0e-9, heightfield.cell_size))
+                    spacing = heightfield.cell_size if dx else heightfield.spacing_z
+                    local_slope[index] = max(local_slope[index], difference / max(1.0e-9, spacing))
         water = [max(0.0, value + change) for value, change in zip(water, water_delta)]
         sediment = [max(0.0, value + change) for value, change in zip(sediment, sediment_delta)]
 
@@ -227,6 +235,7 @@ def hydraulic_erode_heightfield(
         width=width,
         depth=depth,
         cell_size=heightfield.cell_size,
+        cell_size_z=heightfield.cell_size_z,
         heights=tuple(heights),
         origin=heightfield.origin,
         attributes=attributes,
@@ -297,7 +306,7 @@ def scatter_biome(heightfield: HeightField, biome: BiomeDefinition) -> Procedura
                 if _random(biome.seed, candidate_id, "density") > density:
                     continue
                 px = heightfield.origin[0] + (x + _random(biome.seed, candidate_id, "x")) * heightfield.cell_size
-                pz = heightfield.origin[2] + (z + _random(biome.seed, candidate_id, "z")) * heightfield.cell_size
+                pz = heightfield.origin[2] + (z + _random(biome.seed, candidate_id, "z")) * heightfield.spacing_z
                 elevation = heightfield.sample_height(px, pz)
                 slope = heightfield.sample_slope_degrees(px, pz)
                 moisture = heightfield.sample_attribute("moisture", px, pz, 0.5)

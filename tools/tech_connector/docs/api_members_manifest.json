@@ -1,0 +1,292 @@
+{
+  "sources": {
+    "ue.inv": "https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/objects.inv?application_version=5.8",
+    "blender45.inv": "https://docs.blender.org/api/4.5/objects.inv",
+    "blender51.inv": "https://docs.blender.org/api/5.1/objects.inv",
+    "godot.inv": "https://docs.godotengine.org/en/stable/objects.inv",
+    "unity.json": "https://docs.unity3d.com/6000.0/Documentation/ScriptReference/docdata/index.json",
+    "gimp.json": "https://developer.gimp.org/api/3.0/libgimp/index.json",
+    "gimpui.json": "https://developer.gimp.org/api/3.0/libgimpui/index.json",
+    "hou_Node.html": "https://www.sidefx.com/docs/houdini/hom/hou/Node.html",
+    "hou_OpNode.html": "https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html",
+    "hou_Geometry.html": "https://www.sidefx.com/docs/houdini/hom/hou/Geometry.html",
+    "hou_Prim.html": "https://www.sidefx.com/docs/houdini/hom/hou/Prim.html",
+    "hou_Point.html": "https://www.sidefx.com/docs/houdini/hom/hou/Point.html",
+    "hou_Vertex.html": "https://www.sidefx.com/docs/houdini/hom/hou/Vertex.html",
+    "hou_Parm.html": "https://www.sidefx.com/docs/houdini/hom/hou/Parm.html",
+    "hou_ParmTuple.html": "https://www.sidefx.com/docs/houdini/hom/hou/ParmTuple.html",
+    "hou_ParmTemplateGroup.html": "https://www.sidefx.com/docs/houdini/hom/hou/ParmTemplateGroup.html",
+    "hou_NetworkItem.html": "https://www.sidefx.com/docs/houdini/hom/hou/NetworkItem.html",
+    "hou_NetworkBox.html": "https://www.sidefx.com/docs/houdini/hom/hou/NetworkBox.html",
+    "hou_NodeType.html": "https://www.sidefx.com/docs/houdini/hom/hou/NodeType.html",
+    "hou_Matrix4.html": "https://www.sidefx.com/docs/houdini/hom/hou/Matrix4.html",
+    "hou_Vector3.html": "https://www.sidefx.com/docs/houdini/hom/hou/Vector3.html",
+    "hou_SopNode.html": "https://www.sidefx.com/docs/houdini/hom/hou/SopNode.html",
+    "hou_ObjNode.html": "https://www.sidefx.com/docs/houdini/hom/hou/ObjNode.html",
+    "ps_photoshop.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/photoshop",
+    "ps_document.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/document",
+    "ps_documents.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/documents",
+    "ps_layer.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/layer",
+    "ps_layers.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/layers",
+    "ps_action.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/action",
+    "ps_actionset.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/actionset",
+    "ps_selection.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/selection",
+    "ps_solidcolor.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/solidcolor",
+    "ps_channel.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/channel",
+    "ps_channels.html": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/channels",
+    "max_functions_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_0.js",
+    "max_functions_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_1.js",
+    "max_functions_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_2.js",
+    "max_functions_3.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_3.js",
+    "max_functions_4.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_4.js",
+    "max_functions_5.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_5.js",
+    "max_functions_6.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_6.js",
+    "max_functions_7.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_7.js",
+    "max_functions_8.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_8.js",
+    "max_functions_9.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_9.js",
+    "max_functions_a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_a.js",
+    "max_functions_b.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_b.js",
+    "max_functions_c.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_c.js",
+    "max_functions_d.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_d.js",
+    "max_functions_e.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_e.js",
+    "max_functions_f.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_f.js",
+    "max_functions_10.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_10.js",
+    "max_functions_11.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_11.js",
+    "max_functions_12.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_12.js",
+    "max_functions_13.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_13.js",
+    "max_functions_14.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_14.js",
+    "max_functions_15.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_15.js",
+    "max_functions_16.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_16.js",
+    "max_functions_17.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_17.js",
+    "max_functions_18.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_18.js",
+    "max_functions_19.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_19.js",
+    "max_functions_1a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-CPP-API-REF/search/functions_1a.js",
+    "maya_functions_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_0.js",
+    "maya_functions_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_1.js",
+    "maya_functions_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_2.js",
+    "maya_functions_3.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_3.js",
+    "maya_functions_4.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_4.js",
+    "maya_functions_5.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_5.js",
+    "maya_functions_6.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_6.js",
+    "maya_functions_7.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_7.js",
+    "maya_functions_8.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_8.js",
+    "maya_functions_9.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_9.js",
+    "maya_functions_a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_a.js",
+    "maya_functions_b.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_b.js",
+    "maya_functions_c.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_c.js",
+    "maya_functions_d.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_d.js",
+    "maya_functions_e.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_e.js",
+    "maya_functions_f.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_f.js",
+    "maya_functions_10.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_10.js",
+    "maya_functions_11.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_11.js",
+    "maya_functions_12.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_12.js",
+    "maya_functions_13.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_13.js",
+    "maya_functions_14.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_14.js",
+    "maya_functions_15.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_15.js",
+    "maya_functions_16.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_16.js",
+    "maya_functions_17.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_17.js",
+    "maya_functions_18.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_18.js",
+    "maya_functions_19.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_19.js",
+    "maya_functions_1a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/functions_1a.js",
+    "maya_properties_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_0.js",
+    "maya_properties_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_1.js",
+    "maya_properties_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_2.js",
+    "maya_properties_3.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_3.js",
+    "maya_properties_4.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_4.js",
+    "maya_properties_5.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_5.js",
+    "maya_properties_6.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_6.js",
+    "maya_properties_7.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_7.js",
+    "maya_properties_8.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_8.js",
+    "maya_properties_9.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_9.js",
+    "maya_properties_a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_a.js",
+    "maya_properties_b.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_b.js",
+    "maya_properties_c.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_c.js",
+    "maya_properties_d.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_d.js",
+    "maya_properties_e.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_e.js",
+    "maya_properties_f.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_f.js",
+    "maya_properties_10.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_10.js",
+    "maya_properties_11.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_11.js",
+    "maya_properties_12.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_12.js",
+    "maya_properties_13.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_13.js",
+    "maya_properties_14.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_14.js",
+    "maya_properties_15.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_15.js",
+    "maya_properties_16.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_16.js",
+    "maya_properties_17.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/properties_17.js",
+    "maya_classes_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/classes_0.js",
+    "maya_classes_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/classes_1.js",
+    "maya_classes_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/classes_2.js",
+    "maya_variables_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MAYA-API-REF/py_ref/search/variables_0.js",
+    "mobu_functions_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_0.js",
+    "mobu_functions_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_1.js",
+    "mobu_functions_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_2.js",
+    "mobu_functions_3.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_3.js",
+    "mobu_functions_4.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_4.js",
+    "mobu_functions_5.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_5.js",
+    "mobu_functions_6.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_6.js",
+    "mobu_functions_7.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_7.js",
+    "mobu_functions_8.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_8.js",
+    "mobu_functions_9.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_9.js",
+    "mobu_functions_a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_a.js",
+    "mobu_functions_b.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_b.js",
+    "mobu_functions_c.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_c.js",
+    "mobu_functions_d.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_d.js",
+    "mobu_functions_e.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_e.js",
+    "mobu_functions_f.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_f.js",
+    "mobu_functions_10.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_10.js",
+    "mobu_functions_11.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_11.js",
+    "mobu_functions_12.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_12.js",
+    "mobu_functions_13.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_13.js",
+    "mobu_functions_14.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_14.js",
+    "mobu_functions_15.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/functions_15.js",
+    "mobu_variables_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_0.js",
+    "mobu_variables_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_1.js",
+    "mobu_variables_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_2.js",
+    "mobu_variables_3.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_3.js",
+    "mobu_variables_4.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_4.js",
+    "mobu_variables_5.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_5.js",
+    "mobu_variables_6.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_6.js",
+    "mobu_variables_7.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_7.js",
+    "mobu_variables_8.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_8.js",
+    "mobu_variables_9.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_9.js",
+    "mobu_variables_a.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_a.js",
+    "mobu_variables_b.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_b.js",
+    "mobu_variables_c.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_c.js",
+    "mobu_variables_d.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_d.js",
+    "mobu_variables_e.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_e.js",
+    "mobu_variables_f.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_f.js",
+    "mobu_variables_10.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_10.js",
+    "mobu_variables_11.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_11.js",
+    "mobu_variables_12.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_12.js",
+    "mobu_variables_13.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_13.js",
+    "mobu_variables_14.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_14.js",
+    "mobu_variables_15.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_15.js",
+    "mobu_variables_16.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_16.js",
+    "mobu_variables_17.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_17.js",
+    "mobu_variables_18.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_18.js",
+    "mobu_variables_19.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/variables_19.js",
+    "mobu_classes_0.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_0.js",
+    "mobu_classes_1.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_1.js",
+    "mobu_classes_2.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_2.js",
+    "mobu_classes_3.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_3.js",
+    "mobu_classes_4.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_4.js",
+    "mobu_classes_5.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_5.js",
+    "mobu_classes_6.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_6.js",
+    "mobu_classes_7.js": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/search/classes_7.js"
+  },
+  "hosts": {
+    "3dsmax": {
+      "count": 22868,
+      "versions": [
+        "2026"
+      ],
+      "families": {
+        "C++ SDK method": 22868
+      }
+    },
+    "blender": {
+      "count": 42660,
+      "versions": [
+        "4.5",
+        "5.1"
+      ],
+      "families": {
+        "module": 282,
+        "data": 4162,
+        "class": 2363,
+        "attribute": 18185,
+        "method": 14367,
+        "function": 3301
+      }
+    },
+    "gimp": {
+      "count": 1742,
+      "versions": [
+        "3.0"
+      ],
+      "families": {
+        "enum": 87,
+        "method": 1287,
+        "ctor": 146,
+        "signal": 49,
+        "property": 170,
+        "interface": 3
+      }
+    },
+    "godot": {
+      "count": 26854,
+      "versions": [
+        "stable"
+      ],
+      "families": {
+        "method": 9480,
+        "property": 7035,
+        "signal": 518,
+        "class anchor": 9821
+      }
+    },
+    "houdini": {
+      "count": 1663,
+      "versions": [
+        "current"
+      ],
+      "families": {
+        "method": 1663
+      }
+    },
+    "maya": {
+      "count": 5535,
+      "versions": [
+        "2026"
+      ],
+      "families": {
+        "functions": 4595,
+        "variables": 296,
+        "properties": 500,
+        "classes": 144
+      }
+    },
+    "motionbuilder": {
+      "count": 5574,
+      "versions": [
+        "2026"
+      ],
+      "families": {
+        "classes": 7,
+        "variables": 3407,
+        "functions": 2160
+      }
+    },
+    "photoshop": {
+      "count": 241,
+      "versions": [
+        "2022"
+      ],
+      "families": {
+        "methods": 130,
+        "properties": 111
+      }
+    },
+    "unity": {
+      "count": 31714,
+      "versions": [
+        "6000.0"
+      ],
+      "families": {
+        "C# reference": 31714
+      }
+    },
+    "unreal": {
+      "count": 77764,
+      "versions": [
+        "5.8"
+      ],
+      "families": {
+        "class": 7859,
+        "attribute": 13384,
+        "method": 28539,
+        "property": 27932,
+        "function": 50
+      }
+    }
+  }
+}

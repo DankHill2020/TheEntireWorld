@@ -66,31 +66,32 @@ def build_staged_prompt_contract(prompt: str) -> StagedPromptContract:
         if any(word in lower for word in ("report", "warnings", "assumptions", "completed", "failed")):
             target = reporting
         if any(word in lower for word in ("do not fabricate", "before editing", "before making", "do not skip", "preserve existing")):
-            global_constraints.append(_clip_instruction(item))
+            global_constraints.append(item)
         else:
-            target.append(_clip_instruction(item))
+            target.append(item)
 
     if not investigation:
-        investigation = [_clip_instruction(items[0])] if items else ["Understand the user goal and identify project evidence before changing anything."]
+        investigation = [items[0]] if items else ["Understand the user goal and identify project evidence before changing anything."]
 
     active = PromptStage(
         "investigation_plan",
         "Stage 1 - Inspect existing project state and propose a staged implementation plan",
-        _dedupe(investigation)[:10],
+        _dedupe(investigation),
     )
     deferred = [
-        PromptStage("implementation", "Stage 2 - Implement only after plan approval", _dedupe(implementation)[:12]),
-        PromptStage("validation", "Stage 3 - Compile and validate behavior", _dedupe(validation)[:10]),
-        PromptStage("reporting", "Stage 4 - Report verified outcome and unresolved risks", _dedupe(reporting)[:10]),
+        PromptStage("implementation", "Stage 2 - Implement only after plan approval", _dedupe(implementation)),
+        PromptStage("validation", "Stage 3 - Compile and validate behavior", _dedupe(validation)),
+        PromptStage("reporting", "Stage 4 - Report verified outcome and unresolved risks", _dedupe(reporting)),
     ]
     deferred = [stage for stage in deferred if stage.instructions]
     return StagedPromptContract(
         original_chars=len(text),
         source_hash=source_hash,
-        user_goal=_clip_instruction(user_goal, limit=420),
+        source_text=text,
+        user_goal=user_goal,
         chunks=chunks,
         active_stage=active,
-        global_constraints=_dedupe(global_constraints)[:10],
+        global_constraints=_dedupe(global_constraints),
         deferred_stages=deferred,
     )
 
@@ -125,29 +126,18 @@ def _first_nonempty_line(text: str) -> str:
     return ""
 
 
-def _chunk_items(items: list[str], *, chunk_size: int = 6, max_chunks: int = 8) -> list[PromptChunk]:
+def _chunk_items(items: list[str], *, chunk_size: int = 6) -> list[PromptChunk]:
     if not items:
         return []
     chunks: list[PromptChunk] = []
     for idx in range(0, len(items), chunk_size):
-        if len(chunks) >= max_chunks:
-            remaining = len(items) - idx
-            if remaining > 0:
-                chunks.append(
-                    PromptChunk(
-                        key=f"chunk_{len(chunks) + 1}",
-                        title=f"Chunk {len(chunks) + 1} - Remaining requirements",
-                        items=[f"{remaining} additional requirement(s) remain in the source contract; preserve the contract hash and continue staged execution."],
-                    )
-                )
-            break
         group = items[idx: idx + chunk_size]
         title = _chunk_title(group, len(chunks) + 1)
         chunks.append(
             PromptChunk(
                 key=f"chunk_{len(chunks) + 1}",
                 title=title,
-                items=[_clip_instruction(item, limit=220) for item in group],
+                items=list(group),
             )
         )
     return chunks
@@ -177,7 +167,7 @@ def _dedupe(items: list[str]) -> list[str]:
     seen = set()
     out = []
     for item in items:
-        key = item.lower()
+        key = item
         if key in seen:
             continue
         seen.add(key)
@@ -186,7 +176,11 @@ def _dedupe(items: list[str]) -> list[str]:
 
 # --- Canonical request task graph support ---
 
-from typing import Any
+
+def _references(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    return [str(v) for v in value or ()]
 
 
 def _canonical_goal_rows(
@@ -202,12 +196,19 @@ def _canonical_goal_rows(
     """
     formulation = dict(problem_formulation or {})
     contract = dict(semantic_contract or {})
-    rows = list(formulation.get("candidate_plan") or contract.get("plan_steps") or [])
+    # Final contract steps carry the reviewed dependency and approval edges.
+    # The formulation is only an outline produced before planning.
+    source = "semantic_execution_contract" if contract.get("plan_steps") else "problem_formulation"
+    rows = list(contract.get("plan_steps") or formulation.get("candidate_plan") or [])
     if rows:
         goals: list[dict[str, Any]] = []
+        aliases: dict[str, set[str]] = {}
         for index, raw in enumerate(rows, start=1):
             item = dict(raw or {})
-            goal_id = str(item.get("goal_id") or item.get("step_id") or f"goal_{index}")
+            ids = [str(item[k]) for k in ("goal_id", "task_id", "step_id", "id") if item.get(k)]
+            goal_id = ids[0] if ids else f"goal_{index}"
+            for alias in ids:
+                aliases.setdefault(alias, set()).add(goal_id)
             action = str(item.get("action") or "inspect")
             read_only = bool(item.get("read_only", action not in {"modify", "modify_code", "execute"}))
             goals.append({
@@ -226,9 +227,9 @@ def _canonical_goal_rows(
                     "report": "reporting", "analyze": "semantic_reasoning",
                     "preflight": "validation",
                 }.get(action, action)),
-                "depends_on": [str(v) for v in item.get("depends_on") or []],
-                "produces": [str(v) for v in item.get("produces") or []],
-                "required_inputs": [str(v) for v in item.get("required_inputs") or []],
+                "depends_on": _references(item.get("depends_on", item.get("dependencies"))),
+                "produces": _references(item.get("produces")),
+                "required_inputs": _references(item.get("required_inputs")),
                 "read_only": read_only,
                 "goal_type": str(item.get("goal_type") or contract.get("goal_type") or getattr(understanding, "goal_type", "")),
                 "success_condition": str(item.get("success_condition") or ""),
@@ -236,11 +237,39 @@ def _canonical_goal_rows(
                 "requires_reasoning": bool(item.get("requires_reasoning", action in {"analyze", "rank", "plan", "modify", "modify_code", "report"})),
                 "requires_confirmation": bool(item.get("requires_confirmation", not read_only and action in {"modify", "modify_code", "execute"})),
                 "estimated_complexity": int(item.get("estimated_complexity") or (2 if action in {"analyze", "rank", "plan", "modify", "modify_code"} else 1)),
-                "terminal": index == len(rows),
-                "metadata": {"canonical_source": "problem_formulation" if formulation.get("candidate_plan") else "semantic_execution_contract"},
+                "terminal": bool(item.get("terminal")),
+                "metadata": {
+                    **dict(item.get("metadata") or {}),
+                    **{key: item[key] for key in ("source_clause_id", "requirement_ids", "condition_kind", "branch_group")
+                       if key in item},
+                    "canonical_source": source,
+                },
             })
+
+        # Resolve forward references only after every producer has an identity.
+        outputs = {goal["task_id"]: goal["produces"] for goal in goals}
+        def resolve(ref: str) -> str:
+            matches = aliases.get(ref, ())
+            return next(iter(matches)) if len(matches) == 1 else ref
+
+        for goal, raw in zip(goals, rows):
+            deps = list(dict.fromkeys(resolve(ref) for ref in goal["depends_on"]))
+            condition = resolve(goal["conditional_on"])
+            if condition and condition not in deps:
+                deps.append(condition)
+            goal["conditional_on"] = condition
+            goal["depends_on"] = deps
+            if "required_inputs" not in (raw or {}):
+                goal["required_inputs"] = _ordered_unique(
+                    output for dep in deps for output in outputs.get(dep, ())
+                )
         return goals
-    return [task.to_dict() for task in getattr(understanding, "tasks", [])]
+    goals = [task.to_dict() for task in getattr(understanding, "tasks", [])]
+    for goal in goals:
+        condition = goal.get("conditional_on")
+        if condition and condition not in goal["depends_on"]:
+            goal["depends_on"].append(condition)
+    return goals
 
 
 def build_request_task_graph(
@@ -277,87 +306,18 @@ def build_request_task_graph(
         semantic_contract=semantic_contract,
     )
 
-    goal_ids = {
-        str(goal.get("task_id") or goal.get("goal_id") or "")
-        for goal in goals
-        if str(goal.get("task_id") or goal.get("goal_id") or "")
-    }
+    # Older understanding objects can carry only the final subtask as the
+    # primary goal. Do not replace a complete semantic objective or follow-up.
+    primary_goal = understanding.primary_goal or understanding.normalized_goal
+    clauses = [row for row in clause_plan.get("clauses", ())
+               if row.get("action") not in {"constraint", "respond"}]
+    if len(clauses) > 1 and any(primary_goal == row.get("normalized_text") for row in clauses):
+        primary_goal = clause_plan["normalized_text"]
 
-    invalid_dependencies: list[dict[str, str]] = []
-    duplicate_goal_ids: list[str] = []
-    seen_goal_ids: set[str] = set()
-
-    for goal in goals:
-        goal_id = str(goal.get("task_id") or goal.get("goal_id") or "")
-        if goal_id in seen_goal_ids:
-            duplicate_goal_ids.append(goal_id)
-        elif goal_id:
-            seen_goal_ids.add(goal_id)
-
-        for dependency in goal.get("depends_on") or []:
-            dependency_id = str(dependency)
-            if dependency_id not in goal_ids:
-                invalid_dependencies.append(
-                    {
-                        "task_id": goal_id,
-                        "goal_id": goal_id,
-                        "missing_dependency": dependency_id,
-                    }
-                )
-
-    dependency_cycles = _find_dependency_cycles(goals)
-    ordered_goals = _topological_goal_order(goals)
-
-    terminal_goal_ids = [
-        str(goal.get("task_id") or goal.get("goal_id") or "")
-        for goal in goals
-        if bool(goal.get("terminal"))
-    ]
-    if not terminal_goal_ids and goals:
-        depended_on = {
-            str(dependency)
-            for goal in goals
-            for dependency in (goal.get("depends_on") or [])
-        }
-        terminal_goal_ids = [
-            str(goal.get("task_id") or goal.get("goal_id") or "")
-            for goal in goals
-            if str(goal.get("task_id") or goal.get("goal_id") or "") not in depended_on
-        ]
-
-    required_capabilities = _ordered_unique(
-        str(goal.get("capability") or "")
-        for goal in goals
-        if goal.get("capability")
-    )
-    required_inputs = _ordered_unique(
-        str(value)
-        for goal in goals
-        for value in (goal.get("required_inputs") or [])
-        if value
-    )
-    produced_outputs = _ordered_unique(
-        str(value)
-        for goal in goals
-        for value in (goal.get("produces") or [])
-        if value
-    )
-    approval_goal_ids = [
-        str(goal.get("task_id") or goal.get("goal_id") or "")
-        for goal in goals
-        if bool(goal.get("requires_confirmation"))
-    ]
-    reasoning_goal_ids = [
-        str(goal.get("task_id") or goal.get("goal_id") or "")
-        for goal in goals
-        if bool(goal.get("requires_reasoning"))
-    ]
-    mutation_goal_ids = [
-        str(goal.get("task_id") or goal.get("goal_id") or "")
-        for goal in goals
-        if not bool(goal.get("read_only", True))
-    ]
-
+    invalid_dependencies, duplicate_goal_ids = _find_dependency_errors(goals)
+    ordered_goals, dependency_cycles = _dependency_order(goals)
+    terminal_goal_ids = _terminal_goal_ids(goals)
+    requirements = _goal_requirements(goals)
     graph_valid = not invalid_dependencies and not duplicate_goal_ids and not dependency_cycles
 
     return {
@@ -392,20 +352,15 @@ def build_request_task_graph(
             or ""
         ),
         "goal": understanding.normalized_goal,
-        "primary_goal": understanding.primary_goal or understanding.normalized_goal,
+        "primary_goal": primary_goal,
         "goal_type": understanding.goal_type,
         "primary_intent": understanding.primary_intent,
         "primary_route": understanding.primary_route,
         "goals": goals,
         "tasks": goals,
-        "ordered_goals": ordered_goals,
+        "ordered_goals": ordered_goals if graph_valid else [],
         "terminal_goal_ids": terminal_goal_ids,
-        "required_capabilities": required_capabilities,
-        "required_inputs": required_inputs,
-        "produced_outputs": produced_outputs,
-        "approval_goal_ids": approval_goal_ids,
-        "reasoning_goal_ids": reasoning_goal_ids,
-        "mutation_goal_ids": mutation_goal_ids,
+        **requirements,
         "requires_project_search": bool(understanding.requires_project_search),
         "requires_graph": bool(understanding.requires_graph),
         "requires_generation": bool(understanding.requires_generation),
@@ -420,6 +375,8 @@ def build_request_task_graph(
             for goal in goals
         ),
         "constraints": list(understanding.constraints),
+        "requirement_roles": dict(getattr(understanding, "requirement_roles", {})),
+        "requirement_units": dict(getattr(understanding, "requirement_units", {})),
         "expected_outputs": list(understanding.expected_outputs),
         "stop_conditions": list(understanding.stop_conditions),
         "valid": graph_valid,
@@ -429,6 +386,69 @@ def build_request_task_graph(
         "confidence": understanding.confidence,
         "source": understanding.source,
         "model_name": understanding.model_name,
+    }
+
+
+def _find_dependency_errors(
+    goals: list[dict[str, Any]],
+) -> tuple[list[dict[str, str]], list[str]]:
+    goal_ids = {_goal_id(goal) for goal in goals}
+    goal_ids.discard("")
+
+    invalid_dependencies: list[dict[str, str]] = []
+    duplicate_goal_ids: list[str] = []
+    seen_goal_ids: set[str] = set()
+
+    for goal in goals:
+        goal_id = _goal_id(goal)
+        if goal_id in seen_goal_ids:
+            duplicate_goal_ids.append(goal_id)
+        elif goal_id:
+            seen_goal_ids.add(goal_id)
+
+        for dependency in goal.get("depends_on") or []:
+            dependency_id = str(dependency)
+            if dependency_id not in goal_ids:
+                invalid_dependencies.append(
+                    {
+                        "task_id": goal_id,
+                        "goal_id": goal_id,
+                        "missing_dependency": dependency_id,
+                    }
+                )
+    return invalid_dependencies, duplicate_goal_ids
+
+
+def _terminal_goal_ids(goals: list[dict[str, Any]]) -> list[str]:
+    terminal = [_goal_id(goal) for goal in goals if goal.get("terminal")]
+    if terminal or not goals:
+        return terminal
+    depended_on = {
+        str(dependency)
+        for goal in goals
+        for dependency in (goal.get("depends_on") or [])
+    }
+    return [_goal_id(goal) for goal in goals if _goal_id(goal) not in depended_on]
+
+
+def _goal_requirements(goals: list[dict[str, Any]]) -> dict[str, list[str]]:
+    def collect_values(key: str) -> list[str]:
+        return _ordered_unique(
+            str(value)
+            for goal in goals
+            for value in (goal.get(key) or [])
+            if value
+        )
+
+    return {
+        "required_capabilities": _ordered_unique(
+            str(goal.get("capability") or "") for goal in goals if goal.get("capability")
+        ),
+        "required_inputs": collect_values("required_inputs"),
+        "produced_outputs": collect_values("produces"),
+        "approval_goal_ids": [_goal_id(goal) for goal in goals if goal.get("requires_confirmation")],
+        "reasoning_goal_ids": [_goal_id(goal) for goal in goals if goal.get("requires_reasoning")],
+        "mutation_goal_ids": [_goal_id(goal) for goal in goals if not goal.get("read_only", True)],
     }
 
 
@@ -446,6 +466,10 @@ def task_graph_route(task_graph: dict[str, Any]) -> str:
     capabilities = {str(goal.get("capability") or "") for goal in goals}
     has_mutation = any(not bool(goal.get("read_only", True)) for goal in goals)
 
+    intent = (task_graph.get("semantic_execution_contract") or {}).get("request_intent") or {}
+    if primary_route == "dcc_execute" and intent.get("kind") in {"run", "host_document"}:
+        # A host mutation can contain an edit action without editing a project file.
+        return primary_route
     if primary_route == "dcc_query" or "dcc_query" in capabilities:
         return "dcc_query"
 
@@ -492,20 +516,55 @@ def task_graph_route(task_graph: dict[str, Any]) -> str:
     return primary_route
 
 
+def blocked_conditional_goals(task_graph, completed_goal_ids, ready_goals):
+    """Identify guarded actions that must not be included in a bulk dispatch."""
+    from ..execution_conditions import has_conditions
+    goals = task_graph.get("goals") or task_graph.get("tasks") or task_graph.get("ordered_goals") or ()
+    guarded = [goal for goal in goals if has_conditions(goal)]
+    if not guarded:
+        return []
+    ready = {_goal_id(goal) for goal in ready_goals}
+    # A completed guarded operation cannot be sent a second time. If the
+    # request branches, a new plan must contain only the selected branch.
+    return [_goal_id(goal) for goal in guarded
+            if _goal_id(goal) in completed_goal_ids or _goal_id(goal) not in ready]
+
+
 def next_achievable_goals(
     task_graph: dict[str, Any],
     completed_goal_ids: list[str] | tuple[str, ...] | set[str] | None = None,
+    *,
+    condition_outcomes: dict[str, bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return goals whose dependencies are satisfied and which are not complete."""
+    """Require explicit branch evidence in addition to completed producers."""
     completed = {str(value) for value in (completed_goal_ids or [])}
-    goals = list(task_graph.get("ordered_goals") or task_graph.get("goals") or task_graph.get("tasks") or [])
+    if task_graph.get("valid") is False:
+        return []
+    goals = list(task_graph.get("goals") or task_graph.get("tasks") or task_graph.get("ordered_goals") or [])
+    # A restored scheduling view may predate a revision. Use its ordering
+    # only, never its previous dependencies or conditions.
+    order = {_goal_id(row): i for i, row in enumerate(task_graph.get("ordered_goals") or [])}
+    if order:
+        goals.sort(key=lambda goal: order.get(_goal_id(goal), len(order)))
     ready: list[dict[str, Any]] = []
 
     for goal in goals:
-        goal_id = str(goal.get("task_id") or goal.get("goal_id") or "")
+        goal_id = _goal_id(goal)
         if not goal_id or goal_id in completed:
             continue
         dependencies = {str(value) for value in (goal.get("depends_on") or [])}
+        from ..execution_conditions import guard_fields
+        try:
+            condition, kind = guard_fields(goal)
+        except ValueError:
+            continue
+        if condition or kind:
+            if kind not in {"", "if", "when", "once", "unless", "otherwise", "else", "or else"}:
+                continue
+            outcome = (condition_outcomes or {}).get(condition)
+            expected = kind not in {"unless", "otherwise", "else", "or else"}
+            if not condition or condition not in completed or outcome is not expected:
+                continue
         if dependencies.issubset(completed):
             ready.append(goal)
 
@@ -550,76 +609,36 @@ def _goal_id(goal: dict[str, Any]) -> str:
     return str(goal.get("task_id") or goal.get("goal_id") or "")
 
 
-def _find_dependency_cycles(goals: list[dict[str, Any]]) -> list[list[str]]:
-    graph = {
-        _goal_id(goal): [str(value) for value in (goal.get("depends_on") or [])]
-        for goal in goals
-        if _goal_id(goal)
-    }
-    visiting: set[str] = set()
-    visited: set[str] = set()
-    stack: list[str] = []
-    cycles: list[list[str]] = []
-
-    def visit(node: str) -> None:
-        if node in visited:
-            return
-        if node in visiting:
-            try:
-                start = stack.index(node)
-            except ValueError:
-                start = 0
-            cycle = stack[start:] + [node]
-            if cycle not in cycles:
-                cycles.append(cycle)
-            return
-
-        visiting.add(node)
-        stack.append(node)
-        for dependency in graph.get(node, []):
-            if dependency in graph:
-                visit(dependency)
-        stack.pop()
-        visiting.remove(node)
-        visited.add(node)
-
-    for node in graph:
-        visit(node)
-
-    return cycles
-
-
-def _topological_goal_order(goals: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    by_id = {_goal_id(goal): goal for goal in goals if _goal_id(goal)}
-    ordered: list[dict[str, Any]] = []
-    remaining = list(goals)
-    resolved: set[str] = set()
-
-    while remaining:
-        progressed = False
-        next_remaining: list[dict[str, Any]] = []
-
-        for goal in remaining:
-            goal_id = _goal_id(goal)
-            dependencies = {
-                str(value)
-                for value in (goal.get("depends_on") or [])
-                if str(value) in by_id
-            }
-            if dependencies.issubset(resolved):
-                ordered.append(goal)
-                if goal_id:
-                    resolved.add(goal_id)
-                progressed = True
+def _dependency_order(goals: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[list[str]]]:
+    """Visit prerequisites in their declared order, emitting each producer once."""
+    by_id = {_goal_id(goal): goal for goal in goals}
+    ordered = []
+    cycles = []
+    done: set[str] = set()
+    active: dict[str, int] = {}
+    for root in by_id:
+        if root in done:
+            continue
+        stack = [(root, iter(by_id[root].get("depends_on") or ()))]
+        active[root] = 0
+        while stack:
+            node, dependencies = stack[-1]
+            for ref in dependencies:
+                dep = str(ref)
+                if dep not in by_id or dep in done:
+                    continue
+                if dep in active:
+                    cycles.append([key for key, _ in stack[active[dep]:]] + [dep])
+                    continue
+                active[dep] = len(stack)
+                stack.append((dep, iter(by_id[dep].get("depends_on") or ())))
+                break
             else:
-                next_remaining.append(goal)
-
-        if not progressed:
-            ordered.extend(next_remaining)
-            break
-        remaining = next_remaining
-
-    return ordered
+                stack.pop()
+                del active[node]
+                done.add(node)
+                ordered.append(by_id[node])
+    return ordered, cycles
 
 
 _ACTION_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -640,13 +659,13 @@ _CONSTRAINT_PATTERN = re.compile(
 )
 
 _LIST_PREFIX = re.compile(
-    r"^\s*(?:[-*•]+|\d+[.)]|[A-Za-z][.)])\s+",
+    r"^\s*(?:[-*â€¢]+|\d+[.)]|[A-Za-z][.)])\s+",
     re.MULTILINE,
 )
 
 _CONNECTOR_SPLIT = re.compile(
     r"\s*(?:;|\n+|(?<=[.!?])\s+|"
-    r"\b(?:and then|then|after that|next|finally|before that)\b)\s*",
+    r"\b(?:and then|then|after that|next|finally|before that)\b|(?P<and>\band\b|,))\s*",
     re.IGNORECASE,
 )
 
@@ -846,7 +865,7 @@ def compose_request(text: str) -> ComposedRequest:
 
 
 _COMPOSITION_CONNECTOR = re.compile(
-    r"\s*(?P<connector>;|,|\+|\b(?:and then|then|after that|next|finally|but|plus|also|and|while|before|after|with|using)\b)\s*",
+    r"\s*(?P<connector>;|,|\+|(?<=[?!.])(?=\s+(?:include|report|list|return|output|summari[sz]e|tell me|show)\b)|\b(?:and then|then|after that|next|finally|but|plus|also|and|while|before|after|with|using)\b)\s*",
     re.IGNORECASE,
 )
 
@@ -954,6 +973,14 @@ def _classify_composed_clause(
     lower = text.lower()
     args = _extract_clause_arguments(text)
 
+    # A leading source question owns the lookup. The same phrase after a
+    # goal can instead specify details to include in that goal's answer.
+    if not prior_goal and re.match(
+        r"^\s*(?:please\s+)?(?:(?:tell|show)\s+me\s+)?(?:in\s+)?"
+        r"(?:what|which)\s+(?:project\s+)?(?:files?|modules?|functions?|methods?|classes?|symbols?)\b",
+        lower,
+    ):
+        return "GOAL", "find", _infer_object_type(text), text.strip(" ."), args, "source lookup question", 0.94
     if re.search(r"\b(?:are we|do we|where|which|what|check if|check whether|see if)\b.*\b(?:import|imports|importing|load|loads|loading|refresh|route|call|calls|called)\b", lower):
         return "GOAL", "find", _infer_object_type(text), text.strip(" ."), args, "code/project question requiring discovery", 0.9
     if not prior_goal and re.search(r"\bcheck\b.*\b(?:api|project|tree|details|import|route|refresh|tab)\b", lower):
@@ -1035,7 +1062,7 @@ def _composed_action_object(text: str, *, prior_goal: dict[str, Any]) -> tuple[s
         ("create", r"\b(create|make|build|add|generate)\b\s+(.+)"),
         ("find", r"\b(find|locate|search for|search|identify|inspect|review|read)\b\s+(.+)"),
         ("list", r"\b(list|show|get|summari[sz]e)\b\s+(.+)"),
-        ("open", r"\b(open)\b\s+(.+)"),
+        ("open", r"\b(open|re-?open)\b\s+(.+)"),
         ("refresh", r"\b(refresh)\b\s+(.+)"),
         ("export", r"\b(export)\b\s+(.+)"),
         ("run", r"\b(run)\b\s+(.+)"),
@@ -1229,7 +1256,8 @@ def split_prompt_clauses(text: str) -> PromptClausePlan:
     if not normalized:
         return PromptClausePlan(original, "", (), 1.0, False, False, False)
 
-    segments = _segments_with_spans(normalized)
+    segments = _segments_with_spans(original)
+    search_ids: list[str] = []
     clauses: list[PromptClause] = []
     last_action_id = ""
     last_nonapproval_id = ""
@@ -1237,7 +1265,7 @@ def split_prompt_clauses(text: str) -> PromptClausePlan:
     active_branch_group = ""
 
     for index, (segment, start, end) in enumerate(segments, start=1):
-        cleaned = _LIST_PREFIX.sub("", segment).strip(" \t,;")
+        cleaned = _LIST_PREFIX.sub("", normalize_prompt_text(segment)).strip(" \t,;")
         if not cleaned:
             continue
 
@@ -1287,6 +1315,11 @@ def split_prompt_clauses(text: str) -> PromptClausePlan:
         if conditional_on and conditional_on not in dependencies:
             dependencies.append(conditional_on)
 
+        if action == "search":
+            search_ids.append(clause_id)
+        elif action in {"report", "explain"} and len(search_ids) > 1:
+            dependencies = list(dict.fromkeys([*search_ids, *dependencies]))
+
         if action == "approval":
             # Approval gates depend on the plan immediately before them.
             dependencies = [last_nonapproval_id] if last_nonapproval_id else dependencies
@@ -1296,7 +1329,7 @@ def split_prompt_clauses(text: str) -> PromptClausePlan:
 
         clause = PromptClause(
             clause_id=clause_id,
-            text=segment.strip(),
+            text=original[start:end],
             normalized_text=cleaned,
             action=action,
             object_text=object_text,
@@ -1320,7 +1353,6 @@ def split_prompt_clauses(text: str) -> PromptClausePlan:
         if action != "approval":
             last_nonapproval_id = clause_id
 
-    clauses = _repair_dependencies(clauses)
     confidence = (
         sum(clause.confidence for clause in clauses) / len(clauses)
         if clauses
@@ -1352,35 +1384,56 @@ def clause_plan_for_model(plan: PromptClausePlan | dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _starts_independent_action(left: str, right: str, separator: str) -> bool:
+    """A coordinated command must be distinct from its arguments and restrictions."""
+    if (_CONSTRAINT_PATTERN.search(left) or _CONDITION_PREFIX.match(left)
+            or _classify_action(left)[0] in {"constraint", "respond", "explain"}):
+        return False
+    directive = next((name for name, pattern in _ACTION_PATTERNS if re.match(pattern, left, re.I)), "")
+    if directive == "explain":
+        return False
+    action = next((match for _, pattern in _ACTION_PATTERNS
+                   if (match := re.match(pattern, right, re.I))), None)
+    if not action:
+        return False
+    # Preserve subordinate behavior and argument lists, including operands
+    # that happen to be verbs. Explicit sequencing remains unambiguous.
+    if directive in {"generate", "modify_code"} and re.search(
+            r"\S+\s+\S+\s+(?:that|which|whose|who|in order to)\s+\w+", left, re.I):
+        return False
+    if separator == ",":
+        # Bare verbs, identifiers and calls inside argument lists do not
+        # supply a second imperative with its own object.
+        if any(left.count(opener) > left.count(closer) for opener, closer in ("()", "[]", "{}")):
+            return False
+        return bool(re.match(r"\s+[\w/]", right[action.end():]))
+    return True
+
+
 def _segments_with_spans(text: str) -> list[tuple[str, int, int]]:
-    # Preserve numbered/bulleted lines as independent units before connector splitting.
-    line_units: list[tuple[str, int, int]] = []
-    cursor = 0
-    for raw_line in text.splitlines(keepends=True):
-        line = raw_line.strip()
-        start = cursor
-        end = cursor + len(raw_line)
-        cursor = end
-        if line:
-            line_units.append((line, start, end))
+    from .request_evidence import mask_literals
 
-    if len(line_units) <= 1:
-        line_units = [(text, 0, len(text))]
-
+    masked = mask_literals(text)
     output: list[tuple[str, int, int]] = []
-    for line, base_start, _base_end in line_units:
-        local_cursor = 0
-        for match in _CONNECTOR_SPLIT.finditer(line):
-            piece = line[local_cursor:match.start()].strip()
-            if piece:
-                piece_start = base_start + local_cursor
-                output.append((piece, piece_start, piece_start + len(piece)))
-            local_cursor = match.end()
-        piece = line[local_cursor:].strip()
+    cursor = 0
+    before_previous = False
+    for match in (*_CONNECTOR_SPLIT.finditer(masked), None):
+        end = match.start() if match else len(text)
+        if match and match.group("and"):
+            # An object list or scoped restriction belongs to the original action.
+            left = masked[cursor:end].strip()
+            right = masked[match.end():]
+            if not _starts_independent_action(left, right, match.group("and")):
+                continue
+        piece = text[cursor:end].strip()
         if piece:
-            piece_start = base_start + local_cursor
-            output.append((piece, piece_start, piece_start + len(piece)))
-
+            start = text.index(piece, cursor, end)
+            position = len(output) - 1 if before_previous and output else len(output)
+            output.insert(position, (piece, start, start + len(piece)))
+            before_previous = False
+        if match:
+            before_previous |= match[0].strip().lower() == "before that"
+            cursor = match.end()
     return _merge_fragments(output)
 
 
@@ -1407,7 +1460,10 @@ def _merge_fragments(
 
 
 def _classify_action(text: str) -> tuple[str, float]:
-    lower = text.lower()
+    from .request_evidence import mask_literals, return_requirement
+    lower = mask_literals(text).lower()
+    if lower.lstrip().startswith(("return ", "output ", "print ")) and return_requirement(text):
+        return "constraint", 0.96
     if re.search(
         r"\b(?:do not|don't|dont|never|without)\s+"
         r"(?:edit|change|modify|write|save|apply|create|add|insert|execute|run)\b",
@@ -1458,50 +1514,4 @@ def _extract_constraints(text: str) -> list[str]:
         value = re.sub(r"\s+", " ", match.group(0)).strip()
         if value and value not in constraints:
             constraints.append(value)
-    return constraints[:6]
-
-
-def _repair_dependencies(
-    clauses: list[PromptClause],
-) -> list[PromptClause]:
-    """Make independent repeated searches parallel while preserving synthesis."""
-    if len(clauses) < 2:
-        return clauses
-
-    repaired: list[PromptClause] = []
-    search_ids: list[str] = []
-    for clause in clauses:
-        dependencies = list(clause.depends_on)
-        if clause.action == "search":
-            # Consecutive independent searches should not serialize each other.
-            if repaired and repaired[-1].action == "search" and not clause.condition_kind:
-                dependencies = [
-                    dep
-                    for dep in dependencies
-                    if dep != repaired[-1].clause_id
-                ]
-            search_ids.append(clause.clause_id)
-        elif clause.action in {"report", "explain"} and len(search_ids) > 1:
-            dependencies = list(dict.fromkeys([*search_ids, *dependencies]))
-
-        repaired.append(
-            PromptClause(
-                clause_id=clause.clause_id,
-                text=clause.text,
-                normalized_text=clause.normalized_text,
-                action=clause.action,
-                object_text=clause.object_text,
-                sequence_index=clause.sequence_index,
-                depends_on=tuple(dependencies),
-                condition_kind=clause.condition_kind,
-                conditional_on=clause.conditional_on,
-                branch_group=clause.branch_group,
-                constraints=clause.constraints,
-                requires_confirmation=clause.requires_confirmation,
-                read_only=clause.read_only,
-                confidence=clause.confidence,
-                source_span=clause.source_span,
-                metadata=clause.metadata,
-            )
-        )
-    return repaired
+    return constraints

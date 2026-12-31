@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from graphlib import CycleError, TopologicalSorter
 import math
 from typing import Any, Mapping
 
@@ -27,17 +28,66 @@ def _gain(samples, db):
 
 
 def _graph(values, runtime):
-    state = {"input": _samples(runtime)}
+    nodes, links = {}, {}
     for row in values.get("nodes") or ():
-        if not isinstance(row, Mapping): continue
-        node = dict(row); node_id = str(node.get("id") or ""); kind = str(node.get("kind") or "output"); inputs = list(node.get("inputs") or ())
-        source = list(state.get(str(inputs[0]), state.get("input", []))) if inputs else list(state.get("input", []))
-        if kind == "gain": state[node_id] = _gain(source, node.get("gain_db", 0.0))
+        if not isinstance(row, Mapping):
+            raise ValueError("Audio graph nodes must be objects.")
+        node_id = str(row.get("id") or "")
+        if not node_id or node_id in nodes:
+            raise ValueError(f"Empty or duplicate audio node ID {node_id!r}.")
+        inputs = row.get("inputs") or ()
+        if not isinstance(inputs, (tuple, list)):
+            raise ValueError(f"Audio node {node_id!r} requires a list of input IDs.")
+        nodes[node_id] = row
+        links[node_id] = [str(item) for item in inputs]
+    output_id = str(values.get("output_node_id") or "output")
+    if output_id not in nodes:
+        raise ValueError(f"Missing audio output node {output_id!r}.")
+    for node_id, inputs in links.items():
+        for source in inputs:
+            if source not in nodes and source != "input":
+                raise ValueError(f"Audio node {node_id!r} references missing input {source!r}.")
+    try:
+        order = tuple(TopologicalSorter(links).static_order())
+    except CycleError as exc:
+        raise ValueError(f"Audio graph contains a cycle: {exc.args[1]}") from exc
+
+    original = _samples(runtime)
+    state = {"input": original}
+    for node_id in order:
+        if node_id not in nodes:  # Implicit input bus
+            continue
+        node = nodes[node_id]
+        kind = str(node.get("kind") or "output")
+        inputs = links[node_id]
+        source = state[inputs[0]] if inputs else original
+        if kind == "gain":
+            state[node_id] = _gain(source, node.get("gain_db", 0.0))
         elif kind == "mix":
-            blocks = [list(state.get(str(item), [])) for item in inputs]; count = max((len(block) for block in blocks), default=0); state[node_id] = [sum(block[i] if i < len(block) else 0.0 for block in blocks) for i in range(count)]
-        elif kind in {"constant", "oscillator"}: state[node_id] = [float(node.get("value", 0.0))] * max(1, int(runtime.get("frame_count", len(source) or 1)))
-        else: state[node_id] = source
-    output = list(state.get(str(values.get("output_node_id") or "output"), [])); return {"samples": output, "frame_count": len(output), "node_count": len(values.get("nodes") or ())}
+            blocks = [state[item] for item in inputs]
+            count = max(map(len, blocks), default=0)
+            state[node_id] = [sum(block[i] for block in blocks if i < len(block)) for i in range(count)]
+        elif kind in {"constant", "oscillator"}:
+            count = max(0, int(runtime.get("frame_count", len(source) or 1)))
+            if kind == "constant":
+                state[node_id] = [float(node.get("value", 0.0))] * count
+                continue
+            rate = float(runtime.get("sample_rate", values.get("sample_rate", 48000)))
+            frequency = float(node.get("frequency_hz", 440.0))
+            amplitude = float(node.get("amplitude", node.get("value", 1.0)))
+            phases = runtime.setdefault("oscillator_phases", {})
+            phase = float(phases.get(node_id, node.get("phase_radians", 0.0)))
+            if rate <= 0 or not all(map(math.isfinite, (rate, frequency, amplitude, phase))):
+                raise ValueError(f"Audio node {node_id!r} has invalid oscillator settings.")
+            step = math.tau * frequency / rate
+            state[node_id] = [amplitude * math.sin(phase + step * i) for i in range(count)]
+            phases[node_id] = (phase + step * count) % math.tau
+        elif kind in {"input", "output"}:
+            state[node_id] = source
+        else:
+            raise ValueError(f"Audio node {node_id!r} has unsupported kind {kind!r}.")
+    output = list(state[output_id])
+    return {"samples": output, "frame_count": len(output), "node_count": len(nodes)}
 
 
 def _submix(values, runtime):

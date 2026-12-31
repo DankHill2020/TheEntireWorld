@@ -1045,6 +1045,140 @@ def plan_prompt_to_action_graph(
     return data
 
 
+_STRING_LIST_PARAMETERS = frozenset({
+    "animation_paths",
+    "armatures",
+    "asset_ids",
+    "asset_paths",
+    "asset_types",
+    "export_objects",
+    "imported_paths",
+    "joints",
+    "materials",
+    "meshes",
+    "nodes",
+    "object_names",
+    "objects",
+    "saved_paths",
+    "selection",
+    "texture_paths",
+})
+_MAPPING_LIST_PARAMETERS = frozenset({"assets", "imported_assets"})
+
+
+def _step_needing_project_input(
+    steps: list[dict[str, Any]],
+    target_key: tuple[int, str],
+    occupied_inputs: set[tuple[int, str]],
+) -> dict[str, Any] | None:
+    """Let project examples fill gaps without overriding an existing connection or value."""
+    if target_key in occupied_inputs or not (0 < target_key[0] <= len(steps)):
+        return None
+    target_step = steps[target_key[0] - 1]
+    existing_source = str(
+        (target_step.get("literal_value_provenance") or {}).get(target_key[1])
+        or ""
+    )
+    if existing_source in {
+        "user_prompt", "user_prompt_or_derived", "user_setting",
+        "operation_default", "runtime_host_context", "upstream_result_reference",
+    }:
+        return None
+    return target_step
+
+
+def _resolve_missing_workflow_inputs(
+    graph: dict[str, Any],
+    steps: list[dict[str, Any]],
+    data_links: list[dict[str, Any]],
+) -> list[str]:
+    """Use observed project calls as fallback evidence and return resolution diagnostics."""
+    context_diagnostics: list[str] = []
+    project_root = str(graph.get("project_root") or "").strip()
+    # Call-site evidence is a fallback for genuinely missing inputs. A fully
+    # bound graph already has user values, upstream outputs, and registered
+    # defaults; scanning the project here is slow and can replace a valid
+    # default with an unrelated example clip's value.
+    needs_usage_context = bool(graph.get("required_inputs")) or any(
+        step.get("unresolved_inputs")
+        or any(
+            isinstance(detail, dict) and detail.get("missing")
+            for detail in (step.get("literal_value_details") or {}).values()
+        )
+        for step in steps
+    )
+    if project_root and needs_usage_context:
+        try:
+            from tech_connector.services.pipeline_usage_context_service import (
+                infer_project_usage_context,
+            )
+
+            usage_context = infer_project_usage_context(steps, [project_root])
+            observed_links = list(usage_context.get("links") or [])
+            observed_values = list(usage_context.get("values") or [])
+        except Exception as exc:
+            observed_links = []
+            observed_values = []
+            context_diagnostics.append(f"Project call-site context could not be inspected: {exc}")
+        occupied_inputs = {
+            (int(link.get("to_step") or 0), str(link.get("to_input") or ""))
+            for link in data_links
+        }
+        added_context_links = 0
+        for link in observed_links:
+            target_key = (int(link.get("to_step") or 0), str(link.get("to_input") or ""))
+            target_step = _step_needing_project_input(steps, target_key, occupied_inputs)
+            if target_step is None:
+                continue
+            data_links.append(link)
+            occupied_inputs.add(target_key)
+            target_step.setdefault("literal_value_provenance", {})[
+                target_key[1]
+            ] = "project_call_site"
+            target_step.setdefault("literal_value_details", {}).setdefault(
+                target_key[1], {}
+            ).update({
+                "source": "project_call_site",
+                "missing": False,
+                "resolution": str(link.get("reason") or ""),
+                "evidence": dict(link.get("evidence") or {}),
+            })
+            added_context_links += 1
+        if added_context_links:
+            context_diagnostics.append(
+                f"Resolved {added_context_links} data link(s) from observed project call sites."
+            )
+        added_context_values = 0
+        for observation in observed_values:
+            target_key = (
+                int(observation.get("to_step") or 0),
+                str(observation.get("to_input") or ""),
+            )
+            target_step = _step_needing_project_input(steps, target_key, occupied_inputs)
+            if target_step is None:
+                continue
+            target_step.setdefault("literal_values", {})[target_key[1]] = observation.get("value")
+            target_step.setdefault("literal_value_provenance", {})[target_key[1]] = "project_call_site"
+            target_step.setdefault("literal_value_details", {}).setdefault(target_key[1], {}).update({
+                "source": "project_call_site",
+                "missing": False,
+                "resolution": str(observation.get("reason") or ""),
+                "evidence": dict(observation.get("evidence") or {}),
+                "evidence_count": int(observation.get("evidence_count") or 1),
+            })
+            target_step["unresolved_inputs"] = [
+                row
+                for row in target_step.get("unresolved_inputs") or []
+                if str(row.get("argument") or "") != target_key[1]
+            ]
+            added_context_values += 1
+        if added_context_values:
+            context_diagnostics.append(
+                f"Resolved {added_context_values} argument value(s) from observed project call sites."
+            )
+    return context_diagnostics
+
+
 def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | None:
     if graph.get("workflow_plan"):
         return graph["workflow_plan"]
@@ -1089,25 +1223,6 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
         optional_defaults = dict(operation_contract.get("optional") or {})
         action_id = str(action.get("id") or f"step_{index}")
         produces = [str(name) for name in args.get("produces") or [] if str(name)]
-        list_string_contract_names = {
-            "animation_paths",
-            "armatures",
-            "asset_ids",
-            "asset_paths",
-            "asset_types",
-            "export_objects",
-            "imported_paths",
-            "joints",
-            "materials",
-            "meshes",
-            "nodes",
-            "object_names",
-            "objects",
-            "saved_paths",
-            "selection",
-            "texture_paths",
-        }
-        list_mapping_contract_names = {"assets", "imported_assets"}
         parameter_names = list(
             dict.fromkeys(
                 [*required_parameter_order, *optional_defaults.keys(), *params.keys()]
@@ -1118,14 +1233,14 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
                 "name": str(name),
                 "annotation": (
                     "list[str]"
-                    if str(name) in list_string_contract_names
+                    if str(name) in _STRING_LIST_PARAMETERS
                     or (
                         isinstance(params.get(name), dict)
                         and str(params.get(name, {}).get("result_path") or "").split(".", 1)[0]
-                        in list_string_contract_names
+                        in _STRING_LIST_PARAMETERS
                     )
                     else "list[dict[str, Any]]"
-                    if str(name) in list_mapping_contract_names
+                    if str(name) in _MAPPING_LIST_PARAMETERS
                     else "str"
                     if name == "code"
                     or isinstance(params.get(name, optional_defaults.get(name)), str)
@@ -1160,9 +1275,9 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
                 "name": name,
                 "annotation": (
                     "list[str]"
-                    if name in list_string_contract_names
+                    if name in _STRING_LIST_PARAMETERS
                     else "list[dict[str, Any]]"
-                    if name in list_mapping_contract_names
+                    if name in _MAPPING_LIST_PARAMETERS
                     else "str"
                     if str(name).endswith(("_path", "_file", "_name", "_root"))
                     or str(name) in {
@@ -1342,107 +1457,7 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
                     }
                 )
 
-    context_diagnostics: list[str] = []
-    project_root = str(graph.get("project_root") or "").strip()
-    # Call-site evidence is a fallback for genuinely missing inputs. A fully
-    # bound graph already has user values, upstream outputs, and registered
-    # defaults; scanning the project here is slow and can replace a valid
-    # default with an unrelated example clip's value.
-    needs_usage_context = bool(graph.get("required_inputs")) or any(
-        step.get("unresolved_inputs")
-        or any(
-            isinstance(detail, dict) and detail.get("missing")
-            for detail in (step.get("literal_value_details") or {}).values()
-        )
-        for step in steps
-    )
-    if project_root and needs_usage_context:
-        try:
-            from tech_connector.services.pipeline_usage_context_service import (
-                infer_project_usage_context,
-            )
-
-            usage_context = infer_project_usage_context(steps, [project_root])
-            observed_links = list(usage_context.get("links") or [])
-            observed_values = list(usage_context.get("values") or [])
-        except Exception as exc:
-            observed_links = []
-            observed_values = []
-            context_diagnostics.append(f"Project call-site context could not be inspected: {exc}")
-        occupied_inputs = {
-            (int(link.get("to_step") or 0), str(link.get("to_input") or ""))
-            for link in data_links
-        }
-        added_context_links = 0
-        for link in observed_links:
-            target_key = (int(link.get("to_step") or 0), str(link.get("to_input") or ""))
-            if target_key in occupied_inputs or not (0 < target_key[0] <= len(steps)):
-                continue
-            target_step = steps[target_key[0] - 1]
-            existing_source = str(
-                (target_step.get("literal_value_provenance") or {}).get(target_key[1])
-                or ""
-            )
-            if existing_source in {
-                "user_prompt", "user_prompt_or_derived", "user_setting",
-                "operation_default", "runtime_host_context", "upstream_result_reference",
-            }:
-                continue
-            data_links.append(link)
-            occupied_inputs.add(target_key)
-            target_step.setdefault("literal_value_provenance", {})[
-                target_key[1]
-            ] = "project_call_site"
-            target_step.setdefault("literal_value_details", {}).setdefault(
-                target_key[1], {}
-            ).update({
-                "source": "project_call_site",
-                "missing": False,
-                "resolution": str(link.get("reason") or ""),
-                "evidence": dict(link.get("evidence") or {}),
-            })
-            added_context_links += 1
-        if added_context_links:
-            context_diagnostics.append(
-                f"Resolved {added_context_links} data link(s) from observed project call sites."
-            )
-        added_context_values = 0
-        for observation in observed_values:
-            target_key = (
-                int(observation.get("to_step") or 0),
-                str(observation.get("to_input") or ""),
-            )
-            if target_key in occupied_inputs or not (0 < target_key[0] <= len(steps)):
-                continue
-            target_step = steps[target_key[0] - 1]
-            existing_source = str(
-                (target_step.get("literal_value_provenance") or {}).get(target_key[1])
-                or ""
-            )
-            if existing_source in {
-                "user_prompt", "user_prompt_or_derived", "user_setting",
-                "operation_default", "runtime_host_context", "upstream_result_reference",
-            }:
-                continue
-            target_step.setdefault("literal_values", {})[target_key[1]] = observation.get("value")
-            target_step.setdefault("literal_value_provenance", {})[target_key[1]] = "project_call_site"
-            target_step.setdefault("literal_value_details", {}).setdefault(target_key[1], {}).update({
-                "source": "project_call_site",
-                "missing": False,
-                "resolution": str(observation.get("reason") or ""),
-                "evidence": dict(observation.get("evidence") or {}),
-                "evidence_count": int(observation.get("evidence_count") or 1),
-            })
-            target_step["unresolved_inputs"] = [
-                row
-                for row in target_step.get("unresolved_inputs") or []
-                if str(row.get("argument") or "") != target_key[1]
-            ]
-            added_context_values += 1
-        if added_context_values:
-            context_diagnostics.append(
-                f"Resolved {added_context_values} argument value(s) from observed project call sites."
-            )
+    context_diagnostics = _resolve_missing_workflow_inputs(graph, steps, data_links)
 
     unresolved = [
         {

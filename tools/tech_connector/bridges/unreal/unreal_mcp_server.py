@@ -82,9 +82,14 @@ def unreal_status() -> str:
 @mcp.tool()
 def unreal_call(function: str, args: list | None = None, kwargs: dict | None = None, timeout: float = 30, approved: bool = False) -> str:
     """Call an arbitrary Unreal function only when raw execution policy allows it."""
-    if not (approved and _policy_enabled(MUTATION_ENV) and _policy_enabled(RAW_EXECUTION_ENV)):
+    if not (approved is True and _policy_enabled(MUTATION_ENV) and _policy_enabled(RAW_EXECUTION_ENV)):
         return _approval_error(raw=True)
-    return _json(_bridge.safe_call(function, args=args or [], kwargs=kwargs or {}, timeout=timeout, label="mcp"))
+    reply = _bridge.safe_call(function, args=args or [], kwargs=kwargs or {}, timeout=timeout, label="mcp")
+    ok, failure = _facade._normalize_response(reply, mutating=True)
+    if not ok:
+        return _json({"ok": False, "requires_reconciliation": True, "retryable": False,
+                      "failure_payload": failure, "error": "Unconfirmed Unreal operation. Inspect before retrying."})
+    return _json(reply)
 
 
 @mcp.tool()
@@ -111,7 +116,7 @@ def unreal_operation_search(
     terms = [value for value in str(query or "").casefold().split() if value]
     category_key = str(category or "").strip().casefold()
     matches = []
-    for row in operation_catalog():
+    for row in operation_catalog(include_schema=False):
         key = str(row.get("key") or "")
         if category_key and not key.casefold().startswith(category_key.rstrip(".") + "."):
             continue
@@ -144,7 +149,7 @@ def unreal_operation_search(
 def unreal_operation_schema(operation_key: str) -> str:
     """Return the exact schema, mutability, callable, and prompt examples for one operation."""
     requested = str(operation_key or "").strip()
-    row = next((item for item in operation_catalog() if item.get("key") == requested), None)
+    row = next(iter(operation_catalog(operation_key=requested)), None)
     return _json({
         "ok": row is not None,
         "operation": row,
@@ -199,6 +204,9 @@ def unreal_run_action(
     action = dict(schema.get("action") or {})
     section = str(schema.get("section") or "")
     function = str(action.get("function") or action.get("python_call") or "")
+    if args and (section == "operations" or action.get("operation")):
+        return _json({"ok": False, "status": "invalid_arguments",
+                      "error": "Typed Unreal operations accept named params only. Inspect the operation schema."})
     values = dict(params or {})
     if section == "operations":
         return _json(_facade.run_operation(
@@ -409,7 +417,7 @@ def unreal_epic_mcp_call(
     timeout: float = 60,
 ) -> str:
     """Call an Epic Unreal MCP tool; unapproved calls are restricted to declared read-only tools."""
-    if approved and not _policy_enabled(MUTATION_ENV):
+    if type(approved) is not bool or (approved and not _policy_enabled(MUTATION_ENV)):
         return _approval_error()
     _epic_client.list_tools("epic_unreal", timeout=min(timeout, 10.0))
     return _json(_epic_client.call_tool(
@@ -450,11 +458,13 @@ def unreal_inspect_asset(asset_path: str, include_blueprint_graphs: bool = True)
 
 
 @mcp.tool()
-def unreal_create_cpp_python_wrapper(project_root: str, request_text: str, apply: bool = False, approved: bool = False) -> str:
-    """Preview or create an AIStudioBridge reflected C++ wrapper callable from Unreal Python."""
-    if apply and not (approved and _policy_enabled(MUTATION_ENV)):
+def unreal_create_cpp_python_wrapper(
+    project_root: str, request_text: str, apply: bool = False, approved: bool = False, review_signature: str = ""
+) -> str:
+    """Preview a reflected C++ wrapper. Pass the preview's review_signature when approving an update."""
+    if apply and not (approved is True and _policy_enabled(MUTATION_ENV)):
         return _approval_error()
-    plan = create_unreal_cpp_wrapper_plan(project_root, request_text, apply=apply)
+    plan = create_unreal_cpp_wrapper_plan(project_root, request_text, apply=apply, review_signature=review_signature)
     return _json(plan.to_dict())
 
 

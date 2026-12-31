@@ -513,20 +513,6 @@ def render_custom_interactive_perspective_grid(
     return img
 
 
-
-    def move_horizon_line(self, new_y: float):
-        """Drag Horizon Line up or down, automatically shifting Left and Right VPs along with it."""
-        delta_y = new_y - self.handles["horizon_line"].y()
-        self.handles["horizon_line"] = QPointF(self.width / 2.0, new_y)
-
-        # Shift Left and Right VPs vertically with Horizon Line
-        if "vp_left" in self.handles:
-            self.handles["vp_left"].setY(self.handles["vp_left"].y() + delta_y)
-        if "vp_right" in self.handles:
-            self.handles["vp_right"].setY(self.handles["vp_right"].y() + delta_y)
-
-
-
 @dataclass
 class FocalPointBlurSettings:
     """Interactive Focal Point Depth-of-Field (DoF) Filter Settings."""

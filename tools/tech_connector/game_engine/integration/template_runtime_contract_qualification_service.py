@@ -31,8 +31,8 @@ SHOWCASE_VERTICAL_SLICES = {
     "third_person/none", "first_person/arena_shooter", "fighting/versus",
     "side_scroller/platformer", "vehicle/time_trial",
 }
-CATALOG_VERTICAL_SLICES = {recipe.qualified_id for recipe in _TEMPLATES}
-REPRESENTATIVE_VERTICAL_SLICES = CATALOG_VERTICAL_SLICES
+CATALOG_MINIMUM_VIABLE_TEMPLATES = {recipe.qualified_id for recipe in _TEMPLATES}
+REPRESENTATIVE_VERTICAL_SLICES = SHOWCASE_VERTICAL_SLICES
 
 
 def _action_key(value: str) -> str:
@@ -92,9 +92,10 @@ def _qualify_variant(recipe) -> dict[str, Any]:
     route = [str(value) for value in level_map.get("objective_route") or ()]
     bounds = list(level_map.get("bounds") or ())
     spawn = list(level_map.get("spawn") or ())
+    minimap_enabled = level_map.get("minimap_enabled") is True
+    ui_widgets = list(dict(world.get("ui") or {}).get("widgets") or ())
     map_contract = (
         level_map.get("enabled") is True
-        and level_map.get("minimap_enabled") is True
         and bool(str(level_map.get("map_id") or "").strip())
         and bool(str(level_map.get("display_name") or "").strip())
         and len(bounds) == 4 and float(bounds[0]) < float(bounds[2]) and float(bounds[1]) < float(bounds[3])
@@ -104,7 +105,7 @@ def _qualify_variant(recipe) -> dict[str, Any]:
         and len(map_landmarks) >= 4
         and len(route) >= 4 and set(route) <= landmark_ids
         and bool(level_map.get("recovery_zones"))
-        and "minimap" in list(dict(world.get("ui") or {}).get("widgets") or ())
+        and ((minimap_enabled and "minimap" in ui_widgets) or (not minimap_enabled and "minimap" not in ui_widgets))
     )
     material_sources = [
         str(dict(row.get("render") or {}).get("source_texture") or "")
@@ -154,8 +155,21 @@ def _qualify_variant(recipe) -> dict[str, Any]:
         slice_content = role_counts.get("pickup", 0) >= 5 and "character.wall_jump" in operations
     elif recipe.qualified_id == "vehicle/time_trial":
         slice_content = role_counts.get("race_checkpoint", 0) >= 6 and "race.time_trial" in operations
-    slice_contract = (
+    minimum_viable_contract = (
         vertical_slice.get("enabled") is True
+        and vertical_slice.get("authored_profile") is True
+        and vertical_slice.get("status") in {"minimum_viable_template", "five_minute_slice"}
+        and int(vertical_slice.get("objective_seconds") or 0) >= 60
+        and len(vertical_slice.get("steps") or ()) >= 3
+        and bool(vertical_slice.get("success"))
+        and bool(vertical_slice.get("failure"))
+        and bool(vertical_slice.get("restart"))
+        and len(vertical_slice.get("audio_events") or ()) >= 3
+        and len(vertical_slice.get("effect_events") or ()) >= 2
+    )
+    showcase_slice_contract = (
+        vertical_slice.get("enabled") is True
+        and vertical_slice.get("authored_profile") is True
         and vertical_slice.get("status") == "five_minute_slice"
         and int(vertical_slice.get("objective_seconds") or 0) >= 300
         and len(vertical_slice.get("steps") or ()) >= 4
@@ -221,7 +235,11 @@ def _qualify_variant(recipe) -> dict[str, Any]:
             experience_bindings == authored_bindings
             and (recipe.template_id == "blank" or bool(experience_bindings))
         ),
-        "representative_vertical_slice_complete": bool(slice_contract and slice_content),
+        "minimum_viable_template_complete": bool(minimum_viable_contract),
+        "representative_vertical_slice_complete": bool(
+            recipe.qualified_id not in SHOWCASE_VERTICAL_SLICES
+            or (showcase_slice_contract and slice_content)
+        ),
         "representative_map_complete": bool(map_contract),
         "representative_materials_wired": bool(materials_wired),
         "representative_presentation_assets_complete": bool(presentation_complete),
@@ -238,7 +256,8 @@ def _qualify_variant(recipe) -> dict[str, Any]:
         "dangling_targets": sorted(dangling_targets),
         "device_execution_required": recipe.template_id in {"virtual_reality", "handheld_ar"},
         "representative_vertical_slice": recipe.qualified_id in SHOWCASE_VERTICAL_SLICES,
-        "catalog_vertical_slice": recipe.qualified_id in CATALOG_VERTICAL_SLICES,
+        "minimum_viable_template": recipe.qualified_id in CATALOG_MINIMUM_VIABLE_TEMPLATES,
+        "catalog_vertical_slice": recipe.qualified_id in SHOWCASE_VERTICAL_SLICES,
         "showcase_vertical_slice": recipe.qualified_id in SHOWCASE_VERTICAL_SLICES,
     }
 
@@ -261,9 +280,12 @@ def qualify_template_runtime_contracts(
             and row["checks"]["first_play_controls_match_runtime"]
             for row in rows
         ),
+        "all_minimum_viable_templates_complete": all(
+            row["checks"]["minimum_viable_template_complete"] for row in rows
+        ),
         "all_representative_vertical_slices_complete": all(
             row["checks"]["representative_vertical_slice_complete"]
-            for row in rows
+            for row in rows if row["representative_vertical_slice"]
         ),
         "all_representative_maps_complete": all(
             row["checks"]["representative_map_complete"] for row in rows
@@ -293,6 +315,10 @@ def qualify_template_runtime_contracts(
         "device_execution_pending_count": sum(row["device_execution_required"] for row in rows),
         "representative_vertical_slice_count": sum(row["representative_vertical_slice"] for row in rows),
         "catalog_vertical_slice_count": sum(row["catalog_vertical_slice"] for row in rows),
+        "minimum_viable_template_count": sum(row["minimum_viable_template"] for row in rows),
+        "completed_minimum_viable_template_count": sum(
+            row["checks"]["minimum_viable_template_complete"] for row in rows
+        ),
         "representative_map_count": sum(
             row["checks"]["representative_map_complete"] and row["representative_vertical_slice"]
             for row in rows

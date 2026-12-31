@@ -36,6 +36,278 @@ def get_tracks(sequence_path):
     return _result(ok=True, sequence_path=sequence_path, tracks=tracks, count=len(tracks))
 
 
+def _handoff_planning_findings(animation, transforms, overlaps):
+    """Describe observable authority candidates, never infer the runtime result."""
+    findings = []
+    for index, row in enumerate(animation):
+        if row.get("active") is False:
+            continue
+        swap = row.get("swap_root_bone") or ""
+        root_to_actor = "SWAP_ROOT_BONE_ACTOR" in swap
+        keyed = [
+            edge["transform_section"] for edge in overlaps
+            if edge["animation_section"] == index and edge.get("both_active") is not False
+            and any(transforms[edge["transform_section"]].get("key_counts", {}).values())
+        ]
+        if root_to_actor and row.get("root_motion") is False:
+            findings.append({"section":index,"kind":"root_extraction_disabled",
+                "detail":"The clip is set to swap root motion to the actor but root motion is disabled on its asset."})
+        if root_to_actor and keyed:
+            findings.append({"section":index,"kind":"potential_competing_motion_authorities","transform_sections":keyed,
+                "detail":"Actor root swap overlaps authored transform keys. Check their blend and channel mask before choosing a single authority."})
+        if ("SWAP_ROOT_BONE_NONE" in swap or "SWAP_ROOT_BONE_COMPONENT" in swap) and not keyed:
+            findings.append({"section":index,"kind":"actor_displacement_not_established",
+                "detail":"This section does not establish capsule displacement. An animated mesh can move while the actor and collision capsule stay put."})
+        if row.get("ends_before_sequence"):
+            findings.append({"section":index,"kind":"section_ends_before_sequence",
+                "detail":"Sample the last active clip frame and again after sequence completion. They are not the same boundary."})
+    return findings
+
+
+def inspect_character_handoff(sequence_path, binding_name):
+    """Read authored animation and transform tracks before planning a gameplay handoff."""
+    import unreal
+
+    if not isinstance(binding_name, str) or not binding_name.strip():
+        raise ValueError("Specify the character binding by exact name")
+    if not isinstance(sequence_path, str) or not sequence_path.startswith("/Game/"):
+        raise ValueError("Specify a project Level Sequence asset path under /Game")
+    sequence = _load_sequence(unreal, sequence_path)
+    if not isinstance(sequence, unreal.LevelSequence):
+        raise TypeError("Expected a Level Sequence asset")
+    candidates = [row for row in sequence.get_bindings() if str(row.get_display_name()) == binding_name]
+    if len(candidates) != 1:
+        raise ValueError(f"Expected one binding named {binding_name!r}; found {len(candidates)}")
+    binding = candidates[0]
+    sections = unreal.MovieSceneSectionExtensions
+    playback_end = sequence.get_playback_end()
+
+    def property_value(owner, name):
+        try:
+            return owner.get_editor_property(name)
+        except (AttributeError, RuntimeError, TypeError):
+            return None
+
+    def section_range(section):
+        return [
+            sections.get_start_frame(section) if sections.has_start_frame(section) else None,
+            sections.get_end_frame(section) if sections.has_end_frame(section) else None,
+        ]
+
+    def completion(section):
+        getter = getattr(section, "get_completion_mode", None)
+        value = getter() if callable(getter) else property_value(section, "completion_mode")
+        return None if value is None else str(value)
+
+    def components(owner, property_name, names):
+        value = property_value(owner, property_name)
+        numbers = {name: getattr(value, name, None) for name in names}
+        return numbers if all(isinstance(number, (int, float)) for number in numbers.values()) else None
+
+    animation, transforms = [], []
+    for track_index, track in enumerate(binding.get_tracks()):
+        if not isinstance(track, (unreal.MovieScene3DTransformTrack, unreal.MovieSceneSkeletalAnimationTrack)):
+            continue
+        for section in track.get_sections():
+            start, end = section_range(section)
+            record = dict(
+                track_index=track_index, range=[start, end], completion_mode=completion(section),
+                active=property_value(section, "is_active"),
+                ends_before_sequence=end is not None and end < playback_end,
+            )
+            if isinstance(track, unreal.MovieSceneSkeletalAnimationTrack):
+                params = property_value(section, "params")
+                asset = property_value(params, "animation")
+                swap = property_value(params, "swap_root_bone")
+                record.update(animation=asset.get_path_name() if asset else None,
+                              swap_root_bone=str(swap) if swap is not None else None,
+                              root_motion=property_value(asset, "enable_root_motion") if asset else None,
+                              force_root_lock=property_value(asset, "force_root_lock") if asset else None,
+                              start_location_offset=components(section, "start_location_offset", ("x", "y", "z")),
+                              start_rotation_offset=components(section, "start_rotation_offset", ("roll", "pitch", "yaw")),
+                              matched_location_offset=components(section, "matched_location_offset", ("x", "y", "z")),
+                              matched_rotation_offset=components(section, "matched_rotation_offset", ("roll", "pitch", "yaw")))
+                animation.append(record)
+            else:
+                channels = sections.get_all_channels(section)
+                record["key_counts"] = {str(channel.get_name()):len(channel.get_keys()) for channel in channels
+                                        if callable(getattr(channel, "get_keys", None))}
+                transforms.append(record)
+    def overlaps(a,b):
+        lo = max(x['range'][0] if x['range'][0] is not None else float('-inf') for x in (a,b))
+        hi = min(x['range'][1] if x['range'][1] is not None else float('inf') for x in (a,b))
+        return lo < hi
+
+    # A range overlap is evidence to inspect, not proof that two systems
+    # drive the actor. An inactive section cannot compete at runtime.
+    overlaps_found = [
+        {"animation_section": i, "transform_section": j,
+         "both_active": False if False in (a["active"], b["active"])
+         else True if a["active"] is True and b["active"] is True else None}
+        for i, a in enumerate(animation) for j, b in enumerate(transforms) if overlaps(a, b)
+    ]
+    return _result(ok=True,read_only=True,sequence_path=sequence.get_path_name(),binding=binding_name,
+                   playback_range=[sequence.get_playback_start(),playback_end],
+                   animation_sections=animation,transform_sections=transforms,overlaps=overlaps_found,
+                   planning_findings=_handoff_planning_findings(animation,transforms,overlaps_found),
+                   limitations=[
+                       "Authored tracks only. Playback overrides, instance origin, evaluated capsule motion and post-sequence gameplay state require a live test.",
+                       "Authored completion mode is not proof of the actor's final transform. Observe the same bound actor, capsule and possessed Character at and after handoff.",
+                   ])
+
+
+
+def _handoff_fingerprint(value):
+    import hashlib
+
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _handoff_settings(edits):
+    import math
+
+    if not isinstance(edits, list) or not 1 <= len(edits) <= 24:
+        raise ValueError("Specify 1–24 exact animation sections")
+    ordered = []
+    for edit in edits:
+        if not isinstance(edit, dict) or set(edit) != {
+            "start", "end", "root", "completion", "start_offset"
+        }:
+            raise ValueError("Supply start, end, root, completion and start_offset for each section")
+        a, b, offset = edit["start"], edit["end"], edit["start_offset"]
+        if type(a) is not int or type(b) is not int or a >= b:
+            raise ValueError("A section needs ordered integer display frames")
+        if edit["root"] not in ("actor", "component", "none") or edit["completion"] not in ("keep", "restore"):
+            raise ValueError("Unknown root destination or completion mode")
+        if not isinstance(offset, list) or len(offset) != 3 or any(
+                type(x) not in (int, float) or not math.isfinite(x) or abs(x) > 1_000_000 for x in offset):
+            raise ValueError("Start offsets must be three finite bounded coordinates")
+        ordered.append({**edit, "start_offset":[float(v) for v in offset]})
+    ordered.sort(key=lambda row:(row["start"],row["end"]))
+    if any(a["end"] > b["start"] for a, b in zip(ordered, ordered[1:])):
+        raise ValueError("Requested sections overlap. Resolve motion authority before changing them.")
+    return ordered
+
+
+def _handoff_edits(sequence_path, binding_name, edits):
+    """Resolve the authored section identities before a possible mutation."""
+    import unreal
+
+    edits = _handoff_settings(edits)
+    before = json.loads(inspect_character_handoff(sequence_path, binding_name))
+    rows = before["animation_sections"]
+    candidates = []
+    for edit in edits:
+        target_range = [edit["start"],edit["end"]]
+        matches = [i for i, row in enumerate(rows) if row["range"] == target_range]
+        if len(matches) != 1:
+            raise ValueError(f"Expected only one authored animation section at {target_range}; found {len(matches)}")
+        i = matches[0]
+        row = rows[i]
+        if row["active"] is not True or not row["animation"]:
+            raise ValueError("The exact section must be active and have an assigned clip")
+        if edit["root"] == "actor" and row["root_motion"] is not True:
+            raise ValueError("Enable and validate root motion on the clip first; the sequence edit does not change shared clips")
+        if edit["root"] == "actor" and any(edge["animation_section"] == i and edge["both_active"] is not False
+                                           for edge in before["overlaps"]):
+            raise ValueError("A potentially active transform section overlaps actor root motion. Resolve it separately.")
+        candidates.append((i, edit))
+    sequence = _load_sequence(unreal, sequence_path)
+    binding = next(row for row in sequence.get_bindings() if str(row.get_display_name()) == binding_name)
+    section_objects = [section for track in binding.get_tracks() if isinstance(track, unreal.MovieSceneSkeletalAnimationTrack)
+                       for section in track.get_sections()]
+    if len(section_objects) != len(rows):
+        raise RuntimeError("The active binding's sections changed while resolving the edit")
+    return before, [(section_objects[i], edit) for i, edit in candidates], _handoff_fingerprint([before, edits])
+
+
+def preview_character_handoff(sequence_path, binding_name, sections):
+    """Bind proposed changes to exact active sections without starting playback."""
+    report, _, fingerprint = _handoff_edits(sequence_path, binding_name, sections)
+    return _result(ok=True, read_only=True, context_fingerprint=fingerprint, authored=report,
+                   planned_sections=_handoff_settings(sections), runtime_verified=False)
+
+
+def _verify_character_handoff(report, sections, unreal):
+    roots = {"actor":unreal.SwapRootBone.SWAP_ROOT_BONE_ACTOR,
+             "component":unreal.SwapRootBone.SWAP_ROOT_BONE_COMPONENT,
+             "none":unreal.SwapRootBone.SWAP_ROOT_BONE_NONE}
+    ends = {"keep":unreal.MovieSceneCompletionMode.KEEP_STATE, "restore":unreal.MovieSceneCompletionMode.RESTORE_STATE}
+    for edit in sections:
+        hits = [row for row in report["animation_sections"] if row["range"] == [edit["start"],edit["end"]]]
+        if (len(hits) != 1 or hits[0]["swap_root_bone"] != str(roots[edit["root"]])
+                or hits[0]["completion_mode"] != str(ends[edit["completion"]])
+                or hits[0]["start_location_offset"] != dict(zip(("x", "y", "z"), edit["start_offset"]))):
+            raise RuntimeError("Exact authored section did not match the requested handoff settings")
+
+
+def apply_character_handoff(sequence_path, binding_name, sections, expected_context_fingerprint):
+    """Set only the approved root and completion settings, without saving."""
+    import unreal
+
+    before, targets, fingerprint = _handoff_edits(sequence_path, binding_name, sections)
+    if expected_context_fingerprint != fingerprint:
+        raise ValueError("The handoff preview or authored section state changed; review it again")
+    roots = {"actor":unreal.SwapRootBone.SWAP_ROOT_BONE_ACTOR,
+             "component":unreal.SwapRootBone.SWAP_ROOT_BONE_COMPONENT,
+             "none":unreal.SwapRootBone.SWAP_ROOT_BONE_NONE}
+    ends = {"keep":unreal.MovieSceneCompletionMode.KEEP_STATE, "restore":unreal.MovieSceneCompletionMode.RESTORE_STATE}
+
+    def set_section(section, root, completion, offset):
+        params = section.get_editor_property("params")
+        params.set_editor_property("swap_root_bone", root)
+        section.set_editor_property("params", params)
+        section.set_completion_mode(completion)
+        section.set_editor_property("start_location_offset", offset)
+
+    before_rows = before["animation_sections"]
+    edits = _handoff_settings(sections)
+    backups = []
+    for section, edit in targets:
+        backups.append((section, section.get_editor_property("params").get_editor_property("swap_root_bone"),
+                        section.get_completion_mode(), section.get_editor_property("start_location_offset")))
+    try:
+        with unreal.ScopedEditorTransaction("Configure Character Sequencer Handoff"):
+            for section, edit in targets:
+                section.modify()
+                set_section(section, roots[edit["root"]], ends[edit["completion"]], unreal.Vector(*edit["start_offset"]))
+            fresh = json.loads(inspect_character_handoff(sequence_path,binding_name))
+            _verify_character_handoff(fresh, edits, unreal)
+            for key in ("sequence_path","binding","playback_range","transform_sections","overlaps"):
+                if before[key] != fresh[key]:
+                    raise RuntimeError(f"Non-target Sequencer data changed: {key}")
+            changes = {(row["start"],row["end"]) for row in edits}
+            allowed = {"swap_root_bone","completion_mode","start_location_offset"}
+            if len(before_rows) != len(fresh["animation_sections"]):
+                raise RuntimeError("Animation section count changed")
+            for prev, now in zip(before_rows, fresh["animation_sections"]):
+                keys = set(prev) if tuple(prev["range"]) not in changes else set(prev)-allowed
+                if any(prev[key] != now[key] for key in keys):
+                    raise RuntimeError("A non-target animation section property changed")
+    except Exception as exc:
+        try:
+            for section, root, completion, offset in backups:
+                set_section(section, root, completion, offset)
+            if json.loads(inspect_character_handoff(sequence_path,binding_name)) != before:
+                raise RuntimeError("The original section state did not match its preview")
+        except Exception as recovery:
+            raise RuntimeError(f"Authored handoff failed and rollback could not be verified: {recovery}") from exc
+        raise RuntimeError(f"Authored handoff failed. The previously inspected section state was restored: {exc}") from exc
+    return _result(ok=True, saved=False, runtime_verified=False, authored_checks_passed=True,
+                   audit={"sequence_path":sequence_path,"binding_name":binding_name,
+                          "sections":edits,"authored_fingerprint":_handoff_fingerprint(fresh)})
+
+
+def inspect_character_handoff_result(audit):
+    """Re-read the authored handoff and require the exact edit's state."""
+    import unreal
+
+    report = json.loads(inspect_character_handoff(audit["sequence_path"],audit["binding_name"]))
+    if _handoff_fingerprint(report) != audit.get("authored_fingerprint"):
+        raise ValueError("Authored handoff state changed after the edit")
+    _verify_character_handoff(report, _handoff_settings(audit["sections"]), unreal)
+    return _result(ok=True, authored=report, runtime_verified=False)
+
 def delete_track(sequence_path, track_name, save=True):
     import unreal
 

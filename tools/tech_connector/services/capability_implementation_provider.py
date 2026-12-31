@@ -1197,17 +1197,112 @@ class ModelBackedCapabilityImplementationProvider:
 
         changed: list[str] = []
         errors: list[str] = []
-        sessions = [str(item) for item in list(self._state.get("applied_sessions") or []) if str(item).strip()]
-        for path in reversed(sessions):
-            session = load_change_session(path)
-            ok, message, restored = undo_change_session(session)
-            changed.extend(restored)
-            if not ok:
-                errors.append(message)
-        self._state["applied_sessions"] = []
-        self._state["applied_paths"] = []
-        self._state.pop("applied", None)
-        return {"ok": not errors, "sessions": sessions, "changed": changed, "errors": errors}
+        sessions = list(self._state.get("applied_sessions") or [])
+        pending = sessions.copy()
+        paths = list(self._state.get("applied_paths") or [])
+        # A missing explicit record must never become undo_change_session(None),
+        # which means "undo the most recent edit" across *all* projects.
+        while pending:
+            path = pending[-1]
+            try:
+                session = load_change_session(path) if str(path or "").strip() else None
+                if session is None or not session.files or session.session_id != Path(path).stem:
+                    raise ValueError("Missing, invalid or mismatched undo record.")
+                count = len(session.files)
+                if [Path(item.path) for item in session.files] != [Path(name) for name in paths[-count:]]:
+                    raise ValueError("Undo targets do not match the applied changes.")
+                ok, message, restored = undo_change_session(session)
+                changed.extend(restored)
+                if not ok:
+                    errors.append(f"{path}: {message}")
+                    break
+            except Exception as exc:
+                errors.append(f"{path or '(missing session)'}: {exc}")
+                break
+            # Earlier edits may touch the same paths. Only retire a confirmed suffix.
+            pending.pop()
+            del paths[-count:]
+        if not pending and paths:
+            errors.append("Applied files remain without a matching undo record.")
+        self._state["applied_sessions"] = pending
+        self._state["applied_paths"] = paths
+        if not errors or len(pending) != len(sessions):
+            self._state.pop("applied", None)
+        return {"ok": not errors, "sessions": sessions, "remaining_sessions": pending.copy(),
+                "changed": changed, "errors": errors}
+
+    @staticmethod
+    def _fixture_result(response: dict[str, Any]) -> dict[str, Any]:
+        for key in ("python_result", "result", "data"):
+            value = response.get(key)
+            if isinstance(value, dict):
+                return value
+        return {}
+
+    def _run_disposable_fixture(self, job, fixture, response, bridge_type):
+        self._emit_progress(
+            "live_fixture_validation",
+            label=f"Running disposable fixture for {self._gap_operation(job)}",
+            fixture_id=fixture.get("id"),
+        )
+        try:
+            fixture_response = bridge_type().execute_python(
+                str(fixture["python_script"]),
+                timeout=90.0,
+                reset_globals=True,
+            )
+        except Exception as exc:
+            return {
+                "ok": False,
+                "requires_editor": True,
+                "message": f"Open or restart Unreal, then Resume the disposable proof. ({exc})",
+                "fixture": fixture,
+            }
+        fixture_result = self._fixture_result(fixture_response)
+        if not fixture_response.get("ok") or not fixture_result.get("ok"):
+            return {
+                "ok": False,
+                "error": "Disposable Unreal behavioral proof failed.",
+                "fixture": fixture,
+                "response": fixture_response,
+                "fixture_result": fixture_result,
+            }
+        cleanup_result: dict[str, Any] = {}
+        cleanup_script = str(fixture.get("cleanup_python_script") or "")
+        if cleanup_script:
+            try:
+                cleanup_response = bridge_type().execute_python(
+                    cleanup_script,
+                    timeout=30.0,
+                    reset_globals=True,
+                )
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": "Disposable Unreal fixture cleanup failed.",
+                    "fixture": fixture,
+                    "fixture_result": fixture_result,
+                    "cleanup_error": str(exc),
+                }
+            cleanup_result = self._fixture_result(cleanup_response)
+            if not cleanup_response.get("ok") or not cleanup_result.get("ok"):
+                return {
+                    "ok": False,
+                    "error": "Disposable Unreal fixture cleanup failed.",
+                    "fixture": fixture,
+                    "fixture_result": fixture_result,
+                    "cleanup_response": cleanup_response,
+                    "cleanup_result": cleanup_result,
+                }
+        return {
+            "ok": True,
+            "check": "unreal_disposable_operation_behavior_readback",
+            "callable_response": response,
+            "fixture": fixture,
+            "fixture_result": fixture_result,
+            "cleanup_result": cleanup_result,
+        }
+
 
     def _validate_live_operation(
         self,
@@ -1294,95 +1389,7 @@ class ModelBackedCapabilityImplementationProvider:
             },
         )
         if fixture:
-            self._emit_progress(
-                "live_fixture_validation",
-                label=f"Running disposable fixture for {self._gap_operation(job)}",
-                fixture_id=fixture.get("id"),
-            )
-            try:
-                fixture_response = UnrealBridge().execute_python(
-                    str(fixture["python_script"]),
-                    timeout=90.0,
-                    reset_globals=True,
-                )
-            except Exception as exc:
-                return {
-                    "ok": False,
-                    "requires_editor": True,
-                    "message": f"Open or restart Unreal, then Resume the disposable proof. ({exc})",
-                    "fixture": fixture,
-                }
-            fixture_result = next(
-                (
-                    candidate
-                    for candidate in (
-                        fixture_response.get("python_result"),
-                        fixture_response.get("result"),
-                        fixture_response.get("data"),
-                    )
-                    if isinstance(candidate, dict)
-                ),
-                {},
-            )
-            if isinstance(fixture_result, str):
-                try:
-                    fixture_result = json.loads(fixture_result)
-                except Exception:
-                    fixture_result = {}
-            if not fixture_response.get("ok") or not isinstance(fixture_result, dict) or not fixture_result.get("ok"):
-                return {
-                    "ok": False,
-                    "error": "Disposable Unreal behavioral proof failed.",
-                    "fixture": fixture,
-                    "response": fixture_response,
-                    "fixture_result": fixture_result,
-                }
-            cleanup_result: dict[str, Any] = {}
-            cleanup_script = str(fixture.get("cleanup_python_script") or "")
-            if cleanup_script:
-                try:
-                    cleanup_response = UnrealBridge().execute_python(
-                        cleanup_script,
-                        timeout=30.0,
-                        reset_globals=True,
-                    )
-                except Exception as exc:
-                    return {
-                        "ok": False,
-                        "error": "Disposable Unreal fixture cleanup failed.",
-                        "fixture": fixture,
-                        "fixture_result": fixture_result,
-                        "cleanup_error": str(exc),
-                    }
-                cleanup_result = next(
-                    (
-                        candidate
-                        for candidate in (
-                            cleanup_response.get("python_result"),
-                            cleanup_response.get("result"),
-                            cleanup_response.get("data"),
-                        )
-                        if isinstance(candidate, dict)
-                    ),
-                    {},
-                )
-                if not cleanup_response.get("ok") or not cleanup_result.get("ok"):
-                    return {
-                        "ok": False,
-                        "error": "Disposable Unreal fixture cleanup failed.",
-                        "fixture": fixture,
-                        "fixture_result": fixture_result,
-                        "cleanup_response": cleanup_response,
-                        "cleanup_result": cleanup_result,
-                    }
-            return {
-                "ok": True,
-                "check": "unreal_disposable_operation_behavior_readback",
-                "callable_response": response,
-                "fixture": fixture,
-                "fixture_result": fixture_result,
-                "cleanup_result": cleanup_result,
-            }
+            return self._run_disposable_fixture(job, fixture, response, UnrealBridge)
         return {"ok": True, "check": "unreal_live_callable_readback", "response": response}
 
     def _replan(self, job: AcquisitionJob) -> dict[str, Any]:

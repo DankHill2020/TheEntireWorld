@@ -522,8 +522,7 @@ class MaintenanceService:
     def clear_research_provider(self) -> None:
         self._research_provider = None
 
-    def diagnose(self, incident_id: str) -> dict[str, Any]:
-        incident = self._incident(incident_id)
+    def _matching_recipes(self, incident: MaintenanceIncident) -> list[RepairRecipe]:
         candidates = [recipe for recipe in self.recipes if self._matches(incident, recipe)]
         candidates.sort(
             key=lambda item: (
@@ -533,6 +532,19 @@ class MaintenanceService:
             ),
             reverse=True,
         )
+        return candidates
+
+    @staticmethod
+    def _gap_recommendation(incident: MaintenanceIncident, local_plan_available: bool) -> str:
+        if local_plan_available:
+            return "request_approval_for_scoped_implementation"
+        if incident.source == "gap_evaluation" and not incident.context.get("code_completable"):
+            return "collect_external_evidence_or_dependency"
+        return "research_authoritative_sources"
+
+    def diagnose(self, incident_id: str) -> dict[str, Any]:
+        incident = self._incident(incident_id)
+        candidates = self._matching_recipes(incident)
         proven_recipe_available = any(
             item.confidence >= 0.75 and item.success_count > item.failure_count
             for item in candidates
@@ -558,14 +570,7 @@ class MaintenanceService:
                 "code_completable": bool(incident.context.get("code_completable")),
                 "local_plan_available": local_gap_plan_available,
                 "plan": gap_plan,
-                "recommended_next_step": (
-                    "request_approval_for_scoped_implementation"
-                    if local_gap_plan_available
-                    else "collect_external_evidence_or_dependency"
-                    if incident.source == "gap_evaluation"
-                    and not incident.context.get("code_completable")
-                    else "research_authoritative_sources"
-                ),
+                "recommended_next_step": self._gap_recommendation(incident, local_gap_plan_available),
             },
             "web_research": {
                 "recommended": not local_context_sufficient,
@@ -603,7 +608,7 @@ class MaintenanceService:
         if diagnosis["local_context_sufficient"]:
             receipt["status"] = "local_context_sufficient"
             return self._record_receipt(receipt)
-        if self.policy.web_research_requires_approval and not approved:
+        if self.policy.web_research_requires_approval and approved is not True:
             receipt["status"] = "awaiting_research_approval"
             return self._record_receipt(receipt)
         if self._research_provider is None:
@@ -671,7 +676,7 @@ class MaintenanceService:
         if not self.policy.github_candidates_enabled:
             receipt["status"] = "github_candidates_disabled"
             return self._record_receipt(receipt)
-        if self.policy.github_ingestion_requires_approval and not approved:
+        if self.policy.github_ingestion_requires_approval and approved is not True:
             receipt["status"] = "awaiting_github_staging_approval"
             return self._record_receipt(receipt)
         source_receipt = next(
@@ -1056,7 +1061,7 @@ class MaintenanceService:
             "executor_id": recipe.executor_id,
             "status": decision,
             "approval_mode": self.policy.approval_mode,
-            "approval_source": approval_source if approved else "policy",
+            "approval_source": approval_source if approved is True else "policy",
             "started_at": _utc_now(),
             "completed_at": "",
             "checkpoint_created": False,
@@ -1165,14 +1170,18 @@ class MaintenanceService:
         staging_root = (self.state_directory / "github-staging").resolve()
         staging_bytes = self._github_staging_usage(staging_root)
         with self._lock:
+            open_incidents = 0
+            open_gaps = 0
+            for incident in self.incidents:
+                if incident.status == "open":
+                    open_incidents += 1
+                    if incident.source == "gap_evaluation":
+                        open_gaps += 1
             return {
                 "schema": STORE_SCHEMA,
                 "approval_policy": self.policy.to_dict(),
-                "open_incidents": sum(item.status == "open" for item in self.incidents),
-                "open_capability_gaps": sum(
-                    item.status == "open" and item.source == "gap_evaluation"
-                    for item in self.incidents
-                ),
+                "open_incidents": open_incidents,
+                "open_capability_gaps": open_gaps,
                 "incident_count": len(self.incidents),
                 "recipe_count": len(self.recipes),
                 "proven_recipe_count": sum(self._recipe_proven(item) for item in self.recipes),
@@ -1189,7 +1198,7 @@ class MaintenanceService:
     def _authorization(self, recipe: RepairRecipe, incident: MaintenanceIncident, approved: bool) -> str:
         if self.policy.approval_mode == ApprovalMode.DIAGNOSE_ONLY.value:
             return "diagnose_only"
-        if approved:
+        if approved is True:
             return "authorized"
         if (
             self.policy.approval_mode == ApprovalMode.AUTO_SAFE_PROVEN.value

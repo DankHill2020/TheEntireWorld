@@ -6,7 +6,9 @@ Milestone A keeps this state in shadow mode: it can observe and score the curren
 request path without changing existing routing, prompt assembly, or execution.
 """
 
+import copy
 from dataclasses import asdict, dataclass, field
+from tech_connector.services.task_graph import TaskGraph, same_value
 from datetime import datetime, timezone
 from typing import Any, Iterable
 from uuid import uuid4
@@ -283,11 +285,80 @@ class AdaptiveExecutionState:
             goal_graph=_extract_goal_graph(data),
         )
 
-    def set_goal_graph(self, graph: Any) -> None:
-        self.goal_graph = _normalize_goal_graph(graph)
-        self.artifacts["goal_graph"] = list(self.goal_graph)
-        if self.current_goal_id and not any(self.goal_id(item, index) == self.current_goal_id for index, item in enumerate(self.goal_graph, start=1)):
+    def __post_init__(self):
+        # Restore one source of progress even for older artifact-only checkpoints.
+        if not self.goal_graph:
+            self.goal_graph = _extract_goal_graph(self.artifacts)
+        if self.goal_graph:
+            self.goal_graph = _normalize_goal_graph(self.goal_graph)
+            self.set_goal_graph(self.goal_graph)
+
+    def reconcile_route(self, decision, *, active_file=""):
+        """Allow provider changes, never transfer completion to a different target."""
+        before = self.artifacts.get("route_decision") or {}
+        current_file = str(active_file or decision.get("target_identifier") or "")
+        if self.active_file != current_file or self.host != str(decision.get("host") or ""):
+            return False
+
+        def scope(route):
+            context = route.get("execution_context") or route.get("prompt_execution_context") or {}
+            plan = context.get("planning_result") or {}
+            keys = ("target_identifier", "target_symbol", "mutation_scope", "requires_confirmation",
+                    "host_session_snapshot", "dcc_session_ports", "dcc_context_snapshots",
+                    "dcc_inspection_snapshots", "unreal_context_snapshot", "jira_task_snapshot")
+            return [{k: source[k] for k in keys if k in source} for source in (route, context, plan)]
+
+        if scope(before) != scope(decision):
+            return False
+        incoming = _extract_goal_graph(decision)
+        if self.goal_graph and not incoming:
+            return False
+        self.set_goal_graph(incoming)
+        return True
+
+    def _tasks(self):
+        return TaskGraph(self.goal_graph, identity="goal_id")
+
+    def _sync_progress(self):
+        self.artifacts.update(goal_graph=copy.deepcopy(self.goal_graph),
+                              goal_outputs=dict(self.goal_outputs),
+                              completed_goal_ids=list(self.completed_goal_ids),
+                              failed_goal_ids=list(self.failed_goal_ids))
+        self.artifacts.pop("current_goal", None)
+        if self.pending_evidence_escalation:
+            self.artifacts["pending_evidence_escalation"] = dict(self.pending_evidence_escalation)
+        else:
+            self.artifacts.pop("pending_evidence_escalation", None)
+
+    def _invalidate(self, keys):
+        self.completed_goal_ids = [k for k in self.completed_goal_ids if k not in keys]
+        self.failed_goal_ids = [k for k in self.failed_goal_ids if k not in keys]
+        for key in keys:
+            self.goal_outputs.pop(key, None)
+            self.goal_attempts.pop(key, None)
+        if self.current_goal_id in keys:
             self.current_goal_id = ""
+        if self.pending_evidence_escalation.get("goal_id") in keys:
+            self.pending_evidence_escalation = {}
+
+    def set_goal_graph(self, graph: Any) -> None:
+        previous = self._tasks()
+        replacement = _normalize_goal_graph(graph)
+        tasks = TaskGraph(replacement, identity="goal_id")
+        if tasks.errors:
+            raise ValueError(" ".join(tasks.errors))
+        keep = tasks.retained(previous, self.completed_goal_set(), self.goal_outputs)
+        changed = {key for key, row in previous.nodes.items() if not same_value(row, tasks.nodes.get(key))}
+        invalid = previous.downstream(changed | (self.completed_goal_set() - keep)
+                                      | {k for k, v in self.goal_outputs.items()
+                                         if k not in keep and v.get("validated") is True})
+        invalid.update((self.goal_outputs.keys() | self.goal_attempts.keys() | set(self.failed_goal_ids))
+                       - tasks.nodes.keys())
+        self._invalidate(invalid)
+        self.goal_graph = replacement
+        if self.current_goal_id not in tasks.nodes:
+            self.current_goal_id = ""
+        self._sync_progress()
 
     @staticmethod
     def goal_id(goal: dict[str, Any], index: int = 1) -> str:
@@ -297,26 +368,23 @@ class AdaptiveExecutionState:
         return {str(item) for item in self.completed_goal_ids if item}
 
     def next_executable_goal(self) -> dict[str, Any] | None:
-        completed = self.completed_goal_set()
-        for index, raw_goal in enumerate(self.goal_graph, start=1):
-            goal = dict(raw_goal or {})
-            goal_id = self.goal_id(goal, index)
-            if goal_id in completed:
-                continue
-            dependencies = [str(item) for item in goal.get("depends_on") or goal.get("dependencies") or [] if item]
-            if all(item in completed for item in dependencies):
-                goal.setdefault("goal_id", goal_id)
-                self.current_goal_id = goal_id
-                self.artifacts["current_goal"] = dict(goal)
-                return goal
-        self.current_goal_id = ""
-        self.artifacts.pop("current_goal", None)
-        return None
+        tasks = self._tasks()
+        ready = tasks.next_ready(self.completed_goal_set())
+        if ready:
+            self.current_goal_id = ready["goal_id"]
+            self.artifacts["current_goal"] = copy.deepcopy(ready)
+        else:
+            self.current_goal_id = ""
+            self.artifacts.pop("current_goal", None)
+            if tasks.errors:
+                self.pending_evidence_escalation = {"next_action": "repair_dependencies",
+                                                    "failures": tasks.errors}
+        return ready
 
     def current_goal(self) -> dict[str, Any] | None:
         if self.current_goal_id:
             for index, raw_goal in enumerate(self.goal_graph, start=1):
-                goal = dict(raw_goal or {})
+                goal = copy.deepcopy(raw_goal or {})
                 if self.goal_id(goal, index) == self.current_goal_id:
                     goal.setdefault("goal_id", self.current_goal_id)
                     return goal
@@ -324,14 +392,29 @@ class AdaptiveExecutionState:
 
     def dependency_outputs(self, goal: dict[str, Any] | None = None) -> dict[str, Any]:
         goal = dict(goal or self.current_goal() or {})
-        dependencies = [str(item) for item in goal.get("depends_on") or goal.get("dependencies") or [] if item]
-        return {key: self.goal_outputs[key] for key in dependencies if key in self.goal_outputs}
+        from tech_connector.services.task_graph import references
+        return {key: copy.deepcopy(self.goal_outputs[key]) for key in references(goal)
+                if key in self.completed_goal_ids and self.goal_outputs.get(key, {}).get("validated") is True}
+
+    def _ready_binding(self, goal):
+        key = str(goal.get("goal_id") or goal.get("task_id") or goal.get("id")
+                  or goal.get("step_id") or self.current_goal_id or "")
+        if not key:
+            raise ValueError("A goal needs an identity")
+        goal["goal_id"] = key
+        tasks = self._tasks()
+        if self.goal_graph:
+            if tasks.errors or not same_value(goal, tasks.nodes.get(key)):
+                raise ValueError("Result belongs to an unknown or superseded goal")
+            if not tasks.parents[key] <= self.completed_goal_set():
+                raise ValueError("Goal has unfinished dependencies")
+        return key, tasks
 
     def begin_goal_attempt(self, goal: dict[str, Any] | None = None) -> int:
         goal = dict(goal or self.current_goal() or {})
-        goal_id = str(goal.get("goal_id") or self.current_goal_id or "")
-        if not goal_id:
-            raise ValueError("Cannot begin a goal attempt without a goal id")
+        goal_id, _ = self._ready_binding(goal)
+        if goal_id in self.completed_goal_ids:
+            raise ValueError("Goal already completed. Reconcile the request before replaying it.")
         attempt = int(self.goal_attempts.get(goal_id, 0)) + 1
         self.goal_attempts[goal_id] = attempt
         self.current_goal_id = goal_id
@@ -346,16 +429,16 @@ class AdaptiveExecutionState:
         validation: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         goal = dict(goal or self.current_goal() or {})
-        goal_id = str(goal.get("goal_id") or self.current_goal_id or "")
-        if not goal_id:
-            raise ValueError("Cannot commit a goal result without a goal id")
+        goal_id, tasks = self._ready_binding(goal)
         from reasoning_runtime.reasoning.answer_sufficiency_service import validate_answer_sufficiency
-
         adequacy = validate_answer_sufficiency(self, result, goal=goal)
-        externally_valid = True if validated is None else bool(validated)
-        final_valid = externally_valid and adequacy.sufficient
         merged_validation = dict(validation or {})
+        externally_valid = (validated is None or validated is True) and not (
+            merged_validation.get("valid") is False or merged_validation.get("errors")
+            or merged_validation.get("failures"))
+        final_valid = externally_valid and adequacy.sufficient
         merged_validation["answer_sufficiency"] = adequacy.to_dict()
+        merged_validation["externally_valid"] = externally_valid
         record = {
             "goal_id": goal_id,
             "result": result,
@@ -363,7 +446,11 @@ class AdaptiveExecutionState:
             "validation": merged_validation,
             "attempt": int(self.goal_attempts.get(goal_id, 0)),
         }
-        self.goal_outputs[goal_id] = record
+        prior = self.goal_outputs.get(goal_id)
+        if prior and (not final_valid or not same_value(prior.get("result"), result)):
+            self._invalidate(tasks.downstream({goal_id}) - {goal_id})
+            self.completed_goal_ids = [k for k in self.completed_goal_ids if k != goal_id]
+        self.goal_outputs[goal_id] = copy.deepcopy(record)
         self.answer_validation_history.append(adequacy.to_dict())
         if final_valid:
             if goal_id not in self.completed_goal_ids:
@@ -377,19 +464,19 @@ class AdaptiveExecutionState:
                 "goal_id": goal_id,
                 "next_action": adequacy.next_action,
                 "execution_tier": adequacy.escalation_tier,
-                "failures": list(adequacy.failures),
+                "failures": list(merged_validation.get("errors") or merged_validation.get("failures")
+                                 or adequacy.failures),
                 "expected_target": adequacy.expected_target,
                 "expected_scope": adequacy.expected_scope,
             }
         self.current_goal_id = ""
-        self.artifacts["goal_outputs"] = dict(self.goal_outputs)
-        self.artifacts["completed_goal_ids"] = list(self.completed_goal_ids)
-        self.artifacts["failed_goal_ids"] = list(self.failed_goal_ids)
-        self.artifacts.pop("current_goal", None)
+        self._sync_progress()
         return record
 
     def goal_execution_complete(self) -> bool:
-        return bool(self.goal_graph) and len(self.completed_goal_set()) >= len(self.goal_graph)
+        tasks = self._tasks()
+        return bool(tasks.nodes) and not tasks.errors and tasks.nodes.keys() == tasks.retained(
+            tasks, self.completed_goal_set(), self.goal_outputs)
 
     def goal_retry_available(self, goal_id: str | None = None) -> bool:
         goal_id = str(goal_id or self.current_goal_id or "")
@@ -510,9 +597,9 @@ class AdaptiveExecutionState:
             diagnostics=[dict(item) for item in raw.get("diagnostics") or []],
             goal_graph=_normalize_goal_graph(raw.get("goal_graph") or (raw.get("artifacts") or {}).get("goal_graph") or []),
             current_goal_id=str(raw.get("current_goal_id") or ""),
-            completed_goal_ids=[str(item) for item in raw.get("completed_goal_ids") or []],
-            failed_goal_ids=[str(item) for item in raw.get("failed_goal_ids") or []],
-            goal_outputs=dict(raw.get("goal_outputs") or {}),
+            completed_goal_ids=list(raw.get("completed_goal_ids", (raw.get("artifacts") or {}).get("completed_goal_ids")) or []),
+            failed_goal_ids=list(raw.get("failed_goal_ids", (raw.get("artifacts") or {}).get("failed_goal_ids")) or []),
+            goal_outputs=copy.deepcopy(raw.get("goal_outputs", (raw.get("artifacts") or {}).get("goal_outputs")) or {}),
             goal_attempts={str(key): int(value) for key, value in dict(raw.get("goal_attempts") or {}).items()},
             answer_validation_history=[dict(item) for item in raw.get("answer_validation_history") or []],
             pending_evidence_escalation=dict(raw.get("pending_evidence_escalation") or {}),
@@ -534,8 +621,9 @@ def _normalize_goal_graph(graph: Any) -> list[dict[str, Any]]:
             item = {key: value for key, value in vars(item).items() if not key.startswith("_")}
         if not isinstance(item, dict):
             continue
-        goal = dict(item)
-        goal.setdefault("goal_id", str(goal.get("id") or goal.get("step_id") or f"goal_{index}"))
+        goal = copy.deepcopy(item)
+        goal["goal_id"] = str(goal.get("goal_id") or goal.get("task_id") or goal.get("id")
+                              or goal.get("step_id") or f"goal_{index}")
         normalized.append(goal)
     return normalized
 

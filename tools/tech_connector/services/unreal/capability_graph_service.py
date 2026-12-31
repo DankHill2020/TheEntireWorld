@@ -108,7 +108,7 @@ def _search_python_api_natural(
     limit: int,
 ) -> list[dict[str, Any]]:
     terms = _api_name_search_terms(query)
-    query_tokens = list(_tokens(query))
+    query_tokens = sorted(_tokens(query))
     corrected = store.suggest_python_api_terms(query_tokens)
     terms.extend(corrected)
     terms = list(dict.fromkeys(terms))
@@ -176,6 +176,14 @@ def _score_row(row: dict[str, Any], query: str, fields: tuple[str, ...]) -> int:
     hay_tokens = _tokens(haystack)
     score = len(query_tokens & _tokens(qualified)) * 20
     score += len(query_tokens & hay_tokens) * 5
+    # The editor can expose one operation both as a static library function
+    # and as a method on its first argument. Prefer the matching receiver
+    # when the user names its full type and some part of the operation.
+    if row.get("object_type") == "method":
+        owner_path, _, member = qualified.rpartition(".")
+        owner_tokens = _tokens(owner_path.rsplit(".", 1)[-1])
+        if owner_tokens and owner_tokens <= query_tokens and _tokens(member) & (query_tokens - owner_tokens):
+            score += 30
     compact_query = (query or "").lower().replace(" ", "_")
     compact_hay = haystack.lower().replace(" ", "_")
     if compact_query and compact_query in compact_hay:
@@ -333,14 +341,7 @@ def sync_unreal_capability_graph(project_root: str | None = None) -> dict[str, A
 
         for key, op in UNREAL_OPERATIONS.items():
             tags = sorted(set(["unreal", "operation", *key.replace(".", " ").split()]))
-            input_schema = {
-                "type": "object",
-                "required": list(op.required),
-                "properties": {
-                    **{name: {"required": True, "default": None} for name in op.required},
-                    **{name: {"required": False, "default": value} for name, value in op.optional.items()},
-                },
-            }
+            input_schema = inventory["operations"][key]["input_schema"]
             risk = "medium" if op.mutates_project else "read_only"
             store.upsert_capability(
                 project.id,
@@ -373,6 +374,7 @@ def sync_unreal_capability_graph(project_root: str | None = None) -> dict[str, A
                 docstring=op.description,
                 metadata={
                     "source": "unreal_operation_service",
+                    "input_schema": input_schema,
                     "operation_key": key,
                     "required": list(op.required),
                     "optional": op.optional,
@@ -719,8 +721,16 @@ def validate_unreal_graph_call(
     """Validate required inputs for an indexed Unreal operation/capability."""
     if sync:
         sync_unreal_capability_graph(project_root)
-    payload = dict(payload or {})
-    params = dict(payload.get("kwargs") or payload.get("params") or payload)
+    payload = {} if payload is None else payload
+    if not isinstance(payload, dict) or (name in UNREAL_OPERATIONS and (
+            payload.get("args") or ("kwargs" in payload and "params" in payload))):
+        return {"success": True, "valid": False, "name": name, "missing": [],
+                "errors": ["Provide one object of named arguments using params or kwargs."]}
+    params = payload.get("kwargs", payload.get("params", payload))
+    if not isinstance(params, dict):
+        return {"success": True, "valid": False, "name": name, "missing": [],
+                "errors": ["Unreal operation parameters must be an object."]}
+    params = dict(params)
     try:
         from tech_connector.services.unreal.unreal_operation_service import normalize_unreal_package_path
         for p_key in ("asset_path", "target_path", "blueprint_path"):
@@ -733,25 +743,6 @@ def validate_unreal_graph_call(
     if name in UNREAL_OPERATIONS:
         try:
             operation_payload = unreal_operation_payload(name, params)
-            op = UNREAL_OPERATIONS[name]
-            schema = {
-                "required": list(op.required),
-                "properties": {
-                    **{key: {"required": True, "type": "Any"} for key in op.required},
-                    **{key: {"required": False, "type": "Any", "default": value} for key, value in op.optional.items()},
-                },
-            }
-            missing, validation_errors = _validate_schema(schema, params)
-            if validation_errors:
-                return {
-                    "success": True,
-                    "valid": False,
-                    "kind": "operation",
-                    "name": name,
-                    "missing": missing,
-                    "errors": validation_errors,
-                    "payload": operation_payload,
-                }
             return {
                 "success": True,
                 "valid": True,

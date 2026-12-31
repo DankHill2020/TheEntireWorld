@@ -5,11 +5,11 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
 import random
 from typing import Any, Mapping
 
+from .asset_family_types import GAMEPLAY_SYSTEM_TYPES
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
@@ -20,15 +20,6 @@ from tech_connector.game_engine.runtime.gameplay_system_runtime_service import (
 
 GAMEPLAY_SYSTEM_SCHEMA = "tech_connector.gameplay_system.v1"
 GAMEPLAY_SYSTEM_RUNTIME_SCHEMA = "tech_connector.gameplay_system.runtime.v1"
-GAMEPLAY_SYSTEM_TYPES = frozenset({
-    "tc.behavior_tree", "tc.blackboard", "tc.state_tree", "tc.environment_query",
-    "tc.ai_perception_profile", "tc.gameplay_ability", "tc.gameplay_effect",
-    "tc.attribute_set", "tc.gameplay_tag_dictionary", "tc.dialogue", "tc.quest",
-    "tc.inventory_definition", "tc.item_definition", "tc.loot_table",
-    "tc.save_game_schema", "tc.difficulty_profile", "tc.camera_mode",
-    "tc.interaction_definition", "tc.damage_type", "tc.localization_data_table",
-    "tc.combat_damage_profile",
-})
 
 
 @dataclass(frozen=True)
@@ -60,14 +51,20 @@ class GameplaySystemAssetService:
             raise ValueError(f"{type_id} is not a gameplay system asset type.")
         values = default_asset_properties(resolved)
         values.update(deepcopy(dict(properties or {})))
+        if resolved in {'tc.inventory_definition','tc.item_definition'}:
+            errors = validate_gameplay_system_document(resolved, values)
+            if errors:
+                raise ValueError('; '.join(row['message'] for row in errors))
+        if resolved == "tc.inventory_definition":
+            self._check_initial_storage(values)
         receipt = self.operations.create_asset(resolved, name, folder=folder, properties=values)
         self.rebuild_dependencies(receipt.asset_id)
         return receipt
 
-    def properties(self, asset_id: str) -> dict[str, Any]:
+    def properties(self, asset_id: str, *, refresh: bool = False) -> dict[str, Any]:
         record = self._require(asset_id)
         revision = record.source_path.stat().st_mtime_ns
-        cached = self._property_cache.get(record.asset_id)
+        cached = None if refresh else self._property_cache.get(record.asset_id)
         if cached is not None and cached[0] == revision:
             return deepcopy(cached[1])
         payload = json.loads(record.source_path.read_text(encoding="utf-8"))
@@ -77,17 +74,34 @@ class GameplaySystemAssetService:
         return deepcopy(values)
 
     def update(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        self._record_cache.pop(str(asset_id), None)
+        self._property_cache.pop(str(asset_id), None)
         record = self._require(asset_id)
         properties = self.properties(asset_id)
         properties.update(deepcopy(dict(values or {})))
-        payload = {"schema": GAMEPLAY_SYSTEM_SCHEMA, "type_id": record.asset_type,
-                   "name": record.source_path.name.split(".", 1)[0], "properties": properties}
-        temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, record.source_path)
+        if record.asset_type in {'tc.inventory_definition','tc.item_definition'}:
+            errors = validate_gameplay_system_document(record.asset_type, properties)
+            if errors:
+                raise ValueError('; '.join(row['message'] for row in errors))
+        if record.asset_type == "tc.inventory_definition":
+            self._check_initial_storage(properties)
+        self.database.write_properties(record, properties)
         self._property_cache.pop(record.asset_id, None)
         self._register_dependencies(record, properties)
         return properties
+
+    def _check_initial_storage(self, values):
+        if "initial_storage" not in values:
+            return
+        def resolve(item_id):
+            record = self.database.asset(item_id)
+            if record is None or record.asset_type != "tc.item_definition":
+                return None
+            return record.asset_type, self.properties(record.asset_id)
+
+        # Exercise the same stack, instance state and item constraints as play
+        # before registration or replacement of a persisted inventory.
+        execute_gameplay_system("tc.inventory_definition", values, {}, resolve_asset=resolve)
 
     def assign_loadout_slot(
         self, asset_id: str, slot_id: str, content_asset_id: str, *, quantity: int = 1,

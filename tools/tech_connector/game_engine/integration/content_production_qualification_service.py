@@ -18,7 +18,7 @@ from tech_connector.game_engine.integration.playable_project_qualification_servi
 from tech_connector.game_engine.integration.qualification_artifact_retention_service import prune_stale_qualification_runs
 from tech_connector.game_engine.runtime import (
     ProceduralAnimationRuntime, VehicleControlInput, VehicleDynamicsRuntime,
-    VehicleRigSettings, WheelRigSettings, solve_two_bone_ik,
+    solve_two_bone_ik,
 )
 from tech_connector.game_engine.runtime.tc_simulation_service import create_cloth_grid
 
@@ -61,7 +61,10 @@ def qualify_content_production(
             "elapsed_seconds": round(time.perf_counter() - item_started, 6),
         })
 
-    clip = api.create_animation_clip("Run", duration_seconds=0.8, sample_rate=30.0)
+    animation_skeleton = api.create_asset("tc.skeleton", "AnimationSkeleton", properties={
+        "bones": [{"name": "root", "parent": ""}, {"name": "spine", "parent": "root"}],
+    })
+    clip = api.create_animation_clip("Run", skeleton_id=animation_skeleton.asset_id, duration_seconds=0.8, sample_rate=30.0)
     blend = api.create_blend_space("Locomotion", samples=[{"clip_asset_id": clip.asset_id, "position": [0.0, 0.0]}])
     mask = api.create_animation_mask("UpperBody", weights={"spine": 1.0, "pelvis": 0.0})
     controller = api.create_animation_controller("HeroController")
@@ -89,21 +92,19 @@ def qualify_content_production(
     root_motion = api.create_animation_production_asset("tc.root_motion_profile", "RunRootMotion", properties={
         "mode": "extract", "translation_axes": [True, False, True], "rotation_axes": [False, True, False],
     })
-    motion_schema = api.create_motion_matching_schema("LocomotionSchema", channels=(
+    motion_schema = api.create_motion_matching_schema("LocomotionSchema", skeleton_asset_id=animation_skeleton.asset_id, channels=(
         {"id": "trajectory", "type": "trajectory", "weight": 1.0},
         {"id": "velocity", "type": "velocity", "weight": 1.0},
     ))
     motion_database = api.create_animation_production_asset("tc.motion_matching_database", "LocomotionDatabase", properties={
         "schema_asset_id": motion_schema.asset_id, "clip_asset_ids": [clip.asset_id],
+        "skeleton_asset_id": animation_skeleton.asset_id,
         "features": ["trajectory", "velocity"],
         "pose_entries": [
             {"clip_asset_id": clip.asset_id, "time_seconds": 0.0, "features": [0.0, 0.0]},
             {"clip_asset_id": clip.asset_id, "time_seconds": 0.4, "features": [1.0, 1.0]},
         ],
         "state_tags": {"locomotion.run": [clip.asset_id]}, "sample_rate": 30.0,
-    })
-    animation_skeleton = api.create_asset("tc.skeleton", "AnimationSkeleton", properties={
-        "bones": [{"name": "root", "parent": ""}, {"name": "spine", "parent": "root"}],
     })
     base_take = api.create_animation_production_asset("tc.animation_take", "BaseTake", properties={
         "skeleton_asset_id": animation_skeleton.asset_id, "frame_range": [0, 30], "sample_rate": 30.0,
@@ -268,6 +269,45 @@ def qualify_content_production(
     qualify(retargeter, api.validate_rig_asset, api.cook_rig_asset,
             extra={"automatic_mapping": bool(api.auto_map_ik_retargeter(retargeter.asset_id))})
 
+    _qualify_portable_rigs(api, qualify)
+    _qualify_rendering_assets(api, qualify)
+    _qualify_simulation_assets(api, qualify)
+    _qualify_physics_products(api, qualify)
+    _qualify_canonical_geometry(api, qualify)
+    _qualify_imported_runtime_assets(api, qualify, workspace)
+    _qualify_source_dependencies(api, qualify, workspace)
+    _qualify_pipeline_assets(api, qualify)
+    _qualify_audio_assets(api, qualify)
+    _qualify_media_assets(api, qualify)
+    _qualify_character_simulation(api, qualify, target_skeleton, bones)
+    _qualify_runtime_graphs(api, qualify, workspace)
+    _qualify_gameplay_systems(api, qualify)
+    _qualify_ui_and_image_assets(api, qualify, source, rows)
+
+    interchange_checks = {
+        "animation_roundtrip": bool(animation_roundtrip.get("succeeded")) and len(animation_roundtrip.get("asset_ids") or ()) == 4,
+        "unreal_audio": bool(unreal_audio.get("succeeded")), "unity_audio": bool(unity_audio.get("succeeded")),
+        "unreal_data": len(unreal_data.get("asset_ids") or ()) == 2, "unity_data": len(unity_data.get("asset_ids") or ()) == 2,
+    }
+    elapsed = time.perf_counter() - started
+    qualified = sorted({row["type_id"] for row in rows})
+    passed = all(row["status"] == "passed" for row in rows) and all(interchange_checks.values()) and elapsed <= float(maximum_total_seconds)
+    receipt = {
+        "schema": CONTENT_PRODUCTION_QUALIFICATION_SCHEMA, "status": "passed" if passed else "blocked",
+        "verified_at": datetime.now(timezone.utc).isoformat(), "run_id": run_id,
+        "source_fingerprint": playable_project_source_fingerprint(source),
+        "maximum_total_seconds": float(maximum_total_seconds), "elapsed_seconds": round(elapsed, 6),
+        "assets": rows, "interchange_checks": interchange_checks,
+        "qualified_asset_types": qualified if passed else [],
+    }
+    report = output / "content_production_qualification.json"
+    temporary = report.with_suffix(".tmp")
+    temporary.write_text(json.dumps(receipt, indent=2, sort_keys=True, default=str), encoding="utf-8")
+    temporary.replace(report)
+    return receipt | {"report": str(report)}
+
+
+def _qualify_portable_rigs(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     # Portable rig content must execute outside its authoring DCC.  Cover
     # controls, constraints, deformation, correctives, FACS, body controls,
     # poses, and calibration with concrete runtime state changes.
@@ -344,6 +384,9 @@ def qualify_content_production(
         "target_pose": {"upperarm_l": {"translation": [0, 0, 0], "rotation": [0, 0, 0]}},
         "root_settings": {"scale": 2.0},
     })
+    deformed = api.execute_rig_asset(deformer_graph.asset_id, context={
+        "positions": [[0, 0, 0], [1, 0, 0]], "weights": {"smile": 1.0},
+    })
     rig_runtime_checks = {
         rig_definition.asset_id: api.execute_rig_asset(rig_definition.asset_id, context={
             "control_values": {"hand_open": 2.0},
@@ -358,9 +401,11 @@ def qualify_content_production(
         constraints.asset_id: api.execute_rig_asset(constraints.asset_id, context={"transforms": {
             "hand": {"translation": [2, 1, 0]}, "prop": {"translation": [0, 0, 0]},
         }})["transforms"]["prop"]["translation"] == [2.0, 1.0, 0.0],
-        deformer_graph.asset_id: api.execute_rig_asset(deformer_graph.asset_id, context={
-            "positions": [[0, 0, 0], [1, 0, 0]], "weights": {"smile": 1.0},
-        })["positions"][0][1] == 0.2,
+        deformer_graph.asset_id: (
+            deformed.get("status") == "succeeded" and not deformed.get("skipped_deformers")
+            and deformed.get("executed_deformers") == ["FaceBlend"]
+            and list(map(tuple, deformed["positions"])) == [(0., .2, 0.), (1., 0., 0.)]
+        ),
         corrective_shapes.asset_id: api.execute_rig_asset(corrective_shapes.asset_id, context={
             "pose_values": {"elbow_bend": 1.0},
         })["weights"]["elbow_shape"] == 1.0,
@@ -401,6 +446,8 @@ def qualify_content_production(
         qualify(rig_asset, api.validate_rig_asset, api.cook_rig_asset,
                 extra={"runtime_execution": rig_runtime_checks[rig_asset.asset_id]})
 
+
+def _qualify_rendering_assets(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     # Rendering products must do more than preserve property sheets: qualify
     # their portable graph, sampling, layout, lighting, pipeline, and bake
     # semantics through the same public API available to prompts and tools.
@@ -453,6 +500,8 @@ def qualify_content_production(
         qualify(rendering_asset, api.validate_rendering_asset, api.cook_rendering_asset,
                 extra={"runtime_execution": execution.get("status") == "succeeded" and execution.get("type_id") == api.database.asset(rendering_asset.asset_id).asset_type})
 
+
+def _qualify_simulation_assets(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     simulation_source = api.create_asset("tc.data", "QualificationSimulationSource")
     fx_graph = {"nodes": [{"id": "x", "type": "input", "name": "x", "default": 1.0}, {"id": "out", "type": "output", "value": "$x"}], "connections": []}
     fx_module = api.create_simulation_asset("tc.fx_module", "QualificationFXModule", properties={"graph": fx_graph})
@@ -464,7 +513,11 @@ def qualify_content_production(
         api.create_simulation_asset("tc.cloth_cache", "QualificationClothCache", properties={"cloth_asset_id": simulation_source.asset_id, "frame_range": [0, 30]}),
         api.create_simulation_asset("tc.groom_cache", "QualificationGroomCache", properties={"groom_asset_id": simulation_source.asset_id, "frame_range": [0, 30]}),
         api.create_simulation_asset("tc.rigid_body_simulation", "QualificationRigid", properties={"body_asset_ids": [simulation_source.asset_id], "solver": {"gravity": [0, -9.81, 0]}}),
-        api.create_simulation_asset("tc.soft_body_simulation", "QualificationSoft", properties={"mesh_asset_id": simulation_source.asset_id}),
+        api.create_simulation_asset("tc.soft_body_simulation", "QualificationSoft", properties={
+            "mesh_asset_id": simulation_source.asset_id, "solver": {"gravity": [0., 0., 0.]},
+            "constraints": [{"type": "pin", "vertex": 0},
+                            {"type": "distance", "first": 0, "second": 1, "rest_length": .5}],
+        }),
         api.create_simulation_asset("tc.rope_cable", "QualificationRope", properties={"points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]]}),
         api.create_simulation_asset("tc.fluid_simulation", "QualificationFluid", properties={"domain": {"resolution": [8, 8, 8]}, "sources": [{"rate": 2.0}]}),
         api.create_simulation_asset("tc.pyro_simulation", "QualificationPyro", properties={"domain": {"resolution": [8, 8, 8]}, "sources": [{"density": 1.0, "temperature": 800.0}]}),
@@ -485,14 +538,20 @@ def qualify_content_production(
         context = simulation_contexts.get(simulation_asset.asset_id, {})
         if type_id.endswith("_cache") or type_id == "tc.vertex_animation_texture": context = {"time": 0.5}
         elif type_id == "tc.rigid_body_simulation": context = {"delta_time": 0.1}
-        elif type_id == "tc.soft_body_simulation": context = {"positions": [[0, 1, 0]]}
+        elif type_id == "tc.soft_body_simulation": context = {"positions": [[0, 1, 0], [2, 1, 0]]}
         elif type_id == "tc.crowd_simulation": context = {"agents": [{"position": [0, 0, 0], "goal": [1, 0, 0]}]}
         elif type_id == "tc.destruction_fracture": context = {"damage": 2.0}
         elif type_id == "tc.flipbook": context = {"time": 0.5}
         execution = api.execute_simulation_asset(simulation_asset.asset_id, context=context)
+        verified = execution.get("status") == "succeeded" and execution.get("type_id") == type_id
+        if type_id == "tc.soft_body_simulation":
+            verified = (verified and execution.get("applied_constraints") == 2
+                        and execution.get("positions") == [[0., 1., 0.], [.5, 1., 0.]])
         qualify(simulation_asset, api.validate_simulation_asset, api.cook_simulation_asset,
-                extra={"runtime_execution": execution.get("status") == "succeeded" and execution.get("type_id") == type_id})
+                extra={"runtime_execution": verified})
 
+
+def _qualify_physics_products(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     physics_source = api.create_asset("tc.data", "QualificationPhysicsSource")
     collision_product = api.create_physics_product("tc.collision_profile", "QualificationCollisionProfile", properties={"default_response": "block", "channel_responses": {"Camera": "ignore"}})
     tire_product = api.create_physics_product("tc.vehicle_tire", "QualificationTire", properties={"radius": 35, "width": 20, "friction_curve": [[0, 1], [1, 0.5]]})
@@ -522,6 +581,8 @@ def qualify_content_production(
         qualify(physics_product, api.validate_physics_product, api.cook_physics_product,
                 extra={"runtime_execution": execution.get("status") == "succeeded" and execution.get("type_id") == type_id})
 
+
+def _qualify_canonical_geometry(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     canonical_mesh = api.create_canonical_geometry("tc.editable_mesh", "QualificationEditableMesh", properties={"topology": {"vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "faces": [[0, 1, 2]]}})
     canonical_geometry_assets = [canonical_mesh,
         api.create_canonical_geometry("tc.curve", "QualificationCurve", properties={"degree": 1, "control_points": [[0, 0, 0], [2, 0, 0]]}),
@@ -557,6 +618,10 @@ def qualify_content_production(
         qualify(geometry_asset, api.validate_canonical_geometry, api.cook_canonical_geometry,
                 extra={"runtime_execution": execution.get("status") == "succeeded" and execution.get("type_id") == type_id})
 
+
+def _qualify_imported_runtime_assets(
+    api: TCEditorAPI, qualify: Callable[..., None], workspace: Path,
+) -> None:
     static_mesh_source = workspace / "QualificationStaticMesh.obj"
     static_mesh_source.write_text(
         "\n".join((
@@ -621,6 +686,10 @@ def qualify_content_production(
         },
     )
 
+
+def _qualify_source_dependencies(
+    api: TCEditorAPI, qualify: Callable[..., None], workspace: Path,
+) -> None:
     source_specs = (
         ("tc.dcc_scene", "QualificationScene.ma", b"//Maya ASCII source\n"),
         ("tc.usd_stage", "QualificationStage.usda", b"#usda 1.0\ndef Xform \"Root\" {}\n"),
@@ -674,6 +743,8 @@ def qualify_content_production(
             extra={"dependency_closure": bool(api.database.dependencies(source_product.asset_id))},
         )
 
+
+def _qualify_pipeline_assets(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     pipeline_source = api.create_asset("tc.data", "QualificationPipelineSource")
     platform_product = api.create_pipeline_asset("tc.platform_profile", "QualificationPlatform", properties={"platform": "windows", "overrides": {"renderer": "d3d11"}})
     quality_product = api.create_pipeline_asset("tc.quality_profile", "QualificationQuality", properties={"quality_level": "high", "rendering": {"shadows": 3}})
@@ -699,6 +770,8 @@ def qualify_content_production(
         qualify(pipeline_asset, api.validate_pipeline_asset, api.cook_pipeline_asset,
                 extra={"runtime_execution": execution.get("status") == "succeeded" and execution.get("type_id") == type_id})
 
+
+def _qualify_audio_assets(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     audio_source = api.create_asset("tc.data", "QualificationAudioSource")
     audio_assets = [
         api.create_audio_production_asset("tc.audio_graph", "QualificationAudioGraph", properties={"output_node_id": "out", "nodes": [{"id": "gain", "kind": "gain", "gain_db": 6}, {"id": "out", "kind": "output", "inputs": ["gain"]}]}),
@@ -723,6 +796,8 @@ def qualify_content_production(
         qualify(audio_asset, api.validate_audio_production_asset, api.cook_audio_production_asset,
                 extra={"portable_runtime_execution": portable_runtime})
 
+
+def _qualify_media_assets(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     media_source_data = api.create_asset("tc.data", "QualificationMediaSource")
     media_assets = [
         api.create_media_production_asset("tc.media_source", "QualificationMedia", properties={"uri": "qualification.mp4", "source_kind": "file", "duration": 2, "frame_rate": [24, 1]}),
@@ -755,6 +830,11 @@ def qualify_content_production(
         qualify(media_asset, api.validate_media_production_asset, api.cook_media_production_asset,
                 extra={"portable_runtime_execution": portable_runtime})
 
+
+def _qualify_character_simulation(
+    api: TCEditorAPI, qualify: Callable[..., None],
+    target_skeleton: Any, bones: list[dict[str, Any]],
+) -> None:
     mesh = api.create_skeletal_mesh_asset("GarmentMesh", skeleton_id=target_skeleton.asset_id, bones=bones)
     skin = api.create_skin_binding("GarmentSkin", mesh_id=mesh.asset_id, skeleton_id=target_skeleton.asset_id,
                                    dcc_payload={"topology": {"vertex_count": 4, "face_count": 2, "fingerprint": "qualification"},
@@ -790,6 +870,8 @@ def qualify_content_production(
     constraint = api.create_physics_constraint("DoorHinge", first_body="Frame", second_body="Door", preset="door_hinge")
     qualify(constraint, api.validate_physics, api.cook_physics)
 
+
+def _qualify_runtime_graphs(api: TCEditorAPI, qualify: Callable[..., None], workspace: Path) -> None:
     # Direct-runtime asset families: compile the authored asset to stable IR and
     # execute the corresponding runtime backend, rather than treating a valid
     # property sheet as production evidence.
@@ -852,16 +934,29 @@ def qualify_content_production(
         {"name": "rear_r", "mount": [0.8, 0.0, -1.2], "axle": "rear"},
     ]
     vehicle = api.create_asset("tc.vehicle_rig", "SportsCar", properties={"mass": 1350.0, "engine_force": 8000.0, "wheels": wheels})
-    runtime = VehicleDynamicsRuntime(VehicleRigSettings(engine_force=8000.0, anti_roll_stiffness=5000.0))
-    wheel_settings = tuple(WheelRigSettings(row["name"], tuple(row["mount"]), steerable=bool(row.get("steerable")), axle=row["axle"]) for row in wheels)
+    # Exercise the same serialized asset and compiler that the editor will publish.
+    cooked_rig = json.loads(compiled(vehicle.asset_id).path.read_bytes())["executable"]["properties"]
+    runtime = VehicleDynamicsRuntime.from_definition(cooked_rig)
+
+    def validate_vehicle(asset_id):
+        return [{"severity": issue.severity, "message": issue.message}
+                for issue in api.assets.validate_asset(asset_id).issues]
+
     def flat_ground(origin, _direction, maximum_distance, _mask):
         if origin[1] < 0.0 or origin[1] > maximum_distance: return None
         return {"hit": True, "point": (origin[0], 0.0, origin[2]), "normal": (0.0, 1.0, 0.0),
                 "distance": origin[1], "collider": "ground"}
-    vehicle_frame = runtime.step(wheel_settings, (0.0, 0.55, 0.0), (0.0, 0.0, 4.0),
-                                 VehicleControlInput(throttle=1.0, steering=0.5), flat_ground, delta_time=1.0 / 60.0)
-    qualify(vehicle, lambda asset_id: [], compiled,
-            extra={"runtime_dynamics": vehicle_frame.grounded_wheels == 4 and sum(w.drive_force for w in vehicle_frame.wheels) > 0.0})
+    vehicle_frame = runtime.step_definition(
+        (0.0, 0.55, 0.0), (0.0, 0.0, 4.0), VehicleControlInput(throttle=1.0, steering=0.5),
+        flat_ground, delta_time=1.0 / 60.0,
+    )
+    qualify(vehicle, validate_vehicle, compiled, extra={
+        "loaded_wheels": {wheel.wheel_id: wheel.mount_world for wheel in vehicle_frame.wheels}
+        == {item["name"]: (item["mount"][0], 0.55, item["mount"][2]) for item in wheels},
+        "runtime_dynamics": vehicle_frame.grounded_wheels == 4
+        and sum(w.drive_force for w in vehicle_frame.wheels) > 0.0
+        and abs(vehicle_frame.total_torque[1]) > 0.01,
+    })
 
     behavior_program = {
         "schema": "tech_connector.engine_graph_program.v1", "program_id": "qualification_behavior",
@@ -894,6 +989,8 @@ def qualify_content_production(
     qualify(gameplay_graph, api.validate_behavior_graph, api.cook_behavior_graph,
             extra={"runtime_execution": gameplay_run["status"] == "complete" and gameplay_run["events_emitted"] == 1})
 
+
+def _qualify_gameplay_systems(api: TCEditorAPI, qualify: Callable[..., None]) -> None:
     # Qualify the gameplay families as one dependency-connected vertical slice.
     # This deliberately exercises runtime selection, state mutation, dependency
     # resolution, and combat presentation instead of promoting property-only
@@ -1156,6 +1253,11 @@ def qualify_content_production(
         "runtime_lookup": localization_run["status"] == "succeeded" and localization_run["text"] == "Hola",
     })
 
+
+def _qualify_ui_and_image_assets(
+    api: TCEditorAPI, qualify: Callable[..., None],
+    source: Path, rows: list[dict[str, Any]],
+) -> None:
     # Reusable UI and 2D content is qualified as a dependency-connected runtime
     # chain so atlas, tile, cursor, localization, font, accessibility, and input
     # products cannot pass on serialization alone.
@@ -1300,28 +1402,6 @@ def qualify_content_production(
         "ophanim_schema": api.properties(image_project.asset_id).get("schema") == "tech_connector_image_project_v1",
         "flattened_png": flattened.startswith(b"\x89PNG\r\n\x1a\n"),
     })
-
-    interchange_checks = {
-        "animation_roundtrip": bool(animation_roundtrip.get("succeeded")) and len(animation_roundtrip.get("asset_ids") or ()) == 4,
-        "unreal_audio": bool(unreal_audio.get("succeeded")), "unity_audio": bool(unity_audio.get("succeeded")),
-        "unreal_data": len(unreal_data.get("asset_ids") or ()) == 2, "unity_data": len(unity_data.get("asset_ids") or ()) == 2,
-    }
-    elapsed = time.perf_counter() - started
-    qualified = sorted({row["type_id"] for row in rows})
-    passed = all(row["status"] == "passed" for row in rows) and all(interchange_checks.values()) and elapsed <= float(maximum_total_seconds)
-    receipt = {
-        "schema": CONTENT_PRODUCTION_QUALIFICATION_SCHEMA, "status": "passed" if passed else "blocked",
-        "verified_at": datetime.now(timezone.utc).isoformat(), "run_id": run_id,
-        "source_fingerprint": playable_project_source_fingerprint(source),
-        "maximum_total_seconds": float(maximum_total_seconds), "elapsed_seconds": round(elapsed, 6),
-        "assets": rows, "interchange_checks": interchange_checks,
-        "qualified_asset_types": qualified if passed else [],
-    }
-    report = output / "content_production_qualification.json"
-    temporary = report.with_suffix(".tmp")
-    temporary.write_text(json.dumps(receipt, indent=2, sort_keys=True, default=str), encoding="utf-8")
-    temporary.replace(report)
-    return receipt | {"report": str(report)}
 
 
 def validate_content_production_qualification(

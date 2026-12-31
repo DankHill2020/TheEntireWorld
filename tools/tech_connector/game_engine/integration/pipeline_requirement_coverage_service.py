@@ -194,6 +194,7 @@ def verify_pipeline_requirement_ledger(
         },
         model_query=query_bounded_pipeline_alignment,
         primary_tier="bounded_pipeline_critic",
+        require_clause_evidence=True,
     )
     # The small semantic critic sometimes invents acceptance criteria (for
     # example, animation tracks for a mesh-only export). A missing item can

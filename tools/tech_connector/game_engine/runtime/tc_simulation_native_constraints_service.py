@@ -10,6 +10,9 @@ from typing import Any
 import numpy as np
 
 
+_JACOBI_BATCH_SIZE = 128
+
+
 @dataclass
 class NativeConstraintBuffers:
     """Persistent compiled constraint topology and mutable XPBD state."""
@@ -92,6 +95,15 @@ class NativeConstraintBuffers:
         self.area_enabled = np.asarray([item.enabled for item in world.area_constraints], dtype=np.bool_)
         self.area_lambda = np.asarray([item.lagrange for item in world.area_constraints], dtype=np.float64)
 
+    @property
+    def relaxation_bound(self) -> int:
+        """One colour can touch a vertex once, bounding the Jacobi correction divisor."""
+        return max(
+            1,
+            len(self.distance_colors) if self.distance_first.size <= _JACOBI_BATCH_SIZE else 1,
+            len(self.area_colors) if self.area_indices.shape[0] <= _JACOBI_BATCH_SIZE else 1,
+        )
+
     def begin_substep(self, world: Any) -> None:
         self.distance_lambda.fill(0.0)
         self.area_lambda.fill(0.0)
@@ -115,12 +127,12 @@ class NativeConstraintBuffers:
 
 
 def solve_native_constraints(buffers: Any, constraints: NativeConstraintBuffers, world: Any, dt: float) -> None:
-    if constraints.distance_first.size <= 128:
+    if constraints.distance_first.size <= _JACOBI_BATCH_SIZE:
         _solve_distance_batched(buffers, constraints, dt)
     else:
         _solve_distance(buffers, constraints, dt)
     _solve_attachments(buffers, world, dt)
-    if constraints.area_indices.shape[0] <= 128:
+    if constraints.area_indices.shape[0] <= _JACOBI_BATCH_SIZE:
         _solve_area_batched(buffers, constraints, dt)
     else:
         _solve_area(buffers, constraints, dt)
@@ -294,6 +306,16 @@ def _solve_distance(buffers: Any, constraints: NativeConstraintBuffers, dt: floa
         position[selected_second] += correction * second_weight[:, None]
 
 
+def _shared_vertex_weights(indices: np.ndarray) -> np.ndarray:
+    """Bound simultaneous corrections at each shared vertex in a Jacobi solve.
+
+    Each constraint gets the same relaxation at both ends, preserving opposite
+    impulses. Counting only active rows keeps disconnected pieces independent.
+    """
+    counts = np.bincount(indices.ravel())
+    return 1.0 / counts[indices].max(axis=1)
+
+
 def _solve_distance_batched(buffers: Any, constraints: NativeConstraintBuffers, dt: float) -> None:
     """Solve a small topology in one deterministic Jacobi batch.
 
@@ -360,6 +382,7 @@ def _solve_distance_batched(buffers: Any, constraints: NativeConstraintBuffers, 
         -(selected_length - constraints.distance_rest[selected])
         - alpha * constraints.distance_lambda[selected]
     ) / denominator[solvable]
+    delta_lambda *= _shared_vertex_weights(np.column_stack((selected_first, selected_second)))
     constraints.distance_lambda[selected] += delta_lambda
     correction = normal * delta_lambda[:, None]
     accumulated = np.zeros((buffers.count, 3), dtype=np.float64)
@@ -454,6 +477,7 @@ def _solve_area_batched(buffers: Any, constraints: NativeConstraintBuffers, dt: 
         -(area[selected] - constraints.area_rest[selected])
         - alpha[solvable] * constraints.area_lambda[selected]
     ) / (denominator[solvable] + alpha[solvable])
+    delta_lambda *= _shared_vertex_weights(selected_indices)
     constraints.area_lambda[selected] += delta_lambda
     accumulated = np.zeros((buffers.count, 3), dtype=np.float64)
     for vertex in range(3):

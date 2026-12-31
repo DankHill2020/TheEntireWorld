@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import threading
@@ -17,6 +19,29 @@ from .asset_metadata_service import ASSET_METADATA_SCHEMA, ensure_asset_metadata
 
 SCHEMA_VERSION = 1
 _HASH_CHUNK_SIZE = 1024 * 1024
+
+
+class _RegistrationLog(dict):
+    """Keep exclusively published sources separate from registered asset IDs."""
+
+    def __init__(self):
+        super().__init__()
+        self.created_sources = {}
+        self.versions = {}
+
+    @staticmethod
+    def file_versions(path):
+        from tech_connector.services.state_inspection import _file_identity
+
+        return _file_identity(path), _file_identity(path.with_name(path.name + ".tcmeta"))
+
+    def matches_files(self, key):
+        return self.versions.get(key) == self.file_versions(Path(self[key]["source_path"]))
+
+    def include(self, registrations):
+        self.update(registrations)
+        self.created_sources.update(registrations.created_sources)
+        self.versions.update(registrations.versions)
 
 
 class _AutoClosingConnection(sqlite3.Connection):
@@ -68,8 +93,111 @@ def stable_asset_id(asset_type: str, source_path: str | Path) -> str:
     return f"tc.asset.{digest}"
 
 
+def _assets_for_prompt(connection, prompt: str, size: int, named_only: bool):
+    """Rank exact names and IDs, then their ready dependencies, in one transaction."""
+    folded = prompt.casefold()
+
+    def mentioned(name):
+        return name and name.casefold() in folded and re.search(
+            r"(?<!\w)" + re.escape(name) + r"(?!\w)", prompt, re.IGNORECASE
+        )
+
+    ids = []
+    by_id, by_name = [], []
+    for key, source in connection.execute(
+        "SELECT asset_id,source_path FROM assets WHERE status='ready' ORDER BY asset_id"
+    ):
+        ids.append(key)
+        if mentioned(key):
+            by_id.append(key)
+            continue
+        filename = source.replace("\\", "/").rsplit("/", 1)[-1]
+        stem = filename.rsplit(".", 1)[0]
+        if mentioned(stem) or mentioned(stem.split(".", 1)[0]):
+            by_name.append(key)
+    selected = dict.fromkeys((by_id + by_name)[:size])
+    if selected and len(selected) < size:
+        placeholders = ",".join("?" for _ in selected)
+        edges = connection.execute(
+            "SELECT DISTINCT d.dependency_id FROM dependencies d "
+            "JOIN assets a ON a.asset_id=d.dependency_id AND a.status='ready' "
+            f"WHERE d.asset_id IN ({placeholders}) ORDER BY d.dependency_id",
+            tuple(selected),
+        )
+        for (target,) in edges:
+            selected[target] = None
+            if len(selected) == size:
+                break
+    if not named_only and len(selected) < size:
+        for key in ids:
+            selected[key] = None
+            if len(selected) == size:
+                break
+    return ids, list(selected)
+
+
 class AssetDatabase:
     """Owns canonical source identities and every artifact derived from them."""
+
+    @staticmethod
+    def read_context_batch(database_path, *, cursor=0, batch_size=128):
+        """Read bounded live inventory using one read-only consistent snapshot."""
+        return AssetDatabase._read_snapshot(database_path, cursor, batch_size)
+
+    @staticmethod
+    def read_prompt_context(database_path, prompt: str, *, named_only=False, batch_size=128):
+        """Find requested assets across the whole catalog before bounding model input."""
+        return AssetDatabase._read_snapshot(database_path, 0, batch_size, prompt, named_only)
+
+    @staticmethod
+    @contextmanager
+    def read_only_snapshot(database_path: str | Path, *, cache_root: str | Path | None = None) -> Iterator[_AssetSnapshot]:
+        """Inspect existing asset records without opening an editor or creating a registry."""
+        path = Path(database_path).resolve()
+        if not path.is_file():
+            raise FileNotFoundError("Select an indexed native-engine project first")
+        connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
+            yield _AssetSnapshot(path, connection, Path(cache_root).expanduser().resolve() if cache_root is not None else None)
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _read_snapshot(database_path, cursor, batch_size, prompt=None, named_only=False):
+        start, size = max(0, int(cursor)), max(1, min(256, int(batch_size)))
+        with AssetDatabase.read_only_snapshot(database_path) as snapshot:
+            connection = snapshot._connection
+            path = snapshot.database_path
+            if prompt is None:
+                ids = [row[0] for row in connection.execute(
+                    "SELECT asset_id FROM assets WHERE status='ready' ORDER BY asset_id"
+                )]
+                selected = ids[start:start + size]
+            else:
+                ids, selected = _assets_for_prompt(connection, prompt, size, named_only)
+            placeholders = ",".join("?" for _ in selected)
+            rows = connection.execute(f"SELECT * FROM assets WHERE asset_id IN ({placeholders}) ORDER BY asset_id", selected).fetchall() if selected else []
+            dependencies = {}
+            if selected:
+                for owner, target, kind in connection.execute(
+                        f"SELECT asset_id,dependency_id,kind FROM dependencies WHERE asset_id IN ({placeholders}) ORDER BY asset_id,dependency_id", selected):
+                    dependencies.setdefault(owner, []).append({"target": target, "relation": kind})
+            if prompt is not None:
+                order = {key: index for index, key in enumerate(selected)}
+                rows.sort(key=lambda row: order[row["asset_id"]])
+            records = [{"key": row["asset_id"], "native_name": row["asset_id"], "name": Path(row["source_path"]).stem, "kind": row["asset_type"],
+                "properties": {"source_path": row["source_path"], "revision": row["revision"]},
+                "dependencies": dependencies.get(row["asset_id"], [])[:64],
+                "fingerprint": hashlib.sha256(json.dumps([row["content_hash"], row["revision"], dependencies.get(row["asset_id"], [])]).encode()).hexdigest()}
+                for row in rows]
+            return {"ok": True, "host": "tech_connector", "identity": {"project": str(path.parent.parent), "database_identity": path.stat().st_ino},
+                "cursor": start, "next_cursor": start + len(records), "complete": start + len(records) >= len(ids),
+                "catalog_revision": hashlib.sha256(json.dumps(ids).encode()).hexdigest(), "records": records,
+                "coverage": "Canonical native-engine asset revisions and first 64 registered dependencies per asset; external edits require asset-index refresh.",
+                "read_only": True, "authorizes_edits": False}
 
     def __init__(self, database_path: str | Path, cache_root: str | Path | None = None) -> None:
         self.database_path = Path(database_path).expanduser().resolve()
@@ -81,8 +209,62 @@ class AssetDatabase:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.cache_root.mkdir(parents=True, exist_ok=True)
         self._write_lock = threading.RLock()
+        self._capture = threading.local()
         self._configure_database()
         self._initialize_schema()
+
+    @contextmanager
+    def recovery_batch(self) -> Iterator[AssetDatabase]:
+        """Read, compare and restore through the usual API under one SQLite write lock."""
+        tracked = getattr(self._capture, "assets", None)
+        with self._transaction() as connection:
+            batch = _RecoveryBatch(self, connection)
+            if tracked is None:
+                yield batch
+                return
+            with batch.track_registrations() as changes:
+                yield batch
+        # Share only committed registrations with the calling undo journal.
+        for key, row in changes.items():
+            if tracked.get(key, {}).get("created"):
+                row["created"] = True
+            tracked[key] = row
+            tracked.versions[key] = changes.versions[key]
+        tracked.created_sources.update(changes.created_sources)
+
+    @contextmanager
+    def track_registrations(self) -> Iterator[dict[str, dict[str, Any]]]:
+        """Record identities actually registered on this thread by this database instance."""
+        previous = getattr(self._capture, "assets", None)
+        self._capture.assets = _RegistrationLog()
+        try:
+            yield self._capture.assets
+        finally:
+            self._capture.assets = previous
+
+    def write_properties(
+        self, record: AssetRecord, properties: dict[str, Any], *, schema: str | None = None,
+    ) -> None:
+        """Change only the properties of the registered version of an authored asset.
+
+        The caller remains responsible for registering the resulting dependencies.
+        A moved asset, newer registration or unindexed disk edit must be inspected
+        before it can be safely changed.
+        """
+        from tech_connector.services.project_edit.publication import write_reviewed_file
+
+        source = record.source_path
+        before = source.read_bytes()
+        if hashlib.sha256(before).hexdigest() != record.content_hash or self.asset(record.asset_id) != record:
+            raise ValueError("The saved asset changed. Refresh the document before editing.")
+        document = json.loads(before)
+        if document.get("type_id") != record.asset_type or not isinstance(document.get("properties"), dict):
+            raise ValueError("The saved asset is not the expected editable document.")
+        if schema is not None:
+            document["schema"] = schema
+        document["properties"] = properties
+        content = json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        write_reviewed_file(source, before, content.encode("utf-8"))
 
     def register_asset(
         self,
@@ -96,7 +278,6 @@ class AssetDatabase:
         source = Path(source_path).expanduser().resolve()
         if not source.is_file():
             raise FileNotFoundError(source)
-        canonical = _canonical_path(source)
         existing_path_record = self.asset_for_path(source)
         preferred_id = str(asset_id or (existing_path_record.asset_id if existing_path_record else ""))
         try:
@@ -111,6 +292,12 @@ class AssetDatabase:
                 "type_id": str(asset_type),
             }
             sidecar_persisted = False
+        return self._record_asset(source, asset_type, identity, sidecar_persisted, asset_id,
+                                  metadata, dependencies)
+
+    def _record_asset(self, source, asset_type, identity, sidecar_persisted, asset_id, metadata, dependencies):
+        """Index an established identity without writing or repairing its sidecar."""
+        canonical = _canonical_path(source)
         resolved_id = str(identity["asset_id"])
         existing_identity_record = self.asset(resolved_id)
         if (
@@ -128,6 +315,7 @@ class AssetDatabase:
         record_metadata.setdefault("identity_schema", identity.get("schema"))
         record_metadata.setdefault("metadata_sidecar", source.name + ".tcmeta" if sidecar_persisted else "")
         metadata_json = _json(record_metadata)
+        tracked = getattr(self._capture, "assets", None)
         with self._transaction() as connection:
             existing = connection.execute(
                 "SELECT content_hash, revision FROM assets WHERE asset_id = ?", (resolved_id,)
@@ -150,6 +338,17 @@ class AssetDatabase:
                 connection, "registered" if existing is None else "reindexed", resolved_id,
                 {"hash": content_hash, "revision": revision},
             )
+            if tracked is not None:
+                sidecar = source.with_name(source.name + ".tcmeta")
+                tracked.versions[resolved_id] = tracked.file_versions(source)
+                tracked[resolved_id] = {
+                    "created": existing is None or tracked.get(resolved_id, {}).get("created", False),
+                    "content_hash": content_hash, "source_path": canonical, "revision": revision,
+                    "asset_type": str(asset_type), "metadata_hash": _metadata_hash(record_metadata),
+                    "sidecar_hash": _file_hash(sidecar) if sidecar.is_file() else None,
+                    "dependencies": [list(edge) for edge in _AssetSnapshot(
+                        self.database_path, connection).dependency_edges(resolved_id)],
+                }
         if dependencies:
             self.set_dependencies(resolved_id, dependencies)
         record = self.asset(resolved_id)
@@ -178,6 +377,11 @@ class AssetDatabase:
                     "SELECT * FROM assets WHERE status = ? ORDER BY asset_id", (str(status),)
                 ).fetchall()
         return [_asset_record(row) for row in rows]
+
+    def asset_ids(self) -> tuple[str, ...]:
+        """Read identities without decoding every asset's metadata and paths."""
+        with self._connect() as connection:
+            return tuple(row[0] for row in connection.execute('SELECT asset_id FROM assets ORDER BY asset_id'))
 
     def set_dependencies(self, asset_id: str, dependencies: Iterable[str | tuple[str, str]]) -> None:
         owner = str(asset_id)
@@ -208,6 +412,9 @@ class AssetDatabase:
             if owner in self._dependency_closure(connection, [dependency for dependency, _kind in normalized]):
                 raise ValueError(f"Asset dependency cycle detected at {owner}.")
             self._append_event(connection, "dependencies_changed", owner, {"dependencies": normalized})
+            tracked = getattr(self._capture, "assets", None)
+            if tracked is not None and owner in tracked:
+                tracked[owner]["dependencies"] = [list(edge) for edge in sorted(normalized)]
 
     def dependencies(self, asset_id: str) -> tuple[str, ...]:
         with self._connect() as connection:
@@ -534,11 +741,36 @@ class AssetDatabase:
             connection.execute("PRAGMA synchronous = NORMAL")
             connection.execute("PRAGMA busy_timeout = 30000")
 
+    def pending_asset_sets(self) -> list[tuple[str, str]]:
+        """Durable file reservations whose registration transaction has not committed."""
+        with self._connect() as connection:
+            return list(connection.execute(
+                "SELECT publication,intent FROM pending_asset_sets ORDER BY publication"
+            ))
+
+    def pending_imports(self, destination: Path | None = None) -> list[tuple[str, str]]:
+        """Return only durable, unfinished file exchanges. Read-only snapshots never recover."""
+        with self._connect() as connection:
+            if destination is not None:
+                rows = connection.execute(
+                    "SELECT destination,intent FROM pending_imports WHERE destination=?",
+                    (_canonical_path(destination),),
+                )
+            else:
+                rows = connection.execute("SELECT destination,intent FROM pending_imports ORDER BY destination")
+            return [(row[0], row[1]) for row in rows]
+
     def _initialize_schema(self) -> None:
         with self._transaction() as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS schema_info(version INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS pending_asset_sets(
+                    publication TEXT PRIMARY KEY, intent TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pending_imports(
+                    destination TEXT PRIMARY KEY, intent TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS assets(
                     asset_id TEXT PRIMARY KEY, source_path TEXT NOT NULL UNIQUE, asset_type TEXT NOT NULL,
                     content_hash TEXT NOT NULL, size INTEGER NOT NULL, modified_ns INTEGER NOT NULL,
@@ -562,6 +794,10 @@ class AssetDatabase:
                 );
                 """
             )
+            self.import_recovery_pending = connection.execute("SELECT 1 FROM pending_imports LIMIT 1").fetchone() is not None
+            self.creation_recovery_pending = connection.execute(
+                "SELECT 1 FROM pending_asset_sets LIMIT 1"
+            ).fetchone() is not None
             row = connection.execute("SELECT version FROM schema_info LIMIT 1").fetchone()
             if row is None:
                 connection.execute("INSERT INTO schema_info(version) VALUES(?)", (SCHEMA_VERSION,))
@@ -589,6 +825,114 @@ class AssetDatabase:
         return int(cursor.lastrowid)
 
 
+@dataclass(frozen=True)
+class _AssetSnapshot:
+    """A view of one SQLite transaction. No asset or sidecar write methods are exposed."""
+
+    database_path: Path
+    _connection: sqlite3.Connection
+    _cache_root: Path | None = None
+
+    @property
+    def cache_root(self) -> Path:
+        return self._cache_root or self.database_path.parent / "derived_data"
+
+    def _connect(self):
+        return nullcontext(self._connection)
+
+    def has_pending_import(self, destination):
+        if not self._connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_imports'"
+        ).fetchone():
+            return False
+        return self._connection.execute(
+            "SELECT 1 FROM pending_imports WHERE destination=?", (_canonical_path(destination),)
+        ).fetchone() is not None
+
+    def publication_revision(self, marker: str) -> str | None:
+        """Read the committed file identities without upgrading an older registry."""
+        if not self._connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviewed_publications'"
+        ).fetchone():
+            return None
+        row = self._connection.execute(
+            "SELECT revision FROM reviewed_publications WHERE marker=?", (marker,)
+        ).fetchone()
+        return row[0] if row else None
+
+    pending_asset_sets = AssetDatabase.pending_asset_sets
+    pending_imports = AssetDatabase.pending_imports
+    asset = AssetDatabase.asset
+    asset_for_path = AssetDatabase.asset_for_path
+    asset_ids = AssetDatabase.asset_ids
+    asset_events = AssetDatabase.asset_events
+    _dependency_closure = staticmethod(AssetDatabase._dependency_closure)
+    dependency_closure = AssetDatabase.dependency_closure
+    affected_assets = AssetDatabase.affected_assets
+    referencer_edges = AssetDatabase.referencer_edges
+    list_assets = AssetDatabase.list_assets
+    dependencies = AssetDatabase.dependencies
+    derived = AssetDatabase.derived
+    derived_artifacts = AssetDatabase.derived_artifacts
+    referencers = AssetDatabase.referencers
+    dependency_edges = AssetDatabase.dependency_edges
+
+
+class _RecoveryBatch(AssetDatabase):
+    """Use one transaction for restores, including all dependency and metadata checks."""
+
+    def __init__(self, database: AssetDatabase, connection: sqlite3.Connection) -> None:
+        self.database_path = database.database_path
+        self.cache_root = database.cache_root
+        self._connection = connection
+        self._capture = threading.local()
+
+    def _connect(self):
+        return nullcontext(self._connection)
+
+    def _transaction(self):
+        return nullcontext(self._connection)
+
+    publication_revision = _AssetSnapshot.publication_revision
+
+    def reserve_asset_set(self, marker, intent):
+        if self._connection.execute(
+            "INSERT OR IGNORE INTO pending_asset_sets(publication,intent) VALUES(?,?)",
+            (marker, intent),
+        ).rowcount != 1:
+            raise OSError("This publication already has an unfinished reservation.")
+
+    def finish_asset_set(self, marker, intent):
+        return self._connection.execute(
+            "DELETE FROM pending_asset_sets WHERE publication=? AND intent=?", (marker, intent)
+        ).rowcount == 1
+
+    def reserve_import(self, destination, intent):
+        # This short transaction must commit before any filesystem move.
+        cursor = self._connection.execute(
+            "INSERT OR IGNORE INTO pending_imports(destination,intent) VALUES(?,?)",
+            (_canonical_path(destination), intent),
+        )
+        if cursor.rowcount != 1:
+            raise OSError(f"An unfinished import already owns {destination}.")
+
+    def finish_import(self, canonical, intent):
+        # A crash rolls this deletion back together with the asset registration.
+        return self._connection.execute(
+            "DELETE FROM pending_imports WHERE destination=? AND intent=?", (canonical, intent)
+        ).rowcount == 1
+
+    def record_publication(self, marker: str, revision: str) -> None:
+        """Commit the independently measured file identities with the registrations."""
+        self._connection.execute(
+            "CREATE TABLE IF NOT EXISTS reviewed_publications("
+            "marker TEXT PRIMARY KEY, revision TEXT NOT NULL)"
+        )
+        self._connection.execute(
+            "INSERT INTO reviewed_publications(marker,revision) VALUES(?,?)", (marker, revision)
+        )
+
+
 class _DatabaseTransaction:
     def __init__(self, owner: AssetDatabase) -> None:
         self.owner = owner
@@ -596,9 +940,17 @@ class _DatabaseTransaction:
 
     def __enter__(self) -> sqlite3.Connection:
         self.owner._write_lock.acquire()
-        self.connection = self.owner._connect()
-        self.connection.execute("BEGIN IMMEDIATE")
-        return self.connection
+        try:
+            self.connection = self.owner._connect()
+            self.connection.execute("BEGIN IMMEDIATE")
+            return self.connection
+        except BaseException:
+            try:
+                if self.connection is not None:
+                    self.connection.close()
+            finally:
+                self.owner._write_lock.release()
+            raise
 
     def __exit__(self, exception_type: Any, exception: Any, traceback: Any) -> None:
         assert self.connection is not None
@@ -665,6 +1017,10 @@ def _file_hash(path: Path) -> str:
         while chunk := stream.read(_HASH_CHUNK_SIZE):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _metadata_hash(metadata: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(metadata, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _json(value: Any) -> str:

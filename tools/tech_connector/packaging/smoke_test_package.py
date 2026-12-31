@@ -92,7 +92,7 @@ def verify_core_imports(package_root: Path) -> None:
         "assert root == loaded or root in loaded.parents, (root, loaded)"
     )
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", probe],
+        [sys.executable, "-I", "-B", "-c", probe],
         cwd=root,
         capture_output=True,
         text=True,

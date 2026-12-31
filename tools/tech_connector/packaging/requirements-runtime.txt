@@ -2,6 +2,7 @@ PySide6>=6.10.1,<6.12
 fastmcp==3.4.7
 beartype==0.22.9
 pywinpty>=3,<4; platform_system == "Windows"
+pywin32>=310; platform_system == "Windows"
 imageio>=2.37,<3
 imageio-ffmpeg>=0.6,<1
 requests>=2.32,<3
@@ -10,6 +11,7 @@ cryptography>=50,<51
 numpy>=2.3,<3
 Pillow>=13,<14
 PyYAML>=6,<7
+jsonschema>=4.23,<5
 onnx>=1.19,<2
 onnxruntime>=1.19.2,<1.20; python_version < "3.10"
 onnxruntime>=1.23,<2; python_version >= "3.10"

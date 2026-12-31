@@ -72,7 +72,9 @@ _CAPABILITY_ROWS = (
     ("definition.import", "Import Character Definition", "definition", ("definition",), (), "metadata"),
     ("definition.export", "Export Character Definition", "definition", (), ("path",), "metadata"),
     ("rig.build_full", "Build Full Control Rig", "build", ("definition",), ("modules", "options"), "bake"),
-    ("rig.place_joints", "Place Character Joints", "build", (), ("mesh", "definition", "positions", "solver", "preview", "replace_existing"), "skeleton"),
+    ("rig.place_joints", "Place Character Joints", "build", (),
+     ("mesh", "definition", "positions", "solver", "preview", "replace_existing",
+      "selected_slots", "locked_slots", "orient_to_child", "landmark_points"), "skeleton"),
     ("rig.set_t_pose", "Set T-Pose", "build", ("definition",), ("pose_matrices", "ground", "options"), "skeleton"),
     ("rig.build_module", "Build Rig Module", "build", ("module", "definition"), ("options",), "bake"),
     ("rig.remove_module", "Remove Rig Module", "build", ("module",), (), "bake"),
@@ -97,7 +99,7 @@ _CAPABILITY_ROWS = (
     ("rig.set_space", "Set Active Space", "constraints", ("space_switch", "space"), (), "bake"),
     ("rig.create_constraint", "Create Constraint", "constraints", ("type", "drivers", "driven"), ("axes", "offset"), "bake"),
     ("rig.create_mesh_attachment", "Constrain To Mesh", "constraints", ("driven", "mesh"), ("uv", "normal"), "bake"),
-    ("rig.create_pose_reader", "Create Pose Reader", "deformation", ("driver",), ("axis", "range"), "bake"),
+    ("rig.create_pose_reader", "Create Pose Reader", "deformation", ("driver",), ("axis", "range", "rotation_mode"), "bake"),
     ("skin.surface_spatial_smooth_brush", "Surface Spatial Smooth Brush", "deformation", (),
      ("radius", "strength", "iterations", "max_influences", "normal_angle", "max_neighbors"), "metadata"),
     ("rig.create_face_module", "Create Facial Rig Module", "facial", ("module", "definition"), ("options",), "bake"),
@@ -347,10 +349,7 @@ def validate_character_definition(
     unknown_slots = sorted(set(item.slots) - known_slots)
     missing_required = [slot for slot in REQUIRED_BODY_SLOTS if not item.slots.get(slot)]
     joint_rows = [dict(row) for row in joints if isinstance(row, dict)]
-    known_nodes = {
-        str(row.get("id") or row.get("native_id") or row.get("name") or "")
-        for row in joint_rows
-    }
+    known_nodes = {_joint_id(row) for row in joint_rows}
     missing_nodes = sorted({node for node in item.slots.values() if known_nodes and node not in known_nodes})
     slots_by_node: dict[str, list[str]] = {}
     for slot, node in item.slots.items():
@@ -382,9 +381,15 @@ def auto_map_character(
 ) -> CharacterDefinition:
     """Infer semantic slots from names, sides, and hierarchy without a DCC API."""
     rows = [dict(row) for row in joints if isinstance(row, dict)]
+    if source_root:
+        parents = _joint_parents(rows)
+        if source_root not in parents:
+            raise ValueError(f"Unknown Reference joint: {source_root}")
+        rows = [row for row in rows if _joint_id(row) == source_root
+                or _is_ancestor(source_root, _joint_id(row), parents)]
     candidates: dict[str, list[tuple[int, str]]] = {slot: [] for slot in ALL_CHARACTER_SLOTS}
     for row in rows:
-        node_id = str(row.get("id") or row.get("native_id") or row.get("name") or "")
+        node_id = _joint_id(row)
         if not node_id:
             continue
         normalized = _normalized_joint_name(str(row.get("name") or node_id))
@@ -395,7 +400,12 @@ def auto_map_character(
                 candidates[slot].append((score, node_id))
     slots: dict[str, str] = {}
     used: set[str] = set()
+    if source_root:
+        slots["Reference"] = source_root
+        used.add(source_root)
     for slot in ALL_CHARACTER_SLOTS:
+        if slot in slots:
+            continue
         for _score, node_id in sorted(candidates[slot], key=lambda value: (-value[0], value[1].lower())):
             if node_id not in used:
                 slots[slot] = node_id
@@ -403,7 +413,7 @@ def auto_map_character(
                 break
     reference_pose = {}
     for row in rows:
-        node_id = str(row.get("id") or row.get("native_id") or row.get("name") or "")
+        node_id = _joint_id(row)
         matrix = row.get("world_matrix") or row.get("local_matrix")
         if node_id in used and isinstance(matrix, (list, tuple)) and len(matrix) == 16:
             reference_pose[node_id] = [float(value) for value in matrix]
@@ -415,6 +425,123 @@ def auto_map_character(
         source_root=str(source_root or ""),
         metadata={"mapping_method": "name_and_topology", "joint_count": len(rows)},
     )
+
+
+FOOT_LOCK_SLOTS = (
+    "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot",
+)
+_FOOT_NAMES = {
+    "UpLeg": ("thigh", "upleg", "upperleg"),
+    "Leg": ("knee", "leg", "calf", "lowerleg", "shin"),
+    "Foot": ("ankle", "foot"),
+}
+_FOOT_ROLE = {
+    alias: side + part
+    for side in ("Left", "Right")
+    for part, names in _FOOT_NAMES.items()
+    for name in names
+    for label in (side.lower(), side[0].lower())
+    for alias in (label + name, name + label)
+}
+
+
+def _foot_joints(rig_graph: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    rows = rig_graph.get("joints") or ()
+    return {
+        str(row.get("id") or row.get("native_id")): row
+        for row in (rows.values() if isinstance(rows, dict) else rows)
+        if isinstance(row, dict) and (row.get("id") or row.get("native_id"))
+    }
+
+
+def suggest_foot_lock_slots(
+    rig_graph: dict[str, Any], assignments: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Fill only unambiguous holes. Never replace a saved or manually chosen joint."""
+    joints = _foot_joints(rig_graph)
+    metadata = rig_graph.get("metadata") or {}
+    if assignments is None:
+        assignments = metadata.get("foot_lock_slots")
+    if assignments is None:
+        # A DCC marker can predate import namespacing. Only inherit identities
+        # still present in this rig. Never bind by a stale path's leaf alone.
+        marker = metadata.get("rig_mapping_identity")
+        definition = marker.get("definition") if isinstance(marker, dict) else None
+        saved = definition.get("slots") if isinstance(definition, dict) else None
+        assignments = {}
+        if isinstance(saved, dict):
+            assignments = {slot: joint for slot, joint in saved.items()
+                           if isinstance(joint, str) and joint in joints}
+    if not isinstance(assignments, dict):
+        raise ValueError("Expected leg role assignments keyed by slot.")
+    slots = {slot: str(assignments.get(slot) or "") for slot in FOOT_LOCK_SLOTS}
+    parents = _joint_parents(joints.values())
+    roles = {}
+    for joint, row in joints.items():
+        leaf = _normalized_joint_name(row.get("name") or joint).replace(" ", "")
+        # A rig prefix must not cause helper, twist or IK controls to match.
+        leaf = re.sub(r"^(?:tc|mixamorig|bip[0-9]*)", "", leaf)
+        roles[joint] = _FOOT_ROLE.get(leaf)
+    # Work from the ankle up. Parent constraints disambiguate duplicated
+    # names without choosing an arbitrary first entry in the scene.
+    choices = {}
+    for start in (0, 3):
+        chain = FOOT_LOCK_SLOTS[start:start + 3]
+        by_pelvis = {}
+        for ankle in joints:
+            knee = parents[ankle]
+            thigh = parents.get(knee)
+            pelvis = parents.get(thigh)
+            if not pelvis or pelvis not in joints:
+                continue
+            keys = (thigh, knee, ankle)
+            if len(set((*keys, pelvis))) != 4:
+                continue
+            if any(slots[slot] and slots[slot] != key for slot, key in zip(chain, keys)):
+                continue
+            # A selected ankle establishes its two direct parents. Without
+            # an ankle selection, require a matching name for each free slot.
+            if not slots[chain[2]] and any(not slots[slot] and roles[key] != slot
+                                           for slot, key in zip(chain, keys)):
+                continue
+            by_pelvis.setdefault(pelvis, []).append(keys)
+        choices[chain] = by_pelvis
+    left, right = choices.values()
+    common = left.keys() & right.keys()
+    for chain, by_pelvis in choices.items():
+        options = [row for root, rows in by_pelvis.items() if not common or root in common for row in rows]
+        if len(options) == 1:
+            for slot, key in zip(chain, options[0]):
+                if not slots[slot] and key not in slots.values():
+                    slots[slot] = key
+    return slots
+
+
+def foot_lock_joint_ids(rig_graph: dict[str, Any], assignments: dict[str, str]) -> tuple[str, ...]:
+    """Validate the exact two chains accepted by the native two-bone solver."""
+    if not isinstance(assignments, dict):
+        raise ValueError("Expected six foot lock assignments.")
+    joints = _foot_joints(rig_graph)
+    ids = []
+    for slot in FOOT_LOCK_SLOTS:
+        joint = assignments.get(slot)
+        if not joint:
+            raise ValueError(f"Choose a joint for {slot}.")
+        if not isinstance(joint, str) or joint not in joints:
+            raise ValueError(f"The joint assigned to {slot} is no longer in this skeleton.")
+        if joint in ids:
+            raise ValueError(f"{slot} and {FOOT_LOCK_SLOTS[ids.index(joint)]} need different joints.")
+        ids.append(joint)
+    # Match the loader's canonical parent field. Import-only aliases are
+    # useful for a suggestion, but cannot establish a native connection.
+    parents = {key: str(joints[key].get("parent_id") or "") for key in ids}
+    for child in (1, 2, 4, 5):
+        if parents[ids[child]] != ids[child - 1]:
+            raise ValueError(f"{FOOT_LOCK_SLOTS[child]} must be a direct child of {FOOT_LOCK_SLOTS[child - 1]}.")
+    pelvis = parents[ids[0]]
+    if pelvis not in joints or pelvis in ids or pelvis != parents[ids[3]]:
+        raise ValueError("Both upper legs must share one parent on the same skeleton.")
+    return tuple(ids)
 
 
 def mirror_character_slots(definition: CharacterDefinition, source_side: str = "left") -> CharacterDefinition:
@@ -459,12 +586,17 @@ class RiggingWorkspaceController:
         return self.adapter.execute(capability, payload)
 
 
+def _joint_id(row: dict[str, Any]) -> str:
+    return str(row.get("id") or row.get("native_id") or row.get("name") or "")
+
+
+def _joint_parents(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
+    return {_joint_id(row): str(row.get("parent_id") or row.get("parent_native_id") or row.get("parent") or "")
+            for row in rows}
+
+
 def _validate_required_hierarchy(slots: dict[str, str], joints: list[dict[str, Any]]) -> list[str]:
-    parent_by_id = {
-        str(row.get("id") or row.get("native_id") or row.get("name") or ""):
-        str(row.get("parent_id") or row.get("parent_native_id") or row.get("parent") or "")
-        for row in joints
-    }
+    parent_by_id = _joint_parents(joints)
     if not parent_by_id:
         return []
     relationships = (
@@ -528,6 +660,20 @@ def _slot_name_score(slot: str, name: str, depth: int) -> int:
         "Eye": ("eye",), "Brow": ("brow",), "Jaw": ("jaw",),
     }
     compact = name.replace(" ", "")
+    # Direction alone is not a facial feature. In particular upper and
+    # lower lips must never supply the upper and lower eyelid slots.
+    if body.startswith("EyeLid"):
+        region = body[len("EyeLid"):].lower()
+        if "lid" not in compact or region not in compact:
+            return 0
+    if body == "Eye" and ("lid" in compact or "brow" in compact or "lash" in compact):
+        return 0
+    if "Lip" in body and "lip" not in compact:
+        return 0
+    if "Teeth" in body and "teeth" not in compact:
+        return 0
+    if body == "NoseRoot" and "nose" not in compact:
+        return 0
     # A side and matching digit are not enough to identify fingers.  Without
     # this guard, dense facial rigs can map ``l_undereye_1`` as Thumb1 and
     # ``l_inner_eyelid`` as an in-hand metacarpal.
@@ -586,6 +732,7 @@ def _mirror_node_name(value: str) -> str:
 
 
 __all__ = [
+    "FOOT_LOCK_SLOTS", "suggest_foot_lock_slots", "foot_lock_joint_ids",
     "ALL_CHARACTER_SLOTS", "CHARACTER_DEFINITION_SCHEMA", "CharacterDefinition",
     "CharacterDefinitionValidation", "FACE_SLOTS", "FINGER_SLOTS", "OPTIONAL_BODY_SLOTS",
     "REQUIRED_BODY_SLOTS", "RIGGING_CAPABILITIES", "RIGGING_WORKSPACE_SCHEMA",

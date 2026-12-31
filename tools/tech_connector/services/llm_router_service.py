@@ -13,6 +13,7 @@ import urllib.request
 import uuid
 from typing import Any, Optional
 
+from .authenticated_provider_service import record_cloud_usage as _record_cloud_usage
 from reasoning_runtime.models import (
     ModelProviderLockError as LLMCloudProviderError,
     ModelProviderRoute as LLMProviderRoute,
@@ -129,6 +130,16 @@ def _provider_from_model(model: str) -> tuple[str, str]:
     return "", value
 
 
+def _explicit_local_route(model: str) -> LLMProviderRoute:
+    """Keep the local transport explicit even if a cloud default was saved."""
+    if model.startswith("llamacpp:"):
+        alias = model.split(":", 1)[1].strip()
+        if not alias or len(alias) > 180 or any(c.isspace() for c in alias):
+            raise ValueError("Provide a local llama.cpp server alias")
+        return LLMProviderRoute("llamacpp", alias)
+    return LLMProviderRoute("ollama", model)
+
+
 def resolve_llm_provider_route(
     requested_model: str,
     settings: Optional[dict[str, Any]] = None,
@@ -141,6 +152,8 @@ def resolve_llm_provider_route(
     settings = settings or {}
     from tech_connector.services.ollama_service import resolve_ollama_model_name
 
+    if (requested_model or "").startswith("llamacpp:"):
+        return _explicit_local_route(requested_model)
     requested_provider, requested_name = _provider_from_model(requested_model or "")
     raw_local_model = str(
         requested_name if requested_provider == "ollama" else
@@ -194,6 +207,7 @@ def resolve_llm_provider_route(
 
     if (
         target_provider == "openai"
+        and not requested_name
         and bool(settings.get("auto_select_openai_model_by_depth", True))
         and (
             not target_name
@@ -233,31 +247,37 @@ def resolve_llm_provider_route(
     configured_providers = [
         name for name, credential in credentials.items() if credential
     ]
-    if len(configured_providers) == 1:
+    # A sole key for an unrelated cloud does not authorize forwarding a
+    # request explicitly addressed to another provider.
+    if not requested_provider and len(configured_providers) == 1:
         provider = configured_providers[0]
         return LLMProviderRoute(
             provider,
             _CLOUD_DEFAULT_MODELS[provider],
             credentials[provider],
             True,
+            "api_key",
         )
 
-    # Warning for missing credentials if a cloud model was requested
     if target_provider:
-        import tech_connector.services.authenticated_provider_service as auth_svc
-
-        acc_provider = (
-            "google" if target_provider == "gemini" else target_provider
+        optional_manager = (
+            settings.get("model_source_mode") == "cloud_locked"
+            and requested_model == settings.get("project_edit_manager_model")
         )
-        if not auth_svc.account_provider_is_connected(
-            acc_provider
-        ) and not credentials.get(target_provider):
-            print(
-                f"\n[WARNING] Cloud model '{requested_model}' was requested, but '{target_provider}' "
-                f"is not connected via account login or optional API key. Falling back to local Ollama.\n",
-                file=sys.stderr,
-                flush=True,
+        if requested_provider and not optional_manager and (
+            settings.get("model_source_mode") != "auto_with_local_fallback"
+        ):
+            raise LLMCloudProviderError(
+                f"Cannot use {target_provider}:{target_name}. "
+                "Check account access or configure a key for this provider."
             )
+        print(
+            f"[WARNING] Cloud model '{requested_model or target_name}' was requested, "
+            f"but '{target_provider}' is not connected via account login or optional API key. "
+            "Using the configured local fallback.",
+            file=sys.stderr,
+            flush=True,
+        )
 
     return LLMProviderRoute("ollama", resolve_ollama_model_name(fallback_local_model))
 
@@ -307,20 +327,29 @@ def generate_llm_response(
     """
 
     from tech_connector.services.settings_service import load_settings
+    from tech_connector.services.prompt.planning_budget import seconds_left
+    remaining_budget = seconds_left()
+    if remaining_budget is not None:
+        if remaining_budget < 1:
+            raise TimeoutError("Planning deadline reached. No further model calls were dispatched.")
+        timeout = min(timeout, remaining_budget)
+        if queue_deadline_seconds is not None:
+            queue_deadline_seconds = min(queue_deadline_seconds, remaining_budget)
     settings = load_settings()
     active_route = current_model_provider_route()
-    route = (
-        provider_route
-        if provider_route is not None
-        else active_route
-        if active_route is not None and active_route.cloud_active
-        else LLMProviderRoute("ollama", model)
-        if active_route is not None
-        else resolve_llm_provider_route(model, settings)
-    )
+    if provider_route is not None:
+        route = provider_route
+    elif active_route is None:
+        route = resolve_llm_provider_route(model, settings)
+    elif active_route.cloud_active:
+        route = active_route
+    else:
+        route = _explicit_local_route(model)
+
     if not _queue_bypass:
         from tech_connector.services.llm_request_queue_service import (
             global_llm_request_queue,
+            LLMQueueDeadlineExceeded,
             llm_queue_lane_options,
         )
 
@@ -341,8 +370,12 @@ def generate_llm_response(
         )
         lane_options = llm_queue_lane_options(settings, route.provider)
 
+        queue_wait = None
         def execute_queued_request() -> str:
+            nonlocal queue_wait
             queue_wait = max(0.0, time.monotonic() - queued_at)
+            if remaining_budget is not None and total_deadline - queue_wait < 1:
+                raise TimeoutError("Planning deadline reached while waiting for the model.")
             remaining = max(1, int(total_deadline - queue_wait))
             effective_wall = (
                 min(float(max_wall_seconds), float(remaining))
@@ -381,6 +414,7 @@ def generate_llm_response(
                 if worker_metrics:
                     transferred_metrics.update(worker_metrics)
 
+        outcome = "failed"
         try:
             result = global_llm_request_queue().submit(
                 execute_queued_request,
@@ -394,7 +428,11 @@ def generate_llm_response(
                 supersede_key=queue_supersede_key,
                 cancel_event=queue_cancel_event,
             )
+            outcome = "completed"
             return result
+        except (TimeoutError, LLMQueueDeadlineExceeded):
+            outcome = "timeout"
+            raise
         except LLMCloudProviderError as exc:
             # ContextVar state is copied into queue workers. Replay the provider
             # poison in the submitting context so swallowed stage failures still
@@ -402,6 +440,11 @@ def generate_llm_response(
             mark_model_provider_failed(str(exc))
             raise
         finally:
+            if not route.cloud_active:
+                from tech_connector.services.local_model_performance_service import observe_planning_call
+                observe_planning_call(elapsed=time.monotonic()-queued_at, queue_wait=queue_wait,
+                                      metrics=transferred_metrics, category=queue_category,
+                                      failed=outcome != "completed", timeout=outcome == "timeout")
             if transferred_metrics:
                 _INFERENCE_METRICS_BY_THREAD[submitting_thread_id] = dict(
                     transferred_metrics
@@ -422,13 +465,9 @@ def generate_llm_response(
     started = time.monotonic()
     if not route.cloud_active:
         try:
-            value = _query_ollama(
-                route.model,
-                prompt,
-                system,
-                response_format,
-                options,
-                timeout,
+            value = _generate_local_response(
+                route, prompt, system, response_format, options, timeout,
+                settings=settings,
                 no_progress_seconds=no_progress_seconds,
                 max_wall_seconds=max_wall_seconds,
             )
@@ -441,65 +480,38 @@ def generate_llm_response(
         finally:
             call_event["elapsed_seconds"] = round(time.monotonic() - started, 3)
 
-    effective_options = dict(options or {})
-    if route.provider == "openai":
-        from tech_connector.services.code_prompt_profile_service import (
-            normalize_code_prompt_profile,
-            openai_execution_options,
-        )
-
-        profile = normalize_code_prompt_profile(settings=settings)
-        defaults = openai_execution_options(profile)
-        defaults["reasoning_context"] = str(
-            settings.get("openai_reasoning_context")
-            or defaults.get("reasoning_context")
-            or "all_turns"
-        )
-        defaults["store"] = bool(settings.get("openai_store_responses", True))
-        defaults.update(effective_options)
-        effective_options = defaults
-
+    effective_options = _cloud_request_options(route, settings, options)
     try:
-        if route.transport == "account":
-            from tech_connector.services.authenticated_provider_service import (
-                query_account_provider,
-            )
+        import threading
+        from .authenticated_provider_service import collect_cloud_usage
 
-            account_provider = "google" if route.provider == "gemini" else route.provider
-            value = query_account_provider(
-                account_provider,
-                route.model,
-                prompt,
-                system,
-                response_format,
-                timeout,
-                reasoning_effort=(
-                    effective_options.get("reasoning_effort")
-                    if account_provider == "openai" else None
-                ),
-            )
-        elif route.provider == "openai":
-            value = _query_openai(
-                route.model,
-                route.api_key,
-                prompt,
-                system,
-                response_format,
-                effective_options,
-                timeout,
-            )
-        elif route.provider == "anthropic":
-            value = _query_anthropic(route.model, route.api_key, prompt, system, response_format, options, timeout)
-        elif route.provider == "gemini":
-            value = _query_gemini(route.model, route.api_key, prompt, system, response_format, options, timeout)
-        elif route.provider == "x":
-            value = _query_xai(route.model, route.api_key, prompt, system, response_format, options, timeout)
-        else:
-            raise ValueError(f"Unsupported cloud provider: {route.provider}")
+        # Account and API adapters report the same counters. Keep the actual
+        # result even if decoding it fails and the planner needs to revise.
+        owner = threading.get_ident()
+        _INFERENCE_METRICS_BY_THREAD.pop(owner, None)
+        with collect_cloud_usage() as usage:
+            try:
+                value = _generate_cloud_response(
+                    route, prompt, system, response_format, options, timeout,
+                    effective_options=effective_options,
+                )
+            finally:
+                call_event.update(usage)
+                _INFERENCE_METRICS_BY_THREAD[owner] = {
+                    "provider": route.provider, "model": route.model,
+                    "wall_elapsed_ms": round((time.monotonic() - started) * 1000, 2),
+                    **usage,
+                }
         call_event["status"] = "completed"
         call_event["response_characters"] = len(value)
         return value
     except Exception as e:
+        from .local_decoder_service import LocalReplyError
+        if isinstance(e, LocalReplyError):
+            # A malformed proposal is repair feedback. It says nothing
+            # about account health and cannot authorize a model switch.
+            call_event.update(status="invalid_response", error_type=type(e).__name__)
+            raise
         call_event["status"] = "failed"
         call_event["error_type"] = type(e).__name__
         if allow_cloud_fallback:
@@ -549,6 +561,131 @@ def generate_llm_response(
         call_event["elapsed_seconds"] = round(time.monotonic() - started, 3)
 
 
+def _generate_local_response(
+    route: LLMProviderRoute,
+    prompt: str,
+    system: str | None,
+    response_format: dict | str | None,
+    options: dict[str, Any] | None,
+    timeout: float,
+    *,
+    settings: dict[str, Any],
+    no_progress_seconds: int | None,
+    max_wall_seconds: float | None,
+) -> str:
+    if route.provider == "llamacpp":
+        import threading
+        from tech_connector.services.llama_cpp_service import complete
+        value, metrics = complete(
+            route.model, prompt, system, response_format, options,
+            min(timeout, max_wall_seconds) if max_wall_seconds is not None else timeout,
+        )
+        _INFERENCE_METRICS_BY_THREAD[threading.get_ident()] = metrics
+    else:
+        value = _query_ollama(
+            route.model,
+            prompt,
+            system,
+            response_format,
+            options,
+            timeout,
+            placement_settings=settings,
+            no_progress_seconds=no_progress_seconds,
+            max_wall_seconds=max_wall_seconds,
+        )
+    return value
+
+
+def _cloud_request_options(
+    route: LLMProviderRoute,
+    settings: dict[str, Any],
+    options: dict[str, Any] | None,
+) -> dict[str, Any]:
+    effective_options = dict(options or {})
+    if route.provider == "openai":
+        from tech_connector.services.code_prompt_profile_service import (
+            normalize_code_prompt_profile,
+            openai_execution_options,
+        )
+
+        profile = normalize_code_prompt_profile(settings=settings)
+        defaults = openai_execution_options(profile)
+        defaults["reasoning_context"] = str(
+            settings.get("openai_reasoning_context")
+            or defaults.get("reasoning_context")
+            or "all_turns"
+        )
+        defaults["store"] = bool(settings.get("openai_store_responses", True))
+        defaults.update(effective_options)
+        effective_options = defaults
+    return effective_options
+
+
+def _generate_cloud_response(
+    route: LLMProviderRoute,
+    prompt: str,
+    system: str | None,
+    response_format: dict | str | None,
+    options: dict[str, Any] | None,
+    timeout: float,
+    *,
+    effective_options: dict[str, Any],
+) -> str:
+    # Keep a single object at the root of Responses schemas. A development
+    # turn may have a union of an edit, an evidence request and a tool call.
+    # Scope this envelope to the transport, never to the controller's parser.
+    wrapped = (route.transport != "account" and route.provider in {"openai", "x"}
+               and isinstance(response_format, dict) and "anyOf" in response_format
+               and "type" not in response_format)
+    if wrapped:
+        body = dict(response_format)
+        definitions = {key: body.pop(key) for key in ("$defs", "definitions") if key in body}
+        response_format = {"type": "object", "properties": {"response": body},
+                           "required": ["response"], "additionalProperties": False, **definitions}
+        system = (system or "") + '\nWrap the requested JSON in a single object with key "response".'
+    if route.transport == "account":
+        from tech_connector.services.authenticated_provider_service import (
+            query_account_provider,
+        )
+
+        account_provider = "google" if route.provider == "gemini" else route.provider
+        value = query_account_provider(
+            account_provider,
+            route.model,
+            prompt,
+            system,
+            response_format,
+            timeout,
+            reasoning_effort=(
+                effective_options.get("reasoning_effort")
+                if account_provider == "openai" else None
+            ),
+        )
+    elif route.provider == "openai":
+        value = _query_openai(
+            route.model,
+            route.api_key,
+            prompt,
+            system,
+            response_format,
+            effective_options,
+            timeout,
+        )
+    elif route.provider == "anthropic":
+        value = _query_anthropic(route.model, route.api_key, prompt, system, response_format, options, timeout)
+    elif route.provider == "gemini":
+        value = _query_gemini(route.model, route.api_key, prompt, system, response_format, options, timeout)
+    elif route.provider == "x":
+        value = _query_xai(route.model, route.api_key, prompt, system, response_format, options, timeout)
+    else:
+        raise ValueError(f"Unsupported cloud provider: {route.provider}")
+    from .local_decoder_service import validate_structured_reply
+    validate_structured_reply(value, response_format, provider=route.provider)
+    if wrapped:
+        return json.dumps(json.loads(value)["response"], ensure_ascii=False, allow_nan=False)
+    return value
+
+
 def query_structured_llm_until_complete(
     model: str,
     system_prompt: str,
@@ -564,14 +701,14 @@ def query_structured_llm_until_complete(
     max_wall_seconds: Optional[float] = None,
     provider_route: Optional[LLMProviderRoute] = None,
 ) -> str:
-    """Run structured generation on one frozen cloud route or local Ollama."""
+    """Run structured generation through the selected cloud or local route."""
     active_route = current_model_provider_route()
     route = (
         provider_route
-        if provider_route is not None and provider_route.cloud_active
+        if provider_route is not None and (provider_route.cloud_active or provider_route.provider == "llamacpp")
         else active_route
         if active_route is not None and active_route.cloud_active
-        else LLMProviderRoute("ollama", model)
+        else _explicit_local_route(model)
         if active_route is not None
         else resolve_llm_provider_route(model)
     )
@@ -580,7 +717,7 @@ def query_structured_llm_until_complete(
         if max_wall_seconds is not None
         else timeout
     )
-    if route.cloud_active:
+    if route.cloud_active or route.provider == "llamacpp":
         if progress_callback:
             progress_callback("", "")
         return generate_llm_response(
@@ -620,36 +757,96 @@ def pop_last_inference_metrics() -> dict[str, Any]:
     return dict(_INFERENCE_METRICS_BY_THREAD.pop(threading.get_ident(), {}) or {})
 
 
+def peek_last_inference_metrics() -> dict[str, Any]:
+    """Read the current thread's telemetry without consuming UI diagnostics."""
+    import threading
+    return dict(_INFERENCE_METRICS_BY_THREAD.get(threading.get_ident(), {}) or {})
+
+
 def _query_ollama(
     model: str,
     prompt: str,
     system: Optional[str] = None,
-    response_format: Optional[str] = None,
+    response_format: Optional[dict | str] = None,
     options: Optional[dict[str, Any]] = None,
     timeout: int = 300,
     *,
     no_progress_seconds: int | None = None,
     max_wall_seconds: int | None = None,
     _transport_retry: bool = True,
+    placement_settings: dict[str, Any] | None = None,
 ) -> str:
+    """Validate the canonical contract even after a decoder compatibility retry."""
+    import threading
+    from tech_connector.services.local_decoder_service import LocalDecoder
+
+    decoder = LocalDecoder("ollama", model, response_format)
+    owner = threading.get_ident()
+    _INFERENCE_METRICS_BY_THREAD.pop(owner, None)
+    started = time.monotonic()
+
+    prepared = None
+
+    def submit(wire, remaining):
+        nonlocal prepared
+        first = prepared is None
+        if first:
+            from tech_connector.services.ollama_resource_service import apply_runtime_placement
+            from tech_connector.services.ollama_service import ensure_ollama_server, normalize_ollama_model_name
+
+            # A cold server has no inventory yet. Probe once after startup
+            # and keep the same placement across decoder and transport retries.
+            ok, message = ensure_ollama_server()
+            if not ok:
+                raise RuntimeError(message)
+            wire_options = dict(options or {})
+            wire_options.setdefault("num_ctx", 4096)
+            prepared = apply_runtime_placement(
+                normalize_ollama_model_name(model), wire_options, settings=placement_settings,
+            )
+        return _ollama_stream(model, prompt, system, wire, prepared, timeout,
+                               no_progress_seconds=no_progress_seconds, _server_ready=first,
+                               max_wall_seconds=remaining, _transport_retry=_transport_retry)
+
+    try:
+        content = decoder.generate(submit, max(1, int(max_wall_seconds or timeout or 300)))
+        metrics = _INFERENCE_METRICS_BY_THREAD.get(owner, {})
+        return decoder.validate(content, reason=metrics.get("completion_reason"))
+    finally:
+        if decoder.metrics:
+            metrics = _INFERENCE_METRICS_BY_THREAD.setdefault(owner, {})
+            metrics.update(decoder.metrics)
+            if decoder.metrics.get("schema_decoder_retry_count"):
+                metrics["wall_elapsed_ms"] = round((time.monotonic() - started) * 1000.0, 2)
+                if metrics.get("time_to_first_token_ms") is not None:
+                    metrics["time_to_first_token_ms"] = round(
+                        metrics["time_to_first_token_ms"] + decoder.metrics["schema_decoder_recovery_ms"], 2)
+
+
+def _ollama_stream(model, prompt, system, response_format, options, timeout, *,
+                   no_progress_seconds, max_wall_seconds, _transport_retry, _server_ready=False):
     """Generate locally through Ollama using streamed NDJSON responses.
 
-    Stream events without generated text do not count as progress. A hard
+    Public text and streamed reasoning indicate activity. A hard
     wall-clock ceiling prevents an active-but-unproductive stream from blocking
     the owning workflow indefinitely.
     """
+    from tech_connector.services.local_decoder_service import check_grammar_error
     from tech_connector.services.ollama_service import (
         OLLAMA_BASE_URL,
         ensure_ollama_server,
         resolve_ollama_model_name,
+        track_desktop_model,
     )
 
-    ok, message = ensure_ollama_server()
-    if not ok:
-        raise RuntimeError(message)
+    if not _server_ready:
+        ok, message = ensure_ollama_server()
+        if not ok:
+            raise RuntimeError(message)
 
     effective_options = dict(options or {})
     effective_options.setdefault("num_ctx", 4096)
+    keep_alive = effective_options.pop("keep_alive", os.environ.get("AI_STUDIO_OLLAMA_KEEP_ALIVE", "30m"))
     think = effective_options.pop("think", None)
     # Reasoning-capable local models (notably Qwen 3/3.5) may spend the entire
     # bounded generation budget in Ollama's separate ``thinking`` field.  The
@@ -661,6 +858,7 @@ def _query_ollama(
         think = False
 
     resolved_model = resolve_ollama_model_name(model)
+    track_desktop_model(resolved_model)
 
     messages: list[dict[str, str]] = []
     if system:
@@ -670,7 +868,7 @@ def _query_ollama(
         "model": resolved_model,
         "messages": messages,
         "stream": True,
-        "keep_alive": os.environ.get("AI_STUDIO_OLLAMA_KEEP_ALIVE", "30m"),
+        "keep_alive": keep_alive,
         "options": effective_options,
     }
     if think is not None:
@@ -711,8 +909,12 @@ def _query_ollama(
     }
     outcome: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
 
+    chunks: list[str] = []
+    monitor = None
+    if isinstance(response_format, dict):
+        from .prompt.plan_generation import PlanStream
+        monitor = PlanStream(response_format)
     def read_stream() -> None:
-        chunks: list[str] = []
         try:
             with opener.open(req, timeout=socket_timeout) as response:
                 state["response"] = response
@@ -721,12 +923,14 @@ def _query_ollama(
                     if not raw_line:
                         break
 
-                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    line = raw_line.decode("utf-8", errors="strict" if response_format else "replace").strip()
                     if not line:
                         continue
 
                     event = json.loads(line)
                     if event.get("error"):
+                        if not chunks:
+                            check_grammar_error(None, event["error"])
                         raise RuntimeError(str(event["error"]))
 
                     text = (
@@ -734,16 +938,27 @@ def _query_ollama(
                         if isinstance(event.get("message"), dict)
                         else event.get("response")
                     )
+                    # A reasoning-capable local model can stream activity before
+                    # its first public token. Count liveness only, never include
+                    # internal content in the result, metrics or retry context.
+                    if (not text and isinstance(event.get("message"), dict)
+                            and event["message"].get("thinking")):
+                        state["last_text_progress"] = time.monotonic()
                     if text:
+                        if monitor is not None:
+                            monitor.feed(str(text))
                         chunks.append(str(text))
                         if state["first_text_at"] is None:
                             state["first_text_at"] = time.monotonic()
                         state["has_text"] = True
                         state["last_text_progress"] = time.monotonic()
 
-                    if event.get("done"):
+                    if event.get("done") is True:
                         state["final_event"] = dict(event)
                         break
+            if not state.get("final_event") and response_format:
+                from .local_decoder_service import LocalReplyError
+                raise LocalReplyError("Ollama stream disconnected before the final receipt.")
             outcome.put(("ok", "".join(chunks)))
         except BaseException as exc:
             outcome.put(("error", exc))
@@ -778,6 +993,11 @@ def _query_ollama(
     if timeout_error:
         _INFERENCE_METRICS_BY_THREAD[owner_thread_id] = {
             "model": resolved_model,
+            "accelerator_policy": (
+                "automatic" if "num_gpu" not in effective_options
+                else "cpu_only" if effective_options["num_gpu"] == 0 else "gpu_offload_requested"
+            ),
+            **({"requested_gpu_layers": effective_options["num_gpu"]} if "num_gpu" in effective_options else {}),
             "time_to_first_token_ms": (
                 round(
                     (
@@ -807,7 +1027,11 @@ def _query_ollama(
                 name="ollama-timeout-cleanup",
                 daemon=True,
             ).start()
-        raise TimeoutError(timeout_error)
+        failure = TimeoutError(timeout_error)
+        # Available to a diagnostic caller, never treated as executable output
+        # or included in general metrics/log exports. Bound the retained tail.
+        failure.partial_response = "".join(chunks)[-4096:]
+        raise failure
 
     try:
         status, value = outcome.get_nowait()
@@ -821,8 +1045,19 @@ def _query_ollama(
         output_tokens = int(final_event.get("eval_count") or 0)
         prompt_ingestion_ns = int(final_event.get("prompt_eval_duration") or 0)
         generation_ns = int(final_event.get("eval_duration") or 0)
+        cached = final_event.get("prompt_eval_cached_count")
+        # Older workers omit the cache count. Their total prompt length
+        # divided by uncached time can vastly overstate prefill throughput.
+        cache_metrics = {}
+        if type(cached) is int and 0 <= cached <= prompt_tokens:
+            cache_metrics = {"cached_prompt_tokens": cached, "processed_prompt_tokens": prompt_tokens - cached}
         _INFERENCE_METRICS_BY_THREAD[owner_thread_id] = {
             "model": resolved_model,
+            "accelerator_policy": (
+                "automatic" if "num_gpu" not in effective_options
+                else "cpu_only" if effective_options["num_gpu"] == 0 else "gpu_offload_requested"
+            ),
+            **({"requested_gpu_layers": effective_options["num_gpu"]} if "num_gpu" in effective_options else {}),
             "time_to_first_token_ms": (
                 round(
                     (
@@ -835,10 +1070,14 @@ def _query_ollama(
                 else None
             ),
             "prompt_ingestion_ms": round(prompt_ingestion_ns / 1_000_000.0, 2),
+            **({"model_load_ms": round(int(final_event["load_duration"]) / 1_000_000.0, 2)}
+               if final_event.get("load_duration") is not None else {}),
             "generation_ms": round(generation_ns / 1_000_000.0, 2),
             "wall_elapsed_ms": round((time.monotonic() - started) * 1000.0, 2),
             "input_tokens": prompt_tokens,
             "output_tokens": output_tokens,
+            **cache_metrics,
+            **({"completion_reason": str(final_event["done_reason"])} if final_event.get("done_reason") else {}),
             "tokens_per_second": (
                 round(output_tokens / (generation_ns / 1_000_000_000.0), 2)
                 if output_tokens and generation_ns
@@ -859,7 +1098,7 @@ def _query_ollama(
         # Failed stream fragments are discarded. Retry the same read-only model
         # request once within its remaining ceiling, never rerun project actions.
         failed_elapsed_ms = (time.monotonic() - started) * 1000.0
-        recovered = _query_ollama(
+        recovered = _ollama_stream(
             model, prompt, system, response_format, options, timeout=remaining,
             no_progress_seconds=no_progress_seconds, max_wall_seconds=remaining,
             _transport_retry=False,
@@ -874,9 +1113,11 @@ def _query_ollama(
     if isinstance(exc, urllib.error.HTTPError):
         detail = ""
         try:
-            detail = exc.read().decode("utf-8", errors="replace")
+            detail = exc.read(16384).decode("utf-8", errors="replace")
         except Exception:
             pass
+        if not chunks:
+            check_grammar_error(exc.code, detail or exc.reason)
         if exc.code == 404:
             raise RuntimeError(
                 f"Ollama model '{resolved_model}' not found. "
@@ -910,6 +1151,14 @@ def _ollama_watchdog_timeouts(
     # generated token while never exceeding the caller's wall-clock ceiling.
     initial = min(total, max(120, progress))
     return progress, initial
+
+def _check_structured_finish(response_format, reason):
+    if response_format and reason and reason not in ("completed", "end_turn", "stop", "STOP", "stop_sequence"):
+        from .local_decoder_service import LocalReplyError, LocalTruncatedReplyError
+        if reason in ("max_tokens", "MAX_TOKENS", "length"):
+            raise LocalTruncatedReplyError("Structured response exceeded the provider output limit.")
+        raise LocalReplyError(f"Provider stopped before completing the structured response ({reason}).")
+
 
 def _query_openai(
     model: str,
@@ -1008,6 +1257,8 @@ def _query_openai(
     try:
         with opener.open(req, timeout=timeout) as response:
             resp = json.loads(response.read().decode("utf-8"))
+            _record_cloud_usage(resp)
+            _check_structured_finish(response_format, resp.get("status"))
             if isinstance(resp.get("output_text"), str) and resp["output_text"]:
                 return str(resp["output_text"])
             chunks: list[str] = []
@@ -1082,6 +1333,8 @@ def _query_xai(
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         result = json.loads(response.read().decode("utf-8"))
+        _record_cloud_usage(result)
+    _check_structured_finish(response_format, result.get("status"))
     if isinstance(result.get("output_text"), str):
         return result["output_text"]
     chunks = []
@@ -1137,6 +1390,8 @@ def _query_anthropic(
     try:
         with opener.open(req, timeout=timeout) as response:
             resp = json.loads(response.read().decode("utf-8"))
+            _record_cloud_usage(resp)
+            _check_structured_finish(response_format, resp.get("stop_reason"))
             return "".join(
                 str(block.get("text") or "")
                 for block in resp.get("content", [])
@@ -1217,9 +1472,11 @@ def _query_gemini(
     try:
         with opener.open(req, timeout=timeout) as response:
             resp = json.loads(response.read().decode("utf-8"))
+            _record_cloud_usage(resp)
             candidates = list(resp.get("candidates") or [])
             if not candidates:
                 raise RuntimeError(f"Gemini returned no candidates: {resp}")
+            _check_structured_finish(response_format, candidates[0].get("finishReason"))
             parts = list(dict(candidates[0].get("content") or {}).get("parts") or [])
             text_parts = [str(part.get("text") or "") for part in parts if part.get("text")]
             if not text_parts:
@@ -1254,10 +1511,37 @@ if not getattr(generate_llm_response, "_tech_connector_evidence_wrapped", False)
         _generate_llm_response_without_evidence_resume
     )
 
+    def _observed_generation(*args, **kwargs):
+        from .execution_diagnostics import capture_event, capturing
+        if not capturing():
+            return _generate_llm_response_without_evidence_resume(*args, **kwargs)
+        start = time.perf_counter()
+        previous = peek_last_inference_metrics()
+        response, error = None, None
+        try:
+            response = _generate_llm_response_without_evidence_resume(*args, **kwargs)
+            return response
+        except Exception as exc:
+            error = type(exc).__name__
+            raise
+        finally:
+            try:
+                inputs = _generate_llm_response_signature.bind_partial(*args, **kwargs).arguments
+                metrics = peek_last_inference_metrics()
+                capture_event("generation", model=inputs.get("model"), error=error,
+                              elapsed_ms=round((time.perf_counter() - start) * 1000, 2),
+                              metrics={k: v for k, v in metrics.items() if metrics != previous
+                                       and type(v) in (int, float, bool)},
+                              payload={"prompt": inputs.get("prompt"), "output": response,
+                                       "format": inputs.get("response_format")})
+            except Exception as exc:
+                capture_event("generation_capture_failure", error=type(exc).__name__)
+
+    @wraps(_generate_llm_response_without_evidence_resume)
     def generate_llm_response(*args, **kwargs):
         """Generate a response and resume focused evidence requests in-place."""
 
-        response = _generate_llm_response_without_evidence_resume(*args, **kwargs)
+        response = _observed_generation(*args, **kwargs)
         try:
             bound = _generate_llm_response_signature.bind_partial(*args, **kwargs)
         except TypeError:
@@ -1288,7 +1572,7 @@ if not getattr(generate_llm_response, "_tech_connector_evidence_wrapped", False)
                     replacement_kwargs[prompt_key] = replacement_prompt
                 else:
                     replacement_args[prompt_index] = replacement_prompt
-            return _generate_llm_response_without_evidence_resume(
+            return _observed_generation(
                 *replacement_args,
                 **replacement_kwargs,
             )

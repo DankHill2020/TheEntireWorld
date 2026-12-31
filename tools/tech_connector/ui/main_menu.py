@@ -326,6 +326,18 @@ def _open_prompt_assistant(window):
     return dialog
 
 
+def _open_routing_inspector(window):
+    from tech_connector.ui.routing_inspector import RoutingInspectorDialog
+
+    dialog = window.findChild(RoutingInspectorDialog)
+    if dialog is None:
+        dialog = RoutingInspectorDialog(window)
+    dialog.refresh()
+    dialog.show()
+    dialog.raise_()
+    dialog.activateWindow()
+    return dialog
+
 
 def _open_terminal(window, command: str = ""):
     fn = getattr(window, "open_terminal_dialog", None)
@@ -697,6 +709,8 @@ def build_main_menu_bar(window) -> QMenuBar:
     studio_menu.addSeparator()
     _add_if_present(studio_menu, "VCS Accounts / Login", window, "show_vcs_accounts_dialog")
     _add_if_present(studio_menu, "Backend Operation Log...", window, "show_backend_log_dialog")
+    inspector = studio_menu.addAction("Routing Inspector...", lambda: _open_routing_inspector(window))
+    inspector.setToolTip("Inspect the latest request, semantic intent, context, route conflicts and final dispatch.")
     if hasattr(window, "set_ui_diagnostic_mode"):
         diagnostic_action = studio_menu.addAction("UI Diagnostic Mode")
         diagnostic_action.setCheckable(True)

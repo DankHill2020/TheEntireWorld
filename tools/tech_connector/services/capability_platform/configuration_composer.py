@@ -17,8 +17,12 @@ class CapabilityConfigurationComposer:
         self.compiler = CapabilityProgramCompiler(registry)
 
     def compose(self, workflow_id: str, steps: Iterable[Mapping[str, Any]]) -> CapabilityProgram:
+        from ..execution_conditions import has_conditions
+
         resolved: list[CapabilityStep] = []
         for index, item in enumerate(steps, start=1):
+            if has_conditions(dict(item)):
+                raise CapabilityCompileError("Conditional steps must retain their reviewed condition.")
             capability_id = str(item.get("capability_id") or "").strip()
             if not capability_id:
                 query = str(item.get("capability") or item.get("name") or "").strip()
@@ -33,7 +37,7 @@ class CapabilityConfigurationComposer:
             resolved.append(CapabilityStep(
                 id=str(item.get("id") or f"step_{index}"), capability_id=capability_id,
                 arguments=dict(item.get("arguments") or item.get("inputs") or {}),
-                depends_on=tuple(item.get("depends_on") or ()), when=str(item.get("when") or ""),
+                depends_on=tuple(item.get("depends_on") or ()), when=str(item.get("when", "")),
             ))
         return CapabilityProgram(id=workflow_id, steps=tuple(resolved))
 

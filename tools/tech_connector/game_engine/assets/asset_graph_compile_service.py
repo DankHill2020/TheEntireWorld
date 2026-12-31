@@ -61,7 +61,15 @@ class AssetGraphCompileService:
             raise ValueError(f"Compiled assets require readable authored JSON: {record.source_path}") from exc
         properties = dict(payload.get("properties") or {})
         diagnostics: list[AssetCompileDiagnostic] = []
-        if record.asset_type in GRAPH_ASSET_TYPES:
+        if record.asset_type == "tc.vehicle_rig":
+            from ..runtime.tc_vehicle_dynamics_service import normalize_vehicle_rig
+
+            try:
+                executable = {"properties": normalize_vehicle_rig(properties)}
+            except ValueError as exc:
+                executable = {}
+                diagnostics.append(AssetCompileDiagnostic("error", "invalid_vehicle_rig", str(exc)))
+        elif record.asset_type in GRAPH_ASSET_TYPES:
             graph_key = "solver_graph" if record.asset_type == "tc.simulation_profile" else "graph"
             operations, graph_diagnostics = _compile_graph(
                 dict(properties.get(graph_key) or {}), allow_cycles=record.asset_type in {"tc.gameplay_graph", "tc.animation_controller"}

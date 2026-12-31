@@ -8,6 +8,14 @@ from pathlib import Path
 import re
 from typing import Any
 
+from tech_connector.services.prompt.prompt_task_graphs import (
+    _goal as _goal,
+    _goal_graph as _goal_graph,
+    _dcc_operation_task_graph as _dcc_operation_task_graph,
+    _gameplay_feature_task_graph as _gameplay_feature_task_graph,
+    _dcc_tool_task_graph as _dcc_tool_task_graph,
+    _read_only_review_task_graph as _read_only_review_task_graph,
+)
 from tech_connector.services.prompt.prompt_intent_service import (
     has_explicit_no_project_edit_guard,
 )
@@ -25,6 +33,9 @@ HOST_ALIASES = {
     "unity": ("unity",),
     "houdini": ("houdini", "hou", "hip"),
     "godot": ("godot", "gdscript", "tscn"),
+    "3dsmax": ("3ds max", "3dsmax", "maxscript"),
+    "photoshop": ("photoshop", "adobe photoshop", "uxp"),
+    "gimp": ("gimp", "python-fu", "python fu"),
 }
 
 IMPLICIT_HOST_PATTERNS = {
@@ -107,19 +118,16 @@ def _word_in(text: str, value: str) -> bool:
 
 
 def _detect_host(text: str) -> str:
-    lower = (text or "").lower()
-    for host, aliases in HOST_ALIASES.items():
-        if any(_word_in(lower, alias) for alias in aliases):
-            return host
-    for host, pattern in IMPLICIT_HOST_PATTERNS.items():
-        if pattern.search(lower):
-            return host
-    return ""
+    hosts = _detect_hosts(text)
+    return hosts[0] if hosts else ""
 
 
 def _detect_hosts(text: str) -> list[str]:
+    from .request_language_contract_service import instruction_hosts
     lower = (text or "").lower()
-    hosts = []
+    hosts = instruction_hosts(text or "")
+    if hosts:
+        return hosts
     for host, aliases in HOST_ALIASES.items():
         if any(_word_in(lower, alias) for alias in aliases):
             hosts.append(host)
@@ -131,435 +139,6 @@ def _detect_hosts(text: str) -> list[str]:
         if host not in hosts and pattern.search(lower):
             hosts.append(host)
     return hosts
-
-
-def _goal(
-    task_id: str,
-    title: str,
-    action: str,
-    goal_type: str,
-    objective: str,
-    *,
-    depends_on: list[str] | None = None,
-    read_only: bool = True,
-    required_inputs: list[str] | None = None,
-    produces: list[str] | None = None,
-    success_condition: str = "",
-) -> dict[str, Any]:
-    return {
-        "task_id": task_id,
-        "goal_id": task_id,
-        "title": title,
-        "action": action,
-        "goal_type": goal_type,
-        "objective": objective,
-        "depends_on": list(depends_on or []),
-        "read_only": read_only,
-        "required_inputs": list(required_inputs or []),
-        "produces": list(produces or []),
-        "success_condition": success_condition,
-    }
-
-
-def _goal_graph(primary_goal: str, goal_type: str, goals: list[dict[str, Any]]) -> dict[str, Any]:
-    return {
-        "valid": True,
-        "primary_goal": primary_goal,
-        "goal_type": goal_type,
-        "goals": goals,
-        "ordered_goals": goals,
-        "estimated_steps": len(goals),
-        "mutation_goal_ids": [
-            str(goal.get("task_id") or "")
-            for goal in goals
-            if not bool(goal.get("read_only", True))
-        ],
-        "approval_goal_ids": [
-            str(goal.get("task_id") or "")
-            for goal in goals
-            if not bool(goal.get("read_only", True))
-        ],
-    }
-
-
-def _dcc_operation_task_graph(
-    prompt: str,
-    *,
-    host: str,
-    operation_key: str,
-    callable_name: str = "",
-    read_only: bool = False,
-) -> dict[str, Any]:
-    primary = f"Execute {host} operation {operation_key}."
-    if host == "maya" and operation_key == "rigging.create_rig":
-        goals = [
-            _goal(
-                "inspect_maya_rig_scene",
-                "Inspect rig scene",
-                "inspect",
-                "locate",
-                "Inspect the open Maya scene for skeleton roots, RFL joints, meshes, existing controls, and whether a rig already exists.",
-                produces=["maya_rig_scene_inventory"],
-                success_condition="Skeleton, existing controls, and required rigging inputs are known before mutation.",
-            ),
-            _goal(
-                "resolve_hik_body_face_mapping",
-                "Resolve HIK joint maps",
-                "inspect",
-                "locate",
-                "Build HumanIK body and face joint maps from the current skeleton using setup_hik.create_rig_mapping.",
-                depends_on=["inspect_maya_rig_scene"],
-                required_inputs=["maya_rig_scene_inventory"],
-                produces=["body_joint_map", "face_joint_map"],
-                success_condition="Body and face maps contain required root, pelvis, spine, limb, head, and face entries.",
-            ),
-            _goal(
-                "create_core_body_modules",
-                "Create body rig modules",
-                "execute",
-                "execute",
-                "Create root, pelvis, spine, neck, head, clavicle, arm, leg, IK/FK, and RFL modules using create_rig.create_rig_from_mapping.",
-                depends_on=["resolve_hik_body_face_mapping"],
-                read_only=read_only,
-                required_inputs=["body_joint_map"],
-                produces=["body_rig_controls"],
-                success_condition="Core biped controls, IK/FK switches, RFL controls, constraints, and pads are created.",
-            ),
-            _goal(
-                "create_face_modules",
-                "Create face rig modules",
-                "execute",
-                "execute",
-                "Create brow, eye, eyelid, mouth, tongue, teeth, and other face controls using create_rig.create_rig_from_mapping.",
-                depends_on=["resolve_hik_body_face_mapping", "create_core_body_modules"],
-                read_only=read_only,
-                required_inputs=["face_joint_map", "body_rig_controls"],
-                produces=["face_rig_controls"],
-                success_condition="Mapped face joints receive controls, pads, constraints, and secondary face setup.",
-            ),
-            _goal(
-                "validate_created_rig",
-                "Validate created rig",
-                "validate",
-                "validate",
-                "Read back created controls, constraints, mapped joints, and key expected controls such as origin, pelvis, hand IK, ankle IK, and RFL controls.",
-                depends_on=["create_core_body_modules", "create_face_modules"],
-                required_inputs=["body_rig_controls", "face_rig_controls"],
-                produces=["validation_result"],
-                success_condition="Expected body/face controls and constraints exist, or failures are reported with missing modules.",
-            ),
-        ]
-        graph = _goal_graph(primary, "execute", goals)
-        graph["required_capabilities"] = [
-            "maya_scene_inventory",
-            "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
-            "maya_tools.Rigging.create_rig.create_rig_from_mapping",
-            "dcc_validation",
-        ]
-        graph["operation_dependencies"] = [
-            {
-                "operation": "setup_hik.create_rig_mapping",
-                "produces": ["body_joint_map", "face_joint_map"],
-                "used_by": ["create_rig.create_rig_from_mapping"],
-            },
-            {
-                "operation": "create_rig.create_rig_from_mapping",
-                "requires": ["body_joint_map", "face_joint_map"],
-                "produces": ["body_rig_controls", "face_rig_controls", "constraints"],
-            },
-        ]
-        return graph
-
-    if host == "unreal" and operation_key == "niagara.attach_editable_character_fx":
-        goals = [
-            _goal(
-                "resolve_character_blueprint",
-                "Resolve character Blueprint",
-                "inspect",
-                "locate",
-                "Resolve the target character Blueprint and inspect current components, variables, and compile state.",
-                produces=["character_blueprint_context"],
-                success_condition="Target Blueprint is loaded and existing FX/component state is known.",
-            ),
-            _goal(
-                "resolve_or_create_niagara_system",
-                "Resolve or create Niagara System",
-                "execute",
-                "execute",
-                "Duplicate/reuse the source Niagara System into the AIStudio prototype path.",
-                depends_on=["resolve_character_blueprint"],
-                read_only=read_only,
-                required_inputs=["character_blueprint_context"],
-                produces=["niagara_system_asset"],
-                success_condition="A Niagara System asset exists at the target path and can be loaded.",
-            ),
-            _goal(
-                "attach_niagara_component",
-                "Attach Niagara component",
-                "execute",
-                "execute",
-                "Add a NiagaraComponent to the character Blueprint, assign the system asset, and set the requested socket/bone when reflected properties allow it.",
-                depends_on=["resolve_or_create_niagara_system"],
-                read_only=read_only,
-                required_inputs=["character_blueprint_context", "niagara_system_asset"],
-                produces=["character_fx_component"],
-                success_condition="The character Blueprint contains the requested Niagara component with the system assigned.",
-            ),
-            _goal(
-                "expose_fx_tunables",
-                "Expose editable FX tunables",
-                "execute",
-                "execute",
-                "Create editable Blueprint variables for FX color, intensity, spawn rate, radius, lifetime, pulse speed, auto activate, attach socket, and attach offset.",
-                depends_on=["attach_niagara_component"],
-                read_only=read_only,
-                required_inputs=["character_fx_component"],
-                produces=["fx_tunable_variables"],
-                success_condition="The requested FX variables exist on the Blueprint for designer editing.",
-            ),
-            _goal(
-                "compile_save_and_readback_fx",
-                "Compile, save, and read back FX",
-                "validate",
-                "validate",
-                "Compile/save the Blueprint and read back variables, components, and referenced Niagara System evidence.",
-                depends_on=["expose_fx_tunables"],
-                required_inputs=["fx_tunable_variables"],
-                produces=["validation_result"],
-                success_condition="Blueprint scan confirms component and tunable variables, or reports exact missing pieces.",
-            ),
-        ]
-        graph = _goal_graph(primary, "execute", goals)
-        graph["required_capabilities"] = [
-            "blueprint.scan",
-            "unreal.EditorAssetLibrary.duplicate_asset",
-            "blueprint.add_component",
-            "blueprint.create_variable",
-            "blueprint.compile",
-        ]
-        graph["operation_dependencies"] = [
-            {
-                "operation": "unreal.EditorAssetLibrary.duplicate_asset",
-                "requires": ["source_system_path", "system_path"],
-                "produces": ["niagara_system_asset"],
-            },
-            {
-                "operation": "blueprint.add_component",
-                "requires": ["blueprint_path", "niagara_system_asset", "component_name", "socket_name"],
-                "produces": ["character_fx_component"],
-            },
-            {
-                "operation": "blueprint.create_variable",
-                "requires": ["blueprint_path", "fx_tunable_specs"],
-                "produces": ["fx_tunable_variables"],
-            },
-        ]
-        return graph
-
-    goals = [
-        _goal(
-            "resolve_dcc_operation",
-            "Resolve the DCC operation",
-            "inspect",
-            "locate",
-            "Resolve the registered DCC operation, callable, arguments, and missing inputs.",
-            produces=["dcc_execution_request"],
-            success_condition="A callable, host, arguments, and missing inputs are known.",
-        ),
-        _goal(
-            "preflight_dcc_operation",
-            "Preflight operation dependencies",
-            "inspect",
-            "validate",
-            "Check host connection, required arguments, target availability, mutation scope, and confirmation requirements before execution.",
-            depends_on=["resolve_dcc_operation"],
-            required_inputs=["dcc_execution_request"],
-            produces=["dcc_preflight_result"],
-            success_condition="Required inputs and host availability are verified or blockers are explicit.",
-        ),
-        _goal(
-            "execute_dcc_operation",
-            "Execute the DCC operation",
-            "execute",
-            "execute",
-            f"Execute {operation_key} through {callable_name or 'the registered DCC callable'}.",
-            depends_on=["preflight_dcc_operation"],
-            read_only=read_only,
-            required_inputs=["dcc_preflight_result"],
-            produces=["dcc_result"],
-            success_condition="The host reports a completed operation or a structured failure.",
-        ),
-        _goal(
-            "validate_dcc_result",
-            "Validate the host result",
-            "validate",
-            "validate",
-            "Read back host state and validate the operation result.",
-            depends_on=["execute_dcc_operation"],
-            required_inputs=["dcc_result"],
-            produces=["validation_result"],
-            success_condition="Requested host state is confirmed or discrepancy is reported.",
-        ),
-    ]
-    graph = _goal_graph(primary, "execute", goals)
-    graph["required_capabilities"] = ["dcc_registry", "dcc_connection", callable_name or operation_key, "dcc_validation"]
-    return graph
-
-
-def _gameplay_feature_task_graph(prompt: str, *, read_only: bool = False) -> dict[str, Any]:
-    goals = [
-        _goal(
-            "inspect_gameplay_architecture",
-            "Inspect existing gameplay architecture",
-            "search",
-            "locate",
-            "Find owning Character, Controller, Ability, Animation, UI, save/load, and networking patterns before planning changes.",
-            produces=["candidate_targets", "existing_patterns"],
-            success_condition="Likely owning files/assets and reusable functions are identified.",
-        ),
-        _goal(
-            "resolve_feature_dependencies",
-            "Resolve feature dependencies",
-            "inspect",
-            "plan",
-            "Map required inputs, assets, replicated state, animation hooks, UI notifications, and validation surfaces.",
-            depends_on=["inspect_gameplay_architecture"],
-            required_inputs=["candidate_targets", "existing_patterns"],
-            produces=["dependency_map"],
-            success_condition="The plan names dependencies and missing evidence explicitly.",
-        ),
-        _goal(
-            "design_feature_plan",
-            "Design staged gameplay feature plan",
-            "design",
-            "plan",
-            "Produce a dependency-ordered implementation plan with rollback and validation gates.",
-            depends_on=["resolve_feature_dependencies"],
-            required_inputs=["dependency_map"],
-            produces=["implementation_plan"],
-            success_condition="The user can review functions/assets to touch before mutation.",
-        ),
-    ]
-    if not read_only:
-        goals.extend([
-            _goal(
-                "implement_feature_changes",
-                "Implement gameplay feature changes",
-                "modify_code",
-                "modify",
-                "Apply approved code/Blueprint-support edits in the resolved owning modules.",
-                depends_on=["design_feature_plan"],
-                read_only=False,
-                required_inputs=["implementation_plan"],
-                produces=["changed_files"],
-                success_condition="Feature logic is implemented without unrelated edits.",
-            ),
-            _goal(
-                "validate_gameplay_feature",
-                "Validate gameplay feature",
-                "validate",
-                "validate",
-                "Run focused syntax/tests and define host compile/playtest checks for touched assets.",
-                depends_on=["implement_feature_changes"],
-                required_inputs=["changed_files"],
-                produces=["validation_report"],
-                success_condition="Validation evidence or explicit blockers are reported.",
-            ),
-        ])
-    return _goal_graph(prompt, "plan" if read_only else "modify", goals)
-
-
-def _dcc_tool_task_graph(prompt: str, *, read_only: bool = False) -> dict[str, Any]:
-    goals = [
-        _goal(
-            "discover_maya_rigging_functions",
-            "Discover Maya rigging functions",
-            "search",
-            "locate",
-            "Find existing bind skin, influence, joint selection, and validation helpers.",
-            produces=["rigging_function_candidates"],
-        ),
-        _goal(
-            "inspect_ui_patterns",
-            "Inspect project UI patterns",
-            "search",
-            "locate",
-            "Find existing PySide/PyQt tool, dialog, validation, and test patterns.",
-            produces=["ui_patterns"],
-        ),
-        _goal(
-            "design_maya_tool",
-            "Design Maya rigging tool",
-            "design",
-            "plan",
-            "Map UI controls to existing rigging functions, validation states, and focused tests.",
-            depends_on=["discover_maya_rigging_functions", "inspect_ui_patterns"],
-            required_inputs=["rigging_function_candidates", "ui_patterns"],
-            produces=["tool_plan"],
-        ),
-    ]
-    if not read_only:
-        goals.extend([
-            _goal(
-                "implement_maya_tool",
-                "Implement Maya rigging tool",
-                "modify_code",
-                "modify",
-                "Create or update the PySide tool and connect it to discovered rigging functions.",
-                depends_on=["design_maya_tool"],
-                read_only=False,
-                required_inputs=["tool_plan"],
-                produces=["changed_files"],
-            ),
-            _goal(
-                "validate_maya_tool",
-                "Validate Maya rigging tool",
-                "validate",
-                "validate",
-                "Run py_compile and focused tests for selection validation and influence actions.",
-                depends_on=["implement_maya_tool"],
-                required_inputs=["changed_files"],
-                produces=["validation_report"],
-            ),
-        ])
-    return _goal_graph(prompt, "plan" if read_only else "modify", goals)
-
-
-def _read_only_review_task_graph(prompt: str) -> dict[str, Any]:
-    return _goal_graph(
-        prompt,
-        "locate",
-        [
-            _goal(
-                "locate_review_targets",
-                "Locate review targets",
-                "search",
-                "locate",
-                "Find the files, functions, and symbols that own the requested behavior.",
-                produces=["review_targets"],
-            ),
-            _goal(
-                "trace_dependencies",
-                "Trace dependencies and risks",
-                "inspect",
-                "learn",
-                "Inspect call paths, dependencies, performance risks, and validation hooks.",
-                depends_on=["locate_review_targets"],
-                required_inputs=["review_targets"],
-                produces=["risk_notes"],
-            ),
-            _goal(
-                "report_evidence",
-                "Report evidence-backed findings",
-                "report",
-                "explain",
-                "Return findings with file/line references and no project mutation.",
-                depends_on=["trace_dependencies"],
-                required_inputs=["risk_notes"],
-                produces=["review_report"],
-            ),
-        ],
-    )
 
 
 def _maya_create_locator_then_move_decision(text: str, *, no_execute: bool) -> PromptRouteDecision | None:
@@ -1365,7 +944,11 @@ def _callable_after_execution_verb(text: str) -> str:
 
 
 def _explicit_source_file_references(text: str) -> list[str]:
-    return re.findall(r"\b[A-Za-z_][A-Za-z0-9_./\\-]*\.(?:py|pyi|cpp|cc|c|h|hpp|cs|qml|ui)\b", text or "", re.IGNORECASE)
+    # Preserve roots and parent segments so containment is checked on the
+    # actual request. A suffix is never a safe substitute for an absolute path.
+    return re.findall(
+        r"(?<![\w.:/\\])(?:[A-Za-z]:[\\/]|[\\/]{1,2})?[A-Za-z0-9_./\\-]+\."
+        r"(?:py|pyi|cpp|cc|c|h|hpp|cs|qml|ui|js|ts|tsx)\b", text or "", re.IGNORECASE)
 
 
 def _is_explicit_source_code_mutation(text: str, lower: str) -> bool:
@@ -1377,20 +960,18 @@ def _is_explicit_source_code_mutation(text: str, lower: str) -> bool:
     source_files = _explicit_source_file_references(text)
     if not source_files:
         return False
-    if re.search(r"\b(run|execute|call|launch|perform)\b", lower or ""):
-        return False
+    from .request_language_contract_service import _affirmative_action_prose
+    lower = _affirmative_action_prose(lower or "")
+    execution = re.search(r"\b(run|execute|call|launch|perform)\b", lower)
     mutation = re.search(
         r"\b(add|edit|modify|change|update|refactor|improve|fix|patch|implement|write|insert|rename|remove|delete|document|wire)\b",
         lower or "",
     )
-    code_object = re.search(
-        r"\b(code|helper|function|method|class|module|docstring|variable|handler|ui|button|test|tests|import|logic|line|symbol|name)\b",
-        lower or "",
-    )
-    # An explicit source filename already supplies the code target. Commands such
-    # as "rename _get_joint in create_rig.py" should not require the user to also
-    # say function/symbol.
-    return bool(mutation and (code_object or source_files))
+    if execution and (not mutation or execution.start() < mutation.start()):
+        return False
+    # The filename supplies the target. A negated editing verb alone is
+    # insufficient, but a request can still protect a specific input or symbol.
+    return bool(mutation and not has_explicit_no_project_edit_guard(text))
 
 
 def _route_candidate_diagnostics(text: str, lower: str, *, host: str, hosts: list[str]) -> list[dict[str, Any]]:
@@ -1527,7 +1108,7 @@ def _is_simple_project_fact_question(lower: str) -> bool:
 
 def _has_explicit_dcc_mutation(lower: str) -> bool:
     return bool(re.search(
-        r"\b(move|translate|rotate|scale|select|frame|create|make|build|spawn|delete|remove|set|modify|change|connect|disconnect|assign|bind|skin|constrain|parent\s+constrain|orient\s+constrain|point\s+constrain)\b",
+        r"\b(move|translate|rotate|scale|select|frame|create|make|build|spawn|delete|remove|set|modify|change|connect|disconnect|assign|bind|skin|constrain|merge|swap|rename|fix|repair|insert|parent\s+constrain|orient\s+constrain|point\s+constrain)\b",
         lower or "",
     ))
 
@@ -1591,12 +1172,23 @@ def _is_unreal_blueprint_read_query(lower: str) -> bool:
     prompts.  Read intent therefore has to be established before fuzzy
     operation matching is allowed to rank graph-edit callables.
     """
-    if not re.search(r"\b(?:blueprints?|bp_[a-z0-9_]+|character bp|anim(?:ation)? bp)\b", lower):
+    from tech_connector.services.file_scope_requirement_service import requests_source_explanation
+    from tech_connector.services.prompt.request_language_contract_service import _affirmative_action_prose
+
+    if not (re.search(r"\b(?:blueprints?|bp_[a-z0-9_]+|character bp|anim(?:ation)? bp)\b", lower)
+            or _unreal_feature_inventory_subject(lower)):
         return False
-    if re.search(
+    # A request for previous compiler diagnostics is a read. Remove just
+    # those noun phrases so a separate instruction to compile still wins.
+    actions = re.sub(
+        r"\bcompile\s+(?:status|state|results?|warnings?|errors?|diagnostics?|logs?)\b",
+        "",
+        _affirmative_action_prose(lower),
+    )
+    if not requests_source_explanation(lower) and re.search(
         r"\b(?:create|make|build|add|remove|delete|modify|change|edit|rewrite|replace|"
         r"connect|disconnect|wire|rewire|compile|save|set)\b",
-        lower,
+        actions,
     ):
         return False
     return bool(
@@ -1606,6 +1198,16 @@ def _is_unreal_blueprint_read_query(lower: str) -> bool:
             lower,
         )
     )
+
+
+def _unreal_feature_inventory_subject(text: str) -> str:
+    """Read the exact subject of 'what abilities does X already have?'"""
+    match = re.search(
+        r"\b(?:what|which)\b[^.!?\n]{0,55}\b(?:abilit(?:y|ies)|powers?|mechanics|features)\s+"
+        r"(?:does|did)\s+[`'\"]?([A-Za-z_]\w*)[`'\"]?\s+(?:already\s+|currently\s+)?(?:have|support|use)\b",
+        text, re.I,
+    )
+    return match[1] if match and match[1].casefold() not in {"it", "this", "that", "unreal", "ue5", "ue4"} else ""
 
 
 _UNREAL_NATURAL_STOP_WORDS = {
@@ -1624,6 +1226,9 @@ def _unreal_natural_tokens(text: str) -> set[str]:
         "deleting": "delete", "deleted": "delete", "removing": "delete", "remove": "delete",
         "renaming": "rename", "renamed": "rename", "opening": "open", "opened": "open",
         "connecting": "connect", "connected": "connect", "wire": "connect", "wiring": "connect",
+        "disconnecting": "disconnect", "inserting": "insert", "editing": "edit", "changing": "change",
+        "modifying": "modify", "rewiring": "rewire", "replacing": "replace", "moving": "move",
+        "duplicating": "duplicate",
         "linked": "connect", "link": "connect", "compiling": "compile", "compiled": "compile",
         "saving": "save", "saved": "save", "starting": "begin", "start": "begin",
         "stopping": "end", "stop": "end", "ending": "end", "refs": "reference",
@@ -1677,8 +1282,28 @@ def _natural_unreal_catalog_operation_from_text(text: str, operations: dict[str,
     return best_key
 
 
+def _requests_graph_edit_preview(prose: str) -> bool:
+    """Distinguish a proposed structural change from an inventory of the current graph."""
+    if not _is_unreal_graph_operation_planning_request(prose):
+        return False
+    for match in re.finditer(
+        r"\b(?:preview|plan|simulate|propose|outline|(?:operations?|steps?|options?)\s+"
+        r"(?:available\s+)?(?:for|to))\s+(?:(?:how\s+)?to\s+)?([a-z]+)\b",
+        prose,
+    ):
+        # Use the same action normalization as the natural catalog matcher.
+        if _unreal_natural_tokens(match.group(1)) & {
+            "create", "delete", "connect", "disconnect", "rename", "insert", "edit", "change",
+            "modify", "rewire", "replace", "move", "duplicate",
+        }:
+            return True
+    return False
+
+
 def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
     lower = (text or "").lower()
+    from tech_connector.services.prompt.request_language_contract_service import _affirmative_action_prose
+
     try:
         from tech_connector.services.unreal.unreal_operation_service import (
             UNREAL_OPERATIONS,
@@ -1716,13 +1341,19 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
             "keyword_args": keyword_args,
             "grounding": "exact_catalog_reference",
         }
+    from tech_connector.game_engine.integration.dcc_operation_service import dcc_request_stages
+    # A request to inspect first and preview an edit needs the graph planner.
+    # Do not terminate at a scan, navigation command or fuzzy mutation match.
+    if len(dcc_request_stages(text)) > 1 or _requests_graph_edit_preview(_affirmative_action_prose(lower)):
+        return {}
     navigation_context = bool(
         re.search(r"\b(unreal|ue5|ue4|blueprint|anim blueprint|control rig|asset|assets)\b", lower)
         or re.search(r"/game/", lower)
         or re.search(r"\b(?:bp|abp|sk|sm|mi|m|cr|pa|ne)_[A-Za-z0-9_]+\b", text or "")
     )
     if navigation_context and callable(unreal_navigation_operation_from_text):
-        navigation_key, navigation_params = unreal_navigation_operation_from_text(text)
+        navigation_key, navigation_params = unreal_navigation_operation_from_text(
+            _affirmative_action_prose(text, preserve_literals=True))
         if navigation_key and navigation_key in UNREAL_OPERATIONS:
             op = UNREAL_OPERATIONS[navigation_key]
             return {
@@ -1783,17 +1414,28 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
         }
     inspect_blueprint_context = _is_unreal_blueprint_read_query(lower)
     natural_inferred_key = _natural_unreal_catalog_operation_from_text(text, UNREAL_OPERATIONS)
+    # Explicit collision diagnosis has a narrow editor-world route. Generic
+    # "verify"/"editor" token overlap cannot select montage validation.
+    collision_key = unreal_prompt_to_operation(text) if callable(unreal_prompt_to_operation) else ''
+    if collision_key in {'physics.set_collision_responses', 'physics.probe_collision_trace'}:
+        natural_inferred_key = collision_key
     inferred_key = natural_inferred_key
     if not inferred_key:
         inferred_key = unreal_prompt_to_operation(text) if callable(unreal_prompt_to_operation) else ""
     blueprint_feature_assessment = bool(
         inspect_blueprint_context
-        and re.search(r"\b(?:abilit(?:y|ies)|feature|system|mechanic|behavior|behaviour)\b", lower)
+        and re.search(r"\b(?:abilit(?:y|ies)|powers?|features?|systems?|mechanics?|behavio[u]?rs?|"
+                      r"anim(?:ation)?\s*blueprints?|post[- ]process|locomotion)\b", lower)
     )
     if blueprint_feature_assessment and "blueprint.assess_features" in UNREAL_OPERATIONS:
         inferred_key = "blueprint.assess_features"
     elif inspect_blueprint_context and "blueprint.scan" in UNREAL_OPERATIONS:
-        inferred_key = "blueprint.scan"
+        # Keep a specific, registered read when the catalog grounds it.
+        # Loose keyword matches (including writes) cannot override a read.
+        specific = UNREAL_OPERATIONS.get(natural_inferred_key)
+        if not (natural_inferred_key.startswith("blueprint.") and specific is not None
+                and not getattr(specific, "mutates_project", True)):
+            inferred_key = "blueprint.scan"
     if inferred_key and inferred_key in UNREAL_OPERATIONS:
         op = UNREAL_OPERATIONS[inferred_key]
         keyword_args: dict[str, Any] = _unreal_natural_operation_arguments(text, op)
@@ -1805,6 +1447,8 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
                 asset_ref = str(extract_unreal_package_like_path(text) or "")
             if not asset_ref and callable(extract_unreal_asset_name):
                 asset_ref = str(extract_unreal_asset_name(text) or "")
+            if not asset_ref and inferred_key == "blueprint.assess_features":
+                asset_ref = _unreal_feature_inventory_subject(text)
             if asset_ref:
                 keyword_args["asset_path"] = asset_ref
         required = [
@@ -2054,6 +1698,7 @@ def _has_no_execute_guard(lower: str) -> bool:
     return bool(
         re.search(r"\b(just|only)\s+(show|explain|preview|plan)\b",lower)
         or re.search(r"\b(not an edit|no edit|no edits|not editing|no wait just explain|example only|explain the fix)\b",lower)
+        or re.search(r"^\s*how\s+(?:would|can|do|should)\s+i\b", lower)
     )
 
 
@@ -2138,6 +1783,9 @@ def _maya_rigging_prerequisite_decision(
         return None
     objects = list(params.get("objects") or [])
     target_control = str(objects[0]) if objects else "requested control"
+    root_joint = "origin"
+    if re.search(r"\b(?:root joint|skeleton root|root)\s+(?:named|called|is|=)\s+", text, re.I):
+        root_joint = _extract_maya_root_joint(text)
     return PromptRouteDecision(
         route="action_graph",
         confidence=0.93,
@@ -2150,7 +1798,7 @@ def _maya_rigging_prerequisite_decision(
         operation_mode="approve_prerequisites_then_execute",
         target_type="maya_rig_control",
         execution_environment="maya_scene",
-        mutation_scope="dcc_scene_mutation",
+        mutation_scope="read_only" if no_execute else "dcc_scene_mutation",
         analysis_depth="prerequisite_graph",
         required_context=[
             "dcc_connection",
@@ -2200,18 +1848,18 @@ def _maya_rigging_prerequisite_decision(
                 "label": "Verify skeleton root joint",
                 "operation": "scene.find_joint",
                 "host": "maya",
-                "args": {"name": "origin"},
+                "args": {"name": root_joint},
                 "requires_confirmation": False,
                 "condition": "target_control_missing",
                 "produces": ["skeleton_exists", "root_joint_origin"],
             },
             {
                 "id": "create_hik_mapping_if_missing",
-                "label": "Create HIK mapping from origin if missing",
+                "label": f"Create HIK mapping from {root_joint} if missing",
                 "operation": "python.call",
                 "host": "maya",
                 "callable": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
-                "args": {"root_joint": "origin"},
+                "args": {"root_joint": root_joint},
                 "requires_confirmation": True,
                 "condition": "skeleton_exists and hik_mapping_missing",
                 "produces": ["body_joint_map", "face_joint_map"],
@@ -2584,6 +2232,13 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
     list_defaults_that_may_overwrite_when_empty = {"context_resolvers", "deterministic_steps"}
     protected_defaults = {"operations", "required_context", "missing_info", "reasons", "rejected_routes", "alternatives"}
     for key, value in defaults.items():
+        # A default for the graph provider cannot grant direct execution
+        # when an individual action still needs the user's approval.
+        if (key == "can_execute_directly" and decision.route == "action_graph"
+                and any(isinstance(step, dict) and step.get("requires_confirmation")
+                        for step in (decision.operations or ()))):
+            decision.can_execute_directly = False
+            continue
         if key in protected_defaults:
             continue
         current = getattr(decision, key, None)
@@ -2645,7 +2300,8 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
                 decision.route in {"dcc_query", "unreal_capability"}
                 and decision.operation_mode == "query"
                 and decision.mutation_scope == "read_only"
-                and str(decision.target_identifier or "") in {"project.snapshot", "selection", "scene.list_joints", "scene.ls", "scene"}
+                and str(decision.target_identifier or "") in {"project.snapshot", "selection", "scene.list_joints", "scene.ls", "scene",
+                                                               "blueprint.assess_features", "blueprint.scan"}
             )
             if read_only_navigation:
                 decision.operation_mode = decision.operation_mode or "navigate"
@@ -2846,6 +2502,16 @@ def _is_explicit_pipeline_build_request(lower: str) -> bool:
     )
 
 
+def requests_gameplay_feature(lower: str) -> bool:
+    """Feature discovery must keep project dependencies in the preview."""
+    gameplay_feature_terms = bool(re.search(
+        r"\b(stamina|sprint|dodg(?:e|ing)|melee|combo|inventory|pickup|replicated|authority|save/load|enemy ai|patrol|perception|blackboard|behavior tree|behaviour tree|chase|debug draw|hud|gameplay)\b",
+        lower,
+    ))
+    gameplay_mutation_terms = bool(re.search(r"\b(add|create|build|implement|make|update|wire|integrate)\b", lower))
+    return gameplay_feature_terms and gameplay_mutation_terms
+
+
 def _has_host_handoff_language(lower: str, hosts: list[str]) -> bool:
     if len(hosts) >= 2:
         return True
@@ -2873,15 +2539,17 @@ def _read_only_host_code_query_decision(
             lower,
         )
     )
+    from .request_language_contract_service import _affirmative_action_prose
+    source_request = _affirmative_action_prose(lower)
     if not (
         host
         and not code_authoring
-        and _looks_like_read_only_project_question(lower)
+        and _looks_like_read_only_project_question(source_request)
         and re.search(
             r"\b(file|files|path|python|function|functions|method|methods|"
             r"class|classes|symbol|symbols|code|script|tool|tools|argument|"
             r"arguments|args|caller|callers|callee|callees)\b",
-            lower,
+            source_request,
         )
     ):
         return None

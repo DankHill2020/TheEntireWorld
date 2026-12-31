@@ -97,6 +97,17 @@ def bootstrap_existing_catalogs(
     return CatalogBootstrapReport(native_count, dcc_count, selected_hosts)
 
 
+@dataclass(frozen=True, eq=False)
+class _NativeBinding:
+    project_root: str
+    database: Any
+    key: str
+    operation: Any
+
+    def __call__(self, **arguments: Any) -> dict[str, Any]:
+        return self.operation(self.project_root, self.database, self.key, arguments)
+
+
 def bind_native_catalog_runtime(
     platform: Any, project_root: str, database: Any, capability_ids: Iterable[str] | None = None
 ) -> int:
@@ -112,9 +123,6 @@ def bind_native_catalog_runtime(
         keys = {key: operation for key, operation in keys.items() if key in selected}
     count = 0
     for key in keys:
-        def invoke(_key: str = key, **arguments: Any) -> dict[str, Any]:
-            return execute_native_editor_operation(project_root, database, _key, arguments)
-
-        platform.bind(key, invoke)
+        platform.bind(key, _NativeBinding(project_root, database, key, execute_native_editor_operation))
         count += 1
     return count

@@ -59,7 +59,7 @@ def llm_queue_lane_options(
     """
 
     values = dict(settings or {})
-    cloud_active = str(provider or "ollama").strip().casefold() != "ollama"
+    cloud_active = str(provider or "ollama").strip().casefold() not in {"ollama", "llamacpp"}
     concurrency_default = 4 if cloud_active else 1
     pending_default = 64 if cloud_active else 32
     pending_fallback = _positive_int(
@@ -504,7 +504,7 @@ class LLMRequestQueue:
         """
 
         provider_name = str(provider or "ollama").strip().casefold() or "ollama"
-        lane_name = "ollama" if provider_name == "ollama" else provider_name
+        lane_name = "ollama" if provider_name in {"ollama", "llamacpp"} else provider_name
         category_name = str(category or "interactive").strip().casefold()
         base_priority = int(
             priority

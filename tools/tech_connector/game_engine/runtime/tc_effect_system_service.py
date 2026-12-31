@@ -21,6 +21,7 @@ from tech_connector.game_engine.runtime.tc_fx_data_channel_service import (
     FxDataChannel,
     FxDataChannelBinding,
     FxDataChannelConsumer,
+    FxDataChannelEvent,
     FxSubgraphDefinition,
     publish_bound_effect_events,
 )
@@ -101,6 +102,27 @@ class EffectEmitter:
     burst_emitted: bool = False
     interactive_active: bool = False
     interactive_spawn_rate: float = 90.0
+    extra_renderers: tuple[dict[str, Any], ...] = ()
+    timed_bursts: tuple[tuple[float, int], ...] = ()
+
+    @property
+    def renderers(self) -> tuple[dict[str, Any], ...]:
+        """All renderer bindings, keeping the existing editable first renderer."""
+        return ((self.renderer,) if self.renderer else ()) + self.extra_renderers
+
+    @property
+    def bursts(self) -> list[dict[str, float | int]]:
+        values = [{"time": 0., "count": self.burst_count}] if self.burst_count else []
+        values.extend({"time": when, "count": count} for when, count in self.timed_bursts)
+        return values
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data.pop("extra_renderers")
+        data.pop("timed_bursts")
+        data["renderers"] = [dict(renderer) for renderer in self.renderers]
+        data["bursts"] = self.bursts
+        return data
 
 
 @dataclass
@@ -133,7 +155,7 @@ class EffectSystem:
             "schema": "tech_connector.effect_system.v1",
             "system_id": self.system_id,
             "name": self.name,
-            "emitters": [asdict(emitter) for emitter in self.emitters],
+            "emitters": [emitter.to_dict() for emitter in self.emitters],
             "event_bindings": [asdict(binding) for binding in self.event_bindings],
             "parameters": dict(self.parameters),
             "quality": self.quality,
@@ -382,8 +404,9 @@ def set_effect_parameter(system: EffectSystem, path: str, value: Any) -> Any:
         system.workflow = plan.to_dict()
         return profile_id
     if parts == ["backend_preference"]:
-        backend = str(value or "auto")
-        if backend not in {"auto", "reference_cpu", "native_cpu", "gpu_compute"}:
+        from tech_connector.game_engine.runtime.tc_simulation_ir_service import BACKENDS
+        backend = str(value or "auto").strip().lower()
+        if backend != "auto" and backend not in BACKENDS:
             raise KeyError(f"Unknown simulation backend: {value}")
         system.backend_preference = backend
         system.workflow = build_fx_workflow_plan(
@@ -515,6 +538,29 @@ def configure_electric_arc(
     return dict(system.parameters["electric_arc"])
 
 
+def _bursts_crossed(emitter: EffectEmitter, start: float, end: float) -> int:
+    """Count each boundary once, even if a single tick crosses several loops."""
+    if end <= start:
+        return 0
+    looping = emitter.looping and emitter.duration > 0.
+    # Compare cumulative counts at each endpoint. Use the exact same
+    # tolerance on the next tick so 60 additions of 1/60 land on 1 second.
+    def through(t: float, when: float) -> int:
+        offset = t - when + 1.e-10
+        if offset < 0.:
+            return 0
+        return 1 + (math.floor(offset / emitter.duration) if looping else 0)
+
+    count = 0
+    if emitter.burst_count:
+        periods = through(end, 0.) - through(start, 0.) if looping else 0
+        count = emitter.burst_count * (periods + int(not emitter.burst_emitted))
+    for when, amount in emitter.timed_bursts:
+        count += amount * (through(end, when) - through(start, when))
+    emitter.burst_emitted = True
+    return count
+
+
 def prepare_effect_step(system: EffectSystem, world: SimulationWorld, dt: float) -> None:
     profile = QUALITY_PROFILES.get(system.quality, QUALITY_PROFILES["high"])
     _apply_solver_material_controls(system, world)
@@ -528,13 +574,18 @@ def prepare_effect_step(system: EffectSystem, world: SimulationWorld, dt: float)
         if particle.alive and particle.effect_attributes.get("system_id") == system.system_id:
             alive_by_emitter[particle.emitter_id] = alive_by_emitter.get(particle.emitter_id, 0) + 1
     alive_count = sum(alive_by_emitter.values())
+    # The cursor belongs to the channel. Fan out one ordered batch to all
+    # active listeners before committing it, in the authored budget order.
+    channel_batches: dict[str, list[FxDataChannelEvent]] = {}
     for consumer in system.data_channel_consumers:
         channel = system.data_channels.get(consumer.channel_id)
         target = emitters_by_id.get(consumer.target_emitter)
         if channel is None or target is None or not target.enabled:
             continue
-        cursor = system.data_channel_cursors.get(consumer.channel_id, -1)
-        for channel_event in channel.read_since(cursor, through_tick=system.frame + 1):
+        if consumer.channel_id not in channel_batches:
+            cursor = system.data_channel_cursors.get(consumer.channel_id, -1)
+            channel_batches[consumer.channel_id] = channel.read_since(cursor, through_tick=system.frame + 1)
+        for channel_event in channel_batches[consumer.channel_id]:
             requested_count = max(0, int(channel_event.values.get(consumer.spawn_count_field, consumer.spawn_count))) \
                 if consumer.spawn_count_field else max(0, int(consumer.spawn_count))
             available = max(0, simulation_particle_budget - alive_count)
@@ -552,24 +603,26 @@ def prepare_effect_step(system: EffectSystem, world: SimulationWorld, dt: float)
                 )
                 alive_count += spawn_count
                 alive_by_emitter[target.emitter_id] = alive_by_emitter.get(target.emitter_id, 0) + spawn_count
-            system.data_channel_cursors[consumer.channel_id] = channel_event.sequence
+    for channel_id, events in channel_batches.items():
+        if events:
+            system.data_channel_cursors[channel_id] = events[-1].sequence
     for emitter in system.emitters:
         if not emitter.enabled:
             continue
+        before = emitter.age
         emitter.age += dt
-        active = emitter.interactive_active or emitter.looping or emitter.age <= emitter.duration
+        active_dt = dt if emitter.interactive_active or emitter.looping else min(dt, emitter.duration - before)
         spawn_count = 0
-        if active and not emitter.event_only:
+        if active_dt > 0. and not emitter.event_only:
             effective_spawn_rate = max(
                 emitter.spawn_rate,
                 emitter.interactive_spawn_rate if emitter.interactive_active else 0.0,
             )
-            requested = effective_spawn_rate * profile.spawn_scale * dt + emitter.spawn_remainder
+            requested = effective_spawn_rate * profile.spawn_scale * active_dt + emitter.spawn_remainder
             spawn_count = int(requested)
             emitter.spawn_remainder = requested - spawn_count
-            if not emitter.burst_emitted:
-                spawn_count += max(0, int(round(emitter.burst_count * profile.spawn_scale)))
-                emitter.burst_emitted = True
+            crossed = _bursts_crossed(emitter, before, emitter.age)
+            spawn_count += max(0, int(round(crossed * profile.spawn_scale)))
         available = max(0, simulation_particle_budget - alive_count)
         if int(emitter.max_particles) > 0:
             available = min(available, max(0, int(emitter.max_particles) - alive_by_emitter.get(emitter.emitter_id, 0)))
@@ -608,6 +661,15 @@ def prepare_effect_step(system: EffectSystem, world: SimulationWorld, dt: float)
 def finish_effect_step(system: EffectSystem, world: SimulationWorld, dt: float) -> None:
     pending_events = []
     emitters_by_id = {emitter.emitter_id: emitter for emitter in system.emitters}
+    trail_limits = {
+        emitter.emitter_id: max(
+            (max(2, int(renderer.get("trail_length", 12))) for renderer in emitter.renderers
+             if renderer.get("enabled", True) and
+             (str(renderer.get("type", "")).lower() in {"ribbon", "beam", "line"} or "trail_length" in renderer)),
+            default=0,
+        )
+        for emitter in system.emitters
+    }
     bindings_by_event: dict[tuple[str, str], list[EffectEventBinding]] = {}
     for binding in system.event_bindings:
         bindings_by_event.setdefault((binding.source_emitter, binding.event_type), []).append(binding)
@@ -620,11 +682,10 @@ def finish_effect_step(system: EffectSystem, world: SimulationWorld, dt: float) 
         if emitter is None:
             continue
         _apply_over_life_modules(emitter, particle)
-        renderer_type = str(emitter.renderer.get("type") or "sprite").lower()
-        if renderer_type in {"ribbon", "beam", "line"} or "trail_length" in emitter.renderer:
+        maximum_trail = trail_limits.get(emitter.emitter_id, 0)
+        if maximum_trail:
             trail = system.trail_history.setdefault(particle.particle_id, [])
             trail.append(particle.position)
-            maximum_trail = max(2, int(emitter.renderer.get("trail_length", 12)))
             if len(trail) > maximum_trail:
                 del trail[:-maximum_trail]
         previous_y = float(particle.effect_attributes.get("previous_y", particle.position[1]))

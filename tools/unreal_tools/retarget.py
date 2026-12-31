@@ -129,6 +129,22 @@ def create_ik_retargeter(source_ik_rig_path, target_ik_rig_path, save_path=""):
 
     source = _load(unreal, source_ik_rig_path)
     target = _load(unreal, target_ik_rig_path)
+    from unreal_tools.retargeting import normalized_retarget_root
+    roots = {}
+    issues = {}
+    for side, rig in (("source", source), ("target", target)):
+        reader = getattr(unreal.IKRigController.get_controller(rig), "get_retarget_root", None)
+        if not callable(reader):
+            issues[side] = "This host cannot inspect the IK Rig retarget root."
+            continue
+        name = normalized_retarget_root(reader())
+        if not name:
+            issues[side] = "Set the retarget root in this IK Rig. A root chain alone does not assign it."
+        else:
+            roots[side] = name
+    if issues:
+        return _result(ok=False, status="retarget_root_unverified", retarget_roots=roots,
+                       issues=issues, saved=False)
     folder, name, package = _split_path(save_path, "RTG_AIStudio")
     asset = unreal.EditorAssetLibrary.load_asset(package)
     created = asset is None
@@ -144,14 +160,18 @@ def create_ik_retargeter(source_ik_rig_path, target_ik_rig_path, save_path=""):
     controller = unreal.IKRetargeterController.get_controller(asset)
     controller.set_ik_rig(unreal.RetargetSourceOrTarget.SOURCE, source)
     controller.set_ik_rig(unreal.RetargetSourceOrTarget.TARGET, target)
-    saved = _save(unreal, asset)
     source_readback = controller.get_ik_rig(
         unreal.RetargetSourceOrTarget.SOURCE
     )
     target_readback = controller.get_ik_rig(
         unreal.RetargetSourceOrTarget.TARGET
     )
+    if source_readback != source or target_readback != target:
+        return _result(ok=False, status="rig_assignment_mismatch", saved=False,
+                       retarget_roots=roots, retargeter_path=asset.get_path_name())
+    saved = _save(unreal, asset)
     return _result(
+        retarget_roots=roots,
         ok=bool(saved and source_readback == source and target_readback == target),
         status="created" if created else "reused",
         retargeter_path=asset.get_path_name(),

@@ -3,7 +3,8 @@ import tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from tech_connector.services.project_edit_agent_service import ProjectEditPromptStage
-from tech_connector.services import project_edit_workflow_part_06 as proofs
+from tech_connector.services.project_edit.proof import authoring as proofs
+from tech_connector.services.project_edit.proof.requirements import _is_pure_harness_quality_clause
 from tech_connector.services.executable_reference_service import build_reference_stage
 
 class ProofContextRetentionTests(unittest.TestCase):
@@ -30,9 +31,9 @@ class ProofContextRetentionTests(unittest.TestCase):
         self.assertNotIn('999991',stage.user_prompt)
     def test_only_pure_documentation_clauses_skip_runtime_generation(self):
         for text in ('Add useful type hints and a project-style docstring with :param results:', ':param node_name:', 'and :return:', 'also proper type hints and helpful docstring with :param x:, :return:'):
-            self.assertTrue(proofs._is_pure_harness_quality_clause(text),text)
+            self.assertTrue(_is_pure_harness_quality_clause(text),text)
         for text in ('Add docstrings and reject invalid input with ValueError.', 'Add annotations and return a fresh copy.', ':param x: then delete the input', 'Return a new dictionary.'):
-            self.assertFalse(proofs._is_pure_harness_quality_clause(text),text)
+            self.assertFalse(_is_pure_harness_quality_clause(text),text)
 
     def test_prepared_parameter_binding_reaches_compact_reference_body_prompt(self):
         import json

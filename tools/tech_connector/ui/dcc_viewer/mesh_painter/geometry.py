@@ -6,6 +6,8 @@ import base64
 import array
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field, replace
+from functools import cached_property
+from itertools import repeat
 import hashlib
 import json
 import logging
@@ -37,7 +39,7 @@ try:
 except ImportError:  # The painter keeps a slower compatibility path for minimal installs.
     np = None
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QLineF, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, Signal, Slot
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QActionGroup, QBrush, QColor, QCursor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QVector3D
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -127,15 +129,6 @@ from tech_connector.ui.dcc_viewer.mesh_painter.workers import (
     SceneProxyMaterialBinding,
     SceneProxyMeshData,
 )
-from tech_connector.ui.dcc_viewer.component_picker import (
-    edges_in_rectangle,
-    faces_in_rectangle,
-    nearest_edge,
-    nearest_vertex_index,
-    unique_polygon_edges,
-    update_selection,
-    vertices_in_rectangle,
-)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -157,347 +150,50 @@ HEPHAESTUS_SECTION_HELIOS = "Helios (Lighting)"
 HEPHAESTUS_SECTION_ORACLE = "Oracle (Rendering)"
 
 
-def dcc_provider_base_key(provider_id: str) -> str:
-    return str(provider_id or "").strip().lower().split(":", 1)[0]
+from tech_connector.ui.dcc_viewer.mesh_painter.scene_display import (
+    dcc_provider_base_key as dcc_provider_base_key,
+    LIVE_SOURCE_SELECTION_PROVIDERS as LIVE_SOURCE_SELECTION_PROVIDERS,
+    scene_proxy_uses_live_source as scene_proxy_uses_live_source,
+    PROVIDER_VIEW_COLORS as PROVIDER_VIEW_COLORS,
+    provider_view_colors as provider_view_colors,
+    active_dcc_plate_provider as active_dcc_plate_provider,
+    scene_proxy_draws_filled_surface as scene_proxy_draws_filled_surface,
+    scene_proxy_bounds_visible as scene_proxy_bounds_visible,
+    scene_proxy_needs_control_marker as scene_proxy_needs_control_marker,
+    frameable_scene_points as frameable_scene_points,
+    normalization_scene_objects as normalization_scene_objects,
+    provider_world_to_view as provider_world_to_view,
+    provider_view_to_world as provider_view_to_world,
+)
 
 
-LIVE_SOURCE_SELECTION_PROVIDERS = frozenset({"maya", "blender", "unreal"})
+from tech_connector.ui.dcc_viewer.mesh_painter.viewport_camera import (
+    MayaViewportCamera as MayaViewportCamera,
+    _add_vectors as _vec_add,
+    _subtract_vectors as _vec_sub,
+    _scale_vector as _vec_scale,
+    _dot_product as _vec_dot,
+    _cross_product as _vec_cross,
+    _rotate_vector_around_axis as _rotate_vec_around_axis,
+    _vector_length as _vec_length,
+    _normalize_vector as _vec_normalize,
+    _right_axis_for_view_direction as _stable_right_axis,
+)
 
 
-def scene_proxy_uses_live_source(proxy: SceneProxyInstance | dict[str, Any] | None) -> bool:
-    """Return whether selecting the proxy should also select it in a live DCC.
-
-    Converted scenes retain source provenance, but their provider is Tech
-    Connector and their data is embedded.  They must never wake a bridge just
-    because the original object came from Maya or another DCC.
-    """
-    return bool(
-        isinstance(proxy, (dict, SceneProxyInstance))
-        and dcc_provider_base_key(str(proxy.get("provider_id") or ""))
-        in LIVE_SOURCE_SELECTION_PROVIDERS
-    )
+from tech_connector.ui.dcc_viewer.mesh_painter import _mesh_loading
+from tech_connector.ui.dcc_viewer.mesh_painter._simulation_overlay import draw_simulation_world as _draw_simulation_world
 
 
-PROVIDER_VIEW_COLORS: dict[str, tuple[QColor, QColor]] = {
-    "maya": (QColor(74, 170, 255, 190), QColor(130, 215, 255, 235)),
-    "blender": (QColor(255, 145, 55, 190), QColor(255, 195, 125, 235)),
-    "motionbuilder": (QColor(78, 220, 145, 190), QColor(155, 255, 205, 235)),
-    "houdini": (QColor(110, 205, 235, 190), QColor(175, 240, 255, 235)),
-    "unreal": (QColor(170, 125, 255, 190), QColor(215, 190, 255, 235)),
-    "unity": (QColor(210, 210, 220, 190), QColor(245, 245, 255, 235)),
-    "3dsmax": (QColor(95, 205, 180, 190), QColor(160, 245, 220, 235)),
-    "tech_connector": (QColor(235, 215, 90, 190), QColor(255, 238, 145, 235)),
-}
-
-
-def provider_view_colors(provider_id: str) -> tuple[QColor, QColor]:
-    return PROVIDER_VIEW_COLORS.get(
-        dcc_provider_base_key(provider_id),
-        (QColor(120, 155, 190, 190), QColor(185, 230, 255, 235)),
-    )
-
-
-def active_dcc_plate_provider(owner: Any) -> str:
-    """Use a live DCC plate only when its image belongs to the selected source."""
-    if str(getattr(owner, "viewport_display_source", "compiled") or "compiled").lower() != "dcc":
-        return ""
-    selected = str(getattr(owner, "active_dcc_view_provider", "") or "").lower()
-    frame = getattr(owner, "_dcc_stream_frame", None)
-    frame_provider = str(getattr(owner, "_dcc_stream_provider", "") or "").lower()
-    if selected and selected == frame_provider and isinstance(frame, QImage) and not frame.isNull():
-        return selected
-    return ""
-
-
-def scene_proxy_draws_filled_surface(proxy: SceneProxyInstance | dict[str, Any] | None) -> bool:
-    if not isinstance(proxy, (dict, SceneProxyInstance)):
-        return True
-    if str(proxy.get("representation") or "").lower() == "mesh":
-        return True
-    values = " ".join(
-        [
-            str(proxy.get("object_type") or ""),
-            str(proxy.get("type") or ""),
-            " ".join(str(item) for item in (proxy.get("shape_types") or [])),
-            str(proxy.get("name") or ""),
-        ]
-    ).lower()
-    return not any(
-        token in values
-        for token in (
-            "joint",
-            "constraint",
-            "nurbssurface",
-            "nurbscurve",
-            "nurbs",
-            "curve",
-            "ctrl",
-            "control",
-            "space",
-            "target",
-            "locator",
-            "ikhandle",
-        )
-    )
-
-
-def scene_proxy_bounds_visible(
-    proxy: SceneProxyInstance | dict[str, Any] | None,
-    *,
-    selected: bool = False,
-) -> bool:
-    """Hide wire-only bounds placeholders until their source object is selected."""
-    if not isinstance(proxy, (dict, SceneProxyInstance)):
-        return True
-    if str(proxy.get("representation") or "").lower() != "bounds":
-        return True
-    if proxy.get("curve_paths"):
-        return False
-    if dcc_provider_base_key(str(proxy.get("provider_id") or "")) == "maya":
-        shape_types = {str(value).lower() for value in (proxy.get("shape_types") or [])}
-        if str(proxy.get("object_type") or "").lower() != "mesh" and "mesh" not in shape_types:
-            return selected
-    return scene_proxy_draws_filled_surface(proxy) or selected
-
-
-def scene_proxy_needs_control_marker(proxy: SceneProxyInstance | dict[str, Any] | None) -> bool:
-    """Show a selectable point when Maya did not return a control curve path."""
-    if not isinstance(proxy, (dict, SceneProxyInstance)) or proxy.get("curve_paths"):
-        return False
-    if dcc_provider_base_key(str(proxy.get("provider_id") or "")) != "maya":
-        return False
-    if str(proxy.get("representation") or "").lower() != "bounds":
-        return False
-    kinds = " ".join([str(proxy.get("object_type") or proxy.get("type") or ""),
-                      " ".join(str(kind) for kind in (proxy.get("shape_types") or []))]).lower()
-    return any(token in kinds for token in ("nurbscurve", "joint", "locator", "ikhandle"))
-
-
-def frameable_scene_points(mesh: Any) -> list[tuple[float, float, float]]:
-    """Frame actual visible scene content, excluding hidden rig bounds boxes."""
-    vertices = getattr(mesh, "vertices", []) or []
-    proxies = getattr(mesh, "scene_proxy_objects", []) or []
-    if not proxies:
-        return [(float(v.x), float(v.y), float(v.z)) for v in vertices]
-    points: list[tuple[float, float, float]] = []
-    curve_points: list[tuple[float, float, float]] = []
-    for proxy in proxies:
-        if not isinstance(proxy, (dict, SceneProxyInstance)) or not bool(proxy.get("visible", True)):
-            continue
-        for path in proxy.get("curve_paths") or []:
-            curve_points.extend(
-                (float(point[0]), float(point[1]), float(point[2]))
-                for point in path if isinstance(point, (list, tuple)) and len(point) >= 3
-            )
-        if scene_proxy_needs_control_marker(proxy):
-            center = proxy.get("center") or ()
-            if isinstance(center, (list, tuple)) and len(center) >= 3:
-                curve_points.append((float(center[0]), float(center[1]), float(center[2])))
-        if not scene_proxy_bounds_visible(proxy):
-            continue
-        mesh_data = proxy.get("mesh_data")
-        start = int(mesh_data.get("vertex_start", 0) if isinstance(mesh_data, dict) else getattr(mesh_data, "vertex_start", 0) or 0)
-        count = int(mesh_data.get("vertex_count", 0) if isinstance(mesh_data, dict) else getattr(mesh_data, "vertex_count", 0) or 0)
-        points.extend(
-            (float(v.x), float(v.y), float(v.z))
-            for v in vertices[max(0, start):min(len(vertices), start + max(0, count))]
-        )
-    if not points:
-        return curve_points
-    limits = [(min(p[axis] for p in points), max(p[axis] for p in points)) for axis in range(3)]
-    extent = max(maximum - minimum for minimum, maximum in limits)
-    margin = max(0.1, extent * 2.0)
-    points.extend(
-        point for point in curve_points
-        if all(minimum - margin <= point[axis] <= maximum + margin for axis, (minimum, maximum) in enumerate(limits))
-    )
-    return points
-
-
-def normalization_scene_objects(objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep large rig helpers from shrinking visible meshes to a speck."""
-    meshes = [
-        obj for obj in objects
-        if bool(obj.get("visible", True)) and (
-            str((obj.get("geometry") if isinstance(obj.get("geometry"), dict) else {}).get("representation") or "").lower() == "mesh"
-            or "mesh" in str(obj.get("type") or "").lower()
-            or any("mesh" in str(kind).lower() for kind in (obj.get("shape_types") or []))
-        )
-    ]
-    return meshes or [obj for obj in objects if bool(obj.get("visible", True))] or objects
-
-
-def provider_world_to_view(
-    provider_id: str,
-    x: float,
-    y: float,
-    z: float,
-    unit_linear: str | None = None,
-    up_axis: str | None = None,
-) -> tuple[float, float, float]:
-    """Convert provider-native coordinates into canonical Tech Connector shared space."""
-    return provider_native_to_shared(dcc_provider_base_key(provider_id), (x, y, z), unit_linear, up_axis)
-
-
-def provider_view_to_world(
-    provider_id: str,
-    x: float,
-    y: float,
-    z: float,
-    unit_linear: str | None = None,
-    up_axis: str | None = None,
-) -> tuple[float, float, float]:
-    """Convert canonical Tech Connector shared coordinates back into provider-native space."""
-    return shared_to_provider_native(dcc_provider_base_key(provider_id), (x, y, z), unit_linear, up_axis)
-
-
-@dataclass
-class MayaViewportCamera:
-    """Maya-style perspective camera: eye, pivot/target, up, and lens state."""
-
-    eye: tuple[float, float, float] = (-1.9318516525781364, -1.035276180410083, -3.3460652149512318)
-    target: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    up: tuple[float, float, float] = (-0.12940952255126034, 0.9659258262890683, -0.2241438680420134)
-    fov_degrees: float = 45.0
-    aspect_ratio: float = 0.0
-    near_clip: float = 0.1
-    far_clip: float = 100000.0
-
-    def view_axes(self) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
-        forward = _vec_normalize(_vec_sub(self.target, self.eye), (0.0, 0.0, 1.0))
-        right = _vec_normalize(_vec_cross(forward, self.up), _stable_right_axis(forward))
-        up = _vec_normalize(_vec_cross(right, forward), (0.0, 1.0, 0.0))
-        return forward, right, up
-
-    @property
-    def distance(self) -> float:
-        return max(0.001, _vec_length(_vec_sub(self.eye, self.target)))
-
-    def project_world_to_screen(self, point: tuple[float, float, float], view_w: float, view_h: float) -> tuple[float, float, float]:
-        forward, right, up = self.view_axes()
-        rel = _vec_sub(point, self.eye)
-        cam_x = _vec_dot(rel, right)
-        cam_y = _vec_dot(rel, up)
-        cam_z = max(0.1, _vec_dot(rel, forward))
-        tan_half_fov = math.tan(math.radians(self.fov_degrees / 2.0))
-        scale_y = 1.0 / max(1.0e-4, tan_half_fov)
-        aspect = view_w / max(1.0, view_h)
-        scale_x = scale_y / max(1.0e-4, aspect)
-        sx = view_w * 0.5 + (cam_x * scale_x / cam_z) * (view_w * 0.5)
-        sy = view_h * 0.5 - (cam_y * scale_y / cam_z) * (view_h * 0.5)
-        return sx, sy, cam_z
-
-    def tumble(self, delta_x: float, delta_y: float) -> None:
-        offset = _vec_sub(self.eye, self.target)
-        radius = max(0.001, _vec_length(offset))
-        world_up = (0.0, 1.0, 0.0)
-        # Treat drag as camera rotation: dragging right/down turns the camera
-        # right/down, so projected scene content moves in the opposite direction.
-        yaw = math.radians(float(delta_x) * -0.45)
-        pitch = math.radians(float(delta_y) * -0.45)
-
-        yawed_offset = _rotate_vec_around_axis(offset, world_up, yaw)
-        forward_after_yaw = _vec_normalize(_vec_scale(yawed_offset, -1.0), (0.0, 0.0, 1.0))
-        right = _vec_normalize(_vec_cross(forward_after_yaw, world_up), _stable_right_axis(forward_after_yaw))
-
-        pitched_offset = _rotate_vec_around_axis(yawed_offset, right, pitch)
-        pitched_forward = _vec_normalize(_vec_scale(pitched_offset, -1.0), forward_after_yaw)
-        if abs(_vec_dot(pitched_forward, world_up)) > 0.985:
-            pitched_offset = yawed_offset
-            pitched_forward = forward_after_yaw
-
-        self.eye = _vec_add(self.target, _vec_scale(_vec_normalize(pitched_offset, offset), radius))
-        right = _vec_normalize(_vec_cross(pitched_forward, world_up), right)
-        self.up = _vec_normalize(_vec_cross(right, pitched_forward), world_up)
-
-    def track(self, delta_x: float, delta_y: float, view_w: float, view_h: float) -> None:
-        _forward, right, up = self.view_axes()
-        tan_half_fov = math.tan(math.radians(self.fov_degrees / 2.0))
-        world_per_px_y = (2.0 * self.distance * tan_half_fov) / max(1.0, view_h)
-        world_per_px_x = world_per_px_y * (view_w / max(1.0, view_h))
-        move = _vec_add(_vec_scale(right, -delta_x * world_per_px_x), _vec_scale(up, delta_y * world_per_px_y))
-        self.eye = _vec_add(self.eye, move)
-        self.target = _vec_add(self.target, move)
-
-    def dolly(self, delta_y: float) -> None:
-        factor = 1.0 + max(-0.75, min(0.75, float(delta_y) * 0.01))
-        direction = _vec_sub(self.eye, self.target)
-        distance = max(0.35, min(80.0, _vec_length(direction) * factor))
-        self.eye = _vec_add(self.target, _vec_scale(_vec_normalize(direction, (0.0, 0.0, -1.0)), distance))
-
-    def frame_bounds(self, min_point: tuple[float, float, float], max_point: tuple[float, float, float]) -> None:
-        center = tuple((min_point[i] + max_point[i]) * 0.5 for i in range(3))
-        radius = max(0.001, _vec_length(tuple((max_point[i] - min_point[i]) * 0.5 for i in range(3))))
-        view_dir = _vec_normalize(_vec_sub(self.eye, self.target), (0.0, 0.0, -1.0))
-        distance = max(4.0, radius / max(0.1, math.tan(math.radians(self.fov_degrees / 2.0))) * 1.4)
-        self.target = center
-        self.eye = _vec_add(center, _vec_scale(view_dir, distance))
-
-    def focus(self, target: tuple[float, float, float]) -> None:
-        view_dir = _vec_normalize(_vec_sub(self.eye, self.target), (0.0, 0.0, -1.0))
-        distance = self.distance
-        self.target = target
-        self.eye = _vec_add(target, _vec_scale(view_dir, distance))
-
-
-def _vec_add(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
-    return a[0] + b[0], a[1] + b[1], a[2] + b[2]
-
-
-def _vec_sub(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
-    return a[0] - b[0], a[1] - b[1], a[2] - b[2]
-
-
-def _vec_scale(v: tuple[float, float, float], scale: float) -> tuple[float, float, float]:
-    return v[0] * scale, v[1] * scale, v[2] * scale
-
-
-def _vec_dot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def _vec_cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
-    return (
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    )
-
-
-def _rotate_vec_around_axis(
-    vector: tuple[float, float, float],
-    axis: tuple[float, float, float],
-    radians_: float,
-) -> tuple[float, float, float]:
-    axis = _vec_normalize(axis, (0.0, 1.0, 0.0))
-    cos_a = math.cos(radians_)
-    sin_a = math.sin(radians_)
-    term_a = _vec_scale(vector, cos_a)
-    term_b = _vec_scale(_vec_cross(axis, vector), sin_a)
-    term_c = _vec_scale(axis, _vec_dot(axis, vector) * (1.0 - cos_a))
-    return _vec_add(_vec_add(term_a, term_b), term_c)
-
-
-def _vec_length(v: tuple[float, float, float]) -> float:
-    return math.sqrt(_vec_dot(v, v))
-
-
-def _vec_normalize(
-    v: tuple[float, float, float],
-    fallback: tuple[float, float, float],
-) -> tuple[float, float, float]:
-    length = _vec_length(v)
-    if length < 1.0e-6:
-        return fallback
-    return v[0] / length, v[1] / length, v[2] / length
-
-
-def _stable_right_axis(forward: tuple[float, float, float]) -> tuple[float, float, float]:
-    world_up = (0.0, 1.0, 0.0)
-    right = _vec_cross(forward, world_up)
-    if _vec_length(right) < 1.0e-4:
-        right = _vec_cross(forward, (1.0, 0.0, 0.0))
-    return _vec_normalize(right, (1.0, 0.0, 0.0))
+def viewport_visual_style(owner) -> str:
+    """Prefer the active level look over the style selected at project creation."""
+    runtime = getattr(owner, "_runtime_world_state", None) or {}
+    rendering = runtime.get("rendering") or {}
+    look = rendering.get("render_look")
+    if look:
+        return "toon" if look == "graphic" else str(look)
+    presentation = getattr(getattr(owner, "game_experience_profile", None), "presentation", None)
+    return str(getattr(presentation, "visual_style", "") or "")
 
 
 class FBXMeshModel:
@@ -505,12 +201,12 @@ class FBXMeshModel:
 
     _sample_albedo_cache: QImage | None = None
 
-    def __init__(self, name: str = "Sphere_Primitive_Demo"):
+    def __init__(self, name: str = "Sphere_Primitive_Demo", *, demo_sphere: bool = True):
         self.name = name
         self.vertices: list[MeshVertex3D] = []
         self.faces: list[tuple[int, int, int]] = []
         self.quad_faces: list[tuple[int, int, int, int]] = []
-        self.face_colors: list[QColor] = []
+        self._face_swatches: list[tuple[int, QColor]] = []
         self.quad_face_colors: list[QColor] = []
         self.face_proxy_indices: list[int] = []
         self.quad_proxy_indices: list[int] = []
@@ -521,12 +217,29 @@ class FBXMeshModel:
         self.scene_center = (0.0, 0.0, 0.0)
         self.scene_scale = 1.0
         self.proxy_fill_color, self.proxy_wire_color = provider_view_colors(self.provider_id)
-        self.albedo_texture = QImage(1024, 1024, QImage.Format_ARGB32_Premultiplied)
-        self.albedo_texture.fill(QColor(200, 205, 215, 255))
+        # A loader supplies its own geometry, texture and pose. Creating the
+        # demo here would also leak its checkerboard material onto real assets.
+        self.albedo_texture = QImage()
+        if demo_sphere:
+            self._generate_sphere_primitive()
+            self.update_default_pose()
 
-        # Build default reference 3D sphere primitive so canvas is 100% interactive out-of-the-box
-        self._generate_sphere_primitive()
-        self.update_default_pose()
+    @cached_property
+    def face_colors(self) -> list[QColor]:
+        """Expand uniform actor materials only when a tool needs per-face colors."""
+        colors: list[QColor] = []
+        for count, color in self._face_swatches:
+            colors.extend(map(QColor.fromRgba64, repeat(color.rgba64(), count)))
+        self._face_swatches = []
+        return colors
+
+    def add_uniform_faces(self, count: int, color: QColor) -> None:
+        # Live rendering and picking use per-actor materials. CPU painting
+        # needs the original mutable list with a separate QColor per face.
+        if "face_colors" in vars(self):
+            self.face_colors.extend(map(QColor.fromRgba64, repeat(color.rgba64(), count)))
+        elif count:
+            self._face_swatches.append((count, QColor(color)))
 
     def update_default_pose(self) -> MeshDefaultPose:
         """Make the current undeformed shape this mesh's new default pose."""
@@ -534,8 +247,8 @@ class FBXMeshModel:
         revision = int(getattr(previous, "revision", 0) or 0) + 1
         self.default_pose = MeshDefaultPose(
             positions=[(float(vertex.x), float(vertex.y), float(vertex.z)) for vertex in self.vertices],
-            triangle_faces=[tuple(int(value) for value in face) for face in self.faces],
-            quad_faces=[tuple(int(value) for value in face) for face in getattr(self, "quad_faces", ())],
+            triangle_faces=[tuple(map(int, face)) for face in self.faces],
+            quad_faces=[tuple(map(int, face)) for face in getattr(self, "quad_faces", ())],
             revision=revision,
         )
         return self.default_pose
@@ -614,318 +327,13 @@ class FBXMeshModel:
         return self.albedo_texture
 
     @classmethod
-    def from_obj(cls, mesh_path: str) -> "FBXMeshModel":
-        path = Path(mesh_path)
-        positions: list[tuple[float, float, float]] = []
-        uvs: list[tuple[float, float]] = []
-        vertices: list[MeshVertex3D] = []
-        faces: list[tuple[int, int, int]] = []
-        vertex_lookup: dict[tuple[int, int], int] = {}
-        mtllibs: list[str] = []
-
-        def vertex_index(token: str) -> int:
-            parts = token.split("/")
-            pos_index = int(parts[0]) - 1
-            uv_index = int(parts[1]) - 1 if len(parts) > 1 and parts[1] else -1
-            key = (pos_index, uv_index)
-            if key in vertex_lookup:
-                return vertex_lookup[key]
-            x, y, z = positions[pos_index]
-            if 0 <= uv_index < len(uvs):
-                u, v = uvs[uv_index]
-            else:
-                u, v = 0.0, 0.0
-            vertex_lookup[key] = len(vertices)
-            vertices.append(MeshVertex3D(x, y, z, u, v))
-            return vertex_lookup[key]
-
-        for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith("v "):
-                parts = line.split()
-                if len(parts) >= 4:
-                    positions.append((float(parts[1]), float(parts[2]), float(parts[3])))
-            elif line.startswith("mtllib "):
-                mtllibs.extend(line.split()[1:])
-            elif line.startswith("vt "):
-                parts = line.split()
-                if len(parts) >= 3:
-                    uvs.append((float(parts[1]), float(parts[2])))
-            elif line.startswith("f "):
-                tokens = line.split()[1:]
-                if len(tokens) < 3:
-                    continue
-                indices = [vertex_index(token) for token in tokens]
-                for offset in range(1, len(indices) - 1):
-                    faces.append((indices[0], indices[offset], indices[offset + 1]))
-
-        if not vertices or not faces:
-            raise ValueError("OBJ file did not contain usable vertices and faces.")
-
-        min_x = min(v.x for v in vertices)
-        max_x = max(v.x for v in vertices)
-        min_y = min(v.y for v in vertices)
-        max_y = max(v.y for v in vertices)
-        min_z = min(v.z for v in vertices)
-        max_z = max(v.z for v in vertices)
-        center = ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5, (min_z + max_z) * 0.5)
-        scale = max(max_x - min_x, max_y - min_y, max_z - min_z, 0.0001) / 3.0
-        for v in vertices:
-            v.x = (v.x - center[0]) / scale
-            v.y = (v.y - center[1]) / scale
-            v.z = (v.z - center[2]) / scale
-            if v.u == 0.0 and v.v == 0.0 and not uvs:
-                v.u = max(0.0, min(1.0, (v.x + 1.5) / 3.0))
-                v.v = max(0.0, min(1.0, (v.z + 1.5) / 3.0))
-
-        model = cls(path.name)
-        model.vertices = vertices
-        model.faces = faces
-        model.face_colors = [QColor(190, 196, 205, 255) for _ in faces]
-        model.quad_faces = []
-        model.quad_face_colors = []
-        model.albedo_texture = QImage(1024, 1024, QImage.Format_ARGB32_Premultiplied)
-        model.albedo_texture.fill(QColor(190, 196, 205, 255))
-        texture_path = cls._first_diffuse_texture_from_mtls(path.parent, mtllibs)
-        if texture_path:
-            model.sample_albedo_path = str(texture_path)
-            model._albedo_texture_loaded = False
-        model.update_default_pose()
-        return model
+    def from_obj(cls, mesh_path: str, *, normalize: bool = True) -> "FBXMeshModel":
+        return _mesh_loading.from_obj(cls, mesh_path, normalize=normalize)
 
     @classmethod
     def from_native_fbx_asset(cls, asset: Any) -> "FBXMeshModel":
         """Build editable render geometry from the Blender-backed native FBX contract."""
-        import numpy as np
-
-        manifest = copy.deepcopy(dict(getattr(asset, "manifest", {}) or {}))
-        packed_floats = getattr(asset, "floats", None)
-        packed_integers = getattr(asset, "integers", None)
-        if packed_floats is None or packed_integers is None:
-            raise ValueError("Native FBX asset buffers are missing.")
-        vertices: list[MeshVertex3D] = []
-        faces: list[tuple[int, int, int]] = []
-        proxies: list[SceneProxyInstance] = []
-        all_positions: list[tuple[float, float, float]] = []
-        centimeters_per_blender_unit = max(
-            1.0e-12,
-            float(manifest.get("unit_scale", 1.0) or 1.0) * 100.0,
-        )
-        for mesh_index, item in enumerate(manifest.get("meshes") or []):
-            source_count = int(item.get("vertex_count", 0) or 0)
-            triangle_count = int(item.get("triangle_count", 0) or 0)
-            if source_count <= 0 or triangle_count <= 0:
-                continue
-            position_offset = int(item.get("position_float_offset", 0) or 0)
-            index_offset = int(item.get("triangle_index_offset", 0) or 0)
-            uv_offset = int(item.get("uv_float_offset", 0) or 0)
-            positions = np.frombuffer(
-                packed_floats,
-                dtype=np.float32,
-                count=source_count * 3,
-                offset=position_offset * 4,
-            ).reshape((-1, 3))
-            world = np.asarray(item.get("world_matrix") or IDENTITY_MATRIX, dtype=np.float64).reshape((4, 4))
-            positions_h = np.ones((source_count, 4), dtype=np.float64)
-            positions_h[:, :3] = positions
-            world_positions = (world @ positions_h.T).T[:, :3] * centimeters_per_blender_unit
-            authored_transform = (
-                dict(item.get("tech_connector_transform") or {})
-                if isinstance(item.get("tech_connector_transform"), dict)
-                else {}
-            )
-            authored_translation = np.asarray(
-                list(authored_transform.get("translation_shared_cm") or (0.0, 0.0, 0.0))[:3],
-                dtype=np.float64,
-            )
-            authored_rotation = [
-                math.radians(float(value))
-                for value in list(authored_transform.get("rotation_degrees") or (0.0, 0.0, 0.0))[:3]
-            ]
-            authored_scale = np.asarray(
-                list(authored_transform.get("scale") or (1.0, 1.0, 1.0))[:3],
-                dtype=np.float64,
-            )
-            if len(authored_translation) < 3:
-                authored_translation = np.zeros(3, dtype=np.float64)
-            if len(authored_rotation) < 3:
-                authored_rotation = [0.0, 0.0, 0.0]
-            if len(authored_scale) < 3:
-                authored_scale = np.ones(3, dtype=np.float64)
-            rx, ry, rz = authored_rotation
-            cx, sx = math.cos(rx), math.sin(rx)
-            cy, sy = math.cos(ry), math.sin(ry)
-            cz, sz = math.cos(rz), math.sin(rz)
-            rotation_matrix = np.asarray(
-                [
-                    [cy * cz, cz * sx * sy - cx * sz, sx * sz + cx * cz * sy],
-                    [cy * sz, cx * cz + sx * sy * sz, cx * sy * sz - cz * sx],
-                    [-sy, cy * sx, cx * cy],
-                ],
-                dtype=np.float64,
-            )
-            base_pivot = (world_positions.min(axis=0) + world_positions.max(axis=0)) * 0.5
-            world_positions = (
-                ((world_positions - base_pivot) * authored_scale) @ rotation_matrix.T
-                + base_pivot
-                + authored_translation
-            )
-            source_indices = np.frombuffer(
-                packed_integers,
-                dtype=np.uint32,
-                count=triangle_count * 3,
-                offset=index_offset * 4,
-            ).astype(np.int64, copy=False)
-            uvs = None
-            if bool(item.get("has_uvs")):
-                uvs = np.frombuffer(
-                    packed_floats,
-                    dtype=np.float32,
-                    count=triangle_count * 3 * 2,
-                    offset=uv_offset * 4,
-                ).reshape((-1, 2))
-            vertex_start = len(vertices)
-            face_start = len(faces)
-            render_source_indices: list[int] = []
-            for corner_index, source_index in enumerate(source_indices):
-                point = world_positions[int(source_index)]
-                uv = uvs[corner_index] if uvs is not None else (0.0, 0.0)
-                vertices.append(
-                    MeshVertex3D(
-                        float(point[0]),
-                        float(point[1]),
-                        float(point[2]),
-                        float(uv[0]),
-                        float(uv[1]),
-                    )
-                )
-                all_positions.append((float(point[0]), float(point[1]), float(point[2])))
-                render_source_indices.append(int(source_index))
-            for triangle_index in range(triangle_count):
-                base = vertex_start + triangle_index * 3
-                faces.append((base, base + 1, base + 2))
-            materials = []
-            texture_bindings: dict[str, str] = {}
-            for material in item.get("materials") or []:
-                from tech_connector.game_engine.rendering.material_contract import (
-                    normalize_portable_material,
-                    viewer_material_approximation,
-                )
-
-                portable = normalize_portable_material(
-                    material,
-                    source_provider=f"native_{getattr(asset, 'source_format', 'scene')}",
-                    source_path=str(getattr(asset, "source_path", "") or ""),
-                )
-                approximation = viewer_material_approximation(portable)
-                color_values = list(approximation.get("base_color") or (0.75, 0.78, 0.82, 1.0))
-                color = QColor.fromRgbF(*[max(0.0, min(1.0, float(value))) for value in color_values[:4]])
-                textures = {
-                    str(key): str(value)
-                    for key, value in (approximation.get("textures") or {}).items()
-                    if value
-                }
-                if textures and not texture_bindings:
-                    texture_bindings.update(textures)
-                materials.append(SceneProxyMaterialBinding(
-                    name=str(approximation.get("name") or "Material"),
-                    color=color,
-                    texture_paths=textures,
-                    source_material_id=str(approximation.get("source_material_id") or ""),
-                    approximation=str(approximation.get("approximation") or "openpbr"),
-                    roughness=float(approximation.get("roughness", 0.5)),
-                    metalness=float(approximation.get("metallic", 0.0)),
-                    specular=float(approximation.get("specular", 0.5)),
-                    emission_color=tuple(approximation.get("emission_color") or (0.0, 0.0, 0.0)),
-                    opacity=float(approximation.get("opacity", 1.0)),
-                    transmission=float(approximation.get("transmission", 0.0)),
-                    ior=float(approximation.get("ior", 1.5)),
-                    clearcoat=float(approximation.get("clearcoat", 0.0)),
-                    texture_color_spaces=dict(approximation.get("texture_color_spaces") or {}),
-                    texture_sources=dict(approximation.get("texture_sources") or {}),
-                    procedural_shader=dict(approximation.get("procedural_shader") or {}),
-                    portable_material=dict(approximation.get("portable_material") or {}),
-                ))
-            proxy_color = materials[0].color if materials else QColor(190, 196, 205, 255)
-            mesh_min = world_positions.min(axis=0)
-            mesh_max = world_positions.max(axis=0)
-            mesh_center = (mesh_min + mesh_max) * 0.5
-            proxies.append(SceneProxyInstance(
-                index=mesh_index,
-                provider_id="native_fbx",
-                native_id=str(item.get("native_id") or item.get("name") or f"Mesh{mesh_index}"),
-                name=str(item.get("name") or f"Mesh {mesh_index + 1}"),
-                object_type="mesh",
-                representation="mesh",
-                center=tuple(float(value) for value in mesh_center),
-                source_bbox=tuple(float(value) for value in (*mesh_min, *mesh_max)),
-                mesh_data=SceneProxyMeshData(
-                    vertex_start=vertex_start,
-                    vertex_count=triangle_count * 3,
-                    face_start=face_start,
-                    face_count=triangle_count,
-                    has_uvs=uvs is not None,
-                    source_vertex_count=source_count,
-                    source_vertex_indices=render_source_indices,
-                    topology_state="mesh",
-                ),
-                materials=materials,
-                material_color=QColor(proxy_color),
-                fill_color=QColor(proxy_color),
-                texture_bindings=texture_bindings,
-                source_key=f"native_fbx:{str(item.get('native_id') or item.get('name') or f'Mesh{mesh_index}')}",
-                source_transform={
-                    "world_matrix": list(item.get("world_matrix") or IDENTITY_MATRIX),
-                    "translation": [float(value) for value in authored_translation],
-                    "rotation": [math.degrees(value) for value in authored_rotation],
-                    "scale": [float(value) for value in authored_scale],
-                },
-                local_transform={
-                    "world_matrix": list(item.get("world_matrix") or IDENTITY_MATRIX),
-                    "translation": [float(value) for value in authored_translation],
-                    "rotation": [math.degrees(value) for value in authored_rotation],
-                    "scale": [float(value) for value in authored_scale],
-                },
-            ))
-        if not vertices or not faces:
-            raise ValueError("The FBX did not contain renderable mesh triangles.")
-        mins = tuple(min(point[axis] for point in all_positions) for axis in range(3))
-        maxs = tuple(max(point[axis] for point in all_positions) for axis in range(3))
-        center = tuple((mins[axis] + maxs[axis]) * 0.5 for axis in range(3))
-        extent = max(maxs[axis] - mins[axis] for axis in range(3))
-        scale = 4.0 / max(extent, 1.0e-6)
-        for vertex in vertices:
-            vertex.x = (vertex.x - center[0]) * scale
-            vertex.y = (vertex.y - center[1]) * scale
-            vertex.z = (vertex.z - center[2]) * scale
-        for proxy in proxies:
-            proxy.center = tuple((float(proxy.center[axis]) - center[axis]) * scale for axis in range(3))
-        model = cls(Path(getattr(asset, "source_path", "Native FBX")).name)
-        model.vertices = vertices
-        model.faces = faces
-        model.face_colors = [QColor(190, 196, 205, 255) for _ in faces]
-        model.quad_faces = []
-        model.quad_face_colors = []
-        model.scene_proxy_objects = proxies
-        model.provider_id = "native_fbx"
-        model.unit_linear = "meters"
-        model.scene_center = center
-        model.scene_scale = scale
-        model.source_path = str(getattr(asset, "source_path", "") or "")
-        model.native_fbx_manifest = manifest
-        model.albedo_texture = QImage(1024, 1024, QImage.Format_ARGB32_Premultiplied)
-        model.albedo_texture.fill(QColor(190, 196, 205, 255))
-        first_texture = next(
-            (path for proxy in proxies for path in proxy.texture_bindings.values() if path),
-            "",
-        )
-        if first_texture:
-            model.sample_albedo_path = first_texture
-            model._albedo_texture_loaded = False
-        model.update_default_pose()
-        return model
+        return _mesh_loading.from_native_fbx_asset(cls, asset)
 
     @classmethod
     def from_scene_snapshot(
@@ -939,470 +347,14 @@ class FBXMeshModel:
         progress_callback: Any = None,
     ) -> "FBXMeshModel":
         """Build isolated provider scene geometry with bounds fallback."""
-        if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("Scene model compilation canceled.")
-        provider_id = str(snapshot.get("provider_id") or "provider")
-        objects = [
-            obj for obj in (snapshot.get("objects") or [])
-            if isinstance(obj, dict)
-            and obj.get("type") != "error"
-            and cls._include_snapshot_object_as_scene_element(obj)
-            and len(obj.get("bbox") or []) == 6
-        ]
-        if not objects:
-            raise ValueError("Scene snapshot did not contain visible element bounds.")
-        total_faces = sum(
-            len((obj.get("geometry") or {}).get("faces") or [])
-            for obj in objects if isinstance(obj.get("geometry"), dict)
+        return _mesh_loading.from_scene_snapshot(
+            cls, snapshot,
+            scene_center=scene_center,
+            scene_scale=scene_scale,
+            use_texture_coordinates=use_texture_coordinates,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
         )
-        processed_faces = 0
-
-        def report_progress(label: str) -> None:
-            if callable(progress_callback):
-                progress_callback(processed_faces, max(1, total_faces), label)
-
-        report_progress("Preparing scene geometry")
-        unit_linear = str(snapshot.get("unit_linear") or "")
-        up_axis = str(snapshot.get("up_axis") or "")
-        provider_base = dcc_provider_base_key(provider_id)
-        basis = provider_axis_basis(provider_base, up_axis)
-        source_axes = (
-            basis.shared_x_from_native,
-            basis.shared_y_from_native,
-            basis.shared_z_from_native,
-        )
-        source_unit_scale = unit_to_centimeters(unit_linear, provider_base)
-
-        def bbox_to_view_bounds(bbox_values: list[Any]) -> tuple[float, float, float, float, float, float]:
-            return provider_bbox_to_shared(provider_id, bbox_values, unit_linear, up_axis)
-
-        all_bounds = [bbox_to_view_bounds(obj["bbox"]) for obj in normalization_scene_objects(objects)]
-        min_x = min(float(b[0]) for b in all_bounds)
-        min_y = min(float(b[1]) for b in all_bounds)
-        min_z = min(float(b[2]) for b in all_bounds)
-        max_x = max(float(b[3]) for b in all_bounds)
-        max_y = max(float(b[4]) for b in all_bounds)
-        max_z = max(float(b[5]) for b in all_bounds)
-        center = scene_center or (
-            (min_x + max_x) * 0.5,
-            (min_y + max_y) * 0.5,
-            (min_z + max_z) * 0.5,
-        )
-        extent = max(max_x - min_x, max_y - min_y, max_z - min_z, 0.001)
-        scale = float(scene_scale) if scene_scale is not None else 4.0 / extent
-
-        model = object.__new__(cls)
-        model.name = "Scene Snapshot"
-        model.vertices = []
-        model.faces = []
-        model.quad_faces = []
-        model.face_colors = []
-        model.quad_face_colors = []
-        model.face_proxy_indices = []
-        model.quad_proxy_indices = []
-        model.scene_proxy_objects = []
-        model.source_texture_images = {}
-        model.provider_id = provider_id
-        model.unit_linear = unit_linear
-        model.up_axis = up_axis
-        model.scene_center = center
-        model.scene_scale = scale
-        model.proxy_fill_color, model.proxy_wire_color = provider_view_colors(model.provider_id)
-        model.albedo_texture = QImage(1024, 1024, QImage.Format_ARGB32_Premultiplied)
-        model.albedo_texture.fill(model.proxy_fill_color)
-
-        def normalize_point(x: float, y: float, z: float) -> tuple[float, float, float]:
-            return (
-                (float(x) - center[0]) * scale,
-                (float(y) - center[1]) * scale,
-                (float(z) - center[2]) * scale,
-            )
-
-        def source_point_to_view(point: list[Any] | tuple[Any, ...]) -> tuple[float, float, float]:
-            native = (float(point[0]), float(point[1]), float(point[2]))
-            shared = tuple(
-                native[axis_index] * axis_sign * source_unit_scale
-                for axis_index, axis_sign in source_axes
-            )
-            return normalize_point(shared[0], shared[1], shared[2])
-
-        real_mesh_count = 0
-        bounds_fallback_count = 0
-
-        def material_binding_for_object(obj: dict[str, Any]) -> SceneProxyMaterialBinding:
-            material = obj.get("material") if isinstance(obj.get("material"), dict) else {}
-            from tech_connector.game_engine.rendering.material_contract import (
-                normalize_portable_material,
-                viewer_material_approximation,
-            )
-
-            portable = normalize_portable_material(
-                material,
-                source_provider=provider_id,
-                source_path=str(snapshot.get("scene") or ""),
-            )
-            approximation = viewer_material_approximation(portable)
-            color_values = list(approximation.get("base_color") or (0.75, 0.78, 0.82, 1.0))
-            name = str(approximation.get("name") or "")
-            texture_paths = dict(approximation.get("textures") or {})
-            roughness = float(approximation.get("roughness", 0.5))
-            metalness = float(approximation.get("metallic", 0.0))
-            specular = float(approximation.get("specular", 0.5))
-            emission_color = tuple(approximation.get("emission_color") or (0.0, 0.0, 0.0))
-            opacity = float(approximation.get("opacity", 1.0))
-            transmission = float(approximation.get("transmission", 0.0))
-            ior = float(approximation.get("ior", 1.5))
-            thickness = max(0.0, float(material.get("thickness", material.get("thickness_factor", 0.0)) or 0.0))
-            clearcoat = float(approximation.get("clearcoat", 0.0))
-            attenuation_color = str(material.get("attenuation_color") or "#ffffff")
-            attenuation_distance = max(0.001, float(material.get("attenuation_distance", 1000.0) or 1000.0))
-            color = QColor(
-                max(0, min(255, int(float(color_values[0]) * 255))),
-                max(0, min(255, int(float(color_values[1]) * 255))),
-                max(0, min(255, int(float(color_values[2]) * 255))),
-                int(opacity * 255),
-            )
-            return SceneProxyMaterialBinding(
-                name=name,
-                color=color,
-                texture_paths=dict(texture_paths),
-                source_material_id=str(approximation.get("source_material_id") or name),
-                approximation=str(approximation.get("approximation") or "openpbr"),
-                roughness=roughness,
-                metalness=metalness,
-                specular=specular,
-                emission_color=emission_color,
-                opacity=opacity,
-                transmission=transmission,
-                ior=ior,
-                thickness=thickness,
-                clearcoat=clearcoat,
-                attenuation_color=attenuation_color,
-                attenuation_distance=attenuation_distance,
-                texture_color_spaces=dict(approximation.get("texture_color_spaces") or {}),
-                texture_sources=dict(approximation.get("texture_sources") or {}),
-                procedural_shader=dict(approximation.get("procedural_shader") or {}),
-                portable_material=dict(approximation.get("portable_material") or {}),
-            )
-
-        def material_bindings_for_object(obj: dict[str, Any]) -> list[SceneProxyMaterialBinding]:
-            payloads = [
-                material for material in (obj.get("materials") or [])
-                if isinstance(material, dict)
-            ]
-            if isinstance(obj.get("material"), dict):
-                payloads.insert(0, obj["material"])
-            bindings: list[SceneProxyMaterialBinding] = []
-            seen: set[str] = set()
-            for material in payloads:
-                binding = material_binding_for_object({**obj, "material": material})
-                material_id = str(binding.source_material_id or binding.name)
-                if material_id in seen:
-                    continue
-                seen.add(material_id)
-                bindings.append(binding)
-            return bindings or [material_binding_for_object(obj)]
-
-        def add_bounds_box(obj: dict[str, Any], index: int, material_color: QColor) -> tuple[float, float, float]:
-            bbox = list(bbox_to_view_bounds(obj["bbox"]))
-            raw_size = (
-                max(0.001, bbox[3] - bbox[0]),
-                max(0.001, bbox[4] - bbox[1]),
-                max(0.001, bbox[5] - bbox[2]),
-            )
-            min_proxy_size = max(0.025, extent * 0.006)
-            if raw_size[0] <= 0.001:
-                bbox[0] -= min_proxy_size
-                bbox[3] += min_proxy_size
-            if raw_size[1] <= 0.001:
-                bbox[1] -= min_proxy_size
-                bbox[4] += min_proxy_size
-            if raw_size[2] <= 0.001:
-                bbox[2] -= min_proxy_size
-                bbox[5] += min_proxy_size
-
-            corners = [
-                normalize_point(bbox[0], bbox[1], bbox[2]),
-                normalize_point(bbox[3], bbox[1], bbox[2]),
-                normalize_point(bbox[3], bbox[4], bbox[2]),
-                normalize_point(bbox[0], bbox[4], bbox[2]),
-                normalize_point(bbox[0], bbox[1], bbox[5]),
-                normalize_point(bbox[3], bbox[1], bbox[5]),
-                normalize_point(bbox[3], bbox[4], bbox[5]),
-                normalize_point(bbox[0], bbox[4], bbox[5]),
-            ]
-            start = len(model.vertices)
-            for x, y, z in corners:
-                model.vertices.append(MeshVertex3D(x, y, z, 0.5, 0.5))
-
-            quads = [
-                (0, 1, 2, 3),
-                (4, 7, 6, 5),
-                (0, 4, 5, 1),
-                (1, 5, 6, 2),
-                (2, 6, 7, 3),
-                (3, 7, 4, 0),
-            ]
-            for q1, q2, q3, q4 in quads:
-                model.quad_faces.append((start + q1, start + q2, start + q3, start + q4))
-                model.quad_face_colors.append(QColor(material_color))
-                model.quad_proxy_indices.append(index)
-                model.faces.append((start + q1, start + q2, start + q3))
-                model.face_colors.append(QColor(material_color))
-                model.face_proxy_indices.append(index)
-                model.faces.append((start + q1, start + q3, start + q4))
-                model.face_colors.append(QColor(material_color))
-                model.face_proxy_indices.append(index)
-
-            return normalize_point(
-                (bbox[0] + bbox[3]) * 0.5,
-                (bbox[1] + bbox[4]) * 0.5,
-                (bbox[2] + bbox[5]) * 0.5,
-            )
-
-        def add_mesh_geometry(
-            obj: dict[str, Any],
-            proxy_index: int,
-            material_color: QColor,
-            material_colors_by_face: dict[int, QColor] | None = None,
-        ) -> tuple[tuple[float, float, float] | None, list[int], int, bool]:
-            nonlocal processed_faces
-            geometry = obj.get("geometry") or {}
-            if geometry.get("representation") != "mesh":
-                return None, [], 0, False
-            source_vertices = geometry.get("vertices") or []
-            source_faces = geometry.get("faces") or []
-            if not source_vertices or not source_faces:
-                return None, [], 0, False
-            # Shaded editor startup does not sample textures. Avoid splitting
-            # source vertices at every UV seam until textured mode is actually
-            # requested; the raw snapshot retains the authored UV arrays.
-            source_uvs = (geometry.get("uvs") or []) if use_texture_coordinates else []
-            face_uv_indices = (geometry.get("face_uv_indices") or []) if use_texture_coordinates else []
-            start = len(model.vertices)
-            faces_before = len(model.faces)
-            quads_before = len(model.quad_faces)
-            face_colors_before = len(model.face_colors)
-            quad_colors_before = len(model.quad_face_colors)
-            render_vertex_by_corner: dict[tuple[int, int], int] = {}
-            render_source_indices: list[int] = []
-
-            def render_vertex(source_index: int, uv_index: int) -> int | None:
-                if not 0 <= source_index < len(source_vertices):
-                    return None
-                valid_uv_index = uv_index if 0 <= uv_index < len(source_uvs) else -1
-                key = (source_index, valid_uv_index)
-                cached = render_vertex_by_corner.get(key)
-                if cached is not None:
-                    return cached
-                point = source_vertices[source_index]
-                if not isinstance(point, (list, tuple)) or len(point) < 3:
-                    return None
-                x, y, z = source_point_to_view(point)
-                if valid_uv_index >= 0:
-                    uv = source_uvs[valid_uv_index]
-                    u = float(uv[0]) if isinstance(uv, (list, tuple)) and len(uv) >= 2 else 0.5
-                    v = float(uv[1]) if isinstance(uv, (list, tuple)) and len(uv) >= 2 else 0.5
-                else:
-                    u, v = 0.5, 0.5
-                render_index = len(model.vertices)
-                model.vertices.append(MeshVertex3D(x, y, z, u, v))
-                render_source_indices.append(source_index)
-                render_vertex_by_corner[key] = render_index
-                return render_index
-
-            for face_index, face in enumerate(source_faces):
-                if face_index % 2048 == 0 and cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("Scene model compilation canceled.")
-                if face_index % 4096 == 0:
-                    report_progress("Building viewport geometry")
-                if not isinstance(face, (list, tuple)) or len(face) < 3:
-                    processed_faces += 1
-                    continue
-                source_face_uvs = face_uv_indices[face_index] if face_index < len(face_uv_indices) else []
-                indices: list[int] = []
-                for corner_index, raw_index in enumerate(face):
-                    try:
-                        source_index = int(raw_index)
-                    except Exception:
-                        continue
-                    try:
-                        uv_index = int(source_face_uvs[corner_index]) if corner_index < len(source_face_uvs) else -1
-                    except Exception:
-                        uv_index = -1
-                    index = render_vertex(source_index, uv_index)
-                    if index is not None:
-                        indices.append(index)
-                if len(indices) < 3:
-                    continue
-                face_color = (material_colors_by_face or {}).get(face_index, material_color)
-                if len(indices) == 4:
-                    model.quad_faces.append(tuple(indices))
-                    model.quad_face_colors.append(QColor(face_color))
-                    model.quad_proxy_indices.append(proxy_index)
-                for offset in range(1, len(indices) - 1):
-                    model.faces.append((indices[0], indices[offset], indices[offset + 1]))
-                    model.face_colors.append(QColor(face_color))
-                    model.face_proxy_indices.append(proxy_index)
-                processed_faces += 1
-            if len(model.faces) == faces_before:
-                model.vertices = model.vertices[:start]
-                model.quad_faces = model.quad_faces[:quads_before]
-                model.face_colors = model.face_colors[:face_colors_before]
-                model.quad_face_colors = model.quad_face_colors[:quad_colors_before]
-                model.face_proxy_indices = model.face_proxy_indices[:face_colors_before]
-                model.quad_proxy_indices = model.quad_proxy_indices[:quad_colors_before]
-                return None, [], 0, False
-            bbox = list(bbox_to_view_bounds(obj["bbox"]))
-            return (
-                normalize_point(
-                    (bbox[0] + bbox[3]) * 0.5,
-                    (bbox[1] + bbox[4]) * 0.5,
-                    (bbox[2] + bbox[5]) * 0.5,
-                ),
-                render_source_indices,
-                len(source_vertices),
-                bool(source_uvs and face_uv_indices),
-            )
-
-        for index, obj in enumerate(objects):
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Scene model compilation canceled.")
-            material_bindings = material_bindings_for_object(obj)
-            material_binding = material_bindings[0]
-            material_color = QColor(material_binding.color)
-            material_color_by_id = {
-                str(binding.source_material_id or binding.name): QColor(binding.color)
-                for binding in material_bindings
-            }
-            material_colors_by_face: dict[int, QColor] = {}
-            for assignment in obj.get("material_assignments") or []:
-                if not isinstance(assignment, dict):
-                    continue
-                assignment_color = material_color_by_id.get(str(
-                    assignment.get("material_id") or assignment.get("source_material_id") or ""
-                ))
-                if assignment_color is None:
-                    continue
-                for raw_face_index in assignment.get("face_indices") or assignment.get("faces") or []:
-                    try:
-                        material_colors_by_face[int(raw_face_index)] = assignment_color
-                    except (TypeError, ValueError):
-                        continue
-            vertex_start = len(model.vertices)
-            face_start = len(model.faces)
-            quad_start = len(model.quad_faces)
-            center_point, source_vertex_indices, source_vertex_count, has_uvs = add_mesh_geometry(
-                obj,
-                index,
-                material_color,
-                material_colors_by_face,
-            )
-            representation = "mesh"
-            if center_point is None:
-                center_point = add_bounds_box(obj, index, material_color)
-                representation = "bounds"
-                source_vertex_indices = list(range(len(model.vertices) - vertex_start))
-                source_vertex_count = len(source_vertex_indices)
-                has_uvs = False
-                bounds_fallback_count += 1
-            else:
-                real_mesh_count += 1
-            cx, cy, cz = center_point
-            raw_transform_pivot = obj.get("rotate_pivot")
-            transform_pivot = (
-                source_point_to_view(raw_transform_pivot)
-                if isinstance(raw_transform_pivot, (list, tuple)) and len(raw_transform_pivot) >= 3
-                else None
-            )
-            source_transform = {
-                "translation": obj.get("translation"),
-                "rotation": obj.get("rotation"),
-                "scale": obj.get("scale"),
-                "world_matrix": obj.get("world_matrix"),
-                "parent_native_id": obj.get("parent_native_id") or obj.get("dag_parent_native_id"),
-                "rotate_pivot": obj.get("rotate_pivot"),
-                "scale_pivot": obj.get("scale_pivot"),
-            }
-            geometry = obj.get("geometry") if isinstance(obj.get("geometry"), dict) else {}
-            source_signature = json.dumps(
-                {
-                    "bbox": obj.get("bbox"),
-                    "transform": source_transform,
-                    "geometry": {
-                        "representation": geometry.get("representation"),
-                        "vertex_count": len(geometry.get("vertices") or []),
-                        "face_count": len(geometry.get("faces") or []),
-                    },
-                },
-                sort_keys=True,
-                default=str,
-            )
-            native_id = str(obj.get("native_id") or "")
-            source_display_color = obj.get("display_color")
-            object_wire_color = QColor(model.proxy_wire_color)
-            if isinstance(source_display_color, (list, tuple)) and len(source_display_color) >= 3:
-                object_wire_color = QColor.fromRgbF(
-                    max(0.0, min(1.0, float(source_display_color[0]))),
-                    max(0.0, min(1.0, float(source_display_color[1]))),
-                    max(0.0, min(1.0, float(source_display_color[2]))),
-                    1.0,
-                )
-            proxy = SceneProxyInstance(
-                index=index,
-                provider_id=model.provider_id,
-                native_id=native_id,
-                name=str(obj.get("name") or obj.get("native_id") or f"{model.provider_id}_object_{index}"),
-                object_type=str(obj.get("type") or "mesh"),
-                representation=representation,
-                center=(cx, cy, cz),
-                transform_pivot=transform_pivot,
-                source_bbox=tuple(float(v) for v in bbox_to_view_bounds(obj["bbox"])),
-                curve_paths=[
-                    [source_point_to_view(point) for point in path if isinstance(point, (list, tuple)) and len(point) >= 3]
-                    for path in (obj.get("curve_paths") or [])[:4]
-                    if isinstance(path, list)
-                ],
-                mesh_data=SceneProxyMeshData(
-                    vertex_start=vertex_start,
-                    vertex_count=len(model.vertices) - vertex_start,
-                    face_start=face_start,
-                    face_count=len(model.faces) - face_start,
-                    quad_start=quad_start,
-                    quad_count=len(model.quad_faces) - quad_start,
-                    has_uvs=has_uvs,
-                    source_vertex_count=source_vertex_count,
-                    source_vertex_indices=source_vertex_indices,
-                    topology_state=representation,
-                ),
-                materials=material_bindings,
-                material_color=material_color,
-                fill_color=QColor(model.proxy_fill_color),
-                wire_color=object_wire_color,
-                source_transform=source_transform,
-                light_data=dict(obj.get("light") or {}),
-                local_transform=dict(source_transform),
-                source_signature=source_signature,
-                source_key=f"{model.provider_id}:{native_id or obj.get('name') or index}",
-                texture_bindings={
-                    channel: path
-                    for binding in material_bindings
-                    for channel, path in binding.texture_paths.items()
-                },
-                visible=bool(obj.get("visible", True)),
-            )
-            model.scene_proxy_objects.append(proxy)
-        scene_name = Path(str(snapshot.get("scene") or "")).name or "Untitled Scene"
-        provider_name = model.provider_id[:1].upper() + model.provider_id[1:]
-        model.name = (
-            f"{provider_name}: {scene_name} "
-            f"({real_mesh_count} meshes, {bounds_fallback_count} bounds)"
-        )
-        processed_faces = total_faces
-        report_progress("Viewport geometry ready")
-        model.texture_coordinates_compiled = bool(use_texture_coordinates)
-        model.update_default_pose()
-        return model
 
     @classmethod
     def from_maya_scene_snapshot(cls, snapshot: dict[str, Any]) -> "FBXMeshModel":
@@ -1422,89 +374,19 @@ class FBXMeshModel:
         cancel_event: threading.Event | None = None,
     ) -> "FBXMeshModel":
         """Build a federated scene from raw provider snapshots with one shared world transform."""
-        valid_snapshots = []
-        all_bounds = []
-        normalization_entries = []
-        for snapshot in snapshots:
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Scene model compilation canceled.")
-            objects = [
-                obj for obj in (snapshot.get("objects") or [])
-                if isinstance(obj, dict)
-                and obj.get("type") != "error"
-                and cls._include_snapshot_object_as_scene_element(obj)
-                and len(obj.get("bbox") or []) == 6
-            ]
-            if objects:
-                valid_snapshots.append(snapshot)
-                provider_id = str(snapshot.get("provider_id") or "provider")
-                unit_linear = str(snapshot.get("unit_linear") or "")
-                up_axis = str(snapshot.get("up_axis") or "")
-                for obj in objects:
-                    normalization_entries.append((obj, provider_bbox_to_shared(provider_id, obj["bbox"], unit_linear, up_axis)))
-        selected_objects = {id(obj) for obj in normalization_scene_objects([obj for obj, _bounds in normalization_entries])}
-        all_bounds = [bounds for obj, bounds in normalization_entries if id(obj) in selected_objects]
-        retained = [model for model in (retained_models or []) if model and getattr(model, "vertices", None)]
-        all_bounds.extend(cls._shared_bounds_for_model(model) for model in retained)
-        if not all_bounds:
-            raise ValueError("No scene sources contained renderable geometry.")
-
-        if scene_center is None or scene_scale is None:
-            normalization = SceneNormalization.from_bounds(all_bounds)
-            center = normalization.center
-            scale = normalization.scale
-        else:
-            center = scene_center
-            scale = float(scene_scale)
-        models = []
-        for snapshot in valid_snapshots:
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Scene model compilation canceled.")
-            models.append(cls.from_scene_snapshot(
-                snapshot,
-                scene_center=center,
-                scene_scale=scale,
-                use_texture_coordinates=use_texture_coordinates,
-                cancel_event=cancel_event,
-            ))
-        models.extend(retained)
-        if len(models) == 1 and not retained:
-            models[0].name = name
-            return models[0]
-        combined = cls.combine_scene_models(
-            models,
-            name=name,
-            scene_center=center,
-            scene_scale=scale,
+        return _mesh_loading.from_scene_snapshots(
+            cls, snapshots, name,
+            scene_center=scene_center,
+            scene_scale=scene_scale,
+            retained_models=retained_models,
+            use_texture_coordinates=use_texture_coordinates,
             cancel_event=cancel_event,
         )
-        combined.texture_coordinates_compiled = bool(use_texture_coordinates)
-        return combined
 
     @staticmethod
     def _shared_bounds_for_model(model: "FBXMeshModel") -> tuple[float, float, float, float, float, float]:
         """Recover source-space bounds from a model's normalized render vertices."""
-        vertices = list(getattr(model, "vertices", []) or [])
-        if not vertices:
-            raise ValueError("A retained scene model has no vertices.")
-        center = tuple(float(value) for value in getattr(model, "scene_center", (0.0, 0.0, 0.0)))
-        scale = max(1.0e-12, float(getattr(model, "scene_scale", 1.0) or 1.0))
-        shared = [
-            (
-                float(vertex.x) / scale + center[0],
-                float(vertex.y) / scale + center[1],
-                float(vertex.z) / scale + center[2],
-            )
-            for vertex in vertices
-        ]
-        return (
-            min(point[0] for point in shared),
-            min(point[1] for point in shared),
-            min(point[2] for point in shared),
-            max(point[0] for point in shared),
-            max(point[1] for point in shared),
-            max(point[2] for point in shared),
-        )
+        return _mesh_loading.shared_bounds_for_model(model)
 
     @classmethod
     def combine_scene_models(
@@ -1517,184 +399,20 @@ class FBXMeshModel:
         cancel_event: threading.Event | None = None,
     ) -> "FBXMeshModel":
         """Clone and combine provider models under one shared normalization."""
-        valid_models = [model for model in models if model and getattr(model, "vertices", None)]
-        if not valid_models:
-            raise ValueError("No scene models contained renderable geometry.")
-
-        center = tuple(
-            float(value)
-            for value in (
-                scene_center
-                if scene_center is not None
-                else getattr(valid_models[0], "scene_center", (0.0, 0.0, 0.0))
-            )
+        return _mesh_loading.combine_scene_models(
+            cls, models, name,
+            scene_center=scene_center,
+            scene_scale=scene_scale,
+            cancel_event=cancel_event,
         )
-        scale = float(
-            scene_scale
-            if scene_scale is not None
-            else getattr(valid_models[0], "scene_scale", 1.0)
-        )
-        scale = max(1.0e-12, scale)
-
-        combined = object.__new__(cls)
-        combined.name = name
-        combined.vertices = []
-        combined.faces = []
-        combined.quad_faces = []
-        combined.face_colors = []
-        combined.quad_face_colors = []
-        combined.face_proxy_indices = []
-        combined.quad_proxy_indices = []
-        combined.scene_proxy_objects = []
-        combined.source_texture_images = {}
-        combined.provider_id = "federated"
-        combined.unit_linear = "centimeters"
-        combined.up_axis = "Y"
-        combined.scene_center = center
-        combined.scene_scale = scale
-        combined.proxy_fill_color, combined.proxy_wire_color = provider_view_colors("tech_connector")
-        combined.albedo_texture = QImage(1024, 1024, QImage.Format_ARGB32_Premultiplied)
-        combined.albedo_texture.fill(QColor(125, 145, 170, 255))
-
-        for model in valid_models:
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Scene model compilation canceled.")
-            combined.source_texture_images.update(getattr(model, "source_texture_images", {}) or {})
-            source_center = tuple(float(value) for value in getattr(model, "scene_center", center))
-            source_scale = max(1.0e-12, float(getattr(model, "scene_scale", scale) or scale))
-
-            def reframe(point: tuple[float, float, float]) -> tuple[float, float, float]:
-                shared = tuple(float(point[axis]) / source_scale + source_center[axis] for axis in range(3))
-                return tuple((shared[axis] - center[axis]) * scale for axis in range(3))
-
-            offset = len(combined.vertices)
-            face_offset = len(combined.faces)
-            quad_offset = len(combined.quad_faces)
-            proxy_offset = len(combined.scene_proxy_objects)
-            for vertex_index, vertex in enumerate(model.vertices):
-                if vertex_index % 4096 == 0 and cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("Scene model compilation canceled.")
-                x, y, z = reframe((vertex.x, vertex.y, vertex.z))
-                combined.vertices.append(MeshVertex3D(x, y, z, float(vertex.u), float(vertex.v)))
-            combined.faces.extend((a + offset, b + offset, c + offset) for a, b, c in getattr(model, "faces", []))
-            combined.face_colors.extend(getattr(model, "face_colors", []) or [getattr(model, "proxy_fill_color", QColor(125, 145, 170, 255)) for _ in getattr(model, "faces", [])])
-            source_face_proxy_indices = list(getattr(model, "face_proxy_indices", []) or [])
-            source_proxy_count = len(getattr(model, "scene_proxy_objects", []) or [])
-            for source_face_index in range(len(getattr(model, "faces", []) or [])):
-                raw_proxy_index = (
-                    int(source_face_proxy_indices[source_face_index])
-                    if source_face_index < len(source_face_proxy_indices) else -1
-                )
-                combined.face_proxy_indices.append(
-                    proxy_offset + raw_proxy_index
-                    if 0 <= raw_proxy_index < source_proxy_count else -1
-                )
-            combined.quad_faces.extend(
-                (a + offset, b + offset, c + offset, d + offset)
-                for a, b, c, d in getattr(model, "quad_faces", [])
-            )
-            combined.quad_face_colors.extend(getattr(model, "quad_face_colors", []) or [getattr(model, "proxy_fill_color", QColor(125, 145, 170, 255)) for _ in getattr(model, "quad_faces", [])])
-            source_quad_proxy_indices = list(getattr(model, "quad_proxy_indices", []) or [])
-            for source_quad_index in range(len(getattr(model, "quad_faces", []) or [])):
-                raw_proxy_index = (
-                    int(source_quad_proxy_indices[source_quad_index])
-                    if source_quad_index < len(source_quad_proxy_indices) else -1
-                )
-                combined.quad_proxy_indices.append(
-                    proxy_offset + raw_proxy_index
-                    if 0 <= raw_proxy_index < source_proxy_count else -1
-                )
-            for proxy in getattr(model, "scene_proxy_objects", []) or []:
-                cloned_proxy = copy.deepcopy(proxy)
-                if isinstance(cloned_proxy, SceneProxyInstance):
-                    cloned_proxy.index = len(combined.scene_proxy_objects)
-                    cloned_proxy.center = reframe(tuple(cloned_proxy.center))
-                    cloned_proxy.curve_paths = [
-                        [reframe(tuple(point)) for point in path]
-                        for path in cloned_proxy.curve_paths
-                    ]
-                    cloned_proxy.mesh_data.vertex_start += offset
-                    cloned_proxy.mesh_data.face_start += face_offset
-                    cloned_proxy.mesh_data.quad_start += quad_offset
-                elif isinstance(cloned_proxy, dict):
-                    cloned_proxy["index"] = len(combined.scene_proxy_objects)
-                    if isinstance(cloned_proxy.get("center"), (list, tuple)) and len(cloned_proxy["center"]) >= 3:
-                        cloned_proxy["center"] = reframe(tuple(cloned_proxy["center"][:3]))
-                    mesh_data = cloned_proxy.get("mesh_data")
-                    if isinstance(mesh_data, dict):
-                        mesh_data["vertex_start"] = int(mesh_data.get("vertex_start", 0) or 0) + offset
-                        mesh_data["face_start"] = int(mesh_data.get("face_start", 0) or 0) + face_offset
-                        mesh_data["quad_start"] = int(mesh_data.get("quad_start", 0) or 0) + quad_offset
-                combined.scene_proxy_objects.append(cloned_proxy)
-
-            native_manifest = getattr(model, "native_fbx_manifest", None)
-            if isinstance(native_manifest, dict) and native_manifest:
-                combined.native_fbx_manifest = copy.deepcopy(native_manifest)
-                combined.source_path = str(getattr(model, "source_path", "") or "")
-
-        provider_counts: dict[str, int] = {}
-        for item in combined.scene_proxy_objects:
-            provider = str(item.get("provider_id") or "provider")
-            provider_counts[provider] = provider_counts.get(provider, 0) + 1
-        if provider_counts:
-            summary = ", ".join(f"{provider}:{count}" for provider, count in sorted(provider_counts.items()))
-            combined.name = f"{name} ({summary})"
-        combined.update_default_pose()
-        return combined
 
     @staticmethod
     def _include_snapshot_object_as_scene_element(obj: dict[str, Any]) -> bool:
-        object_type = str(obj.get("type") or "").lower()
-        name = str(obj.get("name") or obj.get("native_id") or "").lower()
-        shape_types = {str(item).lower() for item in (obj.get("shape_types") or [])}
-        if "camera" in object_type or "camera" in shape_types or name.startswith("techconnector_camera"):
-            return False
-        if "sky" in name or "skysphere" in name or "background" in name:
-            return False
-        if object_type in {"worlddatalayers", "worldsettings", "levelscriptactor", "brush"}:
-            return False
-        template_tokens = {
-            "joint",
-            "follicle",
-            "nurbssurface",
-            "nurbscurve",
-            "locator",
-            "ikhandle",
-            "constraint",
-            "rigidbody",
-            "rigid_body",
-            "physics",
-            "collision",
-            "collider",
-            "light",
-            "pointlight",
-            "spotlight",
-            "directionallight",
-            "arealight",
-            "volumelight",
-            "ambientlight",
-        }
-        if object_type in template_tokens or shape_types.intersection(template_tokens):
-            return True
-        return True
+        return _mesh_loading.include_snapshot_object_as_scene_element(obj)
 
     @staticmethod
     def _first_diffuse_texture_from_mtls(base_dir: Path, mtllibs: list[str]) -> Path | None:
-        for mtllib in mtllibs:
-            mtl_path = (base_dir / mtllib).resolve()
-            if not mtl_path.exists():
-                continue
-            for raw in mtl_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = raw.strip()
-                if not line or line.startswith("#"):
-                    continue
-                lower = line.lower()
-                if lower.startswith("map_kd "):
-                    texture_name = line.split(None, 1)[1].strip().strip('"')
-                    texture_path = (mtl_path.parent / texture_name).resolve()
-                    if texture_path.exists():
-                        return texture_path
-        return None
+        return _mesh_loading.first_diffuse_texture_from_mtls(base_dir, mtllibs)
 
 
     def _generate_sphere_primitive(self, radius: float = 1.5, rings: int = 20, sectors: int = 20):
@@ -1875,6 +593,41 @@ class FBXMeshModel:
         painter.end()
 
 
+def _metric_grid_lines(triangle, normal, project, near):
+    """Slice a world triangle on the two axes used by the native grid shader."""
+    nx, ny, nz = map(abs, normal)
+    axes = (0, 2) if ny >= max(nx, nz) else (2, 1) if nx > nz else (0, 1)
+    minor, major = [], []
+    for axis in axes:
+        values = [v[axis] for v in triangle]
+        low, high = math.ceil(min(values)), math.floor(max(values))
+        # Thin very wide spans on multiples of the major spacing. A huge floor
+        # must never create a draw call for every metre out to the horizon.
+        step = 1 if high - low <= 160 else 5 * math.ceil((high - low) / 800)
+        for mark in range(low + (-low % step), high + 1, step):
+            ends = []
+            for i, b in enumerate(triangle):
+                a = triangle[i - 1]
+                if not min(a[axis], b[axis]) <= mark < max(a[axis], b[axis]):
+                    continue
+                t = (mark - a[axis]) / (b[axis] - a[axis])
+                ends.append(_vec_add(a, _vec_scale(_vec_sub(b, a), t)))
+            if len(ends) != 2:
+                continue
+            a, b = ends
+            p, q = project(a), project(b)
+            if p[2] > q[2]:
+                p, q, a, b = q, p, b, a
+            if q[2] <= near:
+                continue
+            if p[2] < near:
+                t = (near - p[2]) / (q[2] - p[2])
+                p = project(_vec_add(a, _vec_scale(_vec_sub(b, a), t)))
+            lines = minor if mark % 5 else major
+            lines.append(QLineF(p[0], p[1], q[0], q[1]))
+    return minor, major
+
+
 class ThreeDMeshCanvas(QWidget):
     """3D viewport canvas rendering 360-degree orbit mesh and surface painting."""
 
@@ -1953,15 +706,25 @@ class ThreeDMeshCanvas(QWidget):
         paint_started = time.perf_counter()
         painter = QPainter(self)
         presentation = getattr(getattr(self.owner, "game_experience_profile", None), "presentation", None)
-        visual_style = str(getattr(presentation, "visual_style", "") or "")
+        visual_style = viewport_visual_style(self.owner)
+        runtime = getattr(self.owner, "_runtime_world_state", None) or {}
+        rendering = runtime.get("rendering") or {}
         pixel_preview = visual_style in {"pixel_8bit", "pixel_16bit", "retro_3d"}
         painter.setRenderHint(QPainter.Antialiasing, not pixel_preview)
 
-        if self.owner.gpu_surface_active():
-            self.owner.sync_gpu_camera()
-            painter.setCompositionMode(QPainter.CompositionMode_Source)
-            painter.fillRect(self.rect(), QColor(0, 0, 0, 0))
-            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        live = getattr(self.owner, "live_game_viewport", None)
+        player_frame = live is not None and live.paint(painter)
+        if not player_frame and getattr(self.owner, "_gpu_install_deferred", False):
+            self.owner._gpu_install_deferred = False
+            if not self.owner._initial_gpu_install_scheduled:
+                self.owner._initial_gpu_install_scheduled = True
+                QTimer.singleShot(0, self.owner._finish_initial_gpu_viewport_install)
+        if player_frame or self.owner.gpu_surface_active():
+            if not player_frame:
+                self.owner.sync_gpu_camera()
+                painter.setCompositionMode(QPainter.CompositionMode_Source)
+                painter.fillRect(self.rect(), QColor(0, 0, 0, 0))
+                painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
             self._draw_scene_control_curves(painter)
             self._draw_gpu_interaction_overlay(painter, self.width(), self.height())
             self._draw_world_production_overlay(painter, self.width(), self.height())
@@ -1993,7 +756,12 @@ class ThreeDMeshCanvas(QWidget):
             self._draw_viewport_backdrop(painter, w, h)
 
         proxy_objects = getattr(self.owner.mesh, "scene_proxy_objects", []) or []
-        camera_forward = camera.view_axes()[0]
+        camera_forward, paint_camera_right, paint_camera_up = camera.view_axes()
+        projection_width = max(1.0, dcc_plate_rect.width())
+        projection_height = max(1.0, dcc_plate_rect.height())
+        center_x = dcc_plate_rect.x() + projection_width * 0.5
+        center_y = dcc_plate_rect.y() + projection_height * 0.5
+        focal_length = projection_height * 0.5 / max(1.0e-4, math.tan(math.radians(camera.fov_degrees * 0.5)))
 
         def provider_matches_dcc_view(provider: str) -> bool:
             provider_key = str(provider or "").lower()
@@ -2008,28 +776,55 @@ class ThreeDMeshCanvas(QWidget):
                 )
             )
 
+        # Resolve the logical canvas once per frame, before projecting vertices.
+        pixel_step = 1
+        if pixel_preview:
+            resolution = getattr(presentation, "resolution", None)
+            if rendering.get("integer_scale", getattr(resolution, "pixel_snap", False)):
+                base_width = max(1, int(rendering.get("output_width") or getattr(resolution, "base_width", 320)))
+                base_height = max(1, int(rendering.get("output_height") or getattr(resolution, "base_height", 180)))
+                pixel_step = max(1, min(int(projection_width) // base_width, int(projection_height) // base_height))
+
         def project_display_point(point: tuple[float, float, float]) -> tuple[float, float, float]:
-            projection_rect = dcc_plate_rect
-            sx, sy, depth = camera.project_world_to_screen(
-                point,
-                max(1.0, projection_rect.width()),
-                max(1.0, projection_rect.height()),
-            )
-            display_x = sx + projection_rect.x()
-            display_y = sy + projection_rect.y()
-            if presentation is not None and presentation.resolution.pixel_snap:
-                base_width = max(1, int(presentation.resolution.base_width))
-                base_height = max(1, int(presentation.resolution.base_height))
-                pixel_step = max(1, min(int(max(1.0, projection_rect.width())) // base_width, int(max(1.0, projection_rect.height())) // base_height))
+            offset = _vec_sub(point, camera.eye)
+            depth = _vec_dot(offset, camera_forward)
+            scale = focal_length / max(0.1, depth)
+            display_x = center_x + _vec_dot(offset, paint_camera_right) * scale
+            display_y = center_y - _vec_dot(offset, paint_camera_up) * scale
+            if pixel_step > 1:
                 display_x = round(display_x / pixel_step) * pixel_step
                 display_y = round(display_y / pixel_step) * pixel_step
             return display_x, display_y, depth
 
         def projected_vertex(v: MeshVertex3D) -> tuple[float, float, float, float, float]:
             point = self.owner.shared_local_to_display_local((v.x, v.y, v.z))
-            sx, sy, _projected_depth = project_display_point(point)
-            raw_depth = _vec_dot(_vec_sub(point, camera.eye), camera_forward)
+            sx, sy, raw_depth = project_display_point(point)
             return sx, sy, raw_depth, v.u, v.v
+
+        def clip_triangle(indices):
+            # Project only the visible part of a surface crossing the eye
+            # plane. Dropping the entire triangle hides large floors and walls.
+            points = []
+            previous = indices[-1]
+            for current in indices:
+                a = screen_verts[previous][2]
+                b = screen_verts[current][2]
+                if (a > camera.near_clip) != (b > camera.near_clip):
+                    t = (camera.near_clip - a) / (b - a)
+                    start = self.owner.mesh.vertices[previous]
+                    end = self.owner.mesh.vertices[current]
+                    point = MeshVertex3D(
+                        start.x + (end.x - start.x) * t,
+                        start.y + (end.y - start.y) * t,
+                        start.z + (end.z - start.z) * t,
+                        start.u + (end.u - start.u) * t,
+                        start.v + (end.v - start.v) * t,
+                    )
+                    points.append(projected_vertex(point))
+                if b > camera.near_clip:
+                    points.append(screen_verts[current])
+                previous = current
+            return points
 
         if dcc_view_provider and proxy_objects:
             screen_verts = [(0.0, 0.0, -1.0, 0.0, 0.0)] * len(self.owner.mesh.vertices)
@@ -2051,7 +846,7 @@ class ThreeDMeshCanvas(QWidget):
             projection_key = (
                 id(self.owner.mesh), id(self.owner.mesh.vertices), len(self.owner.mesh.vertices),
                 int(getattr(self.owner, "_paint_geometry_revision", 0)), self.width(), self.height(),
-                tuple(camera.eye), tuple(camera.target), tuple(camera.up), float(camera.fov_degrees),
+                tuple(camera.eye), tuple(camera.target), tuple(camera.up), float(camera.fov_degrees), paint_camera_right,
                 float(camera.aspect_ratio), str(getattr(self.owner, "viewer_coord_space", "")), visual_style,
             )
             if projection_key == getattr(self, "_screen_vertex_cache_key", None):
@@ -2078,9 +873,11 @@ class ThreeDMeshCanvas(QWidget):
                 "pixel_8bit": 4,
                 "pixel_16bit": 8,
                 "retro_3d": 12,
-                "toon": 5,
+                "toon": rendering.get("toon_bands", 5),
                 "vector_flat": 8,
             }.get(visual_style, 0)
+            if pixel_preview and rendering.get("palette_limit") == 0:
+                return color
             if levels <= 1:
                 return color
             step = 255.0 / float(levels - 1)
@@ -2190,9 +987,9 @@ class ThreeDMeshCanvas(QWidget):
             return lights
 
         scene_lights = visible_scene_lights()
-        # Camera basis is constant for the entire paint. Computing it per face
-        # dominated the CPU fallback at otherwise modest scene sizes.
-        _paint_camera_forward, paint_camera_right, paint_camera_up = camera.view_axes()
+        native_level = isinstance(runtime.get("template_contract"), dict) or isinstance(runtime.get("figure"), dict)
+        runtime_shaded = native_level and shader_mode and not dcc_plate_mode and not scene_lights
+        exposure = max(0.55, min(1.15, float(rendering.get("exposure", 1.0))))
 
         def lit_color(
             base: QColor,
@@ -2260,9 +1057,6 @@ class ThreeDMeshCanvas(QWidget):
             half_vector = _vec_normalize(_vec_add(key_direction, view_direction), view_direction)
             highlight = (max(0.0, _vec_dot(normal, half_vector)) ** highlight_power) * specular_weight * 0.12
             diffuse_weight = 1.0 - metalness * 0.45
-            exposure = max(0.55, min(1.15, float(
-                dict(getattr(self.owner, "_runtime_world_state", {}) or {}).get("rendering", {}).get("exposure", 1.0)
-            )))
             # A soft filmic shoulder retains material hue instead of clipping
             # individual channels independently.
             mapped = [
@@ -2395,6 +1189,98 @@ class ThreeDMeshCanvas(QWidget):
                             texture_sample_color(sample[0], sample[1], world_points, proxy),
                         )
 
+        # The software level view shares one material per actor. Resolve it
+        # once per frame instead of querying the object tree and reloading
+        # texture bindings for every triangle of every character surface.
+        runtime_materials = {}
+        if runtime_shaded:
+            light = next((
+                row.get("light") for row in runtime.get("entities", ())
+                if isinstance(row, dict) and (row.get("light") or {}).get("direction")
+            ), {})
+            direction = light.get("direction") or (-0.4, -0.8, 0.35)
+            key = _vec_normalize(tuple(-float(value) for value in direction), (0.0, 1.0, 0.0))
+            tint = light.get("color") or (1.0, 0.96, 0.88)
+            for index, proxy in enumerate(proxy_objects):
+                if not isinstance(proxy, (dict, SceneProxyInstance)) or proxy.get("provider_id") != "tech_connector":
+                    continue
+                if proxy.get("representation") != "mesh" or not proxy.get("visible", True) or not proxy_bounds_visible(proxy):
+                    continue
+                color = material_color_for_proxy(proxy, neutral_fill)
+                binding = next(iter(proxy.get("materials") or ()), None)
+                emission = getattr(binding, "emission_color", (0.0, 0.0, 0.0))
+                texture = base_color_texture_for_proxy(proxy)
+                if texture is not None:
+                    # Shaded mode uses the texture's diffuse average. Textured
+                    # mode samples the UVs below, with one sample per tiny face.
+                    color = texture.scaled(16, 16).scaled(
+                        1, 1, Qt.IgnoreAspectRatio, Qt.SmoothTransformation,
+                    ).pixelColor(0, 0)
+                else:
+                    # The runtime uses linear authored colors. QPainter needs
+                    # display values, unlike the GPU's lighting inputs.
+                    color = QColor.fromRgbF(*(c ** (1.0 / 2.2) for c in color.getRgbF()[:3]))
+                runtime_materials[index] = (
+                    color, texture if getattr(self.owner, "show_texture", False) else None,
+                    emission, {}, proxy.get("center") if proxy.get("surface_role") == "metric_grid" else None,
+                )
+
+        def draw_runtime_face(material, indices, points):
+            vertices = self.owner.mesh.vertices
+            first, second, third = vertices[indices[0]], vertices[indices[1]], vertices[indices[2]]
+            ax, ay, az = second.x - first.x, second.y - first.y, second.z - first.z
+            bx, by, bz = third.x - first.x, third.y - first.y, third.z - first.z
+            nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+            length = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if length < 1.0e-12:
+                return
+            base, texture, emission, brushes, grid_center = material
+            eye_side = nx * (camera.eye[0] - first.x) + ny * (camera.eye[1] - first.y) + nz * (camera.eye[2] - first.z)
+            if grid_center is not None:
+                # A closed box must not paint its underside over the visible grid.
+                # Comparing against its center also handles mirrored transforms.
+                inside = nx * (grid_center[0] - first.x) + ny * (grid_center[1] - first.y) + nz * (grid_center[2] - first.z)
+                if inside * eye_side >= 0:
+                    return
+            if eye_side < 0:
+                length = -length
+            direct = max(0.0, (nx * key[0] + ny * key[1] + nz * key[2]) / length)
+            level = round(64 * (0.62 + 0.24 * ny / length + 0.39 * direct))
+            if texture is not None:
+                u = (first.u + second.u + third.u) / 3.0
+                v = (first.v + second.v + third.v) / 3.0
+                base = texture.pixelColor(
+                    round(max(0.0, min(1.0, u)) * (texture.width() - 1)),
+                    round(max(0.0, min(1.0, 1.0 - v)) * (texture.height() - 1)),
+                )
+            shade = (level, base.rgba())
+            brush = brushes.get(shade)
+            if brush is None:
+                light_factor = exposure * level / 64
+                channels = [
+                    min(255, max(0, round(channel * light_factor * (0.84 + 0.16 * tint[i]) + 255 * emission[i])))
+                    for i, channel in enumerate(base.getRgb()[:3])
+                ]
+                brush = QBrush(presentation_color(QColor(*channels, base.alpha())))
+                brushes[shade] = brush
+            painter.setPen(no_pen)
+            painter.setBrush(brush)
+            painter.drawConvexPolygon(QPolygonF([QPointF(p[0], p[1]) for p in points]))
+            if grid_center is not None:
+                triangle = [(v.x, v.y, v.z) for v in (first, second, third)]
+                minor, major = _metric_grid_lines(
+                    triangle, (nx, ny, nz),
+                    lambda pos: project_display_point(self.owner.shared_local_to_display_local(pos)),
+                    camera.near_clip,
+                )
+                painter.save()
+                painter.setRenderHint(QPainter.Antialiasing, not pixel_preview)
+                for lines, alpha in ((minor, 40), (major, 94)):
+                    if lines:
+                        painter.setPen(QPen(QColor(255, 255, 255, alpha), 1))
+                        painter.drawLines(lines)
+                painter.restore()
+
         quad_colors = getattr(self.owner.mesh, "quad_face_colors", []) or []
         face_colors = getattr(self.owner.mesh, "face_colors", []) or []
         render_face_indices: range | list[int] = range(len(self.owner.mesh.faces))
@@ -2513,11 +1399,28 @@ class ThreeDMeshCanvas(QWidget):
                         painter.drawPath(path)
         else:
             visible_face_depths = []
+            clipped_faces = {}
             for index in render_face_indices:
                 face_i1, face_i2, face_i3 = self.owner.mesh.faces[index]
                 face_sv1, face_sv2, face_sv3 = screen_verts[face_i1], screen_verts[face_i2], screen_verts[face_i3]
                 if min(face_sv1[2], face_sv2[2], face_sv3[2]) <= camera.near_clip:
+                    if max(face_sv1[2], face_sv2[2], face_sv3[2]) <= camera.near_clip:
+                        continue
+                    points = clip_triangle((face_i1, face_i2, face_i3))
+                    clipped_faces[index] = points
+                    # A broad grid spanning the camera can reach behind every
+                    # actor. Its clipped midpoint would sort over their feet.
+                    material = runtime_materials.get(face_proxy_indices[index]) if index < len(face_proxy_indices) else None
+                    depth = (max(point[2] for point in points) if material and material[4] is not None else
+                             sum(point[2] for point in points) / len(points))
+                    visible_face_depths.append((depth, index))
                     continue
+                if index < len(face_proxy_indices) and face_proxy_indices[index] in runtime_materials:
+                    # Opaque faces are rasterized without edge antialiasing.
+                    # A projected box containing no pixel center draws nothing.
+                    if (int(face_sv1[0] + 0.5) == int(face_sv2[0] + 0.5) == int(face_sv3[0] + 0.5)
+                            or int(face_sv1[1] + 0.5) == int(face_sv2[1] + 0.5) == int(face_sv3[1] + 0.5)):
+                        continue
                 face_cross = (
                     (face_sv2[0] - face_sv1[0]) * (face_sv3[1] - face_sv1[1])
                     - (face_sv2[1] - face_sv1[1]) * (face_sv3[0] - face_sv1[0])
@@ -2527,8 +1430,18 @@ class ThreeDMeshCanvas(QWidget):
                 if face_cross < 0 or ((dcc_plate_mode or imported_mesh) and abs(face_cross) > 1.0e-6):
                     visible_face_depths.append(((face_sv1[2] + face_sv2[2] + face_sv3[2]) / 3.0, index))
             face_order = [index for _depth, index in sorted(visible_face_depths, reverse=True)]
+            if runtime_materials:
+                # Antialiasing adjacent opaque triangle edges independently
+                # leaves dark cracks even where the surface is continuous.
+                painter.setRenderHint(QPainter.Antialiasing, False)
             for face_index in face_order:
                 i1, i2, i3 = self.owner.mesh.faces[face_index]
+                if runtime_materials and face_index < len(face_proxy_indices):
+                    material = runtime_materials.get(face_proxy_indices[face_index])
+                    if material is not None:
+                        points = clipped_faces.get(face_index) or (screen_verts[i1], screen_verts[i2], screen_verts[i3])
+                        draw_runtime_face(material, (i1, i2, i3), points)
+                        continue
                 proxy = proxy_for_index(face_proxy_indices[face_index]) if face_index < len(face_proxy_indices) else None
                 proxy_provider = str(proxy.get("provider_id") or "").lower() if isinstance(proxy, (dict, SceneProxyInstance)) else ""
                 if isinstance(proxy, (dict, SceneProxyInstance)) and not bool(proxy.get("visible", True)):
@@ -2538,9 +1451,11 @@ class ThreeDMeshCanvas(QWidget):
                 proxy_matches_dcc_view = provider_matches_dcc_view(proxy_provider)
                 if dcc_plate_mode and not dcc_context_wire and not proxy_matches_dcc_view:
                     continue
-                sv1, sv2, sv3 = screen_verts[i1], screen_verts[i2], screen_verts[i3]
-                if min(sv1[2], sv2[2], sv3[2]) <= camera.near_clip:
-                    continue
+                clipped = clipped_faces.get(face_index)
+                if clipped:
+                    sv1, sv2, sv3 = clipped[:3]
+                else:
+                    sv1, sv2, sv3 = screen_verts[i1], screen_verts[i2], screen_verts[i3]
                 v1 = QPointF(sv1[0], sv1[1])
                 v2 = QPointF(sv2[0], sv2[1])
                 v3 = QPointF(sv3[0], sv3[1])
@@ -2581,6 +1496,8 @@ class ThreeDMeshCanvas(QWidget):
                 path.moveTo(v1)
                 path.lineTo(v2)
                 path.lineTo(v3)
+                if clipped and len(clipped) == 4:
+                    path.lineTo(QPointF(*clipped[3][:2]))
                 path.closeSubpath()
 
                 if dcc_plate_mode:
@@ -2597,6 +1514,12 @@ class ThreeDMeshCanvas(QWidget):
                         (self.owner.mesh.vertices[i2].x, self.owner.mesh.vertices[i2].y, self.owner.mesh.vertices[i2].z),
                         (self.owner.mesh.vertices[i3].x, self.owner.mesh.vertices[i3].y, self.owner.mesh.vertices[i3].z),
                     ]
+                    if clipped and len(clipped) == 4:
+                        draw_textured_triangle(
+                            [v1, v3, QPointF(*clipped[3][:2])],
+                            [sv1[3:5], sv3[3:5], clipped[3][3:5]],
+                            tri_world_points, proxy,
+                        )
                     draw_textured_triangle(
                         [v1, v2, v3],
                         [(sv1[3], sv1[4]), (sv2[3], sv2[4]), (sv3[3], sv3[4])],
@@ -2616,6 +1539,8 @@ class ThreeDMeshCanvas(QWidget):
                         painter.setBrush(Qt.NoBrush)
                     painter.drawPath(path)
 
+            if runtime_materials:
+                painter.setRenderHint(QPainter.Antialiasing, not pixel_preview)
         self._draw_scene_control_curves(painter)
 
         if proxy_objects:
@@ -2728,7 +1653,7 @@ class ThreeDMeshCanvas(QWidget):
         dcc_plate_mode = bool(active_provider)
         rect = self.dcc_viewport_projection_rect()
         camera_signature = tuple(round(float(value), 6) for vector in (camera.eye, camera.target, camera.up) for value in vector) + (
-            round(float(camera.fov_degrees), 5),
+            round(float(camera.fov_degrees), 5), camera.left_handed,
             round(float(rect.x()), 2), round(float(rect.y()), 2),
             round(float(rect.width()), 2), round(float(rect.height()), 2),
             str(getattr(self.owner, "viewer_coord_space", "maya") or "maya"),
@@ -2880,11 +1805,14 @@ class ThreeDMeshCanvas(QWidget):
         selection_provider = getattr(self.owner, "selected_level_actor_proxies", None)
         selected_items = list(selection_provider()) if callable(selection_provider) else []
         if not selected_items and isinstance(primary, (dict, SceneProxyInstance)): selected_items = [primary]
+        rect = self.dcc_viewport_projection_rect()
         for selected in selected_items:
             if not isinstance(selected, (dict, SceneProxyInstance)) or not bool(selected.get("visible", True)): continue
             cx, cy, cz = selected.get("center") or (0.0, 0.0, 0.0)
             point = self.owner.shared_local_to_display_local((float(cx), float(cy), float(cz)))
-            sx, sy, depth = camera.project_world_to_screen(point, float(w), float(h))
+            sx, sy, depth = camera.project_world_to_screen(point, rect.width(), rect.height())
+            sx += rect.x()
+            sy += rect.y()
             if depth > camera.near_clip:
                 painter.setPen(QPen(QColor(255, 245, 110, 230), 2))
                 painter.setBrush(QBrush(QColor(255, 245, 110, 22)))
@@ -3130,9 +2058,17 @@ class ThreeDMeshCanvas(QWidget):
             min(255, int(sky.green() * 1.12 + 16)),
             min(255, int(sky.blue() * 1.08 + 18)),
         )
+        horizon_position = 0.68
+        if is_game_level and rendering.get("realistic_sky"):
+            horizon = display_color("horizon_color", horizon.getRgb()[:3])
+            top = sky
+            forward, _right, up = camera.view_axes()
+            if abs(up[1]) > 0.001:
+                tangent = math.tan(math.radians(camera.fov_degrees * 0.5))
+                horizon_position = max(0.05, min(0.95, 0.5 + 0.5 * forward[1] / (up[1] * tangent)))
         gradient = QLinearGradient(0.0, 0.0, 0.0, float(max(1, h)))
         gradient.setColorAt(0.0, top)
-        gradient.setColorAt(0.68, horizon)
+        gradient.setColorAt(horizon_position, horizon)
         gradient.setColorAt(1.0, ground)
         painter.fillRect(QRectF(0.0, 0.0, float(w), float(h)), QBrush(gradient))
 
@@ -3422,317 +2358,7 @@ class ThreeDMeshCanvas(QWidget):
         painter.restore()
 
     def _draw_simulation_world(self, painter: QPainter, w: int, h: int) -> None:
-        world = getattr(self.owner, "simulation_world", None)
-        if world is None:
-            return
-        camera = getattr(self.owner, "viewport_camera", MayaViewportCamera())
-
-        def project(point) -> tuple[float, float, float]:
-            display = self.owner.shared_local_to_display_local(tuple(float(value) for value in point))
-            return camera.project_world_to_screen(display, float(w), float(h))
-
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        for curve in list(getattr(world, "curve_fields", []) or []):
-            projected = [project(point) for point in curve.points]
-            painter.setPen(QPen(QColor(245, 205, 70, 210), 2, Qt.DashLine))
-            for first, second in zip(projected, projected[1:]):
-                if first[2] > camera.near_clip and second[2] > camera.near_clip:
-                    painter.drawLine(QPointF(first[0], first[1]), QPointF(second[0], second[1]))
-            if curve.closed and len(projected) > 2 and projected[-1][2] > camera.near_clip and projected[0][2] > camera.near_clip:
-                painter.drawLine(QPointF(projected[-1][0], projected[-1][1]), QPointF(projected[0][0], projected[0][1]))
-        for constraint in list(getattr(world, "constraints", []) or [])[:6000]:
-            if not constraint.enabled:
-                continue
-            first = world.particles[constraint.first]
-            second = world.particles[constraint.second]
-            ax, ay, ad = project(first.position)
-            bx, by, bd = project(second.position)
-            if ad <= camera.near_clip or bd <= camera.near_clip:
-                continue
-            if constraint.constraint_type == "bend":
-                color = QColor(90, 145, 255, 80)
-            elif constraint.constraint_type == "shear":
-                color = QColor(255, 165, 65, 105)
-            else:
-                color = QColor(80, 235, 170, 135)
-            painter.setPen(QPen(color, 1))
-            painter.drawLine(QPointF(ax, ay), QPointF(bx, by))
-        colors = {
-            "water": QColor(45, 155, 255, 210),
-            "goo": QColor(90, 230, 95, 220),
-            "gravy": QColor(165, 95, 45, 225),
-            "soup": QColor(215, 145, 55, 225),
-            "jello": QColor(235, 70, 125, 215),
-            "playdoh": QColor(230, 75, 95, 230),
-            "glass": QColor(175, 225, 245, 150),
-            "metal": QColor(165, 175, 190, 235),
-            "cotton": QColor(230, 230, 225, 220),
-            "silk": QColor(225, 130, 210, 220),
-            "denim": QColor(55, 95, 185, 225),
-            "fire": QColor(255, 105, 20, 225),
-            "plasma": QColor(80, 225, 255, 235),
-        }
-        surface_faces = list(getattr(world, "surface_faces", []) or [])
-        for face in surface_faces[:6000]:
-            if len(face) < 3 or min(face) < 0 or max(face) >= len(world.particles):
-                continue
-            projected = [project(world.particles[index].position) for index in face]
-            if any(point[2] <= camera.near_clip for point in projected):
-                continue
-            material = world.particles[face[0]].material
-            face_color = QColor(colors.get(material, QColor(210, 220, 230, 210)))
-            face_color.setAlpha(90 if material == "glass" else 65)
-            painter.setPen(QPen(face_color.lighter(135), 1))
-            painter.setBrush(QBrush(face_color))
-            painter.drawPolygon(QPolygonF([QPointF(point[0], point[1]) for point in projected]))
-        effect_system = getattr(world, "effect_system", None)
-        if effect_system is not None:
-            handle = self.owner.fx_emitter_screen_handle() if getattr(
-                self.owner, "_fx_manipulator_emitter_id", ""
-            ) else None
-            if handle is not None and float(handle["depth"]) > camera.near_clip:
-                center = handle["screen"]
-                pulse = 1.0 + 0.08 * math.sin(time.monotonic() * 7.0)
-                painter.setBrush(QBrush(QColor(45, 225, 255, 65)))
-                painter.setPen(QPen(QColor(80, 235, 255, 245), 2.5))
-                painter.drawEllipse(center, 13.0 * pulse, 13.0 * pulse)
-                painter.setPen(QPen(QColor(220, 252, 255, 235), 1.5))
-                painter.drawLine(QPointF(center.x() - 20.0, center.y()), QPointF(center.x() + 20.0, center.y()))
-                painter.drawLine(QPointF(center.x(), center.y() - 20.0), QPointF(center.x(), center.y() + 20.0))
-                painter.setPen(QPen(QColor(190, 248, 255, 245), 1.0))
-                painter.drawText(QPointF(center.x() + 18.0, center.y() - 14.0), "LIVE EMITTER")
-            for emitter in effect_system.emitters:
-                renderer_type = str(emitter.renderer.get("type") or "sprite").lower()
-                emitter_particles = [
-                    particle for particle in world.particles
-                    if particle.alive and particle.emitter_id == emitter.emitter_id
-                ]
-                if renderer_type == "beam":
-                    points = [project(particle.position) for particle in sorted(emitter_particles, key=lambda item: item.particle_id)]
-                    painter.setPen(QPen(QColor(150, 220, 255, 220), 2))
-                    for first, second in zip(points, points[1:]):
-                        if first[2] > camera.near_clip and second[2] > camera.near_clip:
-                            painter.drawLine(QPointF(first[0], first[1]), QPointF(second[0], second[1]))
-                elif renderer_type == "ribbon":
-                    for particle in emitter_particles[:4000]:
-                        trail = effect_system.trail_history.get(particle.particle_id, ())
-                        points = [project(position) for position in trail]
-                        color = QColor.fromRgbF(*particle.color)
-                        painter.setPen(QPen(color, max(1.0, particle.size * 1.5)))
-                        for first, second in zip(points, points[1:]):
-                            if first[2] > camera.near_clip and second[2] > camera.near_clip:
-                                painter.drawLine(QPointF(first[0], first[1]), QPointF(second[0], second[1]))
-        exotic_view = dict(getattr(self.owner, "_exotic_simulation_view", {}) or {})
-        if exotic_view.get("trails"):
-            painter.setPen(QPen(QColor(95, 205, 255, 155), 1.25))
-            for history in list((getattr(self.owner, "_exotic_particle_trails", {}) or {}).values())[:4096]:
-                points = [project(position) for position in history]
-                for first, second in zip(points, points[1:]):
-                    if first[2] > camera.near_clip and second[2] > camera.near_clip:
-                        painter.drawLine(QPointF(first[0], first[1]), QPointF(second[0], second[1]))
-        if exotic_view.get("field_lines"):
-            painter.setBrush(Qt.NoBrush)
-            for force in list(getattr(world, "fields", ()) or ())[:64]:
-                if not getattr(force, "enabled", True):
-                    continue
-                center = tuple(float(value) for value in force.center)
-                vector = _vec_normalize(tuple(float(value) for value in force.vector))
-                magnitude = max(0.25, min(3.0, abs(float(force.strength))))
-                start = project(center)
-                end = project(_vec_add(center, _vec_scale(vector, magnitude)))
-                if start[2] <= camera.near_clip or end[2] <= camera.near_clip:
-                    continue
-                color = QColor(100, 190, 255, 210) if "magnetic" in str(force.field_type) else QColor(255, 205, 75, 210)
-                painter.setPen(QPen(color, 2.0, Qt.DashLine))
-                painter.drawLine(QPointF(start[0], start[1]), QPointF(end[0], end[1]))
-                painter.drawEllipse(QPointF(start[0], start[1]), 4.0, 4.0)
-            painter.setPen(QPen(QColor(80, 225, 255, 130), 1.0))
-            for grid in list(getattr(world, "pic_grids", ()) or ())[:4]:
-                electric = getattr(grid, "electric_field", None)
-                if electric is None:
-                    continue
-                resolution = electric.shape[:3]
-                strides = tuple(max(1, int(value) // 5) for value in resolution)
-                for x in range(0, resolution[0], strides[0]):
-                    for y in range(0, resolution[1], strides[1]):
-                        for z in range(0, resolution[2], strides[2]):
-                            vector = tuple(float(value) for value in electric[x, y, z])
-                            magnitude = math.sqrt(sum(value * value for value in vector))
-                            if magnitude <= 1.0e-8:
-                                continue
-                            position = tuple(
-                                float(grid.bounds_min[axis])
-                                + (float(grid.bounds_max[axis]) - float(grid.bounds_min[axis]))
-                                * (index / max(1, resolution[axis] - 1))
-                                for axis, index in enumerate((x, y, z))
-                            )
-                            direction = tuple(value / magnitude for value in vector)
-                            glyph_length = max(0.06, min(0.4, math.log1p(magnitude) * 0.15))
-                            field_end = _vec_add(position, _vec_scale(direction, glyph_length))
-                            start = project(position)
-                            end = project(field_end)
-                            if start[2] > camera.near_clip and end[2] > camera.near_clip:
-                                painter.drawLine(QPointF(start[0], start[1]), QPointF(end[0], end[1]))
-            for grid in list(getattr(world, "magnetic_grids", ()) or ())[:4]:
-                magnetic = getattr(grid, "magnetic_field", None)
-                current = getattr(grid, "current_density", None)
-                if magnetic is None:
-                    continue
-                resolution = magnetic.shape[:3]
-                strides = tuple(max(1, int(value) // 5) for value in resolution)
-                for x in range(0, resolution[0], strides[0]):
-                    for y in range(0, resolution[1], strides[1]):
-                        for z in range(0, resolution[2], strides[2]):
-                            position = tuple(
-                                float(grid.bounds_min[axis])
-                                + (float(grid.bounds_max[axis]) - float(grid.bounds_min[axis]))
-                                * (index / max(1, resolution[axis] - 1))
-                                for axis, index in enumerate((x, y, z))
-                            )
-                            vector = tuple(float(value) for value in magnetic[x, y, z])
-                            magnitude = math.sqrt(sum(value * value for value in vector))
-                            if magnitude > 1.0e-8:
-                                direction = tuple(value / magnitude for value in vector)
-                                field_end = _vec_add(position, _vec_scale(direction, max(0.08, min(0.45, math.log1p(magnitude) * 0.18))))
-                                start, end = project(position), project(field_end)
-                                if start[2] > camera.near_clip and end[2] > camera.near_clip:
-                                    painter.setPen(QPen(QColor(185, 105, 255, 150), 1.2))
-                                    painter.drawLine(QPointF(start[0], start[1]), QPointF(end[0], end[1]))
-                            if current is not None:
-                                current_vector = tuple(float(value) for value in current[x, y, z])
-                                current_magnitude = math.sqrt(sum(value * value for value in current_vector))
-                                if current_magnitude > 1.0e-5:
-                                    direction = tuple(value / current_magnitude for value in current_vector)
-                                    current_end = _vec_add(position, _vec_scale(direction, max(0.05, min(0.25, math.log1p(current_magnitude) * 0.12))))
-                                    start, end = project(position), project(current_end)
-                                    if start[2] > camera.near_clip and end[2] > camera.near_clip:
-                                        painter.setPen(QPen(QColor(255, 135, 55, 120), 1.0))
-                                        painter.drawLine(QPointF(start[0], start[1]), QPointF(end[0], end[1]))
-        if bool(getattr(self.owner, "show_simulation_diagnostics", False)):
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor(255, 196, 55, 210), 1.5, Qt.DashLine))
-            for collider in list(getattr(world, "plane_colliders", []) or [])[:64]:
-                normal = tuple(float(value) for value in collider.normal)
-                origin = tuple(float(value) * float(collider.offset) for value in normal)
-                start = project(origin)
-                end = project(tuple(origin[index] + normal[index] for index in range(3)))
-                if start[2] > camera.near_clip and end[2] > camera.near_clip:
-                    painter.drawLine(QPointF(start[0], start[1]), QPointF(end[0], end[1]))
-                    painter.drawEllipse(QPointF(start[0], start[1]), 5.0, 5.0)
-            for collider in list(getattr(world, "sphere_colliders", []) or [])[:512]:
-                center = tuple(float(value) for value in collider.center)
-                projected_center = project(center)
-                edge_x = project((center[0] + float(collider.radius), center[1], center[2]))
-                edge_y = project((center[0], center[1] + float(collider.radius), center[2]))
-                if projected_center[2] <= camera.near_clip:
-                    continue
-                radius = max(
-                    3.0,
-                    math.hypot(edge_x[0] - projected_center[0], edge_x[1] - projected_center[1]),
-                    math.hypot(edge_y[0] - projected_center[0], edge_y[1] - projected_center[1]),
-                )
-                painter.drawEllipse(QPointF(projected_center[0], projected_center[1]), radius, radius)
-            painter.setPen(QPen(QColor(255, 135, 45, 150), 1.0))
-            remaining_edges = 6000
-            for collider in list(getattr(world, "mesh_colliders", []) or []):
-                vertices = list(getattr(collider, "vertices", []) or [])
-                for face in list(getattr(collider, "faces", []) or []):
-                    if remaining_edges <= 0 or len(face) < 2:
-                        break
-                    for first_index, second_index in zip(face, (*face[1:], face[0])):
-                        if min(first_index, second_index) < 0 or max(first_index, second_index) >= len(vertices):
-                            continue
-                        first, second = project(vertices[first_index]), project(vertices[second_index])
-                        if first[2] > camera.near_clip and second[2] > camera.near_clip:
-                            painter.drawLine(QPointF(first[0], first[1]), QPointF(second[0], second[1]))
-                            remaining_edges -= 1
-            for contact in list(getattr(world, "debug_contacts", []) or [])[-4096:]:
-                point = tuple(contact.get("point") or (0.0, 0.0, 0.0))
-                normal = tuple(contact.get("normal") or (0.0, 1.0, 0.0))
-                penetration = max(0.0, float(contact.get("penetration", 0.0) or 0.0))
-                start = project(point)
-                normal_length = max(0.08, min(0.75, 0.15 + penetration))
-                end = project(tuple(float(point[index]) + float(normal[index]) * normal_length for index in range(3)))
-                if start[2] <= camera.near_clip or end[2] <= camera.near_clip:
-                    continue
-                color = QColor(255, 72, 95, 235)
-                painter.setPen(QPen(color, 2.0))
-                painter.setBrush(QBrush(color))
-                painter.drawEllipse(QPointF(start[0], start[1]), 3.0, 3.0)
-                painter.drawLine(QPointF(start[0], start[1]), QPointF(end[0], end[1]))
-            for joint in list(getattr(world, "debug_physics_joints", []) or [])[:2048]:
-                first_anchor = tuple(joint.get("first_anchor") or (0.0, 0.0, 0.0))
-                second_anchor = tuple(joint.get("second_anchor") or first_anchor)
-                first_point, second_point = project(first_anchor), project(second_anchor)
-                if first_point[2] <= camera.near_clip or second_point[2] <= camera.near_clip:
-                    continue
-                broken = bool(joint.get("broken", False))
-                color = QColor(255, 72, 95, 235) if broken else QColor(80, 225, 155, 235)
-                painter.setPen(QPen(color, 2.0, Qt.DashLine if broken else Qt.SolidLine))
-                painter.setBrush(QBrush(color))
-                painter.drawLine(QPointF(first_point[0], first_point[1]), QPointF(second_point[0], second_point[1]))
-                painter.drawEllipse(QPointF(first_point[0], first_point[1]), 6.0, 6.0)
-                painter.drawEllipse(QPointF(second_point[0], second_point[1]), 6.0, 6.0)
-                axis = _vec_normalize(tuple(float(value) for value in joint.get("axis") or (1.0, 0.0, 0.0)))
-                axis_end = project(_vec_add(first_anchor, _vec_scale(axis, 0.75)))
-                if axis_end[2] > camera.near_clip:
-                    painter.setPen(QPen(QColor(80, 180, 255, 245), 3.0))
-                    painter.setBrush(QBrush(QColor(80, 180, 255, 245)))
-                    painter.drawLine(QPointF(first_point[0], first_point[1]), QPointF(axis_end[0], axis_end[1]))
-                    painter.drawEllipse(QPointF(axis_end[0], axis_end[1]), 5.0, 5.0)
-                arc_points = [project(tuple(point)) for point in joint.get("limit_arc") or ()]
-                painter.setPen(QPen(QColor(255, 196, 55, 225), 2.0))
-                for arc_first, arc_second in zip(arc_points, arc_points[1:]):
-                    if arc_first[2] > camera.near_clip and arc_second[2] > camera.near_clip:
-                        painter.drawLine(QPointF(arc_first[0], arc_first[1]), QPointF(arc_second[0], arc_second[1]))
-                if bool(joint.get("motor_enabled", False)):
-                    speed = float(joint.get("motor_speed", 0.0) or 0.0)
-                    motor_end = project(tuple(first_anchor[index] + axis[index] * (0.35 if speed >= 0.0 else -0.35) for index in range(3)))
-                    if motor_end[2] > camera.near_clip:
-                        painter.setPen(QPen(QColor(80, 180, 255, 235), 3.0))
-                        painter.drawLine(QPointF(first_point[0], first_point[1]), QPointF(motor_end[0], motor_end[1]))
-        for particle in list(getattr(world, "particles", []) or [])[:12000]:
-            if not particle.alive:
-                continue
-            sx, sy, depth = project(particle.position)
-            if depth <= camera.near_clip:
-                continue
-            color = QColor.fromRgbF(*particle.color) if particle.emitter_id else QColor(colors.get(particle.material, QColor(220, 225, 235, 220)))
-            if particle.frozen:
-                color = QColor(170, 235, 255, 235)
-            elif particle.state == "molten":
-                color = QColor(255, 105, 20, 240)
-            elif particle.burn_damage > 0.0:
-                color = QColor(255, max(30, int(170 * (1.0 - particle.burn_damage))), 20, 235)
-            radius = max(1.0, min(16.0, float(particle.radius) * max(0.1, particle.size) * 900.0 / max(0.2, depth)))
-            painter.setPen(QPen(color.lighter(130), 1))
-            painter.setBrush(QBrush(color))
-            painter.drawEllipse(QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0))
-        for volume_name, volume in (getattr(world, "volumes", {}) or {}).items():
-            plasma = "plasma" in str(volume_name).lower()
-            for key, cell in list(volume.cells.items())[:8000]:
-                point = tuple(float(value) * volume.voxel_size for value in key)
-                sx, sy, depth = project(point)
-                if depth <= camera.near_clip:
-                    continue
-                alpha = max(20, min(220, int((cell.density + cell.flame + cell.emission * 0.15) * 130)))
-                color = QColor(60, 210, 255, alpha) if plasma else QColor(255, 95 + int(80 * cell.flame), 20, alpha)
-                radius = max(3.0, min(12.0, volume.voxel_size * 1100.0 / max(0.2, depth)))
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QBrush(color))
-                painter.drawEllipse(QRectF(sx - radius, sy - radius, radius * 2.0, radius * 2.0))
-        for surface in list(getattr(world, "deformable_surfaces", []) or []):
-            for mark in surface.marks[-2000:]:
-                sx, sy, depth = project(mark.position)
-                if depth <= camera.near_clip:
-                    continue
-                radius = max(3.0, min(80.0, mark.radius * 850.0 / max(0.2, depth)))
-                color = QColor(15, 20, 28, 190) if mark.penetrated else QColor(70, 105, 135, 135)
-                painter.setPen(QPen(color.lighter(150), 1))
-                painter.setBrush(QBrush(color))
-                painter.drawEllipse(QRectF(sx - radius, sy - radius * 0.45, radius * 2.0, radius * 0.9))
-        painter.restore()
+        _draw_simulation_world(self.owner, painter, w, h)
 
     def _draw_viewport_hud(self, painter: QPainter, w: int, h: int) -> None:
         selected = getattr(self.owner, "_selected_scene_proxy", None)

@@ -24,6 +24,9 @@ def repair_missing_cloud_proofs(staged_root: Path, allowed: set[Path], command: 
     :param usage: Existing actual-token counter extractor.
     :return: Recorded bounded repair outcome; passing tests remain a separate gate.
     """
+    from .cloud_timeout_snapshot_service import checked_staged_proofs
+
+    checked_staged_proofs(staged_root, allowed)
     snapshots = {relative: (staged_root/relative).read_bytes() for relative in allowed}
     prompt = (
         'The preceding edit turn changed the approved Python sources but omitted the REQUIRED '
@@ -43,8 +46,8 @@ def repair_missing_cloud_proofs(staged_root: Path, allowed: set[Path], command: 
                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     details.update(elapsed_ms=(time.perf_counter()-started)*1000,
                    inference=usage(result.stdout), exit_code=result.returncode)
-    changed = any((staged_root/p).is_symlink() or not (staged_root/p).is_file()
-                  or (staged_root/p).read_bytes() != content for p, content in snapshots.items())
+    checked_staged_proofs(staged_root, allowed)
+    changed = any((staged_root / path).read_bytes() != data for path, data in snapshots.items())
     details['source_unchanged'] = not changed
     details['ok'] = not changed and result.returncode == 0 and completed_turn(result.stdout)
     if not details['ok']:

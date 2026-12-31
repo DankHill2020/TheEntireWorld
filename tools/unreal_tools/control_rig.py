@@ -968,17 +968,86 @@ def list_controls(rig_path):
     return _json_result(ok=True, rig_path=rig_path, controls=rows, count=len(rows))
 
 
+def _control_scalar(current, requested):
+    if type(current) is float and type(requested) in (float, int):
+        import struct
+
+        if math.isfinite(requested):
+            rounded = struct.unpack("f", struct.pack("f", requested))[0]
+            if math.isfinite(rounded) and (rounded or not requested):
+                return rounded
+    elif type(current) in (bool, str, int) and type(current) is type(requested):
+        return requested
+    raise ValueError("The setting requires a matching, representable scalar value")
+
+
+def _control_change(hierarchy, key, name, value):
+    """Resolve the precise read and write paths before opening a hierarchy edit."""
+    settings = hierarchy.get_control_settings(key)
+    if name == "initial_value":
+        mode = unreal.RigControlValueType.INITIAL
+        kind = settings.get_editor_property("control_type")
+        if kind == unreal.RigControlType.INTEGER:
+            if type(value) is not int or not -(2**31) <= value < 2**31:
+                raise ValueError("This control requires a signed 32-bit integer")
+            encode = hierarchy.make_control_value_from_int
+            decode = hierarchy.get_int_from_control_value
+        elif kind in (unreal.RigControlType.FLOAT, unreal.RigControlType.SCALE_FLOAT):
+            encode = hierarchy.make_control_value_from_float
+            decode = hierarchy.get_float_from_control_value
+        else:
+            raise ValueError("This control has no supported scalar initial-value reader")
+        read = lambda: decode(hierarchy.get_control_value(key, mode))
+        expected = _control_scalar(read(), value)
+        encoded = encode(expected)
+        if decode(encoded) != expected or not callable(hierarchy.set_control_value):
+            raise ValueError("This initial value cannot be written and read back losslessly")
+        return expected, read, lambda: hierarchy.set_control_value(key, encoded, mode, True)
+
+    if not isinstance(name, str) or not name.isidentifier() or name.startswith("_"):
+        raise ValueError("Supply a reflected control setting name")
+    # GetControlSettings returns a value copy. Validate on the copy only.
+    expected = _control_scalar(settings.get_editor_property(name), value)
+    settings.set_editor_property(name, expected)
+    if settings.get_editor_property(name) != expected:
+        raise ValueError("The setting did not retain the requested value")
+    controller = hierarchy.get_controller()
+    if not controller or not callable(controller.set_control_settings):
+        raise ValueError("The Control Rig hierarchy controller is unavailable")
+    return (expected, lambda: hierarchy.get_control_settings(key).get_editor_property(name),
+            lambda: controller.set_control_settings(key, settings, True))
+
+
 def set_control_property(rig_path, control_name, property_name, value, save=True):
-    rig = unreal.load_asset(rig_path)
-    if not rig:
-        return _json_result(ok=False, error="control_rig_not_found", rig_path=rig_path)
+    from unreal_tools.change_inspection import _asset, _saved, _single
+
+    context = dict(rig_path=rig_path, control_name=control_name, property_name=property_name)
+    attempted = False
     try:
-        rig.set_editor_property(str(property_name), value)
-    except Exception as exc:
-        return _json_result(ok=False, error=str(exc), rig_path=rig_path, control_name=control_name, property_name=property_name)
-    if save:
-        unreal.EditorAssetLibrary.save_loaded_asset(rig, False)
-    return _json_result(ok=True, rig_path=rig_path, control_name=control_name, property_name=property_name, value=value, saved=bool(save))
+        if type(save) is not bool or not isinstance(control_name, str) or not control_name.strip():
+            raise ValueError("Supply an exact control name and a boolean save flag")
+        if save and not callable(unreal.EditorAssetLibrary.save_loaded_asset):
+            raise ValueError("Control Rig saving is unavailable")
+        rig = _asset(unreal, rig_path, unreal.ControlRigBlueprint)
+        hierarchy = rig.hierarchy if hasattr(rig, "hierarchy") else rig.get_hierarchy()
+        key = _single((k for k in hierarchy.get_all_keys()
+                       if k.type == unreal.RigElementType.CONTROL and str(k.name) == control_name),
+                      "named control")
+        expected, read, apply_change = _control_change(hierarchy, key, property_name, value)
+        attempted = True
+        if apply_change() is False:
+            raise ValueError("The named control rejected its setting")
+        observed = read()
+        if type(observed) is not type(expected) or observed != expected:
+            raise ValueError("The named control did not retain its setting")
+        if save:
+            if unreal.EditorAssetLibrary.save_loaded_asset(rig, False) is not True:
+                raise ValueError("Control Rig edit was not saved")
+            _saved(unreal, rig)
+        return _json_result(ok=True, value=observed, saved=save, **context)
+    except (AttributeError, TypeError, ValueError, RuntimeError, OverflowError, KeyError) as exc:
+        return _json_result(ok=False, status="outcome_unknown" if attempted else "rejected",
+                            error=str(exc), **context)
 
 
 def set_control_default(rig_path, control_name, value, save=True):

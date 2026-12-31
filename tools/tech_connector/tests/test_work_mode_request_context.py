@@ -124,6 +124,18 @@ def test_snapshot_carries_active_editor_app_scope_and_safe_edit_profile(tmp_path
     assert context.extras["code_prompt_profile"]["permission"] == "apply_after_review"
 
 
+def test_current_editor_file_and_explicit_attachment_keep_the_submitted_path(tmp_path):
+    active = str(tmp_path / "active.py")
+    attached = str(tmp_path / "attached.py")
+    window = SimpleNamespace(current_file_path=active, open_editors={active: _Editor(path=active)},
+                             settings={}, project_roots=lambda: [tmp_path])
+    assert snapshot_from_window(window, "In the current Editor file, add a function `samplePose`").current_file_path == active
+    window._pending_editor_prompt_context = editor_action_context_from_source(attached, "def samplePose(): pass")
+    context = snapshot_from_window(window, "Explain this")
+    assert context.current_file_path == attached
+    assert context.extras["active_editor"]["explicitly_attached"] is True
+
+
 def test_prompt_context_candidates_include_cross_app_debug_and_safety_state():
     candidates, resolved = gather_prompt_context_candidates(
         "debug this selection",

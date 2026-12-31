@@ -1,4 +1,5 @@
 #include "AIStudioBridgeLibrary.h"
+#include "AIStudioBridgeReflection.h"
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -40,6 +41,7 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Components/ActorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
 #include "GameFramework/Actor.h"
@@ -48,33 +50,7 @@
 #include "GameFramework/PlayerController.h"
 #include "InputKeyEventArgs.h"
 #include "NiagaraComponent.h"
-#include "NiagaraExternalSystemEditorUtilities.h"
 #include "NiagaraSystem.h"
-#include "NiagaraTypes.h"
-#include "Animation/Skeleton.h"
-#include "Engine/SkeletalMesh.h"
-#include "PhysicsEngine/PhysicsAsset.h"
-#include "PhysicsEngine/BodySetup.h"
-#include "PhysicsEngine/BodyInstance.h"
-#include "PhysicsEngine/PhysicsConstraintTemplate.h"
-#include "PhysicsEngine/SkeletalBodySetup.h"
-#include "PhysicsEngine/PhysicsSettings.h"
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
-#include "ControlRig.h"
-#include "ControlRigBlueprintLegacy.h"
-#include "Units/Execution/RigUnit_BeginExecution.h"
-#include "Factories/PhysicsAssetFactory.h"
-#include "PhysicsAssetUtils.h"
-#include "PoseSearch/PoseSearchDatabase.h"
-#include "PoseSearch/PoseSearchContext.h"
-#include "PoseSearch/PoseSearchDerivedData.h"
-#include "PoseSearch/PoseSearchEvent.h"
-#include "PoseSearch/PoseSearchFeatureChannel.h"
-#include "PoseSearch/PoseSearchHistory.h"
-#include "PoseSearch/PoseSearchIndex.h"
-#include "PoseSearch/PoseSearchSchema.h"
-#include "IObjectChooser.h"
 #include "UObject/UnrealType.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -88,66 +64,8 @@
 #include "ObjectTools.h"
 #include "ScopedTransaction.h"
 #include "UObject/SavePackage.h"
-#include "WidgetBlueprint.h"
-#include "Blueprint/WidgetTree.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
-#include "Components/TextBlock.h"
-#include "Components/Border.h"
-#include "Components/Button.h"
-#include "Components/HorizontalBox.h"
-#include "Components/Image.h"
-#include "Components/Overlay.h"
-#include "Components/PanelWidget.h"
-#include "Components/ProgressBar.h"
-#include "Components/SizeBox.h"
-#include "Components/Spacer.h"
-#include "Components/VerticalBox.h"
-#include "BehaviorTree/BehaviorTree.h"
-#include "BehaviorTree/BlackboardData.h"
-#include "BehaviorTree/BTCompositeNode.h"
-#include "BehaviorTree/Composites/BTComposite_Selector.h"
-#include "BehaviorTree/Composites/BTComposite_Sequence.h"
-#include "BehaviorTree/Tasks/BTTask_Wait.h"
-#include "BehaviorTree/Tasks/BTTask_BlackboardBase.h"
-#include "BehaviorTree/Tasks/BTTask_MoveTo.h"
-#include "BehaviorTree/BehaviorTreeTypes.h"
-#include "BehaviorTree/ValueOrBBKey.h"
-#include "BehaviorTreeGraph.h"
-#include "BehaviorTreeGraphNode.h"
-#include "BehaviorTreeGraphNode_Root.h"
-#include "BehaviorTreeGraphNode_Composite.h"
-#include "BehaviorTreeGraphNode_Task.h"
-#include "EdGraphSchema_BehaviorTree.h"
-#include "Factories/SoundCueFactoryNew.h"
-#include "Sound/SoundCue.h"
-#include "Sound/SoundWave.h"
-#include "Sound/SoundNodeWavePlayer.h"
+#include "HAL/FileManager.h"
 #endif
-
-// UE 5.8 exposes FSearchContext::AddNewFeatureVectorBuilder but does not export
-// FCachedQuery's trivial constructor from PoseSearch. Keep this adapter pinned
-// to 5.8 so editor automation can submit real off-index feature vectors to
-// UPoseSearchDatabase::Search without duplicating the search implementation.
-#if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION == 8
-namespace UE::PoseSearch
-{
-FCachedQuery::FCachedQuery(const UPoseSearchSchema* InSchema)
-    : Schema(InSchema)
-{
-    check(InSchema);
-    Values.SetNumZeroed(InSchema->SchemaCardinality);
-}
-}
-#endif
-
-static FString AIStudioJsonString(const TSharedRef<FJsonObject>& Object)
-{
-    FString Output;
-    const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Output);
-    FJsonSerializer::Serialize(Object, Writer);
-    return Output;
-}
 
 #if WITH_EDITOR
 static void AIStudioCollectBlueprintGraphs(UBlueprint* Blueprint, TArray<UEdGraph*>& Graphs)
@@ -259,107 +177,6 @@ static UAnimationGraph* AIStudioFindAnimationGraphForNode(UEdGraphNode* Node)
     return Node ? Cast<UAnimationGraph>(Node->GetGraph()) : nullptr;
 }
 
-static TSharedPtr<FJsonObject> AIStudioParseJsonObject(const FString& JsonText)
-{
-    if (JsonText.TrimStartAndEnd().IsEmpty())
-    {
-        return MakeShared<FJsonObject>();
-    }
-    TSharedPtr<FJsonObject> Parsed;
-    const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonText);
-    if (FJsonSerializer::Deserialize(Reader, Parsed) && Parsed.IsValid())
-    {
-        return Parsed;
-    }
-    return nullptr;
-}
-
-static TSharedPtr<FJsonValue> AIStudioParseJsonValueOrString(const FString& JsonText)
-{
-    TSharedPtr<FJsonValue> Parsed;
-    const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonText);
-    if (FJsonSerializer::Deserialize(Reader, Parsed) && Parsed.IsValid())
-    {
-        return Parsed;
-    }
-    return MakeShared<FJsonValueString>(JsonText);
-}
-
-static void AIStudioSetJsonValueField(const TSharedRef<FJsonObject>& Object, const FString& FieldName, const FJsonValue* Value)
-{
-    if (!Value)
-    {
-        Object->SetStringField(FieldName, TEXT(""));
-        return;
-    }
-    switch (Value->Type)
-    {
-    case EJson::Boolean:
-        Object->SetBoolField(FieldName, Value->AsBool());
-        break;
-    case EJson::Number:
-        Object->SetNumberField(FieldName, Value->AsNumber());
-        break;
-    case EJson::String:
-        Object->SetStringField(FieldName, Value->AsString());
-        break;
-    default:
-        Object->SetStringField(FieldName, TEXT("<complex>"));
-        break;
-    }
-}
-
-static FString AIStudioPackageNameFromAssetPath(const FString& AssetPath)
-{
-    FString PackageName;
-    FString AssetName;
-    AssetPath.Split(TEXT("."), &PackageName, &AssetName);
-    return PackageName.IsEmpty() ? AssetPath : PackageName;
-}
-
-static FString AIStudioAssetNameFromAssetPath(const FString& AssetPath)
-{
-    FString PackageName = AIStudioPackageNameFromAssetPath(AssetPath);
-    FString AssetName;
-    if (PackageName.Split(TEXT("/"), nullptr, &AssetName, ESearchCase::CaseSensitive, ESearchDir::FromEnd))
-    {
-        return AssetName;
-    }
-    return PackageName;
-}
-
-static UObject* AIStudioLoadAssetObject(const FString& AssetPath)
-{
-    return StaticLoadObject(UObject::StaticClass(), nullptr, *AssetPath);
-}
-
-static bool AIStudioSaveAssetPackage(UObject* Asset)
-{
-    if (!Asset)
-    {
-        return false;
-    }
-    UPackage* Package = Asset->GetOutermost();
-    if (!Package)
-    {
-        return false;
-    }
-    Package->MarkPackageDirty();
-    const FString PackageName = Package->GetName();
-    FString FileName;
-    if (!FPackageName::TryConvertLongPackageNameToFilename(
-        PackageName,
-        FileName,
-        FPackageName::GetAssetPackageExtension()))
-    {
-        return false;
-    }
-    FSavePackageArgs SaveArgs;
-    SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-    SaveArgs.SaveFlags = SAVE_None;
-    return UPackage::SavePackage(Package, Asset, *FileName, SaveArgs);
-}
-
 static bool AIStudioApplyBlendParameterJson(
     const FString& JsonText,
     FBlendParameter& Parameter,
@@ -404,174 +221,6 @@ static bool AIStudioApplyBlendParameterJson(
         return false;
     }
     return true;
-}
-
-static TSharedRef<FJsonObject> AIStudioReflectedPropertyValue(UObject* Object, FProperty* Property)
-{
-    const TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
-    Row->SetStringField(TEXT("name"), Property ? Property->GetName() : TEXT(""));
-    Row->SetStringField(TEXT("type"), Property ? Property->GetCPPType() : TEXT(""));
-    if (!Object || !Property)
-    {
-        Row->SetStringField(TEXT("value"), TEXT(""));
-        return Row;
-    }
-    const void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Object);
-    FString Exported;
-    Property->ExportTextItem_Direct(Exported, ValuePtr, nullptr, Object, PPF_None);
-    Row->SetStringField(TEXT("value"), Exported);
-    return Row;
-}
-
-static TSharedRef<FJsonObject> AIStudioContainerPropertyValue(
-    void* Container,
-    UObject* Owner,
-    FProperty* Property)
-{
-    const TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
-    Row->SetStringField(TEXT("name"), Property ? Property->GetName() : TEXT(""));
-    Row->SetStringField(TEXT("type"), Property ? Property->GetCPPType() : TEXT(""));
-    if (!Container || !Property)
-    {
-        Row->SetStringField(TEXT("value"), TEXT(""));
-        return Row;
-    }
-    const void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Container);
-    FString Exported;
-    Property->ExportTextItem_Direct(Exported, ValuePtr, nullptr, Owner, PPF_None);
-    Row->SetStringField(TEXT("value"), Exported);
-    return Row;
-}
-
-static FProperty* AIStudioFindFlexibleProperty(UStruct* Struct, FName RequestedName)
-{
-    if (!Struct)
-    {
-        return nullptr;
-    }
-    if (FProperty* Exact = Struct->FindPropertyByName(RequestedName))
-    {
-        return Exact;
-    }
-    FString NormalizedRequest = RequestedName.ToString().ToLower();
-    NormalizedRequest.ReplaceInline(TEXT("_"), TEXT(""));
-    for (TFieldIterator<FProperty> It(Struct); It; ++It)
-    {
-        FString Candidate = It->GetName().ToLower();
-        Candidate.ReplaceInline(TEXT("_"), TEXT(""));
-        if (Candidate == NormalizedRequest)
-        {
-            return *It;
-        }
-        if (Candidate.Len() > 1 && Candidate[0] == TCHAR('b') && Candidate.Mid(1) == NormalizedRequest)
-        {
-            return *It;
-        }
-    }
-    return nullptr;
-}
-
-static bool AIStudioSetPropertyOnContainerFromJsonValue(
-    void* Container,
-    UObject* Owner,
-    FProperty* Property,
-    const FJsonValue* Value,
-    FString& OutError)
-{
-    if (!Container || !Property || !Value)
-    {
-        OutError = TEXT("Container, property, and JSON value are required.");
-        return false;
-    }
-    void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Container);
-    if (FBoolProperty* BoolProperty = CastField<FBoolProperty>(Property))
-    {
-        BoolProperty->SetPropertyValue(ValuePtr, Value->AsBool());
-        return true;
-    }
-    if (FNumericProperty* NumericProperty = CastField<FNumericProperty>(Property))
-    {
-        if (NumericProperty->IsInteger())
-        {
-            NumericProperty->SetIntPropertyValue(ValuePtr, static_cast<int64>(Value->AsNumber()));
-        }
-        else
-        {
-            NumericProperty->SetFloatingPointPropertyValue(ValuePtr, Value->AsNumber());
-        }
-        return true;
-    }
-    if (FStrProperty* StrProperty = CastField<FStrProperty>(Property))
-    {
-        StrProperty->SetPropertyValue(ValuePtr, Value->AsString());
-        return true;
-    }
-    if (FNameProperty* NameProperty = CastField<FNameProperty>(Property))
-    {
-        NameProperty->SetPropertyValue(ValuePtr, FName(*Value->AsString()));
-        return true;
-    }
-    if (FTextProperty* TextProperty = CastField<FTextProperty>(Property))
-    {
-        TextProperty->SetPropertyValue(ValuePtr, FText::FromString(Value->AsString()));
-        return true;
-    }
-    if (FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property))
-    {
-        UObject* LoadedObject = AIStudioLoadAssetObject(Value->AsString());
-        if (!LoadedObject)
-        {
-            OutError = FString::Printf(TEXT("Could not load object value '%s'."), *Value->AsString());
-            return false;
-        }
-        if (!LoadedObject->IsA(ObjectProperty->PropertyClass))
-        {
-            OutError = FString::Printf(TEXT("Loaded object '%s' is not a %s."), *Value->AsString(), *ObjectProperty->PropertyClass->GetName());
-            return false;
-        }
-        ObjectProperty->SetObjectPropertyValue(ValuePtr, LoadedObject);
-        return true;
-    }
-    FString Imported = Value->Type == EJson::String ? Value->AsString() : TEXT("");
-    if (!Imported.IsEmpty() && Property->ImportText_Direct(*Imported, ValuePtr, Owner, PPF_None))
-    {
-        return true;
-    }
-    OutError = FString::Printf(TEXT("Unsupported reflected property type '%s'."), *Property->GetCPPType());
-    return false;
-}
-
-static bool AIStudioSetPropertyFromJsonValue(UObject* Object, FProperty* Property, const FJsonValue* Value, FString& OutError)
-{
-    return AIStudioSetPropertyOnContainerFromJsonValue(Object, Object, Property, Value, OutError);
-}
-
-static bool AIStudioSetPropertiesFromJson(UObject* Object, const TSharedPtr<FJsonObject>& Properties, TArray<FString>& OutErrors)
-{
-    if (!Object || !Properties.IsValid())
-    {
-        return false;
-    }
-    bool bAnyApplied = false;
-    for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : Properties->Values)
-    {
-        FProperty* Property = Object->GetClass()->FindPropertyByName(FName(*Pair.Key));
-        if (!Property)
-        {
-            OutErrors.Add(FString::Printf(TEXT("Property '%s' was not found on %s."), *Pair.Key, *Object->GetClass()->GetName()));
-            continue;
-        }
-        FString Error;
-        if (AIStudioSetPropertyFromJsonValue(Object, Property, Pair.Value.Get(), Error))
-        {
-            bAnyApplied = true;
-        }
-        else
-        {
-            OutErrors.Add(Error);
-        }
-    }
-    return bAnyApplied || Properties->Values.Num() == 0;
 }
 
 static UK2Node_CallFunction* AIStudioCreateMathCallNode(
@@ -1145,13 +794,15 @@ FString UAIStudioBridgeLibrary::InspectReflectedAsset(const FString& AssetPath, 
     return AIStudioJsonString(Root);
 }
 
-FString UAIStudioBridgeLibrary::SetReflectedAssetProperty(const FString& AssetPath, FName PropertyName, const FString& ValueJson)
+FString UAIStudioBridgeLibrary::SetReflectedAssetProperty(const FString& AssetPath, FName PropertyName, const FString& ValueJson, bool bSave)
 {
     const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
     Root->SetStringField(TEXT("capability"), TEXT("set_reflected_asset_property"));
     Root->SetBoolField(TEXT("ok"), false);
     Root->SetStringField(TEXT("asset_path"), AssetPath);
     Root->SetStringField(TEXT("property_name"), PropertyName.ToString());
+    Root->SetBoolField(TEXT("requested_save"), bSave);
+    Root->SetBoolField(TEXT("saved"), false);
     Root->SetStringField(TEXT("python_call"), TEXT("unreal.AIStudioBridgeLibrary.set_reflected_asset_property(asset_path, property_name, value_json)"));
 
 #if WITH_EDITOR
@@ -1169,13 +820,24 @@ FString UAIStudioBridgeLibrary::SetReflectedAssetProperty(const FString& AssetPa
         ParsedValue = MakeShared<FJsonValueString>(ValueJson);
     }
 
-    const FScopedTransaction Transaction(NSLOCTEXT("AIStudioBridge", "SetReflectedAssetProperty", "AIStudioBridge Set Reflected Asset Property"));
-    Asset->Modify();
+    const bool bTransient = Asset->HasAnyFlags(RF_Transient) || Asset->GetOutermost() == GetTransientPackage();
+    if (bTransient && bSave)
+    {
+        Root->SetStringField(TEXT("status"), TEXT("transient_save_refused"));
+        Root->SetStringField(TEXT("error"), TEXT("Transient objects must use save=false; no property was changed."));
+        return AIStudioJsonString(Root);
+    }
+    const FScopedTransaction Transaction(NSLOCTEXT("AIStudioBridge", "SetReflectedAssetProperty", "AIStudioBridge Set Reflected Asset Property"), !bTransient);
+    if (!bTransient)
+    {
+        Asset->Modify();
+    }
     FString Error;
     const bool bApplied = AIStudioSetPropertyFromJsonValue(Asset, Property, ParsedValue.Get(), Error);
-    const bool bSaved = bApplied && AIStudioSaveAssetPackage(Asset);
-    Root->SetBoolField(TEXT("ok"), bApplied && bSaved);
-    Root->SetStringField(TEXT("status"), bApplied ? (bSaved ? TEXT("property_set_and_saved") : TEXT("save_failed")) : TEXT("property_set_failed"));
+    const bool bSaved = bApplied && bSave && AIStudioSaveAssetPackage(Asset);
+    Root->SetBoolField(TEXT("saved"), bSaved);
+    Root->SetBoolField(TEXT("ok"), bApplied && (!bSave || bSaved));
+    Root->SetStringField(TEXT("status"), bApplied ? (!bSave ? TEXT("property_set_unsaved") : (bSaved ? TEXT("property_set_and_saved") : TEXT("save_failed"))) : TEXT("property_set_failed"));
     Root->SetStringField(TEXT("error"), Error);
     Root->SetObjectField(TEXT("readback"), AIStudioReflectedPropertyValue(Asset, Property));
 #else
@@ -2047,6 +1709,23 @@ FString UAIStudioBridgeLibrary::WireAnimGraphOutputPose(UAnimBlueprint* AnimBlue
     return AIStudioJsonString(Root);
 }
 
+bool UAIStudioBridgeLibrary::SaveWritableBlueprintPackage(UBlueprint* Blueprint)
+{
+#if WITH_EDITOR
+    if (!Blueprint || !Blueprint->IsAsset()
+        || Blueprint->Status == BS_Error
+        || !Blueprint->GetOutermost()->GetName().StartsWith(TEXT("/Game/")))
+    {
+        return false;
+    }
+    // Use the existing non-interactive package writer. It never checks out
+    // files or changes filesystem permissions, and rejects read-only files.
+    return AIStudioSaveAssetPackage(Blueprint);
+#else
+    return false;
+#endif
+}
+
 FString UAIStudioBridgeLibrary::CompileAndSaveAnimBlueprint(UAnimBlueprint* AnimBlueprint)
 {
     const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
@@ -2573,118 +2252,6 @@ FString UAIStudioBridgeLibrary::InjectKeyInPIE(FKey Key, bool bPressed)
     Root->SetBoolField(TEXT("handled"), bHandled);
     Root->SetBoolField(TEXT("ok"), true);
     Root->SetStringField(TEXT("python_call"), TEXT("unreal.AIStudioBridgeLibrary.inject_key_in_pie(key, pressed)"));
-#else
-    Root->SetStringField(TEXT("error"), TEXT("Tech Connector bridge wrappers are editor-only."));
-#endif
-    return AIStudioJsonString(Root);
-}
-
-FString UAIStudioBridgeLibrary::DescribeBlueprintNodeAction(
-    UBlueprint* Blueprint,
-    FName GraphName,
-    const FString& NodeWithCategory)
-{
-    const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
-    Root->SetStringField(TEXT("capability"), TEXT("describe_blueprint_node_action"));
-    Root->SetBoolField(TEXT("ok"), false);
-    Root->SetStringField(TEXT("graph_name"), GraphName.ToString());
-    Root->SetStringField(TEXT("palette_action"), NodeWithCategory);
-
-#if WITH_EDITOR
-    if (!Blueprint)
-    {
-        Root->SetStringField(TEXT("error"), TEXT("Blueprint was null."));
-        return AIStudioJsonString(Root);
-    }
-
-    UEdGraph* SourceGraph = nullptr;
-    TArray<UEdGraph*> Graphs;
-    Graphs.Append(Blueprint->UbergraphPages);
-    Graphs.Append(Blueprint->FunctionGraphs);
-    Graphs.Append(Blueprint->MacroGraphs);
-    Graphs.Append(Blueprint->DelegateSignatureGraphs);
-    for (UEdGraph* Graph : Graphs)
-    {
-        if (Graph && Graph->GetFName() == GraphName)
-        {
-            SourceGraph = Graph;
-            break;
-        }
-    }
-    if (!SourceGraph)
-    {
-        Root->SetStringField(TEXT("error"), TEXT("The requested graph was not found."));
-        return AIStudioJsonString(Root);
-    }
-
-    const int32 OriginalNodeCount = SourceGraph->Nodes.Num();
-    const bool bPackageDirtyBefore = Blueprint->GetOutermost()->IsDirty();
-    FBlueprintActionFilter Filter;
-    FBlueprintActionContext& FilterContext = Filter.Context;
-    FilterContext.Graphs.Add(SourceGraph);
-    FilterContext.Blueprints.Add(Blueprint);
-
-    TArray<TSharedPtr<FJsonValue>> MatchValues;
-    const FBlueprintActionDatabase::FActionRegistry& Registry =
-        FBlueprintActionDatabase::Get().GetAllActions();
-    for (auto Iterator(Registry.CreateConstIterator()); Iterator; ++Iterator)
-    {
-        UObject* ActionObject = Iterator->Key.ResolveObjectPtr();
-        if (!ActionObject)
-        {
-            continue;
-        }
-        for (const UBlueprintNodeSpawner* Spawner : Iterator->Value)
-        {
-            if (!Spawner)
-            {
-                continue;
-            }
-            FBlueprintActionInfo ActionInfo(ActionObject, Spawner);
-            if (Filter.IsFiltered(ActionInfo))
-            {
-                continue;
-            }
-            const FBlueprintActionUiSpec UiSpec = Spawner->GetUiSpec(
-                FilterContext,
-                ActionInfo.GetBindings());
-            const FString QualifiedName = FString::Printf(
-                TEXT("%s|%s"),
-                *UiSpec.Category.ToString().Replace(TEXT(" "), TEXT("")),
-                *UiSpec.MenuName.ToString().Replace(TEXT(" "), TEXT("")));
-            if (!QualifiedName.Equals(NodeWithCategory, ESearchCase::CaseSensitive))
-            {
-                continue;
-            }
-
-            const TSharedRef<FJsonObject> Match = MakeShared<FJsonObject>();
-            Match->SetStringField(TEXT("palette_action"), QualifiedName);
-            Match->SetStringField(TEXT("action_object"), ActionObject->GetPathName());
-            Match->SetStringField(TEXT("action_object_class"), ActionObject->GetClass()->GetName());
-            Match->SetStringField(TEXT("category"), UiSpec.Category.ToString());
-            Match->SetStringField(TEXT("menu_name"), UiSpec.MenuName.ToString());
-            Match->SetStringField(TEXT("tooltip"), UiSpec.Tooltip.ToString());
-            Match->SetBoolField(TEXT("pin_probe_required"), true);
-            MatchValues.Add(MakeShared<FJsonValueObject>(Match));
-        }
-    }
-
-    const bool bOriginalGraphUnchanged = SourceGraph->Nodes.Num() == OriginalNodeCount;
-    const bool bDirtyStateUnchanged = Blueprint->GetOutermost()->IsDirty() == bPackageDirtyBefore;
-    Root->SetArrayField(TEXT("matches"), MatchValues);
-    Root->SetNumberField(TEXT("match_count"), MatchValues.Num());
-    Root->SetBoolField(TEXT("original_graph_unchanged"), bOriginalGraphUnchanged);
-    Root->SetBoolField(TEXT("package_dirty_state_unchanged"), bDirtyStateUnchanged);
-    Root->SetBoolField(
-        TEXT("ok"),
-        MatchValues.Num() > 0 && bOriginalGraphUnchanged && bDirtyStateUnchanged);
-    Root->SetStringField(
-        TEXT("python_call"),
-        TEXT("unreal.AIStudioBridgeLibrary.describe_blueprint_node_action(blueprint, graph_name, palette_action)"));
-    if (MatchValues.Num() == 0)
-    {
-        Root->SetStringField(TEXT("error"), TEXT("No exact filtered palette action matched."));
-    }
 #else
     Root->SetStringField(TEXT("error"), TEXT("Tech Connector bridge wrappers are editor-only."));
 #endif
@@ -3499,16 +3066,3 @@ FString UAIStudioBridgeLibrary::BindNiagaraUserParametersOnBeginPlay(
 #endif
     return AIStudioJsonString(Root);
 }
-
-
-// Motion Matching and Physics implementation split by editor domain.
-#include "AIStudioBridgeLibraryPhysics.inl"
-
-// Niagara implementation split by editor domain.
-#include "AIStudioBridgeLibraryNiagara.inl"
-
-// UMG and other editor-domain authoring implementation.
-#include "AIStudioBridgeLibraryUI.inl"
-
-// Sound Cue and audio-domain authoring implementation.
-#include "AIStudioBridgeLibraryAudio.inl"

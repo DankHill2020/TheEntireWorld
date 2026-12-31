@@ -64,6 +64,62 @@ def _planned_generated_python_target(route_decision: dict) -> str:
     return ""
 
 
+def _bind_edit_target(
+    filename: str, roots: list[Path], *, require_existing: bool, create: bool,
+) -> Path:
+    """Resolve an edit within the submitted roots. Never substitute a different path."""
+    import os
+
+    raw = filename.replace("\\", "/")
+    path = Path(raw)
+    if not path.name or ".." in path.parts or (path.anchor and not path.is_absolute()):
+        raise ValueError(f"Supply an absolute or project-relative file path for {filename}.")
+
+    def checked(candidate: Path) -> Path:
+        resolved = candidate.resolve()
+        if not any(root in resolved.parents for root in roots):
+            raise ValueError(f"The edit target {filename} is outside the selected projects.")
+        if resolved.exists() and not resolved.is_file():
+            raise ValueError(f"The edit target {filename} is not a file.")
+        return resolved
+
+    if path.is_absolute():
+        candidates = {checked(path)}
+    else:
+        candidates = {checked(root / path) for root in roots}
+    matches = {candidate for candidate in candidates if candidate.is_file()}
+    if "/" not in raw and not create:
+        # A bare name can have several owners, even in one project. Only
+        # this unqualified case needs a search. Never shorten a supplied path.
+        def unreadable(error: OSError) -> None:
+            raise error
+
+        is_junction = getattr(os.path, "isjunction", None)
+        wanted = os.path.normcase(path.name)
+        for root in roots:
+            for directory, folders, files in os.walk(root, onerror=unreadable):
+                current = Path(directory)
+                folders[:] = [
+                    name for name in folders
+                    if not name.startswith(".")
+                    and not _project_search_service._is_excluded_index_path(str(current / name) + "/")
+                    and not (is_junction and is_junction(current / name))
+                ]
+                if any(os.path.normcase(name) == wanted for name in files):
+                    matches.add(checked(current / path))
+                if len(matches) > 1:
+                    break
+            if len(matches) > 1:
+                break
+    if not matches and require_existing:
+        raise ValueError(f"Cannot find {filename} in the selected projects. Confirm its path before editing.")
+    options = matches or candidates
+    if len(options) != 1:
+        choices = ", ".join(sorted(str(option) for option in options))
+        raise ValueError(f"Specify the full path for {filename}. Possible targets include {choices}.")
+    return next(iter(options))
+
+
 def _route_scope(context: RequestContext) -> str | None:
     decision = _route_decision(context)
     filters = decision.get("index_filters") or {}
@@ -479,74 +535,93 @@ class ActionGraphProvider:
         planning_result = dict(
             dict(route_decision.get("execution_context") or {}).get("planning_result") or {}
         )
-        mcp_calls = [
+        from tech_connector.services.prompt.prompt_plan_verification_service import (
+            canonical_call_dependencies, planning_block_reason,
+        )
+        review = planning_result.get("request_plan_verification") or {}
+        clauses = review.get("reviewed_request_clauses") or {}
+        coverage = review.get("clause_coverage") or {}
+        planning_review = {
+            "status": review.get("status", "not_reviewed"),
+            "execution_verified": False,
+            "reviewed_request_clauses": dict(clauses),
+            "coverage": [
+                {**coverage.get(key, {"status": "unresolved"}), "request": fragment, "clause_id": key}
+                for key, fragment in clauses.items()
+            ],
+        }
+        # Direct API callers also use this compiler. Never project a guarded
+        # proposal into a sequence of unconditional executable calls.
+        from tech_connector.services.execution_conditions import has_conditions
+        extras = context.extras or {}
+        if has_conditions((route_decision, extras.get("request_goal_graph"), extras.get("prompt_execution_context"))):
+            failure = "Review the conditional action graph and its observation fields before dispatch."
+        else:
+            failure = planning_block_reason(planning_result)
+        if failure:
+            return {'goal':context.text, 'intent':'planning_failed', 'planner':'canonical_prompt_context',
+                'planning_failure':failure, 'actions':[], 'diagnostics':[failure], 'planning_review':planning_review}
+        planned_calls = [
             dict(item)
             for item in planning_result.get("function_calls") or []
-            if str(dict(item).get("action_type") or "").startswith("mcp_")
+            if dict(item).get("action_type")
         ]
-        if mcp_calls:
+        if planned_calls:
+            from tech_connector.services.action_execution_engine import default_action_handler_registry
+            registry = default_action_handler_registry()
+            all_mcp = all(str(call["action_type"]).startswith("mcp_") for call in planned_calls)
             actions = []
-            previous_action_id = ""
-            for index, call in enumerate(mcp_calls, start=1):
+            for call, dependency in zip(planned_calls, canonical_call_dependencies(planned_calls)):
                 action_type = str(call.get("action_type") or "")
-                action_id = f"mcp_{index}"
+                handler = registry.require(action_type)
                 actions.append({
-                    "id": action_id,
+                    "id": dependency["id"],
                     "type": action_type,
                     "title": str(call.get("reason") or action_type.replace("_", " ").title()),
                     "description": str(call.get("reason") or ""),
                     "args": dict(call.get("arguments") or {}),
-                    "depends_on": [previous_action_id] if previous_action_id else [],
-                    "requires_approval": action_type == "mcp_call_tool",
-                    "source": "canonical_mcp_prompt_plan",
+                    "depends_on": dependency["depends_on"],
+                    "requires_approval": handler.mutability != "read_only" or handler.approval_policy == "explicit",
+                    "source": "canonical_mcp_prompt_plan" if all_mcp else "canonical_prompt_plan",
+                    **({"development_check_ids":list(call["check_ids"])} if call.get("check_ids") else {}),
+                    **({"expected_outcomes":list(call["expected_outcomes"])} if call.get("expected_outcomes") else {}),
+                    **({"inspection_source_actions":[f"planned_{i}" for i in call["inspection_source_calls"]]}
+                       if not all_mcp and call.get("inspection_source_calls") else {}),
                 })
-                previous_action_id = action_id
+            from reasoning_runtime.action.action_graph_service import result_reference_findings
+            if findings := result_reference_findings(actions):
+                failure = "Invalid plan dependencies: " + "; ".join(findings)
+                return {"goal": context.text, "intent": "planning_failed", "planner": "canonical_prompt_context",
+                        "planning_failure": failure, "actions": [], "diagnostics": findings}
             return {
                 "goal": context.text,
-                "intent": "native_mcp_execution",
+                "intent": "native_mcp_execution" if all_mcp else "composed_dcc_execution",
+                **({"jira_task_snapshot": {key: (context.extras.get("jira_task_context") or {}).get(key)
+                     for key in ("issue_key", "url", "revision", "revisions", "ready_for_execution")}}
+                   if context.extras.get("jira_task_context") else {}),
                 "planner": "canonical_prompt_context",
+                "planning_review": planning_review,
+                **({"workflow_steps": planning_result["steps"]} if planning_result.get("steps") else {}),
+                **({"dcc_session_ports": planning_result["dcc_session_ports"]}
+                   if planning_result.get("dcc_session_ports") else {}),
+                **({"unreal_context_snapshot": planning_result["unreal_context_snapshot"]}
+                   if planning_result.get("unreal_context_snapshot") else {}),
+                **({"dcc_context_snapshots": planning_result["dcc_context_snapshots"]}
+                   if planning_result.get("dcc_context_snapshots") else {}),
+                **({'dcc_inspection_snapshots':planning_result['dcc_inspection_snapshots']}
+                   if planning_result.get('dcc_inspection_snapshots') else {}),
+                **({'script_api_preflight':planning_result['script_api_preflight']}
+                   if planning_result.get('script_api_preflight') else {}),
                 "confidence": float(route_decision.get("confidence") or 0.0),
                 "diagnostics": list(route_decision.get("reasons") or []),
+                **({'diagnosis':planning_result['diagnosis']} if planning_result.get('diagnosis') else {}),
                 "actions": actions,
             }
-        operations = [
-            dict(operation)
-            for operation in (route_decision.get("operations") or [])
-            if any(
-                dict(operation).get(key)
-                for key in ("operation", "callable", "args", "produces", "requires")
-            )
-        ]
-        if not operations:
+        from tech_connector.services.prompt.prompt_route_service import prerequisite_review_actions
+
+        actions = prerequisite_review_actions(route_decision)
+        if not actions:
             return None
-        actions = []
-        previous_action_id = ""
-        for index, operation in enumerate(operations, start=1):
-            operation_key = str(operation.get("operation") or "")
-            requires_confirmation = bool(operation.get("requires_confirmation"))
-            is_verify = operation_key in {"scene.find_joint", "scene.object_exists"}
-            action_type = "validate_dcc_call" if is_verify else "execute_dcc"
-            action_id = str(operation.get("id") or f"action_{index}")
-            action = {
-                "id": action_id,
-                "type": action_type,
-                "title": str(operation.get("label") or operation_key or action_type),
-                "description": str(operation.get("condition") or ""),
-                "args": {
-                    "host": str(operation.get("host") or route_decision.get("host") or ""),
-                    "operation": operation_key,
-                    "callable": str(operation.get("callable") or ""),
-                    "params": dict(operation.get("args") or {}),
-                    "produces": list(operation.get("produces") or []),
-                    "requires": list(operation.get("requires") or []),
-                    "evidence": list(operation.get("evidence") or []),
-                },
-                "depends_on": [previous_action_id] if previous_action_id else [],
-                "requires_approval": requires_confirmation,
-                "source": "prompt_route_prerequisite_graph",
-            }
-            actions.append(action)
-            previous_action_id = action_id
         return {
             "goal": context.text,
             "intent": str(route_decision.get("intent_category") or "action_graph"),
@@ -562,6 +637,15 @@ class ActionGraphProvider:
         from tech_connector.services.action_execution_engine import ActionExecutionEngine
 
         route_decision = _route_decision(context)
+        from tech_connector.services.prompt.prompt_plan_verification_service import planning_block_reason
+        def failed_plan(plan):
+            _emit(emit, 'action_plan', 'Planning needs repair', 1, 1)
+            return EngineResult(action='answer', label='Planning incomplete',
+                text='No changes were made. The development plan needs repair: '+str(plan['planning_failure']),
+                metadata={'engine_path':self.name,'result_type':'planning_failed','plan':plan,'retryable':True})
+        failure = planning_block_reason(dict((route_decision.get('execution_context') or {}).get('planning_result') or {}))
+        if failure:
+            return failed_plan({'goal':context.text,'intent':'planning_failed','planning_failure':failure,'actions':[]})
         if route_decision.get("route") == "pipeline_graph":
             from tech_connector.services.prompt.pipeline_prompt_flow_service import resolve_pipeline_prompt_flow
 
@@ -608,6 +692,8 @@ class ActionGraphProvider:
         plan = self._plan_from_route_decision(context, route_decision) if route_decision else None
         if not plan:
             plan = plan_prompt_to_action_graph(context.text, list(context.project_roots or []))
+        if plan.get('planning_failure'):
+            return failed_plan(plan)
         if plan.get("intent") == "needs_llm_planner" and should_route_to_action_graph(context.text, list(context.project_roots or [])):
             from tech_connector.services.prompt.prompt_intent_service import build_action_graph_clarification
 
@@ -632,7 +718,11 @@ class ActionGraphProvider:
             )
         engine = ActionExecutionEngine()
         validation = engine.validate_plan(plan)
-        approval = engine.analyze_approval_requirements(plan)
+        if not validation.get("valid"):
+            errors = [str(error) for error in validation.get("errors") or []]
+            return failed_plan({**plan, "actions": [], "diagnostics": errors,
+                                "planning_failure": "; ".join(errors) or "Action graph validation failed."})
+        approval = engine.analyze_approval_requirements(validation["graph"])
         _activity(
             activity,
             "plan",
@@ -642,8 +732,10 @@ class ActionGraphProvider:
             metadata={"intent": plan.get("intent")},
         )
         _emit(emit, "action_plan", "Action graph ready", 1, 1)
+        preview = (route_decision.get("preview_only") is True or route_decision.get("operation_mode") == "preview"
+                   or approval.get("approval_required") and route_decision.get("mutation_scope") == "read_only")
         return EngineResult(
-            action="action_plan",
+            action="answer" if preview else "action_plan",
             label="Action Graph",
             text=format_action_graph(plan),
             metadata={
@@ -652,6 +744,9 @@ class ActionGraphProvider:
                 "plan": plan,
                 "validation": validation,
                 "approval": approval,
+                "preview_only": bool(preview),
+                "approved": not preview and (route_decision.get("approved") is True or
+                                             (context.extras or {}).get("action_graph_approval_granted") is True),
             },
         )
 
@@ -1352,6 +1447,10 @@ class TargetDiscoveryEditProvider:
                 is_mobu_explicit = "motionbuilder" in lower_text or "mobu" in lower_text or "motionbuilder_tools" in lower_text or (target_file and "motionbuilder" in target_file.lower())
                 is_unreal_explicit = "unreal" in lower_text or "unreal_tools" in lower_text or (target_file and "unreal" in target_file.lower())
 
+                unreal_export = [
+                    "from unreal_tools.animation_interchange_exporter import export_selected_animation_fbx",
+                    "return export_selected_animation_fbx(output_dir, namespace, start_frame, end_frame)",
+                ]
                 if is_maya_explicit and not (is_mobu_explicit or is_unreal_explicit):
                     exec_lines = [
                         "    def execute_export(self, start_frame: int, end_frame: int, output_dir: str, namespace: str = 'character') -> bool:",
@@ -1374,10 +1473,8 @@ class TargetDiscoveryEditProvider:
                 elif is_unreal_explicit and not (is_maya_explicit or is_mobu_explicit):
                     exec_lines = [
                         "    def execute_export(self, start_frame: int, end_frame: int, output_dir: str, namespace: str = 'character') -> bool:",
-                        "        \"\"\"Unreal Engine animation sequence asset export/import execution.\"\"\"",
-                        "        import unreal",
-                        "        from unreal_tools.animation_import_adapter import import_animation_asset",
-                        "        return True",
+                        "        \"\"\"Export the selected Unreal animation as an FBX file.\"\"\"",
+                        *("        " + line for line in unreal_export),
                     ]
                 else:
                     exec_lines = [
@@ -1406,10 +1503,10 @@ class TargetDiscoveryEditProvider:
                         "        # 3. Unreal Engine Environment Execution",
                         "        try:",
                         "            import unreal",
-                        "            from unreal_tools.animation_import_adapter import import_animation_asset",
-                        "            return True",
                         "        except ImportError:",
                         "            pass",
+                        "        else:",
+                        *("            " + line for line in unreal_export),
                         "",
                         "        # 4. Standalone Subprocess Fallback",
                         "        try:",
@@ -2159,34 +2256,46 @@ class TargetDiscoveryEditProvider:
             settings = dict(settings)
             settings["project_edit_manager_model"] = "openai:gpt-6.1-sol"
         route_decision = _route_decision(context)
+        from tech_connector.services.file_scope_requirement_service import references_active_editor_context
+        from tech_connector.services.reasoning.evidence_ranking_service import SOURCE_SUFFIXES
+
         active_path = str(context.current_file_path or "").strip()
-        if not active_path:
-            planned_target = _planned_generated_python_target(route_decision)
-            if planned_target:
-                active_path = str((roots[0] / Path(planned_target)).resolve())
+        prompt_locks_active_file = references_active_editor_context(context.text)
+        explicit_target = str(
+            route_decision.get("resolved_target_file") or route_decision.get("target_file") or ""
+        ).strip()
+        identifier = str(route_decision.get("target_identifier") or "").strip()
+        if (not explicit_target and route_decision.get("target_type") == "code"
+                and Path(identifier).suffix.lower() in SOURCE_SUFFIXES | {".js", ".ts", ".tsx"}):
+            explicit_target = identifier
+        planned_target = _planned_generated_python_target(route_decision) if not prompt_locks_active_file else ""
+        if explicit_target or planned_target:
+            understanding = route_decision.get("request_understanding") or {}
+            action = understanding.get("primary_action") or route_decision.get("goal_type")
+            try:
+                bound = _bind_edit_target(
+                    explicit_target or planned_target, roots,
+                    require_existing=bool(explicit_target) and (
+                        action in {"modify", "inspect", "validate"}
+                        or bool(route_decision.get("reference_resolution"))
+                    ),
+                    create=not explicit_target or action == "generate",
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                return EngineResult(
+                    action="clarify", label="Choose edit target", text=str(exc),
+                    metadata={"engine_path": self.name, "result_type": "unresolved_edit_target",
+                              "route_decision": route_decision, "requested_target": explicit_target or planned_target},
+                )
+            active_path = str(bound)
+
         active_candidate = Path(active_path).expanduser().resolve() if active_path else None
         project_root = next(
-            (
-                root
-                for root in roots
-                if active_candidate is not None
-                and (root == active_candidate or root in active_candidate.parents)
-            ),
+            (root for root in roots if active_candidate and root in active_candidate.parents),
             roots[0],
         )
         discovery: dict[str, Any] = {}
-        explicit_target = str(
-            route_decision.get("resolved_target_file")
-            or route_decision.get("target_file")
-            or route_decision.get("target_identifier")
-            or ""
-        ).strip()
-        from tech_connector.services.file_scope_requirement_service import (
-            references_active_editor_context,
-        )
-
-        prompt_locks_active_file = references_active_editor_context(context.text)
-        if not explicit_target and not prompt_locks_active_file:
+        if not explicit_target and not prompt_locks_active_file and not planned_target:
             from tech_connector.services.project_service import discover_edit_targets
 
             discovery = discover_edit_targets(
@@ -2253,6 +2362,76 @@ class TargetDiscoveryEditProvider:
                 "Shared project-edit workflow",
                 str(message),
                 status="info",
+            )
+
+        # A bound non-Python file has no Python owner ledger. Use the same
+        # controller tools without allowing target discovery to widen this edit.
+        from tech_connector.services.code_prompt_profile_service import normalize_code_prompt_profile
+
+        profile = normalize_code_prompt_profile(extras.get("code_prompt_profile"), settings=settings)
+        safety = extras.get("edit_safety") or {}
+        services = extras.get("services") or {}
+        # These are controller services, never settings, model fields or chat text.
+        build_options = {}
+        if "project_build" in services:
+            if (not isinstance(services["project_build"], dict)
+                    or not callable(services.get("approve_build_run"))
+                    or safety.get("has_unsaved_active_buffer") or safety.get("permission") == "read_only"
+                    or profile.permission == "read_only"):
+                return EngineResult(
+                    action="error", label="Project build unavailable",
+                    text="Select a saved, editable project and a locally approved build configuration.",
+                    metadata={"engine_path": self.name, "result_type": "project_changes_rejected"},
+                )
+            build_options = {
+                "build": services["project_build"], "build_inputs": services.get("build_inputs", ()),
+                "approve_build_run": services["approve_build_run"], "cancel_event": services.get("cancel_event"),
+            }
+        if (active_candidate and active_candidate.suffix.lower() != ".py"
+                and (explicit_target or prompt_locks_active_file) and not approved_plan_id
+                and route_decision.get("operation_mode") != "plan" and profile.mode in {"auto", "edit"}
+                and not context.selection_text and profile.scope in {"auto", "file"}
+                and active_candidate.is_relative_to(project_root)
+                and Path(active_path).absolute() == active_candidate):
+            if (safety.get("has_unsaved_active_buffer") or safety.get("permission") == "read_only"
+                    or profile.permission == "read_only"):
+                return EngineResult(
+                    action="clarify", label="Check editor scope",
+                    text="This draft needs a saved file and edit permission. No request was sent.",
+                    metadata={"engine_path": self.name, "result_type": "project_changes_rejected"},
+                )
+            from tech_connector.services.development_agent import preview_edit
+            from tech_connector.services.prompt.prompt_execution_context_service import _development_route_lock
+
+            chosen = context.model or settings.get("code_model") or settings.get("model")
+            edit_settings = {**settings, **({"planning_model": chosen} if chosen else {})}
+            report(f"Preparing a reviewable draft for {active_candidate.name}.")
+            with _development_route_lock(edit_settings):
+                draft = preview_edit(
+                    context.text, project_root=project_root, settings=edit_settings,
+                    targets=[active_candidate.relative_to(project_root).as_posix()],
+                    progress=report, timeout=int(settings.get("llm_timeout") or 210), **build_options,
+                )
+            ready = draft["status"] == "draft_ready" and draft["ok"]
+            text = (
+                f"Draft ready for {active_candidate.name}. Syntax passed. "
+                "Review the diff before applying. Behavior is unverified."
+                if ready else draft.get("error") or
+                "Draft created. No syntax validator is available for this file. Application remains blocked."
+            )
+            return EngineResult(
+                action="answer" if ready else "error",
+                label="Review draft" if ready else "Draft incomplete", text=text,
+                metadata={
+                    "engine_path": self.name, "selected_target": str(active_candidate),
+                    "result_type": "project_changes" if ready else "project_changes_rejected",
+                    "workflow_status": draft["status"], "changes": draft["changes"],
+                    "diff_request": draft.get("diff_request", {}), "development_tools": draft["trace"],
+                    "checks": draft.get("checks", {}),
+                    "production_readiness": {"ready": False, "summary": text,
+                                             "validation": draft.get("validation", {}).get("results", [])},
+                    "verified_behavior": False, "applied": False,
+                },
             )
 
         if active_path:
@@ -2351,6 +2530,21 @@ class TargetDiscoveryEditProvider:
                     ],
                 },
             )
+        if readiness.get("ready") and build_options:
+            from tech_connector.services.development_agent import check_preview_build
+
+            report("Checking the complete draft with the approved project build.")
+            result = check_preview_build(project_root, base_metadata["changes"], **build_options)
+            base_metadata["checks"] = {"project_build": result}
+            if not result["ok"]:
+                message = result["error"]
+                base_metadata.update(
+                    result_type="project_changes_rejected", workflow_status="project_build_failed",
+                    production_readiness={**readiness, "ready": False, "summary": message},
+                    validation_errors=[*base_metadata["validation_errors"], message],
+                )
+                return EngineResult(action="error", label="Project build failed",
+                                    text=message, metadata=base_metadata)
         if readiness.get("ready"):
             return EngineResult(
                 action="answer",

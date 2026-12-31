@@ -18,6 +18,7 @@ from tech_connector.game_engine.runtime.tc_simulation_ir_service import (
     CompiledSimulationIR,
     compile_simulation_world,
     execute_compiled_simulation,
+    synchronize_simulation_inputs,
 )
 from tech_connector.game_engine.runtime.tc_simulation_service import SimulationCache, SimulationFrame
 
@@ -50,6 +51,7 @@ class RuntimeCheckpoint:
     world: Any
     previous_particles: dict[int, tuple[float, float, float]]
     data_channel_cursors: dict[str, int]
+    profile: str = ""
 
 
 @dataclass
@@ -110,6 +112,7 @@ class SimulationRuntimeInstance:
         *,
         profile: str = "realtime",
         backend: str = "auto",
+        backend_order: tuple[str, ...] | None = None,
         tick_rate: float = 60.0,
         max_catch_up_steps: int = 4,
         checkpoint_interval: int = 30,
@@ -120,17 +123,18 @@ class SimulationRuntimeInstance:
         if tick_rate <= 0.0:
             raise ValueError("Runtime tick rate must be greater than zero.")
         self.world = world
-        self._initial_world = copy.deepcopy(world)
+        self._initial_world = copy_simulation_world(world)
         self.asset_fingerprint = _stable_hash(_canonical_world(world, runtime_state=False))
         self.profile = str(profile).lower()
         self.backend = str(backend).lower()
+        self.backend_order = tuple(backend_order) if backend_order is not None else None
         self.fixed_dt = 1.0 / float(tick_rate)
         self.max_catch_up_steps = max(1, int(max_catch_up_steps))
         self.checkpoint_interval = max(0, int(checkpoint_interval))
         self.checkpoint_limit = max(1, int(checkpoint_limit))
         self.max_pending_commands = max(1, int(max_pending_commands))
         self.command_history_limit = max(self.max_pending_commands, int(command_history_limit))
-        self.compiled = compile_simulation_world(world, profile=self.profile, backend=self.backend)
+        self.compiled = self._compile_world()
         self.state = "ready"
         self.tick_index = 0
         self.accumulator = 0.0
@@ -145,6 +149,23 @@ class SimulationRuntimeInstance:
         self.cache: SimulationCache | None = None
         self.capture_checkpoint()
 
+    @staticmethod
+    def effect_profile(quality: str) -> str:
+        """Map an authored quality to the playback and debugger simulation profile."""
+        return _QUALITY_TO_EXECUTION_PROFILE.get(str(quality).lower(), "realtime")
+
+    def _compile_world(self) -> CompiledSimulationIR:
+        return compile_simulation_world(
+            self.world, profile=self.profile, backend=self.backend, backend_order=self.backend_order,
+        )
+
+    def refresh_execution_plan(self, *, use_effect_quality: bool = False) -> CompiledSimulationIR:
+        """Apply current solver and backend choices without resetting time, particles or commands."""
+        if use_effect_quality and self.world.effect_system is not None:
+            self.profile = self.effect_profile(self.world.effect_system.quality)
+        self.compiled = self._compile_world()
+        return self.compiled
+
     @classmethod
     def from_effect_preset(
         cls,
@@ -154,14 +175,15 @@ class SimulationRuntimeInstance:
         seed: int = 1,
         tick_rate: float = 60.0,
         backend: str = "auto",
+        backend_order: tuple[str, ...] | None = None,
         max_pending_commands: int = 4096,
         command_history_limit: int = 16_384,
     ) -> "SimulationRuntimeInstance":
         quality_key = str(quality).lower()
         world = create_effect_world(preset, quality=quality_key, seed=seed)
-        profile = _QUALITY_TO_EXECUTION_PROFILE.get(quality_key, "realtime")
+        profile = cls.effect_profile(quality_key)
         return cls(
-            world, profile=profile, backend=backend, tick_rate=tick_rate,
+            world, profile=profile, backend=backend, backend_order=backend_order, tick_rate=tick_rate,
             max_pending_commands=max_pending_commands, command_history_limit=command_history_limit,
         )
 
@@ -223,7 +245,7 @@ class SimulationRuntimeInstance:
         steps = 0
         while self.accumulator + 1.0e-12 >= self.fixed_dt and steps < self.max_catch_up_steps:
             try:
-                self._step_once()
+                self._step_once(materialize_streams=materialize_streams)
             except Exception:
                 self.state = "error"
                 raise
@@ -247,7 +269,7 @@ class SimulationRuntimeInstance:
     def reset(self) -> None:
         """Restore authored initial state while preserving runtime configuration."""
         self.world = copy.deepcopy(self._initial_world)
-        self.compiled = compile_simulation_world(self.world, profile=self.profile, backend=self.backend)
+        self.compiled = self._compile_world()
         self.state = "ready"
         self.tick_index = 0
         self.accumulator = 0.0
@@ -297,11 +319,17 @@ class SimulationRuntimeInstance:
         materialize_streams: bool = True,
         include_state_hash: bool = True,
     ) -> RuntimeFramePacket:
+        if materialize_streams or include_state_hash:
+            self._read_simulation_state()
         alpha = min(1.0, max(0.0, self.accumulator / self.fixed_dt))
         streams: dict[str, list[dict[str, Any]]] = {}
         system = self.world.effect_system
-        renderers = system.renderer_metadata if system is not None else {}
         if materialize_streams:
+            renderers = {
+                emitter.emitter_id: tuple(row for row in emitter.renderers if row.get("enabled", True))
+                for emitter in system.emitters
+            } if system is not None else {}
+            default_renderers = ({"type": "particle"},)
             for index, particle in enumerate(self.world.particles):
                 if not particle.alive:
                     continue
@@ -311,11 +339,11 @@ class SimulationRuntimeInstance:
                     previous[axis] + (particle.position[axis] - previous[axis]) * alpha
                     for axis in range(3)
                 )
-                renderer = dict(renderers.get(particle.emitter_id, {"type": "particle"}))
-                material_mode = str(renderer.get("material_mode") or "").lower()
-                stream_id = material_mode if material_mode in {"refractive", "distortion"} else str(renderer.get("type") or "particle")
-                streams.setdefault(stream_id, []).append(
-                    {
+                for renderer in renderers.get(particle.emitter_id, default_renderers):
+                    material_mode = str(renderer.get("material_mode") or "").lower()
+                    stream_id = (material_mode if material_mode in {"refractive", "distortion"}
+                                 else str(renderer.get("type") or "particle"))
+                    streams.setdefault(stream_id, []).append({
                         "particle_id": particle_id,
                         "emitter_id": particle.emitter_id,
                         "position": position,
@@ -323,9 +351,8 @@ class SimulationRuntimeInstance:
                         "color": particle.color,
                         "size": particle.size,
                         "rotation": particle.rotation,
-                        "renderer": renderer,
-                    }
-                )
+                        "renderer": dict(renderer),
+                    })
             for surface_id, mesh in sorted(
                 dict(getattr(self.world, "_native_surface_outputs", {}) or {}).items()
             ):
@@ -345,6 +372,9 @@ class SimulationRuntimeInstance:
                 "steps": int(steps),
                 "fixed_dt": self.fixed_dt,
                 "backend": self.compiled.backend.backend_id,
+                "planned_backend": self.compiled.metadata["planned_backend"],
+                "actual_backend": self.compiled.metadata["actual_backend"],
+                "execution_state": self.compiled.metadata["execution_state"],
                 "execution_backend": self.compiled.metadata.get("execution_backend", "reference_cpu"),
                 "gpu_resident": bool(self.compiled.metadata.get("gpu_resident", False)),
                 "profile": self.compiled.profile.name,
@@ -374,16 +404,18 @@ class SimulationRuntimeInstance:
             raise KeyError(f"Unknown runtime effect quality: {quality}")
         if self.world.effect_system is not None:
             self.world.effect_system.quality = key
-        self.profile = _QUALITY_TO_EXECUTION_PROFILE.get(key, "realtime")
-        self.compiled = compile_simulation_world(self.world, profile=self.profile, backend=self.backend)
+        self.profile = self.effect_profile(key)
+        self.compiled = self._compile_world()
 
     def capture_checkpoint(self) -> RuntimeCheckpoint:
+        self._read_simulation_state()
         checkpoint = RuntimeCheckpoint(
             self.tick_index,
             0.0,
-            _checkpoint_world_copy(self.world),
+            copy_simulation_world(self.world),
             dict(self._previous_particles),
             dict(self._data_channel_cursors),
+            self.profile,
         )
         self._checkpoints.append(checkpoint)
         if len(self._checkpoints) > self.checkpoint_limit:
@@ -396,6 +428,8 @@ class SimulationRuntimeInstance:
             raise ValueError(f"No runtime checkpoint is available at or before tick {tick}.")
         checkpoint = max(candidates, key=lambda item: item.tick)
         self.world = copy.deepcopy(checkpoint.world)
+        self.profile = checkpoint.profile or self.profile
+        self.refresh_execution_plan()
         self.tick_index = checkpoint.tick
         self.accumulator = checkpoint.accumulator
         self._previous_particles = dict(checkpoint.previous_particles)
@@ -414,6 +448,10 @@ class SimulationRuntimeInstance:
             "effect_system": system.to_dict() if system is not None else None,
             "requires_editor": False,
             "runtime_backend": self.compiled.backend.backend_id,
+            "backend_order": list(self.compiled.metadata["backend_order"]),
+            "planned_backend": self.compiled.metadata["planned_backend"],
+            "actual_backend": self.compiled.metadata["actual_backend"],
+            "execution_state": self.compiled.metadata["execution_state"],
             "execution_backend": self.compiled.metadata.get("execution_backend", "reference_cpu"),
             "gpu_resident": bool(self.compiled.metadata.get("gpu_resident", False)),
             "asset_fingerprint": self.asset_fingerprint,
@@ -428,6 +466,7 @@ class SimulationRuntimeInstance:
         }
 
     def state_hash(self) -> str:
+        self._read_simulation_state()
         return _stable_hash({
             "tick": self.tick_index,
             "world": _canonical_world(self.world, runtime_state=True),
@@ -457,11 +496,12 @@ class SimulationRuntimeInstance:
         )
         last = dict(self.compiled.metadata.get("last_execution") or {})
         compiled_backend = self.compiled.backend.backend_id
-        execution_backend = str(last.get("execution_backend") or self.compiled.metadata.get("execution_backend") or "")
+        execution_backend = str(last.get("execution_backend") or "")
         return RuntimeHealthSnapshot(
             self.state, self.tick_index, self.asset_fingerprint, self.state_hash(), compiled_backend,
-            execution_backend, str(last.get("execution_device") or self.compiled.backend.execution_device),
-            bool(execution_backend and execution_backend != compiled_backend),
+            execution_backend, str(last.get("execution_device") or ""),
+            bool(execution_backend and (execution_backend != compiled_backend
+                                        or last.get("backend_receipt", {}).get("fallback_reasons"))),
             bool(last.get("gpu_resident", self.compiled.metadata.get("gpu_resident", False))),
             bool(last.get("readback_free", False)), int(last.get("synchronization_points", 0) or 0),
             bool(last.get("within_budget")) if last else None,
@@ -471,10 +511,31 @@ class SimulationRuntimeInstance:
             tuple(copy.deepcopy(self.compiled.diagnostics)),
         )
 
-    def _step_once(self) -> None:
+    def _read_simulation_state(self) -> None:
+        """Make CPU observations include the latest device tick and account for the transfer."""
+        gpu_readback = bool(getattr(self.world, "_gpu_buffers_authoritative", False)
+                            or getattr(self.world, "_gpu_volumes_authoritative", False))
+        if not (gpu_readback or getattr(self.world, "_native_buffers_authoritative", False)
+                or getattr(self.world, "_native_volumes_authoritative", False)):
+            return
+        synchronize_simulation_inputs(self.world)
+        last = self.compiled.metadata.get("last_execution")
+        if last:
+            last.update(
+                resident_output=False, readback_free=False,
+                synchronization_points=last["synchronization_points"] + 1,
+                host_observation=True, gpu_readback=gpu_readback,
+            )
+            history = self.compiled.metadata.get("execution_history")
+            if history:
+                history[-1].update({key: value for key, value in last.items() if key != "backend_receipt"})
+
+    def _step_once(self, *, materialize_streams: bool = True) -> None:
         next_tick = self.tick_index + 1
         self._apply_commands(next_tick)
-        self._previous_particles = self._particle_positions()
+        if materialize_streams:
+            self._read_simulation_state()
+        self._previous_particles = self._particle_positions() if materialize_streams else {}
         execute_compiled_simulation(self.compiled, self.world, self.fixed_dt)
         self.tick_index = next_tick
         if self.cache is not None:
@@ -496,6 +557,7 @@ class SimulationRuntimeInstance:
     def _capture_cache_frame(self) -> None:
         if self.cache is None:
             return
+        self._read_simulation_state()
         volume_cells: dict[str, dict[str, Any]] = {}
         for name, volume in sorted((getattr(self.world, "volumes", {}) or {}).items()):
             volume_cells[str(name)] = {
@@ -522,6 +584,8 @@ class SimulationRuntimeInstance:
                 channel.publish(copy.deepcopy(command.value), tick=tick, source="runtime_command")
             else:
                 set_effect_parameter(self.world.effect_system, command.path, copy.deepcopy(command.value))
+        if any(command.path in {"solver_profile", "backend_preference", "quality"} for command in ready):
+            self.refresh_execution_plan(use_effect_quality=any(item.path == "quality" for item in ready))
 
     def _particle_positions(self) -> dict[int, tuple[float, float, float]]:
         return {
@@ -541,8 +605,9 @@ def _stable_hash(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _checkpoint_world_copy(world: Any) -> Any:
+def copy_simulation_world(world: Any) -> Any:
     """Copy durable simulation state without device sessions or transient buffers."""
+    synchronize_simulation_inputs(world)
     snapshot = copy.copy(world)
     snapshot.__dict__ = copy.deepcopy({
         key: value for key, value in vars(world).items() if not key.startswith("_")

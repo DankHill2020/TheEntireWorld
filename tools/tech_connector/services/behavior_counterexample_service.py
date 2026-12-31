@@ -87,12 +87,20 @@ def attach_counterexample_obligations(
     attached: list[dict[str, Any]] = []
     for row in behavior_rows:
         enriched = dict(row)
+        clause = str(row.get("requirement_text") or row.get("operation") or "")
+        observations = list(row.get("expected_observations") or [])
+        if row.get("protected_source_names"):
+            names = "|".join(re.escape(name) for name in row["protected_source_names"])
+            guard = re.compile(rf"\b(?:leave|keep|retain|preserve)\s+(?:the\s+)?(?:function\s+)?"
+                               rf"(?:{names})\s+(?:unchanged|untouched|intact)\b", re.I)
+            clause = guard.sub("", clause)
+            observations = [guard.sub("", str(value)) for value in observations]
         obligations = derive_counterexample_obligations(
-            str(row.get("requirement_text") or row.get("operation") or ""),
+            clause,
             polarity=str(row.get("polarity") or ""),
             expected_observations=[
                 str(value)
-                for value in row.get("expected_observations") or []
+                for value in observations
                 if str(value).strip()
             ],
         )

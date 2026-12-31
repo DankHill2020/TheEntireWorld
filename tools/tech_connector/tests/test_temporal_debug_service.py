@@ -213,3 +213,77 @@ def test_frame_thread_and_memory_inspectors_are_bounded_data_views():
     assert memory["outstanding_allocation_count"] == 1
     assert memory["outstanding_bytes"] == 4096
     assert memory["peak_bytes"] == 5120
+
+
+def test_debug_timelines_do_not_merge_equal_indices_or_session_restarts():
+    recorder = TemporalDebugRecorder()
+    def attach(name):
+        manifest = {
+            "schema": NATIVE_GRAPH_MANIFEST_SCHEMA, "abi": NATIVE_GRAPH_ABI, "valid": True,
+            "program_id": "shared", "execution_order": ["emit"],
+            "nodes": [{"node_id": "emit", "operation": "event.emit",
+                       "inputs": {"event": {"mode": "literal", "literal": name},
+                                  "payload": {"mode": "literal", "literal": {}}}}],
+            "operation_contracts": {},
+        }
+        session = GraphDebugSession(name, "one", manifest, {}, temporal_recorder=recorder)
+        assert session.start().status == "complete"
+        return session
+
+    first = attach("alpha")
+    original = first.timeline_id
+    second = attach("beta")
+    assert not recorder.rewind(1)["restorable"]
+    assert recorder.rewind(1)["reason"] == "select_timeline"
+    first.start()
+    assert first.timeline_id != original
+    assert len(recorder.capture()["checkpoints"]) == 6
+    for run, name in ((original, "alpha"), (second.timeline_id, "beta"), (first.timeline_id, "alpha")):
+        replay = recorder.rewind(1, timeline_id=run)
+        assert replay["restorable"]
+        assert replay["checkpoint_state"]["events"][-1]["event"] == name
+        assert {e["correlation_id"] for e in replay["events"]} == {name}
+        assert all(e["timeline_id"] == run for e in recorder.query(timeline_id=run))
+    assert not recorder.rewind(1, timeline_id="unknown")["restorable"]
+
+
+def test_rewind_discloses_incomplete_history_without_poisoning_another_run():
+    recorder = TemporalDebugRecorder(maximum_events=100)
+    recorder.checkpoint(0, {"items": list(range(201))}, timeline_id="a")
+    assert recorder.rewind(0, timeline_id="a")["reason"] == "incomplete_checkpoint"
+    recorder.checkpoint(1, {}, timeline_id="a")
+    recorder.checkpoint(1, {}, timeline_id="b")
+    for i in range(101):
+        recorder.record(frame=i+2, subsystem="animation", event_type="pose",
+                        name="Move", timeline_id="a")
+    assert recorder.rewind(102, timeline_id="a")["reason"] == "events_evicted"
+    assert recorder.rewind(102, timeline_id="b")["restorable"]
+    recorder.checkpoint(102, {}, timeline_id="a")
+    recorder.record(frame=103, subsystem="animation", event_type="pose", name="Move",
+                    timeline_id="a", changes={"stream": "x" * 5000})
+    assert recorder.rewind(103, timeline_id="a")["reason"] == "incomplete_event"
+
+
+def test_debug_inspectors_select_the_same_run_on_both_public_surfaces(tmp_path):
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import default_temporal_debug_recorder
+
+    recorder = default_temporal_debug_recorder()
+    recorder.clear()
+    editor = TCEditorAPI(tmp_path)
+    try:
+        for run, size in [("first", 9), ("second", 28)]:
+            recorder.checkpoint(0, {"bytes": size}, timeline_id=run)
+            recorder.record(frame=1, subsystem="memory", event_type="allocation", name="Test",
+                            timeline_id=run, payload={"allocation_id": "pool", "bytes": size})
+            recorder.record(frame=1, subsystem="network", event_type="update", name="Test",
+                            timeline_id=run, changes={"size": size})
+        for access in (api, editor):
+            assert access.temporal_debug_memory()["outstanding_bytes"] == 37
+            assert access.temporal_debug_memory(timeline_id="first")["outstanding_bytes"] == 9
+            assert access.temporal_debug_frame(1, timeline_id="first")["event_count"] == 2
+            assert access.inspect_network_replication(timeline_id="first")["event_count"] == 1
+            assert access.temporal_debug_why("size", timeline_id="first")["change"] == 9
+            assert access.temporal_debug_rewind(1, timeline_id="first")["checkpoint_state"]["bytes"] == 9
+            assert len(access.temporal_debug_query(timeline_id="first")) == 2
+    finally:
+        recorder.clear()

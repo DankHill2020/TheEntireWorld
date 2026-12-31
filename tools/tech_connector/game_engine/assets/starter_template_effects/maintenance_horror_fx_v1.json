@@ -1,0 +1,11 @@
+{
+  "schema": "tech_connector.template_effect_pack.v1",
+  "id": "maintenance_horror_fx_v1",
+  "effects": [
+    {"event": "flashlight_flicker", "kind": "light_flicker", "duration": 0.22, "intensity": 0.35},
+    {"event": "alert_pulse", "kind": "screen_vignette", "duration": 0.45, "color": [0.38, 0.015, 0.01]},
+    {"event": "door_release", "kind": "dust_burst", "duration": 0.7, "color": [0.3, 0.34, 0.36]},
+    {"event": "damage_vignette", "kind": "screen_vignette", "duration": 0.3, "color": [0.55, 0.0, 0.0]},
+    {"event": "checkpoint_flash", "kind": "exposure_pulse", "duration": 0.25, "intensity": 0.2}
+  ]
+}

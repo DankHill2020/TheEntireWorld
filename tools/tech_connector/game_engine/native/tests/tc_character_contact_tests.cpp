@@ -343,6 +343,15 @@ void transform_scale_and_center_offsets_affect_every_primitive_query() {
     world.colliders[capsule] = capsule_collider;
     const auto capsule_hits = runtime.overlap_capsule({5.0, 2.7, 10.0}, 0.2, 0.2);
     assert(std::find(capsule_hits.begin(), capsule_hits.end(), capsule) != capsule_hits.end());
+
+    // Upright controllers keep their metre dimensions even on an imported rig.
+    world.transforms[capsule].scale = {0.01F, 0.01F, 0.01F};
+    world.colliders.at(capsule).world_up = true;
+    world.colliders.at(capsule).center_offset = {0.0, 0.75, 0.0};
+    const auto shoulders = runtime.overlap_capsule({5, 2.32, 10}, 0.08, 0.08);
+    assert(std::find(shoulders.begin(), shoulders.end(), capsule) != shoulders.end());
+    const auto overhead = runtime.overlap_capsule({5, 2.8, 10}, 0.08, 0.08);
+    assert(std::find(overhead.begin(), overhead.end(), capsule) == overhead.end());
 }
 
 void scaled_level_geometry_supports_dynamic_bodies_without_the_fallback_floor() {
@@ -362,6 +371,390 @@ void scaled_level_geometry_supports_dynamic_bodies_without_the_fallback_floor() 
     assert(world.transforms.at(body).position.y >= 0.49);
     assert(world.transforms.at(body).position.y < 0.7);
     assert(std::abs(world.rigid_bodies.at(body).velocity.y) < 0.2);
+}
+
+void clock_bindings_roll_over_after_rounding_and_keep_countdowns_playable() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto bind = [&](const std::string& key, double seconds, int precision) {
+        auto& widget = world.ui_widgets.emplace_back();
+        widget.binding = key;
+        widget.binding_precision = precision;
+        widget.binding_value_format = "clock";
+        world.variables[key] = seconds;
+    };
+    bind("timer", 299.8, 0);
+    bind("Player.match_remaining", 240.01, 0);
+    bind("lap", 59.9998, 3);
+    bind("lap2", 59.994, 2);
+    bind("Player2.match_remaining", 0.0, 0);
+    bind("Player3.match_remaining", 0.123, 2);
+    bind("elapsed", 240.01, 0);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.ui_widgets[0].text == "5:00");
+    assert(world.ui_widgets[1].text == "4:01");
+    assert(world.ui_widgets[2].text == "1:00.000");
+    assert(world.ui_widgets[3].text == "0:59.99");
+    assert(world.ui_widgets[4].text == "0:00");
+    assert(world.ui_widgets[5].text == "0:00.12");
+    assert(world.ui_widgets[6].text == "4:00");
+}
+
+void jump_grace_and_buffer_are_optional_assists() {
+    for (const auto& coyote : {"0", "0.1"}) {
+        for (const auto& buffer : {"0", "0.12"}) {
+            Runtime runtime;
+            auto& world = runtime.world();
+            const auto player = world.create_entity("Player");
+            world.simulation_settings.floor_enabled = true;
+            world.transforms[player].position.y = 0.5;
+            world.colliders[player] = Collider{};
+            world.rigid_bodies[player] = RigidBody{};
+            world.tick = {{"jump", "character.jump", {"Player", "6.5", coyote, buffer}}};
+            runtime.set_jump_pressed(true);
+            runtime.tick(1.0F / 120.0F);
+            const double takeoff = world.rigid_bodies.at(player).velocity.y;
+            assert(takeoff > 6.0);
+            runtime.set_jump_pressed(false);
+            runtime.tick(1.0F / 120.0F);
+            runtime.set_jump_pressed(true);
+            runtime.tick(1.0F / 120.0F);
+            assert(world.rigid_bodies.at(player).velocity.y < takeoff - 0.1);
+        }
+    }
+}
+
+void diagonal_motion_uses_the_blended_capture_speed_for_playback() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto player = world.create_entity("Player");
+    world.simulation_settings.floor_enabled = true;
+    world.transforms[player].position.y = 0.5;
+    world.colliders[player] = Collider{};
+    world.rigid_bodies[player] = RigidBody{};
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    world.skeletons["rig"].id = "rig";
+    world.skeletons["rig"].joints.emplace_back();
+    const tc::runtime::Matrix4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    for (const auto name : {"forward", "lateral"}) {
+        auto& clip = world.animation_clips[name];
+        clip.id = name;
+        clip.skeleton_id = "rig";
+        clip.end_frame = 25.0;
+        clip.reference_speed = clip.id == "forward" ? 2.0 : 1.0;
+        clip.pose_frames = {{identity}, {identity}};
+    }
+    std::vector<std::string> args(29, "forward");
+    args[0] = "Player";
+    args[4] = "lateral";
+    args[13] = "0.15";
+    args[14] = "3.4";
+    world.tick = {
+        {"move", "character.move", {"Player", "5.5", "30", "38", "0.35", "free_3d"}},
+        {"locomotion", "animation.locomotion", args},
+    };
+    runtime.set_input_axis(1.0F, 1.0F);
+    for (int frame = 0; frame < 60; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(near(runtime.directional_blend_weight(), 0.5));
+    const auto& velocity = world.rigid_bodies.at(player).velocity;
+    assert(near(std::hypot(velocity.x, velocity.z), 1.5));
+    assert(near(runtime.animation_playback_speed(), 1.0));
+
+    // With no input, the remaining forward travel is still forward, including
+    // when local forward corresponds to X in a side view.
+    runtime.set_input_axis(0, 0);
+    world.rigid_bodies.at(player).velocity = {0, 0, 2};
+    runtime.tick(1.0F / 60.0F);
+    assert(runtime.active_animation_id() == "forward");
+    world.tick[1].arguments.resize(47, "forward");
+    world.tick[1].arguments[46] = "face_travel";
+    world.rigid_bodies.at(player).velocity = {-2, 0, 0};
+    runtime.tick(1.0F / 60.0F);
+    assert(runtime.active_animation_id() == "forward");
+}
+
+
+void imported_feet_follow_a_support_using_the_rendered_skin_sections() {
+    using tc::runtime::Matrix4;
+    const auto nonce = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto directory = std::filesystem::temp_directory_path() / ("tc_sole_" + nonce);
+    if(!std::filesystem::create_directory(directory))throw std::runtime_error("Could not create a fresh skin test directory");
+    enum class Pose { standing, duplicate_ankle, high_pelvis, soft_surface };
+    for (const auto pose : {Pose::standing, Pose::duplicate_ankle, Pose::high_pelvis, Pose::soft_surface}) {
+        const bool duplicate_ankle = pose == Pose::duplicate_ankle;
+        Runtime runtime;
+        auto& world = runtime.world();
+        world.simulation_settings.floor_enabled = false;
+        world.simulation_settings.gravity_meters_per_second_squared = {};
+        const auto deck = add_wall(runtime, "Deck", {0, -.25, 0}, {.5, .5, .5});
+        world.transforms[deck].scale = {4, .5f, 4};
+        world.rigid_bodies[deck].kinematic = true;
+        const auto actor = world.create_entity("Walker");
+        world.transforms[actor].rotation = {-90, 26, 0};
+        world.transforms[actor].scale = {.01f, .01f, .01f};
+        auto& collider = world.colliders[actor];
+        collider.shape = ColliderShape::capsule;
+        collider.half_extents = {.25, .9, .25};
+        collider.radius = .25;
+        collider.half_height = .65;
+        collider.world_up = true;
+        collider.center_offset.y = .9;
+        world.rigid_bodies[actor] = RigidBody{};
+        auto& rig = world.skeletons["rig"];
+        rig.id = "rig";
+        const auto joint = [&](std::string name, int parent, double x, double y, double z) {
+            const Matrix4 matrix{.01,0,0,0, 0,.01,0,0, 0,0,.01,0, x,y,z,1};
+            const std::string id = "j" + std::to_string(rig.joints.size());
+            SkeletonJoint bone{id, "group|ns:" + name, parent, matrix, matrix, matrix};
+            bone.local = bone.rest_local = tc::runtime::sampled_joint_local(bone,rig);
+            rig.joint_indices.emplace(id,rig.joints.size());
+            rig.joints.push_back(bone);
+            return id;
+        };
+        joint("Pelvis",-1,0,0,90);
+        // Each shoe has a different skin, one as an attached section. Mesh
+        // and joint coordinates use distinct unit conversions, as in FBX.
+        for(int side=0;side<2;++side) {
+            const float x=side==0?12.0F:-12.0F;
+            const std::string prefix=side==0?"Left":"Right";
+            joint(prefix+"UpLeg",0,x,0,90);
+            joint(prefix+"Leg",1+3*side,x,-10,49);
+            const auto ankle=joint(prefix+"Foot",2+3*side,x,0,8);
+            const auto blob=[&](std::string key,const auto& data){
+                const auto name=prefix+key;
+                const auto path=directory/name;
+                std::ofstream stream(path,std::ios::binary);
+                stream.write(reinterpret_cast<const char*>(data.data()),
+                             static_cast<std::streamsize>(data.size()*sizeof(data[0])));
+                assert(stream.good());
+                world.assets[name].source=path;
+                return name;
+            };
+            auto& skin=world.skin_bindings[prefix];
+            skin.id=prefix;skin.skeleton_id=rig.id;skin.vertex_count=4;skin.maximum_influences=1;
+            skin.joint_ids={ankle};
+            skin.inverse_bind_asset=blob("inverse",std::array<float,16>{
+                100,0,0,0, 0,100,0,0, 0,0,100,0, -100*x,0,-800,1});
+            skin.rest_positions_asset=blob("vertices",std::array<float,12>{
+                x-3,-6,0,x+3,-6,0,x-3,6,0,x+3,6,0});
+            skin.influence_offsets_asset=blob("offsets",std::array<unsigned,5>{0,1,2,3,4});
+            skin.joint_indices_asset=blob("indices",std::array<unsigned,4>{0,0,0,0});
+            skin.weights_asset=blob("weights",std::array<float,4>{1,1,1,1});
+            const auto section=side==0?actor:world.create_entity("OtherShoe");
+            if(section!=actor){
+                world.transforms[section]=world.transforms.at(actor);
+                world.attachments[section].parent=actor;
+            }
+            world.renderables[section].skin_binding=skin.id;
+        }
+        if(duplicate_ankle)joint("LeftFoot",0,77,0,7);
+        auto& clip=world.animation_clips["wait"];
+        clip.id="wait";clip.skeleton_id=rig.id;clip.end_frame=25;
+        std::vector<Matrix4> rest;
+        for(const auto& bone:rig.joints)rest.push_back(bone.world);
+        // Retargeting a stride onto shorter legs can put the first ankle
+        // beyond reach. Raise the pose 5 cm without altering lengths or binds.
+        if (pose == Pose::high_pelvis)
+            for (auto& matrix : rest) matrix[14] += 5.0;
+        clip.pose_frames={rest,rest};
+        std::vector<std::string> args(29,"wait");
+        args[0]="Walker";args[13]="0.15";args[14]="3.4";
+        world.tick={
+            {"move","character.move",{"Walker","5","30","38","1","free_3d","0.25","0.25","45"}},
+            {"locomotion","animation.locomotion",args},
+        };
+        if (pose == Pose::soft_surface || duplicate_ankle) {
+            world.ground_surfaces[deck] = {tc::runtime::GroundKind::snow, .8, .025, .9, 30., .8, {.6, .7, .8}};
+            runtime.tick(0.f);
+            assert(world.ground_tracks.empty());
+        }
+        runtime.tick(1.0F/60.0F);
+        const auto initial=runtime.foot_contacts();
+        if (pose != Pose::soft_surface) assert(world.ground_tracks.empty());
+        if(duplicate_ankle){
+            assert(initial.empty());
+            assert(near(rig.joints.at(3).world[14],8));
+            continue;
+        }
+        assert(initial.size()==2);
+        if (pose == Pose::soft_surface) {
+            // Distinct shoe meshes with centimetre bind matrices and a rotated root.
+            // The patch spans the four actual vertices, with its plane on the deck.
+            assert(world.ground_tracks.size() == 2);
+            for (std::size_t side = 0; side < 2; ++side) {
+                const auto& foot = initial[side];
+                const auto& mark = world.ground_tracks[side];
+                assert(foot.planted && foot.minimum_gap >= 0. && foot.minimum_gap < .002);
+                assert(mark.source == actor && mark.receiver == deck && !mark.transfer);
+                assert(mark.kind == tc::runtime::GroundKind::snow);
+                assert(mark.shape == (side == 0 ? tc::runtime::TrackShape::left_foot : tc::runtime::TrackShape::right_foot));
+                assert(near(mark.center.x, foot.sole_center.x) && near(mark.center.z, foot.sole_center.z));
+                assert(near(mark.center.y, 0.) && near(mark.normal.y, 1.));
+                assert(near(mark.width, .06) && near(mark.length, .12));
+                const double yaw = world.transforms.at(actor).rotation.y * .017453292519943295;
+                assert(near(mark.forward.x, std::sin(yaw)) && near(mark.forward.z, std::cos(yaw)));
+            }
+            const auto first = world.ground_tracks.front();
+            runtime.tick(0.f);
+            for (int i = 0; i < 6; ++i) runtime.tick(1.f/60.f);
+            assert(world.ground_tracks.size() == 2 && world.ground_track_sequence == 2);
+            world.transforms[deck].position.x += .02;
+            runtime.tick(1.f/60.f);
+            assert(near(world.ground_tracks.front().center.x, first.center.x + .02));
+            world.rigid_bodies.at(actor).velocity.y = 5.;
+            runtime.tick(1.f/60.f);
+            assert(!runtime.foot_contacts().empty() && !runtime.foot_contacts().front().planted);
+            assert(world.ground_track_sequence == 2);
+            // Both boots retain snow on the way to a dry landing even
+            // after the final marked surface leaves the scene.
+            world.ground_surfaces.erase(deck);
+            world.transforms.at(actor).position.z += .3;
+            world.rigid_bodies.at(actor).velocity.y = -5.;
+            for (int i = 0; i < 20; ++i) runtime.tick(1.f/60.f);
+            assert(world.ground_tracks.size() == 4 && world.ground_track_sequence == 4);
+            for (std::size_t i = 2; i < 4; ++i) {
+                const auto& transfer = world.ground_tracks[i];
+                assert(transfer.kind == tc::runtime::GroundKind::snow && transfer.transfer);
+                assert(transfer.depth_m == 0. && transfer.opacity > 0. && transfer.opacity < first.opacity);
+                assert(transfer.center.z > first.center.z + .15);
+            }
+            // Teleporting invalidates both old contacts and their residue.
+            world.transforms.at(actor).position = {1.5, 0., 0.};
+            world.rigid_bodies.at(actor).velocity = {};
+            for (int i = 0; i < 20; ++i) runtime.tick(1.f/60.f);
+            assert(runtime.foot_contacts().size() == 2 && runtime.foot_contacts().front().planted);
+            assert(world.ground_track_sequence == 4);
+            continue;
+        }
+        if (pose == Pose::high_pelvis) {
+            // The needed drop fits one tick at 2.4 m/s. A smoothed partial
+            // drop used to turn this first contact into a false release.
+            for (const auto& foot : initial) {
+                assert(foot.planted && foot.pelvis_drop > .02 && foot.pelvis_drop <= .04001);
+                assert(near(foot.minimum_gap, .003));
+            }
+            runtime.tick(1.0F/60.0F);
+            assert(runtime.foot_contacts().size() == 2);
+            for (std::size_t side = 0; side < 2; ++side) {
+                const auto& foot = runtime.foot_contacts()[side];
+                assert(foot.planted && foot.plant_serial == initial[side].plant_serial);
+                assert(near(rig.joints[3 + 3*side].world[14]*.01 - .08, .003));
+            }
+            continue;
+        }
+        world.transforms[deck].position.x+=.02;
+        world.transforms[deck].rotation.y=7;
+        world.transforms[actor].position.x-=.01;
+        runtime.tick(1.0F/60.0F);
+        assert(runtime.foot_contacts().size()==2);
+        for(std::size_t side=0;side<2;++side){
+            const auto& sample=runtime.foot_contacts()[side];
+            assert(initial[side].planted&&sample.planted);
+            assert(sample.actor_id==actor&&sample.support_id==deck&&!sample.support_static);
+            assert(sample.support_local_center&&initial[side].support_local_center);
+            assert(sample.sole_vertices==4&&near(sample.minimum_gap,.003));
+            assert(near(sample.support_local_center->x,initial[side].support_local_center->x));
+            assert(near(sample.support_local_center->z,initial[side].support_local_center->z));
+            // Independently inspect the actual post-IK ankle instead of only its diagnostics.
+            const auto& ankle=rig.joints[3+3*side].world;
+            assert(near(ankle[14]*.01-.08,.003));
+            assert(near(ankle[10],.01,1.e-7));
+        }
+        // The capsule can clear a crate while the toe overlaps its side.
+        // A vertical ground ray alone would still report a perfect plant.
+        collider.radius=.08;collider.half_height=.82;
+        const auto wall=add_wall(runtime,"Barrier",{.23,.5,0},{.08,.5,.5});
+        const auto prior_x=runtime.foot_contacts().front().sole_center.x;
+        runtime.tick(1.0F/60.0F);
+        assert(runtime.foot_contacts().size()==2);
+        const auto& checked=runtime.foot_contacts().front();
+        assert(checked.maximum_penetration<1e-4);
+        assert(checked.sole_center.x<prior_x-.005);
+        world.colliders.erase(wall);
+
+        // Traverse a moving deck while both feet remain planted, then
+        // leave it. Preserve vertical motion and fade the horizontal offset.
+        for(int tick=0;tick<8;++tick){
+            world.transforms[deck].position.x+=.02;
+            runtime.tick(1.0F/60.0F);
+        }
+        assert(runtime.foot_contacts().size()==2);
+        const auto departure=runtime.foot_contacts().front().sole_center;
+        world.rigid_bodies.at(actor).velocity.y=5;
+        runtime.tick(1.0F/60.0F);
+        assert(runtime.foot_contacts().size()==2);
+        const auto& airborne=runtime.foot_contacts().front();
+        assert(!airborne.planted);
+        assert(airborne.sole_center.y>departure.y+.055);
+        assert(std::abs(airborne.sole_center.x-departure.x)<.11);
+        // An outgoing airborne pose still has raised feet during the
+        // blend. A hard reposition on a different part of the platform
+        // must reset the anchors, then let vertical support resume early.
+        const auto serial=initial.front().plant_serial;
+        auto standing=clip;
+        standing.id="standing";
+        for(auto& frame:clip.pose_frames){
+            for(const auto i:{2U,5U}){
+                frame[i][13]=-29;
+                frame[i][14]=59;
+                frame[i+1][14]=28;
+            }
+        }
+        // Descent should extend a tucked leg in time for touchdown without
+        // grounding the character or dragging the platform under the actor.
+        for(int frame=0;frame<6;++frame)runtime.tick(1.0F/60.0F);
+        assert(world.transforms.at(actor).position.y>.45);
+        world.rigid_bodies.at(actor).velocity.y=-5;
+        for(int frame=0;frame<7;++frame){
+            runtime.tick(1.0F/60.0F);
+            if(world.transforms.at(actor).position.y>.1){
+                for(const auto& sole:runtime.foot_contacts())assert(!sole.planted&&sole.minimum_gap>.09);
+            }
+        }
+        assert(std::abs(world.transforms.at(actor).position.y)<.001);
+        assert(runtime.foot_contacts().size()==2);
+        for(const auto& sole:runtime.foot_contacts()){
+            assert(sole.minimum_gap<.015&&sole.minimum_gap>=-.001);
+        }
+        world.animation_clips.emplace(standing.id,standing);
+        for(auto& arg:world.tick[1].arguments)if(arg=="wait")arg="standing";
+        world.transforms[actor].position={1.5,0,0};
+        world.rigid_bodies.at(actor).velocity={};
+        for(int frame=0;frame<4;++frame)runtime.tick(1.0F/60.0F);
+        assert(runtime.foot_contacts().size()==2);
+        for(const auto& sole:runtime.foot_contacts()){
+            assert(sole.sole_center.x>1.2);
+            assert(sole.minimum_gap<.01&&sole.minimum_gap>=-.001);
+        }
+        for(int frame=0;frame<30;++frame)runtime.tick(1.0F/60.0F);
+        assert(runtime.foot_contacts().size()==2);
+        assert(runtime.foot_contacts().front().planted);
+        assert(runtime.foot_contacts().front().plant_serial>serial);
+    }
+    std::filesystem::remove_all(directory);
+}
+
+void moving_across_a_ramp_keeps_the_authored_level_speed() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.floor_enabled = false;
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    const auto ramp = add_wall(runtime, "Ramp", {0.0, -0.25, 0.0}, {4.0, 0.25, 4.0});
+    world.transforms[ramp].rotation.z = 30.0F;
+    const auto player = world.create_entity("Player");
+    world.transforms[player].position.y = 0.55;
+    world.colliders[player] = Collider{};
+    world.colliders[player].shape = ColliderShape::sphere;
+    world.colliders[player].radius = 0.5;
+    world.rigid_bodies[player] = RigidBody{};
+    world.tick = {{"move", "character.move", {"Player", "5", "1000", "38", "1", "free_3d", "0.25", "0.25", "45"}}};
+    runtime.tick(1.0F / 60.0F);
+    runtime.set_input_axis(0.0F, 1.0F);
+    runtime.tick(1.0F / 60.0F);
+    assert(near(world.rigid_bodies.at(player).velocity.z, 2.2));
+    runtime.set_input_axis(-1.0F, 0.0F);
+    runtime.tick(1.0F / 60.0F);
+    assert(near(world.rigid_bodies.at(player).velocity.x, -2.2 * std::sqrt(0.75)));
 }
 
 void character_ground_support_uses_walkable_normals_and_downward_sweep() {
@@ -387,6 +780,16 @@ void character_ground_support_uses_walkable_normals_and_downward_sweep() {
     runtime.set_jump_pressed(true);
     runtime.tick(1.0F / 60.0F);
     assert(world.rigid_bodies.at(player).velocity.y > 6.0);
+
+    // Inside stair range but still airborne. Ground assist must not
+    // teleport a descending capsule to the platform or erase its momentum.
+    world.transforms[player].position.y = 1.22;
+    world.rigid_bodies[player].velocity.y = -3.0;
+    runtime.set_jump_pressed(false);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.transforms.at(player).position.y > 1.15);
+    assert(world.transforms.at(player).position.y < 1.19);
+    assert(world.rigid_bodies.at(player).velocity.y < -2.9);
 
     Runtime wall_runtime;
     auto& wall_world = wall_runtime.world();
@@ -553,6 +956,189 @@ void invalid_queries_fail_closed() {
     assert(near(runtime.world().simulation_settings.fixed_timestep_seconds, 1.0 / 120.0));
 }
 
+void a_side_hit_rotates_the_segment_about_its_joint() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.floor_enabled = false;
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    const auto owner = add_wall(runtime, "Controller", {0,3,0}, {.2,.2,.2});
+    const auto upper = add_wall(runtime, "Arm", {0,3,0}, {.05,.05,.05});
+    const auto lower = add_wall(runtime, "Elbow", {0,4,0}, {.05,.05,.05});
+    world.rigid_bodies[owner].kinematic = true;
+    world.rigid_bodies[upper] = RigidBody{};
+    world.rigid_bodies[lower] = RigidBody{};
+    const tc::runtime::Matrix4 origin{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    auto tip = origin;
+    tip[13] = 1;
+    auto& rig = world.skeletons["arm"];
+    rig.id = "arm";
+    rig.joints = {{"upper","upper",-1,origin,origin,origin}, {"lower","lower",0,tip,tip,tip}};
+    rig.joint_indices = {{"upper",0},{"lower",1}};
+    for (const auto id : {upper, lower}) {
+        PhysicalAnimationBinding binding{"arm", id == upper ? "upper" : "lower", id};
+        binding.character_root = owner;
+        world.physical_animation_bindings.push_back(binding);
+    }
+    auto& joint = world.physics_joints["elbow"];
+    joint.id = "elbow";
+    joint.type = tc::runtime::PhysicsJointType::cone_twist;
+    joint.first = upper;
+    joint.second = lower;
+    joint.first_anchor = {0,1,0};
+    joint.enabled = true;
+    runtime.begin_play();
+    runtime.tick(.02F);
+    assert(runtime.enter_ragdoll("arm", owner, 0, 0));
+    world.rigid_bodies.at(lower).velocity.x = 3;
+    runtime.tick(.03F);
+    const auto& pivot = world.transforms.at(upper);
+    const auto& endpoint = world.transforms.at(lower);
+    assert(pivot.rotation.z < -0.1);
+    const double angle = pivot.rotation.z * 0.017453292519943295;
+    assert(std::abs(pivot.position.x - std::sin(angle) - endpoint.position.x) < .001);
+}
+
+void dynamic_ragdoll_follows_pose_until_release_and_ignores_only_its_owner() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.floor_enabled = false;
+    const auto owner = add_wall(runtime, "Controller", {2, 3, 0}, {.5, .5, .5});
+    const auto hip = add_wall(runtime, "Pelvis", {0, -5, 0}, {.2, .2, .2}, 2U);
+    world.rigid_bodies[owner].kinematic = true;
+    world.rigid_bodies[hip] = RigidBody{};
+    const tc::runtime::Matrix4 bind{1,0,0,0, 0,1,0,0, 0,0,1,0, .1,0,0,1};
+    auto& rig = world.skeletons["model"];
+    rig.id = "model";
+    rig.joints = {{"hip", "hip", -1, bind, bind, bind}};
+    rig.joint_indices = {{"hip", 0}};
+    PhysicalAnimationBinding binding{"model", "hip", hip};
+    binding.character_root = owner;
+    world.physical_animation_bindings.push_back(binding);
+    runtime.begin_play();
+    runtime.tick(.05F);
+    assert(near(world.transforms.at(hip).position.x, 2.1));
+    assert(near(world.transforms.at(hip).position.y, 3));
+    PhysicsRayHit ray{};
+    PhysicsSweepHit sweep{};
+    assert(runtime.raycast({2.1, 4, 0}, {0, -1, 0}, 2, ray, 2U) && ray.entity == hip);
+    assert(!runtime.raycast({2.1, 4, 0}, {0, -1, 0}, 2, ray, 2U, owner));
+    assert(runtime.sweep_capsule({2.1, 4, 0}, {0, -2, 0}, .05, .05, sweep, 2U));
+    assert(!runtime.sweep_capsule({2.1, 4, 0}, {0, -2, 0}, .05, .05, sweep, 2U, owner));
+    assert(runtime.overlap_capsule({2.1, 3, 0}, .05, .05, 2U).size() == 1);
+    assert(runtime.overlap_capsule({2.1, 3, 0}, .05, .05, 2U, owner).empty());
+    world.transforms.at(owner).position.x += 1;
+    runtime.tick(.05F);
+    assert(near(world.transforms.at(hip).position.x, 3.1));
+    assert(!world.rigid_bodies.at(hip).kinematic);
+    assert(runtime.enter_ragdoll("model", owner, 0, 0));
+    auto& small_body = world.rigid_bodies.at(hip);
+    small_body.mass = .01;
+    small_body.velocity.z = .25;
+    small_body.inertia_diagonal.y = .001;
+    small_body.angular_velocity.y = 1;
+    runtime.tick(.05F);
+    assert(small_body.velocity.z > 0 && small_body.velocity.z < .25);
+    assert(small_body.angular_velocity.y > 0 && small_body.angular_velocity.y < 1);
+    assert(near(world.transforms.at(hip).position.x, 3.1));
+    assert(world.transforms.at(hip).position.y < 3);
+    add_wall(runtime, "Other", {3.35, 3, 0}, {.2, .2, .2});
+    runtime.tick(.05F);
+    assert(world.transforms.at(hip).position.x < 3.09);
+    assert(world.destroy_entity(owner));
+    assert(!world.colliders.contains(hip) && !world.rigid_bodies.contains(hip));
+    assert(world.find_entity("Pelvis") == 0 && world.find_entity("Other") != 0);
+}
+
+void shared_ragdoll_preserves_other_actors_and_recovers_without_a_pop() {
+    using tc::runtime::Matrix4;
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    world.simulation_settings.floor_enabled = false;
+    const auto first = world.create_entity("First");
+    const auto second = world.create_entity("Second");
+    const auto body = world.create_entity("PelvisBody");
+    world.roles[first] = "player";
+    for (auto actor : {first, second, body}) world.rigid_bodies[actor] = RigidBody{};
+    world.rigid_bodies[body].kinematic = true;
+    world.transforms[body].position = {11, 1, 0};
+    world.transforms[body].rotation.z = 180;
+    world.transforms[second].position = {9, 0, 0};
+    world.transforms[second].scale = {.01F,.01F,.01F};
+    const Matrix4 pelvis{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,100,0,1};
+    const Matrix4 hand{1,0,0,0, 0,1,0,0, 0,0,1,0, 50,0,0,1};
+    auto& rig = world.skeletons["rig"];
+    rig.id = "rig";
+    rig.joints = {{"base", "base", -1, pelvis, pelvis, pelvis},
+                  {"hand", "hand", 0, hand, hand, hand}};
+    rig.joint_indices = {{"base",0},{"hand",1}};
+    for (const auto name : {"idle", "rise"}) {
+        auto& clip = world.animation_clips[name];
+        clip.id = name;
+        clip.skeleton_id = "rig";
+        clip.end_frame = 31.0;
+    }
+    PhysicalAnimationBinding binding{"rig", "base", body};
+    binding.character_root = second;
+    world.physical_animation_bindings.push_back(binding);
+    world.begin_play = {{"second", "animation.play", {"idle","restart","Second"}},
+                        {"first", "animation.play", {"idle","restart","First"}}};
+    world.tick = {{"move", "animation.locomotion", {"Second","idle","idle","idle","idle","idle",".1","3"}}};
+    runtime.begin_play();
+    const auto pose = [&](auto id) -> const Skeleton& {
+        for (const auto& actor : runtime.character_playback())
+            if (actor.actor_id == id) return world.skeletons.at(actor.skeleton_id);
+        throw std::runtime_error("missing ragdoll pose");
+    };
+    runtime.tick(.01F);
+    assert(near(pose(second).joints.front().world[12], 0));
+    assert(!runtime.enter_ragdoll("rig", first));
+    assert(runtime.enter_ragdoll("rig", second, .1, 0));
+    runtime.tick(.05F);
+    const auto& hip = pose(second).joints.front().world;
+    const auto& child = pose(second).joints.back().world;
+    assert(near(hip[12], 100)); // Halfway to a goal two metres away.
+    assert(near(std::hypot(hip[0], hip[1]), 1)); // 180 degree blend retains scale.
+    assert(near(std::abs(child[13]-hip[13]), 50)); // Hand follows rotated parent.
+    assert(near(pose(first).joints.front().world[12], 0));
+    assert(!runtime.ragdoll_diagnostic("rig", first));
+    assert(!runtime.recover_ragdoll(first, "rig"));
+    assert(!runtime.recover_ragdoll(second, "rig", .1, .1, "missing", "rise"));
+    assert(runtime.recover_ragdoll(second, "rig", .1, .1, "rise", "rise"));
+    runtime.tick(.05F);
+    assert(near(runtime.ragdoll_diagnostic("rig", second)->effective_physics_blend, .5));
+    runtime.tick(.05F);
+    runtime.tick(.05F);
+    assert(near(runtime.ragdoll_diagnostic("rig", second)->effective_physics_blend, .25));
+    for (const auto& actor : runtime.character_playback())
+        assert(actor.clip == (actor.actor_id == first ? "idle" : "rise"));
+    runtime.tick(.05F);
+    assert(!runtime.ragdoll_diagnostic("rig", second)->movement_locked);
+    assert(near(world.transforms.at(second).position.x, 11));
+    assert(near(world.transforms.at(second).position.y, 0));
+    assert(near(pose(second).joints.front().world[12], 0));
+    assert(runtime.enter_ragdoll("rig", second, 0, 0));
+    runtime.begin_play();
+    assert(!runtime.ragdoll_diagnostic("rig", second));
+    assert(runtime.enter_ragdoll("rig", second, 0, 0));
+    world.tick.clear();
+    world.destroy_entity(body);
+    runtime.tick(.05F);
+    assert(world.physical_animation_bindings.empty());
+    assert(!runtime.ragdoll_diagnostic("rig", second));
+    const auto replacement = world.create_entity("Replacement");
+    world.rigid_bodies[replacement] = RigidBody{};
+    binding.body = replacement;
+    world.physical_animation_bindings.push_back(binding);
+    assert(runtime.enter_ragdoll("rig", second, 0, 0));
+    world.destroy_entity(second);
+    runtime.tick(.05F);
+    assert(world.physical_animation_bindings.empty());
+    assert(runtime.character_playback().size() == 1);
+    assert(near(pose(first).joints.front().world[12], 0));
+    assert(!runtime.ragdoll_diagnostic("rig", second));
+}
+
 void ragdoll_lifecycle_locks_aligns_and_recovers() {
     Runtime runtime;
     auto& world = runtime.world();
@@ -632,6 +1218,34 @@ void ragdoll_lifecycle_locks_aligns_and_recovers() {
         skeleton.id, 0.0, 0.0, face_up_clip.id, face_down_clip.id));
     assert(runtime.ragdoll_diagnostic(skeleton.id)->get_up_variant == "face_down");
     assert(runtime.ragdoll_diagnostic(skeleton.id)->selected_get_up_clip == face_down_clip.id);
+}
+
+void aligned_surfaces_follow_the_parent_through_vertical_yaw() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto parent = world.create_entity("Performer");
+    const auto surface = world.create_entity("Garment");
+    const auto detail = world.create_entity("Badge");
+    const auto fixed = world.create_entity("WorldAligned");
+    world.transforms[parent].position = {2.0, 4.0, -3.0};
+    world.transforms[surface] = {};
+    world.transforms[detail] = {};
+    world.transforms[fixed] = {};
+    world.attachments[surface] = {parent};
+    world.attachments[detail] = {surface};
+    world.attachments[fixed] = {parent, {}, {4.0F, 7.0F, 8.0F}, false};
+    runtime.begin_play();
+    for (const float yaw : {90.0F, -90.0F, 125.0F, 0.0F}) {
+        world.transforms[parent].rotation = {-90.0F, yaw, 0.0F};
+        runtime.tick(1.0F / 60.0F);
+        for (const auto entity : {surface, detail}) {
+            const auto& pose = world.transforms.at(entity);
+            assert(near(pose.rotation.x, -90.0) && near(pose.rotation.y, yaw) && near(pose.rotation.z, 0.0));
+            assert(near(pose.position.x, 2.0) && near(pose.position.y, 4.0) && near(pose.position.z, -3.0));
+        }
+        const auto rotation = world.transforms.at(fixed).rotation;
+        assert(near(rotation.x, 4.0) && near(rotation.y, 7.0) && near(rotation.z, 8.0));
+    }
 }
 
 void vehicle_drive_accelerates_steers_and_handbrakes() {
@@ -760,6 +1374,513 @@ void vehicle_suspension_probes_four_wheels_and_responds_to_uneven_ground() {
     assert(world.variables.at("OffroadVehicle.suspension_compression") > 0.0);
     assert(world.rigid_bodies.at(vehicle).velocity.y > 0.0);
     assert(std::fabs(world.rigid_bodies.at(vehicle).angular_velocity.z) > 1.0e-6);
+}
+
+void airborne_vehicle_yaws_about_its_center_of_mass() {
+    for (double metres : {1., .01}) {
+        Runtime runtime;
+        auto& world = runtime.world();
+        world.simulation_settings.meters_per_world_unit = metres;
+        world.simulation_settings.floor_enabled = false;
+        world.simulation_settings.gravity_meters_per_second_squared = {};
+        const auto id = world.create_entity("Chassis");
+        auto& pose = world.transforms[id];
+        pose.position = {4., 8., 3.};
+        auto& body = world.rigid_bodies[id];
+        body.angular_damping = 0.f;
+        auto& rig = world.vehicle_rigs[id];
+        rig.center_of_mass_offset = {.15, -.3, -.65};
+        for (double side : {-1., 1.}) {
+            auto& wheel = rig.wheels.emplace_back();
+            wheel.wheel_id = side < 0. ? "left" : "right";
+            wheel.mount_position = {side * .7, 0., -1.};
+        }
+        runtime.begin_play();
+        body.angular_velocity.y = 1.;
+        for (int i = 0; i < 30; ++i) runtime.tick(1.f / 60.f);
+        const auto yaw = pose.rotation.y * std::acos(-1.) / 180.;
+        assert(near(yaw, .5));
+        const auto& c = rig.center_of_mass_offset;
+        assert(near((pose.position.x - 4.) * metres + c.x * std::cos(yaw) + c.z * std::sin(yaw), c.x, 1.e-6));
+        assert(near((pose.position.z - 3.) * metres + c.z * std::cos(yaw) - c.x * std::sin(yaw), c.z, 1.e-6));
+        assert(near(pose.position.y, 8.));
+    }
+}
+
+void authored_vehicle_uses_contact_for_motion_and_animates_every_binding() {
+    const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto path = std::filesystem::temp_directory_path() / ("tc_wheels_" + suffix + ".tcruntime");
+    Runtime runtime;
+    std::string error;
+    for (int count : {4, 6}) {
+        std::ofstream file(path);
+        file << "TCRUNTIME\t2\n"
+             << "TRANSFORM\tSlab\t0\t-0.5\t0\t0\t0\t0\t1\t1\t1\n"
+             << "COLLIDER\tSlab\t100\t0.5\t100\t0\n"
+             << "GROUNDRESPONSE\tSlab\tmud\t1\t.02\t.7\t50\t2\t.15\t.07\t.05\n"
+             << "TRANSFORM\tCab\t0\t0.62\t0\t0\t90\t0\t1\t1\t1\n"
+             << "RIGID\tCab\t0\t0\t0\t1\t0\t1\n"
+             << "COLLIDER\tCab\t0.6\t0.2\t1.8\t0\n"
+             << "VEHICLERIG\tCab\t1\t1200\t32\t6500\t0.01\t0.3\t5000\t0\t-0.3\t0\n"
+             << "GRAPH\ttick\tdrive\tvehicle.drive\tunit\t1\tCab\t27\t8\t8\t70\t1\t7\n"
+             << "GRAPH\ttick\told\tvehicle.suspension\tunit\t2\tCab\t0.5\t0.5\t0.4\t50000\t0\t0\n";
+        for (int i = 0; i < count; ++i)
+            file << "VEHICLEWHEEL\tCab\tcorner" << i << '\t' << ((i % 2) ? .8 : -.8)
+                 << "\t0\t" << (i < 2 ? 1.4 : i < 4 ? -1.4 : 0.)
+                 << "\t0.34\t0.32\t0.18\t32000\t4200\t" << (i < 2 ? 1 : 0) << '\t' << (i < 2 ? 0 : 1)
+                 << "\t1500\t" << (i < 2 ? "front" : i < 4 ? "rear" : "middle")
+                 << "\tworld_static\tvisual" << i << '\n';
+        for (int i = count - 1; i >= 0; --i)
+            file << "TRANSFORM\tvisual" << i << "\t0\t0\t0\t0\t0\t0\t0.2\t0.68\t0.68\n"
+                 << "RENDER\tvisual" << i << "\tmesh\tmat\t0.2\t0.3\t0.4\t0\t0.5\t1\n";
+        file.close();
+        assert(runtime.load_manifest(path, error));
+        runtime.begin_play();
+        auto& world = runtime.world();
+        const auto id = world.find_entity("Cab");
+        const auto& wheels = world.vehicle_rigs.at(id).wheels;
+        assert(wheels.size() == static_cast<std::size_t>(count));
+        assert(world.rigid_bodies.at(id).mass == 1200.);
+        assert(world.transforms.at(id).use_physics_rotation);
+        assert(!world.transforms.at(world.find_entity("Slab")).use_physics_rotation);
+        assert(near(wheels.front().mount_world.x, 1.4) && near(wheels.front().mount_world.z, .8));
+        assert(near(world.transforms.at(world.find_entity("visual0")).position.y, .34));
+        assert(world.variables.at("Cab.grounded_wheels") == count);
+        // Idle beyond the sleep delay, then apply gentle throttle below the
+        // per-step sleep threshold. Even a heavy vehicle must pull away.
+        for (int i = 0; i < 120; ++i) runtime.tick(1.f / 60.f);
+        runtime.set_vehicle_controls(.25f, 0.f, 0.f);
+        for (int i = 0; i < 18; ++i) runtime.tick(1.f / 60.f);
+        assert(world.rigid_bodies.at(id).velocity.x > .2 && wheels.front().spin_angle > .05);
+        runtime.set_vehicle_controls(1.f, 0.f, 0.f);
+        for (int i = 0; i < 45; ++i) runtime.tick(1.f / 60.f);
+        assert(world.transforms.at(id).position.x > 1.);
+        assert(world.variables.at("Cab.grounded_wheels") == count);
+        for (const auto& wheel : wheels) {
+            const auto& mesh = world.transforms.at(world.find_entity(wheel.mesh_binding));
+            assert(mesh.use_physics_rotation);
+            assert(near(mesh.position.y, .34) && near(mesh.position.x, wheel.center_world.x));
+            assert(near(mesh.scale.y, .68) && std::abs(mesh.rotation.x) > .01);
+            assert(wheel.spin_angle > 1. && wheel.suspension_force > 0.);
+            assert((wheel.drive_force > 0.) == wheel.driven);
+        }
+        runtime.set_vehicle_controls(.7f, 0.f, .5f);
+        for (int i = 0; i < 20; ++i) runtime.tick(1.f / 60.f);
+        assert(wheels[1].steering_angle > wheels[0].steering_angle && wheels[0].steering_angle > 0.);
+        assert(wheels[2].steering_angle == 0. && world.rigid_bodies.at(id).angular_velocity.y > .01);
+        runtime.set_vehicle_actions(false, false, true);
+        runtime.tick(1.f / 60.f);
+        assert(near(wheels.back().spin_angle, 0.) && near(world.transforms.at(id).position.x, 0.));
+        runtime.set_vehicle_actions(false, false, false);
+        runtime.set_vehicle_controls(0.f, 1.f, 0.f);
+        for (int i = 0; i < 20; ++i) runtime.tick(1.f / 60.f);
+        assert(near(world.transforms.at(id).position.x, 0.));
+        runtime.set_vehicle_controls(-1.f, 0.f, 0.f);
+        for (int i = 0; i < 20; ++i) runtime.tick(1.f / 60.f);
+        assert(world.transforms.at(id).position.x < -.1 && wheels[0].spin_angle < 0.);
+        auto& body = world.rigid_bodies.at(id);
+        body.velocity = body.angular_velocity = {};
+        body.gravity_scale = 0;
+        world.transforms.at(id).position = {0., 2., 0.};
+        runtime.set_vehicle_controls(1.f, 0.f, 1.f);
+        runtime.tick(1.f / 60.f);
+        assert(world.variables.at("Cab.grounded_wheels") == 0.);
+        assert(near(body.velocity.x, 0.) && near(body.velocity.z, 0.) && near(body.angular_velocity.y, 0.));
+        assert(!wheels[0].grounded && near(wheels[0].suspension_length, .50));
+        const auto save = std::filesystem::path(path.string() + ".save");
+        const double spin = wheels[0].spin_angle;
+        assert(runtime.save(save, error));
+        runtime.tick(1.f / 30.f);
+        assert(!near(wheels[0].spin_angle, spin));
+        const auto last_stamp = world.ground_track_sequence;
+        assert(!world.ground_tracks.empty() && last_stamp >= wheels.size());
+        assert(runtime.load_save(save, error));
+        assert(world.ground_tracks.empty() && world.ground_track_sequence == last_stamp);
+        const auto& restored = runtime.world().vehicle_rigs.at(id).wheels;
+        assert(!restored.front().trail.touching && !restored.front().trail.remaining_m);
+        assert(near(restored[0].spin_angle, spin) && near(restored[0].suspension_length, .50));
+        std::filesystem::remove(save);
+        std::ofstream(path, std::ios::app)
+            << "VEHICLEDRIVE\tCab\t850\t5400\t1900\t6200\t.18\t3.6\t3.2\t.9\t1.35\t1\t11\t8\t0\t.9"
+               "\t2\t3.6\t2.05\t3\t850\t145\t4000\t250\t6200\t175\n"
+            << "VEHICLEABS\tCab\t.18\t.1\t2\t16\t5\n"
+            << "VEHICLETCS\tCab\t.18\t.1\t2\t8\t2\n"
+            << (count == 4 ? "VEHICLESPLIT\tCab\t.25\trear\t1\t.4\n"
+                           : "VEHICLELOCKS\tCab\t.25\t1\trear\t.6\t.4\t1\tmiddle\t.4\t.3\t0\n");
+        assert(runtime.load_manifest(path, error));
+        runtime.begin_play();
+        auto& rig = runtime.world().vehicle_rigs.at(runtime.world().find_entity("Cab"));
+        assert(rig.drivetrain && rig.drivetrain->torque_curve.size() == 3);
+        assert(rig.abs && rig.torque_split && rig.driven_axles.size() == (count == 4 ? 1U : 2U));
+        assert(rig.driven_axles[0].count == 2);
+        rig.wheels[0].abs_pressure = .43;
+        assert(rig.traction_control && rig.torque_split->center_locked == (count == 6));
+        assert(rig.torque_split->axles[0].locked == (count == 6));
+        rig.gearbox = {2, 2830., .14};
+        rig.gearbox.traction_multiplier = .37;
+        assert(runtime.save(save, error));
+        rig.gearbox = {};
+        rig.wheels[0].abs_pressure = 1.;
+        assert(runtime.load_save(save, error));
+        auto& saved_rig = runtime.world().vehicle_rigs.at(runtime.world().find_entity("Cab"));
+        assert(near(saved_rig.wheels[0].abs_pressure, .43));
+        const auto& box = runtime.world().vehicle_rigs.at(runtime.world().find_entity("Cab")).gearbox;
+        assert(box.gear == 2 && near(box.rpm, 2830.) && near(box.shift_remaining, .14));
+        assert(near(box.traction_multiplier, .37));
+        std::filesystem::remove(save);
+        std::ofstream(path, std::ios::app)
+            << "VEHICLEWHEEL\tCab\tcorner0\t0\t0\t0\t.3\t.2\t.1\t5000\t400\t1\t1\t10\trear\tall\t\n";
+        assert(!runtime.load_manifest(path, error));
+        assert(error.find("duplicate vehicle wheel") != std::string::npos && runtime.world().vehicle_rigs.empty());
+    }
+    std::filesystem::remove(path);
+}
+
+tc::runtime::VehicleWheel loaded_wheel_on(tc::runtime::EntityId receiver) {
+    tc::runtime::VehicleWheel wheel{};
+    wheel.force_ground = receiver;
+    wheel.grounded = true;
+    wheel.suspension_force = 3500.;
+    wheel.contact_normal = {0., 1., 0.};
+    wheel.tire_forward = {0., 0., 1.};
+    wheel.footprint.width = .2;
+    wheel.footprint.length = .12;
+    return wheel;
+}
+
+void tire_marks_follow_the_deck_and_record_slip_in_both_directions() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto deck = add_wall(runtime, "Snow deck", {0., -.25, 0.}, {10., .25, 10.});
+    world.ground_surfaces[deck] = {tc::runtime::GroundKind::snow, .5, .02, .9, 4., 0., {.7, .8, .9}};
+    const auto vehicle = world.create_entity("Vehicle");
+    auto wheel = loaded_wheel_on(deck);
+    const auto record = [&] { world.record_wheel_track(vehicle, wheel, 1. / 60.); };
+    const auto& marks = world.ground_tracks;
+    wheel.contact_point.z = .2;
+    for (int i = 0; i < 60; ++i) record();
+    assert(marks.size() == 1);
+    assert(marks.front().shape == tc::runtime::TrackShape::tire);
+    assert(marks.front().source == vehicle && marks.front().receiver == deck);
+    assert(near(marks.front().width, .2) && near(marks.front().depth_m, .02));
+
+    // The deck moves underneath the stationary local contact. The tire does not roll.
+    world.transforms.at(deck).position.x = 1.25;
+    world.transforms.at(deck).rotation.y = 90.;
+    world.refresh_ground_tracks(0.);
+    assert(near(marks.front().center.x, 1.45) && near(marks.front().center.z, 0.));
+    assert(near(marks.front().forward.x, 1.));
+    wheel.contact_point = {1.45, 0., 0.};
+    wheel.tire_forward = {1., 0., 0.};
+    record();
+    assert(marks.size() == 1);
+
+    wheel.contact_point.x += .2;
+    wheel.longitudinal = 12.;
+    wheel.tire.slip_ratio = -.6;
+    record();
+    assert(marks.size() == 2 && near(marks.back().slip, .6));
+    const auto outbound = marks.back();
+    wheel.contact_point.x -= .2;
+    wheel.longitudinal = -12.;
+    wheel.tire.slip_ratio = .1;
+    wheel.tire.slip_angle = std::asin(.8);
+    record();
+    assert(marks.size() == 3 && near(marks.back().slip, .8));
+    assert(near(marks.back().center.x, 1.55) && near(marks.back().forward.x, 1.));
+    assert(near(marks.back().tread_phase, outbound.tread_phase));
+
+    wheel.grounded = false;
+    wheel.contact_point.x += 1.;
+    record();
+    wheel.grounded = true;
+    wheel.suspension_force = 0.;
+    record();
+    assert(marks.size() == 3);
+    wheel.suspension_force = 3500.;
+    record();
+    assert(marks.size() == 4 && near(marks.back().center.x, wheel.contact_point.x));
+    assert(marks.back().length < .15);
+    wheel.contact_point.x += 5.;
+    record();
+    assert(marks.size() == 5 && near(marks.back().center.x, wheel.contact_point.x));
+    assert(marks.back().length < .15);
+}
+
+void paint_transfers_per_tire_and_fades_by_distance_and_age() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.meters_per_world_unit = .01;
+    const auto paint = add_wall(runtime, "Paint", {0., -25., -100.}, {100., 25., 100.});
+    const auto road = add_wall(runtime, "Road", {0., -25., 500.}, {100., 25., 500.});
+    world.ground_surfaces[paint] = {tc::runtime::GroundKind::wet_paint, .8, .01, .9, 4., .46, {.2, .6, .4}};
+    const auto vehicle = world.create_entity("Vehicle");
+    auto wheel = loaded_wheel_on(paint);
+    const auto record = [&] { world.record_wheel_track(vehicle, wheel, 1. / 60.); };
+    const auto& marks = world.ground_tracks;
+    wheel.contact_point.z = -10.;
+    record();
+    assert(marks.size() == 1 && !marks.front().transfer && near(marks.front().width, 20.));
+    wheel.force_ground = road;
+    wheel.contact_point.z = 10.;
+    record();
+    assert(marks.size() == 2 && marks.back().transfer && marks.back().receiver == road);
+    assert(marks.back().kind == tc::runtime::GroundKind::wet_paint && near(marks.back().depth_m, 0.));
+    assert(near(marks.back().color.y, .6) && marks.back().opacity < marks.front().opacity);
+    auto clean = loaded_wheel_on(road);
+    clean.contact_point = wheel.contact_point;
+    world.record_wheel_track(vehicle, clean, 1. / 60.);
+    assert(marks.size() == 2);
+    for (int step = 0; step < 3; ++step) {
+        wheel.contact_point.z += 20.;
+        record();
+    }
+    assert(marks.size() == 4 && marks[1].opacity > marks[2].opacity && marks[2].opacity > marks[3].opacity);
+    assert(near(wheel.trail.remaining_m, 0.));
+    world.refresh_ground_tracks(3.5);
+    assert(marks.size() == 4 && near(marks.front().opacity, .45));
+    world.refresh_ground_tracks(.5);
+    assert(marks.empty());
+}
+
+void tire_tracks_evict_the_oldest_marks_first() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto road = add_wall(runtime, "Dirt", {0., -.25, 0.}, {5., .25, 1000.});
+    world.ground_surfaces[road] = {tc::runtime::GroundKind::dirt, .8, .01, .9, 40., 0., {.3, .2, .1}};
+    auto wheel = loaded_wheel_on(road);
+    const auto vehicle = world.create_entity("Vehicle");
+    wheel.longitudinal = 12.;
+    constexpr auto capacity = tc::runtime::maximum_ground_tracks;
+    for (std::size_t i = 0; i < capacity + 9; ++i) {
+        wheel.contact_point.z = .2 * static_cast<double>(i);
+        world.record_wheel_track(vehicle, wheel, 1. / 60.);
+    }
+    assert(world.ground_tracks.size() == capacity);
+    assert(world.ground_tracks.front().sequence == 10);
+    assert(world.ground_tracks.back().sequence == capacity + 9);
+}
+
+void pressurized_tires_can_ride_a_narrow_ledge() {
+    const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto path = std::filesystem::temp_directory_path() / ("tc_tread_" + suffix + ".tcruntime");
+    Runtime runtime;
+    std::string error;
+    for (double edge : {1., .78, .70}) {
+        std::ofstream file(path);
+        file << "TCRUNTIME\t2\n"
+             << "TRANSFORM\tRoad\t0\t-0.5\t0\t0\t0\t0\t1\t1\t1\n"
+             << "COLLIDER\tRoad\t" << edge << "\t0.5\t100\t0\n"
+             << "TRANSFORM\tCar\t0\t0.62\t0\t0\t0\t0\t1\t1\t1\n"
+             << "RIGID\tCar\t0\t0\t0\t1\t0\t1\n"
+             << "COLLIDER\tCar\t0.6\t0.2\t1.8\t0\n"
+             << "VEHICLERIG\tCar\t1\t1200\t32\t6500\t0.01\t0.3\t5000\t0\t-0.3\t0\n";
+        for (int i = 0; i < 4; ++i)
+            file << "VEHICLEWHEEL\tCar\tw" << i << '\t' << (i % 2 ? .8 : -.8)
+                 << "\t0\t" << (i < 2 ? 1.4 : -1.4)
+                 << "\t.34\t.32\t.18\t32000\t4200\t0\t1\t1500\t" << (i < 2 ? "front" : "rear")
+                 << "\tworld_static\t\t200000\t.2\t200\t200\n";
+        file.close();
+        assert(runtime.load_manifest(path, error));
+        runtime.begin_play();
+        runtime.tick(1.f / 60.f);
+        const auto& rig = runtime.world().vehicle_rigs.at(runtime.world().find_entity("Car"));
+        for (const auto& wheel : rig.wheels) {
+            const int hits = edge == 1. ? 5 : edge == .78 ? 1 : 0;
+            assert(wheel.force_patch_hits == hits && wheel.patch_hits == hits);
+            assert(wheel.grounded == (hits > 0));
+            assert((wheel.footprint.area > 0.) == (hits > 0));
+            assert((wheel.suspension_force > 0.) == (hits > 0));
+            if (hits == 1) assert(near(std::abs(wheel.contact_point.x), .8 - .2 * .85 * .25));
+        }
+    }
+    std::filesystem::remove(path);
+}
+
+void mechanical_vehicles_follow_wishbone_arcs_and_keep_links_closed() {
+    const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto path = std::filesystem::temp_directory_path() / ("tc_mechanical_" + suffix + ".tcruntime");
+    Runtime runtime;
+    std::string error;
+    for (int count : {4, 6}) {
+        std::ofstream file(path);
+        file << "TCRUNTIME\t2\n"
+             << "TRANSFORM\tFloor\t0\t-0.5\t0\t0\t0\t0\t1\t1\t1\n"
+             << "COLLIDER\tFloor\t100\t0.5\t100\t0\n"
+             << "TRANSFORM\tBody\t0\t0.54\t0\t0\t0\t0\t1\t1\t1\n"
+             << "RIGID\tBody\t0\t0\t0\t1\t0\t1\n"
+             << "COLLIDER\tBody\t0.6\t0.2\t1.8\t0\n"
+             << "VEHICLERIG\tBody\t1\t1200\t32\t6500\t0.01\t0.3\t5000\t0\t-0.3\t0\n"
+             << "VEHICLELINKAGE\tBody\t.48\t.30\t.16\t.03\t.62\t.025\t23\t47\t.07840801821985524\n"
+             << "GRAPH\ttick\tdrive\tvehicle.drive\tunit\t1\tBody\t27\t8\t8\t70\t1\t7\n";
+        for (int i = 0; i < count; ++i) {
+            file << "VEHICLEWHEEL\tBody\tw" << i << '\t' << ((i % 2) ? .8 : -.8)
+                 << "\t0\t" << (i < 2 ? 1.4 : i < 4 ? -1.4 : 0.)
+                 << "\t0.34\t0.32\t0.18\t32000\t4200\t" << (i < 2 ? 1 : 0)
+                 << "\t1\t1500\taxle" << i / 2 << "\tworld_static\t\n";
+            for (const auto* role : {"upper_arm", "lower_arm", "halfshaft", "tie_rod"}) {
+                if (i >= 2 && std::string(role) == "tie_rod") continue;
+                const auto name = role + std::to_string(i);
+                file << "VEHICLELINK\tBody\tw" << i << '\t' << role << '\t' << name << '\n'
+                     << "TRANSFORM\t" << name << "\t0\t0\t0\t0\t0\t0\t1\t.02\t.03\n"
+                     << "RENDER\t" << name << "\tmesh\tmat\t0.2\t0.3\t0.4\t0\t0.5\t1\n";
+            }
+        }
+        file.close();
+        assert(runtime.load_manifest(path, error));
+        runtime.begin_play();
+        auto& world = runtime.world();
+        const auto id = world.find_entity("Body");
+        const auto& wheels = world.vehicle_rigs.at(id).wheels;
+        assert(wheels.size() == static_cast<std::size_t>(count));
+        // Contact at 12 cm bump. The chassis pivot and hub are 48 cm apart
+        // in the transverse plane. A vertical-only hub would stretch each arm.
+        const double x = .32 + std::sqrt(.48*.48 - .12*.12);
+        for (const auto& wheel : wheels) {
+            assert(near(std::abs(wheel.center_world.x), x, 1.e-7));
+            assert(near(wheel.contact_point.x, wheel.center_world.x, 1.e-7));
+            assert(near(wheel.suspension_length, .20));
+            for (const auto& link : wheel.links) {
+                const auto& mesh = world.transforms.at(link.mesh_entity);
+                assert(mesh.use_physics_rotation && near(mesh.scale.y, .02) && near(mesh.scale.z, .03));
+                if (link.kind == tc::runtime::VehicleLink::halfshaft) {
+                    assert(near(mesh.scale.x, std::hypot(x - .18, .12), 1.e-6));
+                    assert(near(std::abs(mesh.position.x), .5 * (x + .18)));
+                } else assert(near(mesh.scale.x, .48, 1.e-6));
+            }
+        }
+        runtime.set_vehicle_controls(.3f, 0.f, 1.f);
+        runtime.tick(1.f / 60.f);
+        assert(wheels[0].steering_angle > .48 && wheels[1].steering_angle > wheels[0].steering_angle);
+        assert(near(wheels[0].rack_offset, wheels[1].rack_offset) && wheels[1].rack_offset < -.078);
+        assert(near(wheels[2].rack_offset, 0.) && near(wheels[2].steering_angle, 0.));
+        assert(near(world.transforms.at(world.find_entity("tie_rod1")).scale.x, .48, 1.e-6));
+        // Re-sample on a bank. The measured hit must still be under the hub.
+        world.transforms.at(world.find_entity("Floor")).rotation.z = 2.5f;
+        runtime.begin_play();
+        assert(wheels[1].compression > wheels[0].compression);
+        // The previous turn also rolled the chassis. Check the full tire
+        // radius along its local up axis, not the world-space vertical.
+        const auto angles = world.transforms.at(id).rotation;
+        constexpr double rad = 0.017453292519943295;
+        const double rx = angles.x * rad, ry = angles.y * rad, rz = angles.z * rad;
+        const WorldVector3 up{
+            std::cos(rz)*std::sin(ry)*std::sin(rx) - std::sin(rz)*std::cos(rx),
+            std::sin(rz)*std::sin(ry)*std::sin(rx) + std::cos(rz)*std::cos(rx),
+            std::cos(ry)*std::sin(rx)};
+        for (const auto& wheel : wheels) {
+            assert(wheel.grounded);
+            const auto& point = wheel.contact_point;
+            assert(near(wheel.center_world.x, point.x + up.x * wheel.radius, 1.e-6));
+            assert(near(wheel.center_world.y, point.y + up.y * wheel.radius, 1.e-6));
+            assert(near(wheel.center_world.z, point.z + up.z * wheel.radius, 1.e-6));
+            assert(near((point.y + .5)*std::cos(2.5*rad) - point.x*std::sin(2.5*rad), .5, 1.e-6));
+        }
+        std::ofstream(path, std::ios::app) << "VEHICLELINK\tBody\tw0\tlower_arm\textra\n";
+        assert(!runtime.load_manifest(path, error));
+        assert(error.find("Duplicate mechanical link") != std::string::npos);
+    }
+    std::filesystem::remove(path);
+}
+
+void driving_course_requires_contact_and_handbrake_overrides_acceleration() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    const auto car = world.create_entity("Van");
+    const auto finish = world.create_entity("Depot");
+    world.roles[car] = "player_vehicle";
+    world.rigid_bodies[car] = RigidBody{};
+    world.colliders[car] = Collider{};
+    world.transforms[finish].position = {6.0, 0.0, 12.0};
+    world.colliders[finish] = Collider{};
+    world.colliders[finish].trigger = true;
+    world.tick = {{"drive", "vehicle.drive", {"Van", "24", "10", "14", "60", "0", "35", "Depot"}}};
+    runtime.begin_play();
+
+    runtime.set_vehicle_controls(1.0F, 0.0F, 0.0F);
+    for (int frame = 0; frame < 30; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Van.speed") > 4.0);
+    runtime.set_vehicle_actions(true, false, false);
+    for (int frame = 0; frame < 30; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(near(world.variables.at("Van.speed"), 0.0));
+    world.transforms[car].position = {0.0, 0.0, 12.0};
+    for (int frame = 0; frame < 2; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Van.reached_course_end") == 0.0);
+    world.transforms[car].position = world.transforms.at(finish).position;
+    for (int frame = 0; frame < 3; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Van.reached_course_end") == 1.0);
+    assert(std::count(world.events.begin(), world.events.end(), "VehicleCourseComplete:Van") == 1);
+    runtime.set_vehicle_actions(false, false, true);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Van.reached_course_end") == 0.0);
+    assert(near(world.transforms.at(car).position.z, 0.0));
+}
+
+void placement_requires_a_supporting_plane_and_restores_authored_pose() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto observer = world.create_entity("Observer");
+    const auto statue = world.create_entity("Figurine");
+    world.roles[observer] = "ar_session";
+    world.roles[statue] = "ar_placeable";
+    world.transforms[statue].position = {1.5, 0.5, 0.0};
+    world.colliders[statue] = Collider{};
+    world.colliders[statue].half_extents = {0.5, 0.25, 0.5};
+    world.tick = {
+        {"place", "ar.place", {"Observer", "Figurine", "1.25", "4"}},
+        {"reset", "ar.reset_session", {"Observer", "Figurine"}},
+    };
+    runtime.begin_play();
+    runtime.set_ar_actions(true, false);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Observer.surface_detected") == 0.0);
+    assert(!world.variables.contains("Figurine.placed"));
+    assert(near(world.transforms.at(statue).position.x, 1.5));
+    runtime.set_ar_actions(false, false);
+    const auto surface = world.create_entity("Shelf");
+    world.transforms[surface].position = {0.0, 0.4, 1.25};
+    world.colliders[surface] = Collider{};
+    world.colliders[surface].half_extents = {1.0, 0.1, 1.0};
+    world.colliders[surface].layer = 4U;
+    runtime.tick(1.0F / 60.0F);
+    runtime.set_ar_actions(true, false);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Observer.surface_detected") == 1.0);
+    assert(world.variables.at("Figurine.placed") == 1.0);
+    assert(near(world.transforms.at(statue).position.y, 0.75));
+    assert(near(world.transforms.at(statue).position.z, 1.25));
+    runtime.set_ar_actions(false, true);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.variables.at("Figurine.placed") == 0.0);
+    assert(near(world.transforms.at(statue).position.x, 1.5));
+}
+
+void capsule_sweeps_ignore_only_the_bearers_held_prop() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto origin = world.create_entity("Rig");
+    world.roles[origin] = "xr_origin";
+    const auto prop = add_wall(runtime, "Parcel", {0.0, 1.0, 0.8}, {0.2, 0.2, 0.2});
+    world.roles[prop] = "grabbable";
+    const auto wall = add_wall(runtime, "Stop", {0.0, 1.0, 3.5}, {2.0, 1.0, 0.1});
+    world.tick = {{"grab", "xr.grab", {"Rig", "1.75"}}};
+    runtime.begin_play();
+    const auto first_obstacle = [&](tc::runtime::EntityId bearer) {
+        PhysicsSweepHit hit{};
+        const bool blocked = runtime.sweep_capsule({0.0, 1.0, 0.0}, {0.0, 0.0, 5.0},
+                                                  0.3, 0.6, hit, 0xFFFFFFFFU, bearer, true);
+        assert(blocked);
+        return hit.entity;
+    };
+    assert(first_obstacle(origin) == prop);
+    runtime.set_xr_actions(false, true);
+    runtime.tick(1.0F / 60.0F);
+    assert(first_obstacle(origin) == wall);
+    assert(first_obstacle(0U) == prop);
+    runtime.set_xr_actions(false, false);
+    runtime.tick(1.0F / 60.0F);
+    assert(first_obstacle(origin) == prop);
 }
 
 void xr_fallback_teleports_and_grabs_nearby_objects() {
@@ -987,7 +2108,7 @@ void arena_weapon_switch_preserves_each_magazine_and_applies_slot_ballistics() {
     assert(world.variables.at("Player.ammo") == 29.0);
 }
 
-void arena_projectiles_spawn_travel_collide_damage_and_cleanup() {
+void arena_projectiles_spawn_travel_collide_damage_and_cleanup(bool custom_appearance=false) {
     Runtime runtime;
     auto& world = runtime.world();
     world.simulation_settings.gravity_meters_per_second_squared = {};
@@ -1005,6 +2126,13 @@ void arena_projectiles_spawn_travel_collide_damage_and_cleanup() {
         }},
         {"respawn", "ai.respawn_enemy", {"ProjectileEnemy", "0", "1.2", "5", "100", "0.06"}},
     };
+    if (custom_appearance) {
+        auto& skin = world.renderables[enemy];
+        skin.mesh_asset = "patrol_mesh";
+        skin.material_asset = "uniform";
+        skin.roughness = 0.61F;
+    }
+    runtime.begin_play();
 
     runtime.set_combat_actions(true, false);
     runtime.tick(0.02F);
@@ -1031,7 +2159,12 @@ void arena_projectiles_spawn_travel_collide_damage_and_cleanup() {
     assert(world.colliders.contains(respawned_enemy));
     assert(world.rigid_bodies.contains(respawned_enemy));
     assert(world.renderables.contains(respawned_enemy));
-    assert(world.renderables.at(respawned_enemy).mesh_asset == "builtin:cube");
+    const auto& surface = world.renderables.at(respawned_enemy);
+    assert(surface.mesh_asset == (custom_appearance ? "patrol_mesh" : "builtin:cube"));
+    if (custom_appearance) {
+        assert(surface.material_asset == "uniform");
+        assert(surface.roughness == 0.61F);
+    }
     assert(near(world.transforms.at(respawned_enemy).scale.y, 1.8));
     assert(world.variables.at("ProjectileEnemy.health") == 100.0);
     assert(std::find(world.events.begin(), world.events.end(),
@@ -1660,6 +2793,112 @@ void third_person_combat_locks_combos_dodges_and_exchanges_damage() {
     assert(std::find(world.events.begin(), world.events.end(), "CombatDodge:Player") != world.events.end());
 }
 
+void unsupported_checkpoint_formats_survive_write_and_recovery() {
+    const auto folder = std::filesystem::temp_directory_path() /
+        ("tc_future_save_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(std::filesystem::create_directory(folder));
+    const auto slot = folder / "slot", pending = folder / "slot.tmp", backup = folder / "slot.bak";
+    const auto write = [](const auto& path, const std::string& bytes) {
+        std::ofstream stream(path, std::ios::binary);
+        stream << bytes;
+        assert(stream.good());
+    };
+    const auto read = [](const auto& path) {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    };
+    Runtime runtime;
+    auto& world = runtime.world();
+    std::string error;
+    world.variables["progress"] = 7;
+    assert(runtime.save(slot, error));
+    const auto good = read(slot);
+    world.variables["progress"] = 21;
+    const std::string torn = "TCSAVE\t3\nBODY\tHero";
+    for (const std::string unknown : {
+             "TCSAVE\t4\nVAR\tprogress\t42\n",
+             "TCSAVE\t3\nQUESTSTATE\tHero\t2\nCHECKSUM\t4b32de7b37a9b722\n",
+             "TCSAVE\t2\nFUTURE\tHero\t42\n"}) {
+        for (const auto* protected_path : {&slot, &pending, &backup}) {
+            write(slot, protected_path == &slot ? unknown : torn);
+            write(pending, protected_path == &pending ? unknown : good);
+            write(backup, protected_path == &backup ? unknown : good);
+            const auto a = read(slot), b = read(pending), c = read(backup);
+            assert(!runtime.save(slot, error) && error.starts_with("Unsupported save game"));
+            assert(!runtime.load_save(slot, error) && error.starts_with("Unsupported save game"));
+            assert(world.variables.at("progress") == 21);
+            assert(read(slot) == a && read(pending) == b && read(backup) == c);
+        }
+    }
+    // Read a supported primary even when an unfamiliar sidecar prevents rotation.
+    write(slot, good);
+    assert(runtime.load_save(slot, error) && world.variables.at("progress") == 7);
+    assert(!runtime.save(slot, error));
+    write(slot, torn);
+    write(pending, torn);
+    write(backup, good);
+    assert(runtime.load_save(slot, error) && error == "Recovered previous TC save game from backup");
+    std::filesystem::remove(slot);
+    std::filesystem::remove(pending);
+    std::filesystem::remove(backup);
+    std::filesystem::remove(folder);
+}
+
+void interaction_and_inventory_survive_checkpoint_replacement() {
+    const auto folder = std::filesystem::temp_directory_path() /
+        ("tc_checkpoint_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(std::filesystem::create_directory(folder));
+    const auto scene = folder / "test.tcruntime", slot = folder / "slot", backup = folder / "slot.bak";
+    std::ofstream(scene, std::ios::binary)
+        << "TCRUNTIME\t1\nSCENEID\t0123456789abcdefabcde123\n"
+           "ENTITY\tHero\nENTITY\tBlade\n"
+           "GRAPH\tinteract\taward\tvariable.add\tscene\t1\tawards\t1\n"
+           "GRAPH\tinteract\tflag\tentity.spawn\tscene\t2\tFlag\t2\t3\t4\n"
+           "GRAPH\ttick\tpick\tgameplay.item_pickup\tscene\t3\tHero\tBlade\tshort%25sword\tsword\t1\t1.5\t1\n"
+           "GRAPH\ttick\tuse\tcombat.equipped_item\tscene\t4\tHero\t42\t2.6\t68\t16\t4\t0.72\n";
+    std::string error;
+    Runtime runtime;
+    assert(runtime.load_manifest(scene, error));
+    runtime.begin_play();
+    runtime.tick(0.016F);
+    auto& world = runtime.world();
+    assert(!world.variables.contains("awards") && world.find_entity("Blade"));
+    assert(runtime.save(slot, error));
+    runtime.set_interaction_actions(false, true);
+    runtime.tick(0.016F);
+    runtime.tick(0.016F);
+    assert(world.variables.at("awards") == 1.0 && !world.find_entity("Blade"));
+    assert(world.variables.at("Hero.inventory.short%sword") == 1.0);
+    assert(runtime.save(slot, error));
+    assert(runtime.load_save(backup, error));
+    assert(world.find_entity("Blade") && !world.find_entity("Flag"));
+    assert(!world.variables.contains("awards") && !world.variables.contains("Hero.inventory_count"));
+    runtime.set_interaction_actions(false, false);
+    runtime.set_combat_actions(true, false);
+    runtime.tick(0.016F);
+    assert(std::find(world.events.begin(), world.events.end(), "SwordSwung:Hero") == world.events.end());
+
+    Runtime fresh;
+    assert(fresh.load_manifest(scene, error));
+    fresh.begin_play();
+    assert(fresh.load_save(slot, error));
+    auto& loaded = fresh.world();
+    assert(!loaded.find_entity("Blade") && loaded.find_entity("Flag"));
+    fresh.set_interaction_actions(false, true);
+    fresh.set_combat_actions(true, false);
+    fresh.tick(0.016F);
+    assert(loaded.variables.at("awards") == 2.0 && loaded.variables.at("Hero.inventory_count") == 1.0);
+    assert(loaded.variables.at("Hero.active_quick_slot") == 1.0);
+    assert(std::count(loaded.events.begin(), loaded.events.end(), "SwordSwung:Hero") == 1);
+    assert(fresh.save(slot, error));
+    loaded.scene_id = "ffffffffffffffffffffffff";
+    assert(!fresh.save(slot, error) && !fresh.load_save(slot, error));
+    std::filesystem::remove(slot);
+    std::filesystem::remove(backup);
+    std::filesystem::remove(scene);
+    std::filesystem::remove(folder);
+}
+
 void shared_items_pick_up_equip_block_swing_and_throw_natively() {
     Runtime runtime;
     auto& world = runtime.world();
@@ -1673,16 +2912,24 @@ void shared_items_pick_up_equip_block_swing_and_throw_natively() {
     world.rigid_bodies[enemy] = RigidBody{};
     world.variables["Enemy.health"] = 100.0;
 
+    world.variables["Player.health"] = 75.0;
+    world.roles[world.create_entity("HealthPickup")] = "health_pickup";
+    world.roles[world.create_entity("AmmoPickup")] = "ammo_pickup";
     const auto sword = world.create_entity("SwordPickup");
     world.roles[sword] = "item_pickup";
     world.transforms[sword].position = {0.5, 0.0, 0.0};
     world.tick = {
+        {"heal", "gameplay.item_pickup", {"Player", "HealthPickup", "medkit", "health", "25", "1.65", "0"}},
+        {"ammo", "gameplay.item_pickup", {"Player", "AmmoPickup", "ammo", "ammo", "12", "1.65", "0"}},
         {"sword_pickup", "gameplay.item_pickup", {"Player", "SwordPickup", "sword", "sword", "1", "1.65", "1"}},
         {"items", "combat.equipped_item", {"Player", "42", "2.6", "68", "16", "4", "0.72"}},
     };
     runtime.set_interaction_actions(false, true);
     runtime.tick(0.1F);
     assert(world.find_entity("SwordPickup") == 0U);
+    assert(world.variables.at("Player.health") == 100.0);
+    assert(world.variables.at("Player.reserve_ammo") == 12.0);
+    assert(world.variables.at("Player.inventory_count") == 1.0);
     assert(world.variables.at("Player.inventory.sword") == 1.0);
     assert(std::find(world.events.begin(), world.events.end(),
                      "ItemEquipped:Player:sword") != world.events.end());
@@ -1727,6 +2974,7 @@ void shared_items_pick_up_equip_block_swing_and_throw_natively() {
     runtime.set_combat_actions(true, false);
     runtime.tick(0.1F);
     assert(world.variables.at("Player.inventory.grenade") == 2.0);
+    assert(world.variables.at("Player.inventory_count") == 4.0);
     assert(std::any_of(world.roles.begin(), world.roles.end(), [](const auto& row) {
         return row.second == "throwable_projectile";
     }));
@@ -1762,6 +3010,41 @@ void shared_items_pick_up_equip_block_swing_and_throw_natively() {
                      "GunFired:Player:pistol") != world.events.end());
 }
 
+void floor_jump_at_a_wall_never_reverses_motion() {
+    for (const bool reversed : {false, true}) {
+        Runtime runtime;
+        auto& world = runtime.world();
+        world.simulation_settings.floor_enabled = false;
+        add_wall(runtime, "Platform", {0.0, -0.25, 0.0}, {3.0, 0.25, 3.0});
+        add_wall(runtime, "Wall", {0.48, 1.0, 0.0}, {0.1, 2.0, 2.0});
+        const auto player = world.create_entity("Player");
+        world.transforms[player].position = {0.0, 1.0, 0.0};
+        auto& capsule = world.colliders[player];
+        capsule.shape = ColliderShape::capsule;
+        capsule.radius = 0.35;
+        capsule.half_height = 0.65;
+        capsule.half_extents = {0.35, 1.0, 0.35};
+        world.rigid_bodies[player] = RigidBody{};
+        world.tick = {
+            {"jump", "character.jump", {"Player", "6.5", "0.1", "0.12"}},
+            {"rebound", "character.wall_jump", {"Player", "7.5", "7.5", "0.2"}},
+        };
+        if (reversed) std::reverse(world.tick.begin(), world.tick.end());
+        runtime.set_input_axis(1.0F, 0.0F);
+        runtime.set_jump_pressed(true);
+        runtime.tick(1.0F / 60.0F);
+        assert(std::count(world.events.begin(), world.events.end(), "CharacterJump:Player") == 1);
+        assert(std::count(world.events.begin(), world.events.end(), "CharacterWallJump:Player") == 0);
+        assert(world.rigid_bodies.at(player).velocity.x > -0.01);
+        runtime.set_jump_pressed(false);
+        for (int frame = 0; frame < 8; ++frame) runtime.tick(1.0F / 60.0F);
+        runtime.set_jump_pressed(true);
+        runtime.tick(1.0F / 60.0F);
+        assert(std::count(world.events.begin(), world.events.end(), "CharacterWallJump:Player") == 1);
+        assert(world.rigid_bodies.at(player).velocity.x < -7.0);
+    }
+}
+
 void third_person_platforming_dashes_and_wall_jumps() {
     Runtime runtime;
     auto& world = runtime.world();
@@ -1791,6 +3074,38 @@ void third_person_platforming_dashes_and_wall_jumps() {
     assert(world.rigid_bodies.at(player).velocity.y > 7.0);
     assert(world.variables.at("Player.wall_jump_available") == 1.0);
     assert(std::find(world.events.begin(), world.events.end(), "CharacterWallJump:Player") != world.events.end());
+}
+
+void dropping_through_a_ledge_releases_terrain_support_but_keeps_the_ground() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.floor_enabled = false;
+    const auto ground = add_wall(runtime, "Ground", {0, -0.25, 0}, {3, 0.25, 3});
+    const auto ledge = add_wall(runtime, "Ledge", {0, 2.25, 0}, {1.4, 0.15, 1});
+    world.colliders.at(ground).layer = world.colliders.at(ledge).layer = 2U;
+    world.roles[ledge] = "drop_through_platform";
+    const auto player = world.create_entity("Player");
+    world.transforms[player].position = {0.0, 2.4, 0.0};
+    auto& capsule = world.colliders[player];
+    capsule.shape = ColliderShape::capsule;
+    capsule.radius = 0.35;
+    capsule.half_height = 0.55;
+    capsule.world_up = true;
+    capsule.center_offset = {0, 0.9, 0};
+    capsule.half_extents = {0.35, 0.9, 0.35};
+    world.rigid_bodies[player] = RigidBody{};
+    world.tick = {
+        {"move", "character.move", {"Player", "7.4", "30", "38", "0.35", "plane_2d", "0.12", "0.3", "45"}},
+        {"drop", "platform.drop_through", {"Player", "0.35"}},
+    };
+    for (int frame = 0; frame < 20; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(std::abs(world.transforms.at(player).position.y - 2.4) < 0.01);
+    runtime.set_platforming_actions(false, true);
+    runtime.tick(1.0F / 60.0F);
+    assert((world.colliders.at(player).mask & 2U) != 0U);
+    runtime.set_platforming_actions(false, false);
+    for (int frame = 0; frame < 75; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(std::abs(world.transforms.at(player).position.y) < 0.01);
 }
 
 void side_scroller_collects_pickups_and_drops_through_platforms() {
@@ -1832,6 +3147,34 @@ void side_scroller_collects_pickups_and_drops_through_platforms() {
     runtime.tick(0.4F);
     assert(world.colliders.at(player).mask == original_mask);
     assert(world.variables.at("Player.drop_through_seconds") == 0.0);
+}
+
+void side_scroller_projects_before_normalizing_input() {
+    const auto drive = [](const char* mode, float x, float z) {
+        Runtime runtime;
+        auto& world = runtime.world();
+        world.simulation_settings.floor_enabled = false;
+        world.simulation_settings.gravity_meters_per_second_squared = {};
+        const auto player = world.create_entity("Player");
+        world.rigid_bodies[player] = RigidBody{};
+        world.rigid_bodies.at(player).linear_damping = 0.0F;
+        world.tick = {{"move", "character.move",
+                       {"Player", "2", "120", "120", "1", mode, "0.25", "0.25", "45"}}};
+        runtime.set_input_axis(x, z);
+        runtime.tick(1.0F / 30.0F);
+        return world.rigid_bodies.at(player).velocity;
+    };
+    for (const float direction : {-1.0F, 1.0F}) {
+        const auto axial = drive("plane_2d", direction, 0.0F);
+        const auto diagonal = drive("plane_2d", direction, 1.0F);
+        assert(near(axial.x, 2.0 * direction));
+        assert(near(diagonal.x, axial.x));
+        assert(near(diagonal.z, 0.0));
+    }
+    const auto perpendicular_only = drive("plane_2d", 0.0F, 1.0F);
+    assert(near(perpendicular_only.x, 0.0) && near(perpendicular_only.z, 0.0));
+    const auto radial = drive("free_3d", 1.0F, 1.0F);
+    assert(near(radial.x, std::sqrt(2.0)) && near(radial.z, std::sqrt(2.0)));
 }
 
 void top_down_click_move_sets_and_follows_a_cursor_destination() {
@@ -2725,9 +4068,92 @@ void directional_hit_reaction_selects_severity_and_local_attack_side_once() {
     assert(std::count(world.events.begin(), world.events.end(), expected) == 1);
 }
 
+void mesh_support_uses_triangles_instead_of_the_cooked_bounds() {
+    Runtime runtime;
+    auto& world=runtime.world();
+    const auto id=world.create_entity("Ledge");
+    auto geometry=std::make_shared<tc::runtime::CookedCollisionAsset>();
+    // Off-centre triangle in scaled coordinates, half the bounding box is open.
+    geometry->vertices={{1,0,-2},{1,0,2},{5,0,-2}};
+    geometry->triangles={{0,1,2}};
+    geometry->bounds_min={1,0,-2};
+    geometry->bounds_max={5,0,2};
+    auto& collider=world.colliders[id];
+    collider.shape=ColliderShape::triangle_mesh;
+    collider.cooked=geometry;
+    collider.half_extents={2,.005,2};
+    world.transforms[id].position={0,2,0};
+    world.transforms[id].scale={2,1,1};
+    const WorldVector3 solid{8,2.45,-1.7}, hole{8,2.45,1.65};
+    const auto probe=[&]() {
+        PhysicsRayHit hit{};
+        assert(runtime.raycast(solid,{0,-1,0},4,hit));
+        assert(hit.entity==id && near(hit.distance,.45) && hit.normal.y>.99);
+        assert(!runtime.raycast(hole,{0,-1,0},4,hit));
+        assert(!runtime.raycast(hole,{.1,-1,0},4,hit));
+        assert(!runtime.overlap_capsule(solid,.15,.35).empty());
+        assert(runtime.overlap_capsule(hole,.15,.35).empty());
+        PhysicsSweepHit sweep{};
+        assert(runtime.sweep_capsule({8,3,-1.7},{0,-2,0},.15,.35,sweep));
+        assert(!runtime.sweep_capsule({8,3,1.65},{0,-2,0},.15,.35,sweep));
+    };
+    probe();
+    runtime.begin_play();
+    probe();
+    auto drop=[&](const char* name, double z) {
+        const auto actor=world.create_entity(name);
+        world.transforms[actor].position={8,3,z};
+        auto& body=world.rigid_bodies[actor];
+        body.continuous_collision=true;
+        body.velocity.y=-135;
+        body.restitution=0;
+        auto& capsule=world.colliders[actor];
+        capsule.shape=ColliderShape::capsule;
+        capsule.radius=.12;
+        capsule.half_height=.24;
+        capsule.world_up=true;
+        capsule.restitution=0;
+        return actor;
+    };
+    const auto left=drop("Supported",-1.7), right=drop("Above gap",1.65);
+    runtime.tick(1.f/60);
+    assert(world.transforms.at(left).position.y>=2.3);
+    assert(world.transforms.at(right).position.y<1.4);
+}
+
+void moving_crowd_goals_follow_their_support() {
+    Runtime runtime;
+    auto& world=runtime.world();
+    world.navigation_settings={true,-9,-9,9,9,.25,.2};
+    const auto deck=add_wall(runtime,"Ferry",{0,1,0},{3,.1,2});
+    world.rigid_bodies[deck].kinematic=true;
+    const auto actor=world.create_entity("Rider"),goal=world.create_entity("Seat");
+    world.transforms[actor].position={-1,1.6,0};
+    world.transforms[goal].position={1,1.6,0};
+    world.navigation_agents[actor].radius=.2;
+    world.tick={{"route","ai.navigate_to",{"Rider","Seat","2.5",".04",".2",".20","35",".5","1.65","Ferry"}}};
+    runtime.begin_play();
+    for (int i=1;i<=150;++i) {
+        world.transforms[deck].position={i*.01,1+i*.006,0};
+        world.transforms[deck].rotation={0,float(i)*.6f,0};
+        runtime.tick(1.f/60);
+        const auto* nav=runtime.crowd_navigation(actor);
+        assert(nav && !nav->failed && nav->support_id==deck);
+        assert(near(world.transforms[actor].position.y,1.6+i*.006));
+        if (i>65) assert(nav->arrived);
+    }
+    const auto* nav=runtime.crowd_navigation(actor);
+    assert(nav->path_plans==1 && nav->carried_distance>.9 && nav->distance_travelled<=2.001);
+    assert(near(world.transforms[actor].position.x,1.5));
+    assert(near(world.transforms[actor].position.z,-1,.041));
+}
+
 }  // namespace
 
 int main() {
+    mesh_support_uses_triangles_instead_of_the_cooked_bounds();
+    moving_crowd_goals_follow_their_support();
+    aligned_surfaces_follow_the_parent_through_vertical_yaw();
     default_input_bindings_cover_every_native_template_action();
     packaged_assets_resolve_from_the_package_root_without_breaking_manifest_relative_paths();
     packaged_streaming_cells_drive_entity_residency_and_emit_receipts();
@@ -2739,6 +4165,11 @@ int main() {
     overlaps_are_deterministic_and_filter_layers();
     transform_scale_and_center_offsets_affect_every_primitive_query();
     scaled_level_geometry_supports_dynamic_bodies_without_the_fallback_floor();
+    clock_bindings_roll_over_after_rounding_and_keep_countdowns_playable();
+    jump_grace_and_buffer_are_optional_assists();
+    diagonal_motion_uses_the_blended_capture_speed_for_playback();
+    imported_feet_follow_a_support_using_the_rendered_skin_sections();
+    moving_across_a_ramp_keeps_the_authored_level_speed();
     character_ground_support_uses_walkable_normals_and_downward_sweep();
     held_movement_interrupts_long_landing_pose_without_foot_slide();
     trigger_overlaps_emit_stable_begin_end_lifecycle();
@@ -2746,8 +4177,21 @@ int main() {
     penetration_is_reported_and_resolved();
     invalid_queries_fail_closed();
     ragdoll_lifecycle_locks_aligns_and_recovers();
+    a_side_hit_rotates_the_segment_about_its_joint();
+    dynamic_ragdoll_follows_pose_until_release_and_ignores_only_its_owner();
+    shared_ragdoll_preserves_other_actors_and_recovers_without_a_pop();
     vehicle_drive_accelerates_steers_and_handbrakes();
     vehicle_suspension_probes_four_wheels_and_responds_to_uneven_ground();
+    airborne_vehicle_yaws_about_its_center_of_mass();
+    authored_vehicle_uses_contact_for_motion_and_animates_every_binding();
+    tire_marks_follow_the_deck_and_record_slip_in_both_directions();
+    paint_transfers_per_tire_and_fades_by_distance_and_age();
+    tire_tracks_evict_the_oldest_marks_first();
+    pressurized_tires_can_ride_a_narrow_ledge();
+    mechanical_vehicles_follow_wishbone_arcs_and_keep_links_closed();
+    driving_course_requires_contact_and_handbrake_overrides_acceleration();
+    placement_requires_a_supporting_plane_and_restores_authored_pose();
+    capsule_sweeps_ignore_only_the_bearers_held_prop();
     xr_fallback_teleports_and_grabs_nearby_objects();
     ar_fallback_places_objects_and_resets_session_state();
     arena_hitscan_consumes_ammo_reloads_and_defeats_enemies();
@@ -2755,6 +4199,7 @@ int main() {
     arena_weapon_switch_preserves_each_magazine_and_applies_slot_ballistics();
     arena_interactions_collect_weapons_launch_players_and_drive_enemy_ai();
     arena_projectiles_spawn_travel_collide_damage_and_cleanup();
+    arena_projectiles_spawn_travel_collide_damage_and_cleanup(true);
     arena_match_ends_by_score_and_restarts_cleanly();
     arena_player_damage_death_respawn_and_protection_execute_natively();
     arena_ranged_enemy_respects_cover_cooldown_and_spawn_protection();
@@ -2771,8 +4216,13 @@ int main() {
     survival_horror_stamina_flashlight_and_doors_execute_natively();
     third_person_combat_locks_combos_dodges_and_exchanges_damage();
     shared_items_pick_up_equip_block_swing_and_throw_natively();
+    interaction_and_inventory_survive_checkpoint_replacement();
+    unsupported_checkpoint_formats_survive_write_and_recovery();
+    floor_jump_at_a_wall_never_reverses_motion();
     third_person_platforming_dashes_and_wall_jumps();
+    dropping_through_a_ledge_releases_terrain_support_but_keeps_the_ground();
     side_scroller_collects_pickups_and_drops_through_platforms();
+    side_scroller_projects_before_normalizing_input();
     top_down_click_move_sets_and_follows_a_cursor_destination();
     top_down_replans_when_an_obstacle_moves_into_the_active_route();
     top_down_rebuilds_navigation_when_rotated_geometry_changes_inside_the_same_bounds();

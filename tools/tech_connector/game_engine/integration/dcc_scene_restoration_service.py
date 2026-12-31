@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tech_connector.game_engine.scene.federated_scene_service import (
+    _same_path,
     normalize_dcc_session_state,
     reconcile_scene_sources,
 )
@@ -133,27 +134,34 @@ def wait_for_launched_session(
     poll_seconds: float = 0.5,
 ) -> dict[str, Any] | None:
     deadline = time.monotonic() + max(0.1, float(timeout))
-    target_path = os.path.normcase(os.path.abspath(launch.source_path))
     while time.monotonic() < deadline:
         if cancel_event is not None and cancel_event.is_set():
             return None
         if launch.process.poll() is not None:
             return None
+        unidentified = []
+        other_process = False
         for session in discover_sessions() or []:
             if str(session.get("provider") or "").lower().split(":", 1)[0] != launch.provider:
                 continue
-            scene_path = str(session.get("scene") or "")
-            same_scene = bool(
-                scene_path
-                and os.path.normcase(os.path.abspath(os.path.expanduser(scene_path))) == target_path
-            )
-            same_process = int(session.get("process_id") or session.get("pid") or 0) == int(launch.process.pid)
-            if same_scene or same_process:
+            if not session.get("key") or not _same_path(launch.source_path, str(session.get("scene") or "")):
+                continue
+            pid = session.get("process_id") or session.get("pid")
+            if str(pid) == str(launch.process.pid):
                 return dict(session)
+            if not pid:
+                unidentified.append(session)
+            else:
+                other_process = True
+        # Older bridges omit the PID. Never accept an explicitly different one,
+        # or select arbitrarily between two sessions with the same document.
+        if len(unidentified) == 1 and not other_process:
+            return dict(unidentified[0])
+        delay = min(max(0.05, float(poll_seconds)), max(0.0, deadline - time.monotonic()))
         if cancel_event is not None:
-            cancel_event.wait(max(0.05, float(poll_seconds)))
+            cancel_event.wait(delay)
         else:
-            time.sleep(max(0.05, float(poll_seconds)))
+            time.sleep(delay)
     return None
 
 
@@ -316,10 +324,15 @@ def restore_scene_sources(
         ]
         return report
 
-    sessions = discover_sessions() or []
-    document = type("RestoreDocument", (), {"sources": sources})()
-    reconciliation = reconcile_scene_sources(document, sessions)
-    for item in reconciliation:
+    for requested in sources:
+        if cancel_event is not None and cancel_event.is_set():
+            report["canceled"] = True
+            break
+        # Opening the previous source can consume the only clean idle host.
+        # Never reuse its previous idle status to open a second document.
+        sessions = discover_sessions() or []
+        document = type("RestoreDocument", (), {"sources": [requested]})()
+        item, = reconcile_scene_sources(document, sessions)
         if cancel_event is not None and cancel_event.is_set():
             report["canceled"] = True
             break
@@ -331,6 +344,7 @@ def restore_scene_sources(
         launch: DccRestoreLaunch | None = None
         state_status = "not_applicable"
         state_message = ""
+        snapshot_status = "not_requested" if capture_snapshot is None else "not_captured"
         if action == "attach":
             status = "attached"
         elif action == "open_source":
@@ -354,7 +368,7 @@ def restore_scene_sources(
             status = "opened" if ok else "open_failed"
             if not ok:
                 action = "launch_source"
-        if action == "launch_source":
+        if action == "launch_source" and not (cancel_event is not None and cancel_event.is_set()):
             try:
                 launch = launch_source(source)
                 report["launches"].append(launch)
@@ -376,6 +390,22 @@ def restore_scene_sources(
                 status = "launch_failed"
                 message = str(exc)
                 session_key = ""
+        if cancel_event is not None and cancel_event.is_set():
+            report["canceled"] = True
+            status, message = "canceled", "Restoration was canceled."
+        if status in {"opened", "attached"} and source.get("source_path"):
+            # Opening a file may return before the bridge has switched scenes.
+            # A session key can also be reused while another source is loading.
+            matching = [
+                row for row in (discover_sessions() or ())
+                if str(row.get("provider") or "").lower().split(":", 1)[0] == item["provider"]
+                and _same_path(str(source["source_path"]), str(row.get("scene") or ""))
+            ]
+            if len(matching) != 1 or matching[0].get("key") != session_key:
+                status, message = "scene_unconfirmed", "The bridge has not confirmed the linked scene."
+        if cancel_event is not None and cancel_event.is_set():
+            report["canceled"] = True
+            status, message = "canceled", "Restoration was canceled."
         if session_key and status in {"attached", "opened", "launched"}:
             report["session_keys"].append(session_key)
             saved_state = source.get("session_state") if isinstance(source.get("session_state"), dict) else None
@@ -401,12 +431,25 @@ def restore_scene_sources(
                         "status": state_status,
                         "message": state_message,
                     })
-            if capture_snapshot is not None:
-                ok, snapshot_or_error = capture_snapshot(session_key)
-                if ok and isinstance(snapshot_or_error, dict):
+            if cancel_event is not None and cancel_event.is_set():
+                report["canceled"] = True
+                status, message = "canceled", "Restoration was canceled."
+            elif capture_snapshot is not None:
+                try:
+                    ok, snapshot_or_error = capture_snapshot(session_key)
+                except Exception as exc:
+                    ok, snapshot_or_error = False, str(exc)
+                if (ok and isinstance(snapshot_or_error, dict) and snapshot_or_error
+                        and snapshot_or_error.get("session_key", session_key) == session_key):
                     report["snapshots"][session_key] = snapshot_or_error
+                    snapshot_status = "captured"
                 else:
-                    message = (message + " " + str(snapshot_or_error)).strip()
+                    snapshot_status = "capture_failed"
+                    # The viewer uses the action status to decide whether to
+                    # discard a cached snapshot. Keep it when readback failed.
+                    status = "capture_failed"
+                    reason = "Unconfirmed snapshot identity." if ok else str(snapshot_or_error)
+                    message = (message + " " + reason).strip()
         report["entries"].append({
             "source": source,
             "action": item.get("action"),
@@ -417,9 +460,11 @@ def restore_scene_sources(
             "launched_process_id": int(launch.process.pid) if launch is not None else 0,
             "session_state_status": state_status,
             "session_state_message": state_message,
+            "snapshot_status": snapshot_status,
             "restoration_complete": (
-                status in {"attached", "opened", "launched"}
+                bool(session_key) and status in {"attached", "opened", "launched"}
                 and state_status in {"not_saved", "restored"}
+                and snapshot_status in {"not_requested", "captured"}
             ),
         })
     report["session_keys"] = list(dict.fromkeys(key for key in report["session_keys"] if key))

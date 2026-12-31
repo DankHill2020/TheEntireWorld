@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, is_dataclass
+import json
 from functools import lru_cache
 import inspect
 from pathlib import Path
@@ -17,8 +19,11 @@ from tech_connector.game_engine.integration.native_editor_undo_service import (
 )
 
 
+# Legacy asset-undo scope only. A command that does not edit an asset
+# can still write reports, launch play or change a session. These names
+# grant neither permission to run as an observer nor proof of success.
 READ_ONLY_PREFIXES = (
-    "get_", "validate_", "verify_", "preview_", "preflight_", "query_", "plan_", "assess_", "audit_", "evaluate_", "inspect_", "list_", "find_", "resolve_",
+    "read_", "get_", "validate_", "verify_", "preview_", "preflight_", "query_", "plan_", "assess_", "audit_", "evaluate_", "inspect_", "list_", "find_", "resolve_",
     "available_", "capability_", "competitive_",
     "qualify_", "debug_", "content_browser_reference_health", "world_asset_visualization",
     "temporal_debug_", "export_temporal_debug_capture", "clear_temporal_debug_capture",
@@ -64,33 +69,36 @@ class NativeEditorOperation:
     mutates_project: bool
     description: str
 
+    @property
+    def context_read_safe(self) -> bool:
+        from tech_connector.services.engine_editor_operation_service import OBSERVERS
+        return self.method == "capability_contract" or self.method in OBSERVERS
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {**asdict(self), "context_read_safe": self.context_read_safe}
+
+
+@lru_cache(maxsize=1)
+def _advertised_methods() -> frozenset[str]:
+    """Keep transport discovery aligned with the shared planner's declared API.
+
+    Public Python helpers can return raw bytes or other in-process data.
+    Only the declared operations and the contract itself are remote tools.
+    """
+    return frozenset(
+        name for group, methods in TCEditorAPI.capability_contract().items()
+        if group.endswith("_operations") for name in methods
+    ) | {"capability_contract"}
 
 
 @lru_cache(maxsize=1)
 def native_editor_operation_catalog() -> dict[str, NativeEditorOperation]:
     operations: dict[str, NativeEditorOperation] = {}
     for name, member in inspect.getmembers(TCEditorAPI, predicate=inspect.isfunction):
-        if name.startswith("_"):
+        if name.startswith("_") or name not in _advertised_methods():
             continue
-        signature = inspect.signature(member)
-        required = []
-        optional = []
-        for parameter in signature.parameters.values():
-            if parameter.name == "self" or parameter.kind in {parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD}:
-                continue
-            (required if parameter.default is inspect.Parameter.empty else optional).append(parameter.name)
-        doc = inspect.getdoc(member) or ""
-        operations[f"native.{name}"] = NativeEditorOperation(
-            key=f"native.{name}",
-            method=name,
-            required=tuple(required),
-            optional=tuple(optional),
-            signature=str(signature),
-            mutates_project=not name.startswith(READ_ONLY_PREFIXES),
-            description=doc.splitlines()[0] if doc else name.replace("_", " ").capitalize(),
-        )
+        operation = _describe_method(name, member)
+        operations[operation.key] = operation
     return operations
 
 
@@ -102,9 +110,18 @@ def native_editor_operation(operation_key: str) -> NativeEditorOperation | None:
     if not key.startswith("native."):
         return None
     method_name = key.removeprefix("native.")
+    if method_name.startswith("_") or method_name not in _advertised_methods():
+        return None
     member = getattr(TCEditorAPI, method_name, None)
     if not inspect.isfunction(member):
         return None
+    return _describe_method(method_name, member)
+
+
+def _describe_method(method_name, member):
+    """Single-operation and catalog discovery must agree with recoverable dispatch."""
+    from tech_connector.services.engine_editor_operation_service import OBSERVERS
+
     signature = inspect.signature(member)
     required: list[str] = []
     optional: list[str] = []
@@ -114,12 +131,13 @@ def native_editor_operation(operation_key: str) -> NativeEditorOperation | None:
         (required if parameter.default is inspect.Parameter.empty else optional).append(parameter.name)
     doc = inspect.getdoc(member) or ""
     return NativeEditorOperation(
-        key=key,
+        key="native." + method_name,
         method=method_name,
         required=tuple(required),
         optional=tuple(optional),
         signature=str(signature),
-        mutates_project=not method_name.startswith(READ_ONLY_PREFIXES),
+        # The self-describing API method is deliberately omitted from the planner catalog.
+        mutates_project=not method_name.startswith(READ_ONLY_PREFIXES) and method_name not in OBSERVERS,
         description=doc.splitlines()[0] if doc else method_name.replace("_", " ").capitalize(),
     )
 
@@ -187,6 +205,19 @@ def native_editor_operation_from_explicit_label(text: str) -> str:
 def native_editor_operation_from_text(text: str) -> str:
     """Return a uniquely strong native operation match for natural wording."""
     normalized = " ".join(re.findall(r"[a-z0-9]+", str(text or "").casefold()))
+    scientific = re.search(
+        r"\b(scientific simulation|physical experiment|thermal (?:contact|equilibrium|conduction)|"
+        r"heat (?:transfer|diffusion|exchange)|radiative cooling|orbital mechanics|"
+        r"3d (?:gas|fluid|liquid|conduction)|thermal diffusion|buoyant (?:dye|flow)|"
+        r"n body|two body|mutual gravity|gravitational (?:orbit|interaction)s?)\b", normalized
+    )
+    if scientific:
+        # Expose the solver and its inputs, never infer masses or write an asset from keywords alone.
+        if re.search(r"\b(run|evaluate|simulate|measure|solve|compute)\b", normalized):
+            return "native.evaluate_scientific_simulation"
+        if re.search(r"\b(inspect|read|open)\b", normalized) and "asset" in normalized:
+            return "native.inspect_scientific_simulation"
+        return "native.available_scientific_simulations"
     if any(phrase in normalized for phrase in (
         "why did this change", "why did it change", "what changed this", "what changed the",
         "what caused this", "what caused the",
@@ -315,14 +346,11 @@ def native_editor_operation_from_text(text: str) -> str:
         ))
     ):
         return "native.competitive_readiness_report"
-    if "game template" in normalized or any(phrase in normalized for phrase in (
-        "fighting game", "third person game", "first person game", "side scroller game",
-        "top down game", "vehicle game", "8 bit platformer",
-    )):
-        if any(term in normalized for term in ("create", "make", "start", "new", "generate")):
-            return "native.create_game_project_from_template"
-        if any(term in normalized for term in ("list", "show", "available", "which", "what")):
-            return "native.available_game_templates"
+    if "game" in normalized or "template" in normalized or "platformer" in normalized:
+        from tech_connector.game_engine.authoring.game_template_catalog import template_request
+        method, _ = template_request(text)
+        if method:
+            return "native." + method
     if any(phrase in normalized for phrase in (
         "damage profile", "hit zone profile", "body zone damage", "character damage setup",
         "dismemberment profile", "gore profile",
@@ -678,7 +706,9 @@ def native_editor_operation_from_text(text: str) -> str:
         method_shared = query & method_tokens
         score = (
             0.8 * (len(shared) / len(query))
-            + 0.2 * (len(shared) / max(1, len(signature)))
+            # Documentation can establish relevance. Its verbosity cannot
+            # make a specialist operation outrank the exact method intent.
+            + 0.2 * (len(method_shared) / len(method_tokens))
             + 0.1 * (len(method_shared) / len(query))
         )
         ranked.append((score, key))
@@ -688,6 +718,10 @@ def native_editor_operation_from_text(text: str) -> str:
     best_score, best_key = ranked[0]
     second_score = ranked[1][0] if len(ranked) > 1 else 0.0
     return best_key if best_score >= 0.64 and best_score - second_score >= 0.05 else ""
+
+
+class NativeRollbackIncomplete(RuntimeError):
+    """Preserve the enclosing undo record until an uncertain change is inspected."""
 
 
 def execute_native_editor_operation(
@@ -703,6 +737,13 @@ def execute_native_editor_operation(
     if operation is None:
         raise KeyError(f"Unknown native editor operation: {operation_key}")
     params = dict(arguments or {})
+    if not operation.mutates_project:
+        # Match the planner's isolation for calculators that edit a supplied
+        # object in memory, such as adding a key to a detached section.
+        from tech_connector.services.engine_editor_operation_service import _DETACHED_CALCULATIONS
+        if operation.method in _DETACHED_CALCULATIONS:
+            from copy import deepcopy
+            params = deepcopy(params)
     missing = [name for name in operation.required if params.get(name) in (None, "")]
     if missing:
         raise ValueError("Missing required arguments: " + ", ".join(missing))
@@ -714,52 +755,258 @@ def execute_native_editor_operation(
         "undo_last_editor_operation",
         "redo_last_editor_operation",
     }
-    primary_asset_id = str(
-        params.get("asset_id") or params.get("level_asset_id") or ""
-    )
+    from ..assets.collection_readback import ASSIGNMENTS, SAVED_PROPERTY_EDITS
+    from ..assets import collection_state, saved_edit_readback
+    from . import manifest_readback
+    contract = SAVED_PROPERTY_EDITS.get(operation.method)
+    owner_key = contract[1] if contract else "asset_id"
+    if operation.method in saved_edit_readback.SAVED_EDITS:
+        owner_key = saved_edit_readback.owner_key(operation.method)
+    if operation.method in ASSIGNMENTS:
+        owner_key = ASSIGNMENTS[operation.method][0]
+    primary_asset_id = str(params.get(owner_key) or params.get("level_asset_id") or "")
     before_record = database.asset(primary_asset_id) if primary_asset_id else None
     before_revision = before_record.revision if before_record else None
-    before_payload = before_record.source_path.read_bytes() if before_record and before_record.source_path.is_file() else None
+    before_payload = before_identity = None
+    from ..assets import effect_edit_service, effect_media_publication, mesh_lod_publication
+
+    edit_service = next((module for module in (effect_edit_service, effect_media_publication, mesh_lod_publication)
+                         if operation.method in module.METHODS), None)
+    reimport = None
+    if operation.method == "reimport_asset":
+        # This API instance is scoped to one dispatch. Keep the same reviewed
+        # source and registry revision across checkpointing and the actual swap.
+        reimport = api.assets.review_reimport(primary_asset_id)
+        if reimport.before.record != before_record:
+            raise ValueError("Reimport target changed before the checkpoint.")
+        api.assets._reviewed_reimport = reimport
+    elif edit_service is not None:
+        reimport = edit_service.review(project_root, params, operation.method)
+        if reimport.before.record != before_record:
+            raise ValueError("The selected asset changed before checkpointing.")
+    elif operation.mutates_project and before_record and before_record.source_path.is_file():
+        before_identity = _source_identity(before_record.source_path)
+        before_payload = before_record.source_path.read_bytes()
     before_edges = database.dependency_edges(before_record.asset_id) if before_record else ()
-    if operation.mutates_project and not is_recovery and record_undo:
+    before_ids = set(database.asset_ids()) if operation.mutates_project else set()
+    from ..assets import asset_batch_readback
+    creation = (asset_batch_readback.current_review(operation.method, project_root, params, database)
+                if operation.method in asset_batch_readback.OPERATIONS else None)
+    relative_reader = None
+    reservation = creation
+    if operation.method == "transform_level_actors":
+        from ..assets.level_readback import expected_transform_state
+        relative_reader = api.inspect_level_change
+        query = {"field": "transforms", "level_asset_id": primary_asset_id, "actor_ids": params["actor_ids"]}
+        expected = expected_transform_state(relative_reader(**query), params)
+    elif operation.method in saved_edit_readback.SAVED_EDITS:
+        relative_reader = api.inspect_saved_edit
+        query = {"asset_id": primary_asset_id, "operation": operation.method}
+        expected, reservation = saved_edit_readback.prepare_saved_edit(
+            relative_reader(**query), params, project_root=project_root)
+    new_record = None
+    collection_expected = manifest_expected = None
+    from .editor_navigation_request_service import NAVIGATION_METHODS, review_handoff
+    handoff = operation.method in NAVIGATION_METHODS
+    dispatch_guard = reservation.guard() if reservation is not None else nullcontext()
+    actor_check = None
+    if operation.method == "apply_playable_world_part":
+        # Prompt actions already reserve their identities and measure through
+        # the submission journal. Direct native commands need the same proof.
+        from ..authoring.level_actor_authoring_service import _has_actor_review
+        if not _has_actor_review():
+            from tech_connector.services.state_inspection import StateReader, _ActorInventoryCheck
+
+            reader = StateReader("garden.actors.v1", lambda p: p["level_asset_id"],
+                                 lambda: api.inspect_level_change(primary_asset_id, "actor_inventory"))
+            actor_check = _ActorInventoryCheck(reader, {"write_args": {
+                "operation": "editor." + operation.method, "params": params}})
+            actor_check.capture()
+            dispatch_guard = actor_check.guard()
+    if edit_service is not None:
+        dispatch_guard = reimport.guard()
+    if handoff:
+        bound = inspect.signature(method).bind(**params)
+        bound.apply_defaults()
+        dispatch_guard = review_handoff(project_root, operation.method, bound.arguments)
+    package = None
+    if operation.method in {"export_assets", "execute_bulk_asset_operation"}:
+        from ..assets.package_readback import current_export
+        package = current_export()
+    if package is not None:
+        package.require_match(operation.method, params)
+    elif operation.method in manifest_readback.COLLECTION_PLANS:
+        new_record = manifest_readback.collection_plan(project_root, operation.method, params)
+        dispatch_guard = new_record.guard()
+    elif operation.method in manifest_readback.OPERATIONS:
+        original = manifest_readback.read(project_root, params, operation.method)
+        dispatch_guard = manifest_readback.guard(project_root, params, operation.method, original)
+        manifest_expected = manifest_readback.expected(original, params, operation.method)
+    elif operation.method in collection_state.OPERATIONS:
+        if "asset_ids" in params and not isinstance(params["asset_ids"], (str, bytes)):
+            params["asset_ids"] = list(params["asset_ids"])
+        original = collection_state.read(project_root, params, database=database)
+        dispatch_guard = collection_state.guard(project_root, original["sha256"])
+        collection_expected = collection_state.expected(original, params, operation.method)
+    elif operation.mutates_project and not is_recovery and record_undo:
         checkpoint_token = journal.begin(operation.key, params)
+    created = set()
+    expected_states = {}
+    registrations = {}
+
+    def checkpoint_sources():
+        sources = (creation.created_sources() if creation is not None
+                   else getattr(registrations, "created_sources", {}))
+        return {"created_sources": sources} if sources else {}
+
     try:
-        result = method(**params)
-    except Exception:
-        if checkpoint_token:
-            journal.discard(checkpoint_token)
-        _restore_asset_checkpoint(database, before_record, before_payload, before_edges)
-        raise
-    serialized = _serialize_result(result)
-    result_asset_id = (
-        serialized.get("asset_id") or serialized.get("level_asset_id")
-        if isinstance(serialized, dict) else None
-    )
-    affected_asset_id = str(
-        result_asset_id if result_asset_id not in (None, "") else primary_asset_id
-    )
-    after_record = database.asset(affected_asset_id) if affected_asset_id else None
-    verified = True
-    if operation.mutates_project and affected_asset_id:
-        verified = bool(after_record and after_record.source_path.is_file())
-        if verified and after_record is not None:
+        # Direct editor callers can author a draft body by body. A native
+        # transaction must persist a valid asset before it can be committed.
+        joints = api._skeleton_joints(params["skeleton_id"]) if operation.method == "create_physics_asset" else None
+        with dispatch_guard, database.track_registrations() as registrations:
+            result = method(**params)
+            if joints:
+                api.auto_setup_physics_asset(result.asset_id, joints, include_leaf_joints=True)
+        if reservation is not None and not reservation.owns(registrations):
+            raise NativeRollbackIncomplete("The registered assets differ from the reviewed publication.")
+        if relative_reader:
+            from tech_connector.services.task_graph import same_value
+            if not same_value(relative_reader(**query), expected):
+                if operation.method == "transform_level_actors":
+                    raise ValueError("Saved actor transforms or protected level data differ from the requested edit.")
+                raise ValueError("Saved properties or protected document data differ from the requested edit.")
+        serialized = _serialize_result(result)
+        result_id_field = "asset_id"
+        if isinstance(serialized, dict) and not serialized.get("asset_id") and serialized.get("level_asset_id"):
+            result_id_field = "level_asset_id"
+        result_asset_id = serialized.get(result_id_field) if isinstance(serialized, dict) else None
+        affected_asset_id = str(result_asset_id or primary_asset_id)
+        after_record = database.asset(affected_asset_id) if affected_asset_id else None
+        if operation.mutates_project and not is_recovery:
+            expected_states, created = _confirmed_assets(journal, registrations, before_ids)
+            if (operation.method.startswith("create_") and result_asset_id
+                    and affected_asset_id != primary_asset_id and affected_asset_id not in created):
+                raise NativeRollbackIncomplete(
+                    "Creation returned an asset without matching registration evidence. Inspect before retrying."
+                )
+        if new_record is not None:
+            if not isinstance(serialized, dict):
+                raise ValueError("Missing collection record after publication.")
+            new_record.confirm(serialized)
+            # The operation has saved an empty session. Its ongoing participant
+            # status belongs to the document, not to the transport envelope.
+            if "session_id" in serialized:
+                serialized["session_status"] = serialized.pop("status")
+        if operation.mutates_project and serialized is False:
+            raise ValueError("The editor reported a failed operation.")
+        if isinstance(serialized, dict):
+            from tech_connector.services.execution_contracts import has_receipt_fields, receipt_problem
+            issue = (receipt_problem(serialized, require_signal=False)
+                     if operation.mutates_project or has_receipt_fields(serialized) else "")
+            if issue:
+                raise ValueError(str(serialized.get("error") or issue))
+        # Non-asset commands can change runtime state or external files. They
+        # require evidence too, even though they do not participate in asset undo.
+        verified = operation.context_read_safe or handoff
+        observation = ({"reader": "garden.navigation_queue.v1", "passed": True,
+                        "scope": "queued_request", "live_editor_verified": False} if handoff else {})
+        if operation.mutates_project and not affected_asset_id:
+            # A self-reported success without an independently captured
+            # change is not a verified project edit.
+            verified = (is_recovery or bool(expected_states)) and isinstance(serialized, dict) and serialized.get("verified") is True
+        if operation.mutates_project and affected_asset_id:
+            if not after_record or not after_record.source_path.is_file():
+                raise ValueError("Native change has no persisted asset for verification.")
             validation = AssetOperationsService(project_root, database).validate_asset(after_record.asset_id)
             errors = [item for item in validation.issues if item.severity == "error"]
             if errors:
-                if before_record is not None:
-                    _restore_asset_checkpoint(database, before_record, before_payload, before_edges)
-                else:
-                    try:
-                        AssetOperationsService(project_root, database).delete_asset(after_record.asset_id)
-                    except Exception:
-                        pass
-                if checkpoint_token:
-                    journal.discard(checkpoint_token)
-                raise ValueError(
-                    "Native operation failed post-edit validation: "
-                    + "; ".join(item.message for item in errors)
-                )
-    undo = journal.commit(checkpoint_token) if checkpoint_token else None
+                raise ValueError("Native operation failed post-edit validation: "
+                                 + "; ".join(item.message for item in errors))
+            verified = affected_asset_id in expected_states
+        if operation.mutates_project and not is_recovery:
+            if reimport is not None:
+                outputs = set(getattr(reimport, "created_ids", ()))
+                if created != outputs or set(expected_states) != outputs | {primary_asset_id}:
+                    raise NativeRollbackIncomplete("Reimport did not register exactly the reviewed assets.")
+                if edit_service is effect_media_publication and not reimport.matches_result(serialized):
+                    raise NativeRollbackIncomplete("The media result differs from its approved output.")
+                reimport.confirm(database, affected_asset_id)
+                observation = {"reader": "garden.reimport.v1", "passed": True}
+            elif creation is not None:
+                creation.confirm()
+                if not creation.matches_result(serialized):
+                    raise NativeRollbackIncomplete("The published identities differ from the returned asset references.")
+                observation = {"reader": "garden.creation.v1", "passed": True}
+            elif operation.method in asset_batch_readback.OPERATIONS:
+                observation = {"reader": "garden.creation.v1", "passed": False,
+                               "reason": "No independent comparison for this asset configuration."}
+            elif package is not None:
+                package.confirm()
+                observation = {"reader": "garden.package.v1", "passed": True}
+            elif new_record is not None:
+                observation = {"reader": "garden.document.v1", "passed": True}
+            elif manifest_expected is not None:
+                observed = manifest_readback.read(project_root, params, operation.method)
+                if {k:v for k,v in observed.items() if k != "sha256"} != manifest_expected:
+                    raise ValueError("Saved manifest or its source data differ from the reviewed inputs.")
+                observation = {"reader": "garden.manifest.v1", "passed": True}
+            elif collection_expected is not None:
+                observed = collection_state.read(project_root, params, database=database)
+                if observed != collection_expected:
+                    raise ValueError("Saved collection or protected document data differ from the requested edit.")
+                observation = {"reader": "garden.collection.v1", "passed": True}
+            elif actor_check is not None:
+                if affected_asset_id != primary_asset_id or set(expected_states) != {primary_asset_id}:
+                    raise ValueError("The editor did not modify exactly the reviewed level.")
+                actor_check.require("observed")
+                observation = {"reader": actor_check.reader.version, "passed": True}
+            elif relative_reader:
+                if affected_asset_id != primary_asset_id:
+                    raise ValueError("Editor returned a different asset from the verified target.")
+                observation = {"reader": "editor." + relative_reader.__name__, "passed": True}
+            else:
+                observation = _read_registered_effect(project_root, database, operation.method, params,
+                                                      affected_asset_id, expected_states, result_id_field)
+            if not observation and (len(expected_states) > 1 or checkpoint_sources()):
+                # A valid primary asset cannot prove an entire generated project.
+                # Keep the checkpoint available for the files we actually own.
+                observation = {
+                    "passed": False, "scope": "tracked_assets_and_sources_only",
+                    "reason": "No independent comparison covers the complete output set.",
+                }
+            if observation:
+                verified = observation["passed"]
+        undo = (journal.commit(checkpoint_token, created=created, expected_states=expected_states, **checkpoint_sources())
+                if checkpoint_token and expected_states else None)
+        if checkpoint_token and not expected_states:
+            journal.discard(checkpoint_token)
+    except Exception as exc:
+        if not operation.mutates_project or is_recovery or isinstance(exc, NativeRollbackIncomplete):
+            raise
+        try:
+            if registrations:
+                if reservation is not None and not reservation.owns(registrations):
+                    raise NativeRollbackIncomplete("Conflicting asset registration. Inspect before rollback.")
+                if not checkpoint_token:
+                    raise NativeRollbackIncomplete("Unconfirmed change in a grouped edit.")
+                if not expected_states:
+                    expected_states, created = _confirmed_assets(journal, registrations, before_ids)
+                journal.commit(checkpoint_token, created=created, expected_states=expected_states, **checkpoint_sources())
+                journal.undo(checkpoint_token, rollback=True)
+            elif reimport is not None:
+                # The paired file exchange handles rollback and crash reconciliation.
+                # Never apply an unrelated in-memory payload after a conflict.
+                if database.pending_imports(before_record.source_path):
+                    raise NativeRollbackIncomplete("An interrupted import requires reconciliation.")
+            elif before_record is not None:
+                _restore_asset_checkpoint(database, before_record, before_payload, before_edges, before_identity)
+            elif set(database.asset_ids()) != before_ids:
+                raise NativeRollbackIncomplete("Unattributed inventory change. Inspect before resuming.")
+        except Exception as recovery:
+            raise NativeRollbackIncomplete(f"Native rollback incomplete ({checkpoint_token}): {recovery}") from exc
+        if checkpoint_token:
+            journal.discard(checkpoint_token)
+        raise
     return {
         "schema": "tech_connector.native_editor_operation.v1",
         "operation": operation.key,
@@ -767,14 +1014,101 @@ def execute_native_editor_operation(
         "arguments": params,
         "mutates_project": operation.mutates_project,
         "affected_asset_id": affected_asset_id,
+        "created_asset_ids": sorted(created),
+        **checkpoint_sources(),
+        "expected_states": expected_states,
+        "effect_inspection": observation,
         "before_revision": before_revision,
         "after_revision": after_record.revision if after_record else None,
         "verified": verified,
-        "post_edit_validation": "passed" if operation.mutates_project and affected_asset_id else "not_required",
+        "requires_reconciliation": not verified,
+        "post_edit_validation": ("unverified" if not verified else "passed" if operation.mutates_project else "not_required"),
         "undo_token": str((undo or {}).get("token") or ""),
         "undo_available": bool(undo and undo.get("recoverable")),
+        **({"undo_scope": "tracked_assets_and_sources_only"}
+           if observation.get("scope") == "tracked_assets_and_sources_only" else {}),
         "result": serialized,
     }
+
+
+def _read_registered_effect(root, database, method, params, asset_id, expected_states, result_id_field):
+    """Use the same independent postconditions for direct and planned operations.
+
+    A result ID can locate a captured resource but can never supply its fields.
+    Unsupported argument forms remain unverified and are never inferred from
+    an acknowledgement, a file's existence or an asset validator.
+    """
+    from tech_connector.services.engine_editor_operation_service import editor_operation_registry
+
+    key = "editor." + method
+    writer = editor_operation_registry(only=key).get(key)
+    if not writer or not writer.inspection:
+        return {}
+    from tech_connector.services.action_execution_engine import ActionExecutionEngine, SupervisedActionResult
+    from tech_connector.services.execution_progress import _registry_checks_match
+    from tech_connector.services.prompt.prompt_dispatch_service import _direct_observations
+
+    contract = writer.inspection
+    reader = contract["operation"]
+    observer = editor_operation_registry(only=reader).get(reader)
+    unsupported = {"reader": reader, "passed": False, "reason": "No complete independent check for these inputs."}
+    if not observer or observer.mutates_project or not observer.context_read_safe:
+        return unsupported
+    action = {"type": "execute_dcc", "id": "write", "args": {
+        "host": "tech_connector", "operation": key, "params": _serialize_result(params)}}
+    plan = _direct_observations([action], "")
+    if len(plan) != 2:
+        return unsupported
+    query = plan[1]
+    if (query.get("type") != "query_dcc" or query["args"]["operation"] != reader
+            or not query.get("expected_outcomes") or not _registry_checks_match(query, action)):
+        return unsupported
+    arguments = dict(query["args"]["params"])
+    for argument, field in contract.get("result_params", {}).items():
+        # Resolve only the exact identity that the journal just validated.
+        if field != result_id_field or asset_id not in expected_states:
+            return unsupported
+        arguments[argument] = asset_id
+    with AssetDatabase.read_only_snapshot(database.database_path, cache_root=database.cache_root) as snapshot:
+        api = TCEditorAPI(root, database=snapshot)
+        actual = _serialize_result(getattr(api, reader.removeprefix("editor."))(**arguments))
+    result = SupervisedActionResult(action_id=query["id"], action_type="query_dcc",
+                                    expected_outcomes=query["expected_outcomes"])
+    checks = ActionExecutionEngine._validate_expected_outcomes(query, {"result": actual}, result)
+    if not checks:
+        return unsupported
+    failures = [check.get("name", "unknown") for check in checks if not check.get("passed")]
+    if failures:
+        raise ValueError(f"Saved outcome differs from {key} after {reader}: " + ", ".join(failures))
+    return {"reader": reader, "passed": True, "checks": len(checks)}
+
+
+def _confirmed_assets(journal, registrations, before_ids):
+    """A returned ID alone does not confer ownership of a new or pre-existing asset."""
+    states, created = {}, set()
+    for key, recorded in registrations.items():
+        observed = journal.expected_state(key)
+        if (not observed or any(observed.get(k) != v for k, v in recorded.items() if k != "created")
+                or hasattr(registrations, "matches_files") and not registrations.matches_files(key)):
+            raise NativeRollbackIncomplete(f"Registered asset changed during execution: {key}")
+        if recorded["created"]:
+            if key in before_ids:
+                raise NativeRollbackIncomplete(f"Existing asset was recreated during execution: {key}")
+            created.add(key)
+        elif key not in before_ids:
+            raise NativeRollbackIncomplete(f"Another writer registered {key} during execution.")
+        states[key] = observed
+    return states, created
+
+
+def _source_identity(path):
+    from ..assets.asset_database_service import _file_hash
+
+    stat = path.stat()
+    sidecar = path.with_name(path.name + ".tcmeta")
+    if path.is_symlink() or sidecar.is_symlink():
+        raise NativeRollbackIncomplete("Redirected asset requires manual reconciliation.")
+    return stat.st_dev, stat.st_ino, _file_hash(sidecar) if sidecar.exists() else None
 
 
 def _restore_asset_checkpoint(
@@ -782,18 +1116,42 @@ def _restore_asset_checkpoint(
     record: Any,
     payload: bytes | None,
     edges: Any,
+    before_identity: tuple,
 ) -> None:
-    if record is None or payload is None:
+    """Handle pre-registration failures without clobbering a new saved asset."""
+    if record is None:
         return
-    record.source_path.parent.mkdir(parents=True, exist_ok=True)
-    record.source_path.write_bytes(payload)
-    database.register_asset(
-        record.source_path,
-        record.asset_type,
-        asset_id=record.asset_id,
-        metadata=record.metadata,
-        dependencies=edges,
-    )
+    from tech_connector.services.project_edit.publication import write_reviewed_file
+
+    if payload is None or not record.source_path.is_file():
+        raise NativeRollbackIncomplete("Missing asset source or original snapshot.")
+    with database.recovery_batch() as batch:
+        if batch.asset(record.asset_id) != record or tuple(batch.dependency_edges(record.asset_id)) != tuple(edges):
+            raise NativeRollbackIncomplete("The registered asset changed during execution.")
+        if before_identity != _source_identity(record.source_path):
+            raise NativeRollbackIncomplete("The asset file was replaced or its sidecar changed during execution.")
+        current = record.source_path.read_bytes()
+        if current == payload:
+            return
+        # Preserve readable versions and all binary edits until ownership is known.
+        # An incomplete, unregistered document is saved for manual recovery before
+        # putting the last valid authored version back in its place.
+        try:
+            original = json.loads(payload)
+            broken = json.loads(current)
+        except (ValueError, UnicodeError):
+            raise NativeRollbackIncomplete("Unregistered asset edits require reconciliation.")
+        if (not isinstance(original, dict) or not isinstance(original.get("properties"), dict)
+                or not isinstance(broken, dict) or "properties" in broken):
+            raise NativeRollbackIncomplete("Asset changed during the operation. Inspect before restoring.")
+        import uuid
+
+        recovery = database.database_path.parent / "native_undo" / "unregistered"
+        recovered = recovery / (uuid.uuid4().hex + ".bin")
+        write_reviewed_file(recovered, None, current)
+        write_reviewed_file(record.source_path, current, payload)
+        if record.source_path.read_bytes() != payload:
+            raise NativeRollbackIncomplete(f"Restoration changed again. Captured version at {recovered}.")
 
 
 def _serialize_result(value: Any) -> Any:

@@ -136,9 +136,10 @@ class FightingRollbackSession:
         self.corrections = 0
         self.replayed_frames = 0
         self.temporal_recorder = temporal_recorder
+        self.timeline_id = TemporalDebugRecorder.new_timeline()
         self.correlation_id = str(correlation_id or "fighting_rollback")
         if self.temporal_recorder is not None:
-            self.temporal_recorder.checkpoint(self.state.frame, asdict(self.state))
+            self.temporal_recorder.checkpoint(self.state.frame, asdict(self.state), timeline_id=self.timeline_id)
 
     def advance(self, player_one: FighterInput, player_two: FighterInput) -> FightingFrame:
         previous = self.state
@@ -150,6 +151,7 @@ class FightingRollbackSession:
         self._trim_history()
         if self.temporal_recorder is not None:
             self.temporal_recorder.record(
+                timeline_id=self.timeline_id,
                 frame=next_frame,
                 subsystem="network",
                 event_type="fighting_frame",
@@ -167,7 +169,7 @@ class FightingRollbackSession:
                     "player_two.position": {"before": previous.player_two.position, "after": self.state.player_two.position},
                 },
             )
-            self.temporal_recorder.checkpoint(next_frame, asdict(self.state))
+            self.temporal_recorder.checkpoint(next_frame, asdict(self.state), timeline_id=self.timeline_id)
         return self.state
 
     def correct_input(self, frame: int, player: int, controls: FighterInput) -> dict[str, Any]:
@@ -198,6 +200,7 @@ class FightingRollbackSession:
         self.replayed_frames += replayed
         if self.temporal_recorder is not None:
             self.temporal_recorder.record(
+                timeline_id=self.timeline_id,
                 frame=final_frame,
                 subsystem="network",
                 event_type="rollback_correction",
@@ -212,7 +215,7 @@ class FightingRollbackSession:
                     "state_hash": fighting_frame_hash(self.state),
                 },
             )
-            self.temporal_recorder.checkpoint(final_frame, asdict(self.state))
+            self.temporal_recorder.checkpoint(final_frame, asdict(self.state), timeline_id=self.timeline_id)
         return {"corrected": True, "from_frame": target, "replayed_frames": replayed}
 
     def _trim_history(self) -> None:

@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import time
 import uuid
-from typing import Any
+from typing import Any, Mapping
 
 
 ASSET_METADATA_SCHEMA = "tech_connector.asset_metadata.v1"
@@ -50,7 +50,14 @@ def write_asset_metadata(
 ) -> Path:
     source = Path(source_path).expanduser().resolve()
     path = asset_metadata_path(source)
-    payload = {
+    payload = _identity_fields(source, asset_id, type_id, importer, importer_settings, previous_paths)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_asset_json(path, payload, durable=True)
+    return path
+
+
+def _identity_fields(source, asset_id, type_id, importer="", importer_settings=None, previous_paths=()):
+    return {
         "schema": ASSET_METADATA_SCHEMA,
         "asset_id": str(asset_id),
         "type_id": str(type_id),
@@ -59,7 +66,11 @@ def write_asset_metadata(
         "importer_settings": dict(importer_settings or {}),
         "previous_paths": list(dict.fromkeys(str(value) for value in previous_paths if value)),
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _write_asset_json(path: Path, payload: Mapping[str, Any], *, durable: bool = False) -> None:
+    """Publish one complete JSON snapshot. Each writer owns a separate sibling file."""
+    content = json.dumps(dict(payload), indent=2, sort_keys=True) + "\n"
     fd, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
         suffix=".tmp",
@@ -68,9 +79,10 @@ def write_asset_metadata(
     temporary = Path(temporary_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+            stream.write(content)
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
         for attempt in range(6):
             try:
                 os.replace(temporary, path)
@@ -81,7 +93,6 @@ def write_asset_metadata(
                 time.sleep(0.01 * (2**attempt))
     finally:
         temporary.unlink(missing_ok=True)
-    return path
 
 
 def ensure_asset_metadata(

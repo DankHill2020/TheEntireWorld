@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import json
 import random
 from typing import Any
@@ -29,7 +31,7 @@ from PySide6.QtWidgets import (
 from tech_connector.game_engine.runtime.tc_effect_system_service import QUALITY_PROFILES, effect_preset_names
 from tech_connector.game_engine.runtime.tc_exotic_simulation_service import EXOTIC_SIMULATION_PRESETS
 from tech_connector.game_engine.runtime.tc_fx_workflow_service import FX_SOLVER_PROFILES
-from tech_connector.game_engine.runtime.tc_simulation_ir_service import simulation_backend_statuses
+from tech_connector.game_engine.runtime.tc_simulation_ir_service import plan_simulation_backend, simulation_backend_statuses
 from tech_connector.ui.design_system import component_stylesheet, set_status_state, set_ui_role
 from tech_connector.ui.icons import configure_button
 from tech_connector.ui.ux_polish import (
@@ -496,6 +498,10 @@ class FxPropertiesDialog(QDialog):
 
         self.backend_combo = QComboBox(workflow_panel)
         self.backend_combo.addItem("Automatic", "auto")
+        self.backend_combo.setToolTip(
+            "Automatic starts with the native CPU solver. Choose another solver to prefer it for this effect. "
+            "Play the preview to see which solver ran and why it changed."
+        )
         for status in simulation_backend_statuses():
             device = str(status["execution_device"]).upper()
             state = "ready" if status["available"] else "fallback"
@@ -721,31 +727,19 @@ class FxPropertiesDialog(QDialog):
             self._updating = False
 
     def _update_backend_status(self) -> None:
+        self._last_solver_summary = None
         requested = str(self.backend_combo.currentData() or "auto")
-        statuses = {status["backend_id"]: status for status in simulation_backend_statuses()}
-        if requested == "auto":
-            gpu = statuses.get("gpu_compute", {})
-            if gpu.get("available"):
-                set_status_state(self.backend_status, "ok", "Automatic · GPU compute is installed and eligible.")
-            else:
-                set_status_state(
-                    self.backend_status, "warning",
-                    "Automatic · deterministic CPU preview is active; GPU compute is not installed. "
-                    "The compiled workflow remains portable and the fallback is explicit.",
-                )
-            return
-        status = statuses.get(requested, {})
-        if status.get("available"):
-            set_status_state(
-                self.backend_status, "ok",
-                f"{_display_name(requested)} is ready on {str(status.get('execution_device', 'cpu')).upper()}.",
-            )
-        else:
-            set_status_state(
-                self.backend_status, "warning",
-                f"{_display_name(requested)} is unavailable. Preview will fall back to Reference CPU. "
-                f"{status.get('reason', '')}",
-            )
+        workflow = getattr(self.effect_system, "workflow", {}) or {}
+        domain = (workflow.get("solver") or {}).get("domain")
+        plan = plan_simulation_backend(["effect", domain] if domain else ["effect"], backend=requested)
+        name = _display_name(plan["planned_backend"])
+        device = plan["execution_device"].upper()
+        prefix = "Automatic · " if requested == "auto" else ""
+        reasons = " ".join(item["message"] for item in plan["diagnostics"])
+        set_status_state(
+            self.backend_status, "warning" if reasons else "ok",
+            f"{prefix}{device} preview planned with {name}. {reasons or 'Press Play to see which solver runs.'}",
+        )
 
     def _refresh_backend_options(self) -> None:
         selected = str(self.backend_combo.currentData() or "auto")
@@ -770,7 +764,10 @@ class FxPropertiesDialog(QDialog):
         self._refresh_backend_options()
         gpu_index = self.backend_combo.findData("gpu_compute")
         if gpu_index >= 0:
-            self.backend_combo.setCurrentIndex(gpu_index)
+            if gpu_index == self.backend_combo.currentIndex():
+                self._backend_preference_changed()
+            else:
+                self.backend_combo.setCurrentIndex(gpu_index)
         set_status_state(
             self.backend_status, "ok",
             f"GPU compute ready · {service.device_description} · qualified particle integration stage.",
@@ -1033,6 +1030,30 @@ class FxPropertiesDialog(QDialog):
 
     def set_execution_telemetry(self, telemetry: dict[str, Any]) -> None:
         values = dict(telemetry or {})
+        if "execution_backend" in values:
+            receipt = values.get("backend_receipt") or {}
+            reasons = receipt.get("fallback_reasons") or []
+            actual = _display_name(str(values["execution_backend"]))
+            count = int(values.get("particle_count", 0))
+            summary = (actual, bool(values.get("resident_output")), tuple(reasons), count == 0)
+            now = time.monotonic()
+            if summary == getattr(self, "_last_solver_summary", None) and now - self._last_solver_time < 0.2:
+                return
+            self._last_solver_summary, self._last_solver_time = summary, now
+            message = f"Running on {actual} · {count:,} particles · {float(values.get('elapsed_ms', 0)):.2f} ms"
+            if values.get("execution_device") == "gpu":
+                if receipt.get("dispatch_telemetry", {}).get("workgroups") == 0:
+                    message += " · No GPU work this tick"
+                else:
+                    message += " · Output on GPU" if values.get("resident_output") else " · Output copied to CPU"
+            if reasons:
+                message += " · " + " ".join(map(str, reasons))
+            state = "warning" if reasons else "ok"
+            if self.backend_status.property("statusState") == state:
+                self.backend_status.setText(message)
+            else:
+                set_status_state(self.backend_status, state, message)
+            return
         backend = str(values.get("backend", "reference_cpu"))
         dispatch_ms = float(values.get("dispatch_ms", 0.0))
         particle_count = int(values.get("particle_count", 0))
@@ -1044,7 +1065,7 @@ class FxPropertiesDialog(QDialog):
         stages = [_display_name(str(stage)) for stage in values.get("supported_stages", [])]
         state = "ok" if backend not in {"", "reference_cpu"} else "warning"
         if resident and not synchronized:
-            residency = "GPU-resident · no CPU stall"
+            residency = "GPU-resident · no particle readback"
         else:
             residency = (
                 f"synchronized · {upload / 1024.0:.1f} KiB up · {readback / 1024.0:.1f} KiB back"

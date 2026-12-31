@@ -15,9 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS_ROOT = next(
-    candidate for candidate in (ROOT, *ROOT.parents) if candidate.name.lower() == "tools"
-)
+TOOLS_ROOT = ROOT.parent
 if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
 
@@ -187,11 +185,9 @@ def _choose_installed_synthesis_model(
         return installed_lower[requested.lower()]
 
     if model_tier == "strong":
-        preferred = ("qwen3:4b-instruct", "qwen2.5-coder:7b", "qwen3:4b-instruct", "qwen2.5-coder:7b")
-    elif model_tier == "standard":
-        preferred = ("qwen2.5-coder:7b", "qwen3:4b-instruct", "qwen2.5-coder:7b", "qwen3:4b-instruct")
+        preferred = ("qwen3:4b-instruct", "qwen2.5-coder:7b")
     else:
-        preferred = ("qwen2.5-coder:7b", "qwen3:4b-instruct", "qwen2.5-coder:7b", "qwen3:4b-instruct")
+        preferred = ("qwen2.5-coder:7b", "qwen3:4b-instruct")
     for candidate in preferred:
         if candidate.lower() in installed_lower:
             return installed_lower[candidate.lower()]
@@ -314,12 +310,6 @@ def _requested_code_contract_failures(prompt: str, output_text: str) -> list[str
         if name[:1].islower()
         and name.lower() not in {"a", "an", "the", "this", "that", "real", "requested"}
     }
-    requested_callables = {
-        name
-        for name in requested_callables
-        if name[:1].islower()
-        and name.lower() not in {"a", "an", "the", "this", "that", "real", "requested"}
-    }
     for class_name in sorted(requested_classes):
         if not re.search(rf"(?m)^\s*class\s+{re.escape(class_name)}\b", code):
             failures.append(f"missing_requested_class_{class_name}")
@@ -390,7 +380,10 @@ def _requested_code_contract_failures(prompt: str, output_text: str) -> list[str
         )
         if is_placeholder:
             placeholder_names.append(node.name)
-    for callable_name in sorted(set(placeholder_names) & requested_callables):
+    # A plain prefix may be descriptive. It is safe to classify a placeholder
+    # by that name once its declaration has been confirmed by the AST.
+    mentioned = set(re.findall(r"\b([A-Za-z_]\w*)\s+(?:function|method|callable)\b", prompt))
+    for callable_name in sorted(set(placeholder_names) & (requested_callables | mentioned)):
         failures.append(f"placeholder_requested_callable_{callable_name}")
     if re.search(r"\b(no placeholder|non[- ]?empty|real body|complete(?:ly)? runnable)\b", prompt_lower):
         for callable_name in sorted(set(placeholder_names)):
@@ -987,12 +980,25 @@ def run_prompt(
     )
 
 
-def _percentile(values: list[int], percentile: float) -> int:
-    if not values:
+def _percentile_from_sorted(ordered: list[int], percentile: float) -> int:
+    if not ordered:
         return 0
-    ordered = sorted(values)
     index = min(len(ordered) - 1, max(0, int(math.ceil(len(ordered) * percentile) - 1)))
     return ordered[index]
+
+
+def _percentile(values: list[int], percentile: float) -> int:
+    return _percentile_from_sorted(sorted(values), percentile)
+
+
+def _timing_summary(values: list[int]) -> dict[str, int | float]:
+    ordered = sorted(values)
+    return {
+        "avg": round(sum(values) / len(values), 2) if values else 0,
+        "p50": _percentile_from_sorted(ordered, 0.5),
+        "p95": _percentile_from_sorted(ordered, 0.95),
+        "max": ordered[-1] if ordered else 0,
+    }
 
 
 def summarize_results(results: list[PromptSmokeResult]) -> dict[str, Any]:
@@ -1034,35 +1040,27 @@ def summarize_results(results: list[PromptSmokeResult]) -> dict[str, Any]:
             entry["ollama_ms"].append(result.ollama_ms)
         entry["total_ms"].append(result.total_ms)
 
-    def timing(values: list[int]) -> dict[str, int | float]:
-        return {
-            "avg": round(sum(values) / len(values), 2) if values else 0,
-            "p50": _percentile(values, 0.5),
-            "p95": _percentile(values, 0.95),
-            "max": max(values) if values else 0,
-        }
-
     by_suite_summary: dict[str, dict[str, Any]] = {}
     for suite, entry in by_suite.items():
         by_suite_summary[suite] = {
             "count": entry["count"],
             "passed": entry["passed"],
             "failed": entry["failed"],
-            "deterministic_ms": timing(entry["deterministic_ms"]),
-            "prompt_build_ms": timing(entry["prompt_build_ms"]),
-            "first_token_ms": timing(entry["first_token_ms"]),
-            "ollama_ms": timing(entry["ollama_ms"]),
-            "total_ms": timing(entry["total_ms"]),
+            "deterministic_ms": _timing_summary(entry["deterministic_ms"]),
+            "prompt_build_ms": _timing_summary(entry["prompt_build_ms"]),
+            "first_token_ms": _timing_summary(entry["first_token_ms"]),
+            "ollama_ms": _timing_summary(entry["ollama_ms"]),
+            "total_ms": _timing_summary(entry["total_ms"]),
         }
     return {
         "count": len(results),
         "passed": len(results) - len(failed),
         "failed": len(failed),
-        "deterministic_ms": timing(deterministic),
-        "prompt_build_ms": timing(prompt_build),
-        "first_token_ms": timing(first_token),
-        "ollama_ms": timing(ollama),
-        "total_ms": timing(total),
+        "deterministic_ms": _timing_summary(deterministic),
+        "prompt_build_ms": _timing_summary(prompt_build),
+        "first_token_ms": _timing_summary(first_token),
+        "ollama_ms": _timing_summary(ollama),
+        "total_ms": _timing_summary(total),
         "suites": by_suite_summary,
         "routes": by_route,
         "usability": by_usability,

@@ -14,6 +14,13 @@ class _ProjectEditRequirementPhase:
 
         :return: None.
         """
+        self._resolve_missing_requirements()
+        self._collect_semantic_audit_inputs()
+        self._audit_requirement_coverage()
+        self._prepare_behavior_contract_candidates()
+        self._group_contracts_for_ordered_generation()
+
+    def _resolve_missing_requirements(self) -> None:
         if self.incomplete_requirement_ids:
             self.incomplete_rows = [
                 {
@@ -747,6 +754,8 @@ class _ProjectEditRequirementPhase:
                         "Compiled rejected ambiguous mechanics from declared owners, Qt field contracts, and verified API signatures: "
                         + ", ".join(self.compiled_contracts)
                     )
+
+    def _collect_semantic_audit_inputs(self) -> None:
         for self.chunk in self.implementation_plan.get("chunks") or []:
             if not isinstance(self.chunk, dict):
                 continue
@@ -888,6 +897,8 @@ class _ProjectEditRequirementPhase:
                     ],
                 }
             )
+
+    def _audit_requirement_coverage(self) -> None:
         self.semantic_audit_stage = _deps.ProjectEditPromptStage(
             key="implementation_plan_semantic_audit",
             label="Verifying implementation plan against request",
@@ -1258,6 +1269,8 @@ class _ProjectEditRequirementPhase:
                     )
                 ):
                     self.behavior_requirement_ids.add(self.requirement_id)
+
+    def _prepare_behavior_contract_candidates(self) -> None:
         self.candidate_behavior_contracts = [
             dict(contract)
             for contract in self.semantic_audit.get("behavior_contracts") or []
@@ -1722,6 +1735,8 @@ class _ProjectEditRequirementPhase:
                     self.status_callback(
                         f"Restored omitted behavior contract {self.requirement_id} from its deterministic operation, observable checks, and audited owners."
                     )
+
+    def _group_contracts_for_ordered_generation(self) -> None:
         self.contract_requirement_text = {
             str(requirement.get("id") or ""): str(requirement.get("text") or "")
             for chunk in self.implementation_plan.get("chunks") or []

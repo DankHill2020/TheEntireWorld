@@ -88,7 +88,9 @@ def create_shipping_package_manifest(
         "files": files,
     }
     target = package / manifest_name
-    target.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from .manifest_readback import publish
+
+    publish(target, manifest)
     return {**manifest, "manifest_path": str(target)}
 
 
@@ -345,7 +347,8 @@ def verify_shipping_package(
     }
     for relative in sorted(set(expected) & set(actual_paths)):
         row = expected[relative]; path = actual_paths[relative]
-        if path.stat().st_size != int(row.get("size") or -1) or _sha256(path) != str(row.get("sha256") or ""):
+        if (type(row.get("size")) is not int or path.stat().st_size != row["size"]
+                or _sha256(path) != str(row.get("sha256") or "")):
             modified.append(relative)
         status = _authenticode_status(path)
         if status != "not_applicable":

@@ -5,7 +5,7 @@ import json
 import os
 import re
 from typing import Any, Callable
-from tech_connector.services.project_edit_agent_part_01 import ProjectEditPromptStage
+from tech_connector.services.project_edit.models import ProjectEditPromptStage
 
 
 def _structured_return_baseline(source: str, callable_name: str) -> list[dict[str, Any]]:

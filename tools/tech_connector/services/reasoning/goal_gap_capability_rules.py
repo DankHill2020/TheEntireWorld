@@ -1535,49 +1535,7 @@ def _prompt_wants_generated_asset(decision: dict[str, Any]) -> bool:
     )
 
 
-def _provider_candidates_for_node(node: CapabilityNode, decision: dict[str, Any]) -> list[dict[str, Any]]:
-    if not _is_external_asset_source_node(node):
-        return []
-    prompt_text = " ".join(str(decision.get(key) or "") for key in ("prompt", "original_prompt", "request", "goal", "literal_request")).lower()
-    candidates: list[dict[str, Any]] = []
-    try:
-        from tech_connector.services.capability_acquisition_service import KNOWN_CAPABILITY_SOURCES
-    except Exception:
-        KNOWN_CAPABILITY_SOURCES = {}
-    animation_node = _is_animation_source_node(node)
-    if animation_node:
-        wanted_keys = ("mixamo", "actorcore", "rokoko", "fab_marketplace")
-        preview_plan = "Open the provider link, preview candidate animation clips, inspect motion style, skeleton/FBX options, and license terms."
-        use_plan = "After approval, download/export a compatible animation file, record provenance/license, import into Unreal, retarget if needed, and validate playback."
-    elif any(term in prompt_text for term in ("texture", "material", "hdri")):
-        wanted_keys = ("poly_haven", "quixel", "fab_marketplace")
-        preview_plan = "Open the provider link, preview candidate assets, inspect texture/material quality, resolution, formats, and license terms."
-        use_plan = "After approval, download/export compatible texture/material files, record provenance/license, import into the target host, and validate material assignments."
-    else:
-        wanted_keys = ("poly_haven", "quixel", "fab_marketplace")
-        preview_plan = "Open the provider link, preview candidate assets, inspect mesh/material/texture quality, formats, scale, and license terms."
-        use_plan = "After approval, download/export compatible asset files, record provenance/license, import into the target host, and validate scale/materials."
-    for key in wanted_keys:
-        source = dict(KNOWN_CAPABILITY_SOURCES.get(key) or {})
-        if not source:
-            continue
-        candidates.append(
-            {
-                "provider_key": key,
-                "name": source.get("name") or key,
-                "source_type": source.get("source_type") or "asset_source",
-                "url": source.get("url") or "",
-                "cost": source.get("cost") or "",
-                "license": source.get("license") or "",
-                "automation": source.get("automation") or "",
-                "success_probability": source.get("success_probability") or 0.0,
-                "compatibility": source.get("compatibility") or {},
-                "description": source.get("description") or "",
-                "requires_user_selection": True,
-                "preview_plan": preview_plan,
-                "use_plan": use_plan,
-            }
-        )
+def _add_asset_generation_providers(candidates, node, decision) -> None:
     if _prompt_wants_generated_asset(decision):
         candidates.extend(
             [
@@ -1634,6 +1592,52 @@ def _provider_candidates_for_node(node: CapabilityNode, decision: dict[str, Any]
                     "use_plan": "After approval, generate or select a previewed mesh, export asset files, record provenance/terms, import into the target host, and validate scale/materials.",
                 }
             )
+
+
+def _provider_candidates_for_node(node: CapabilityNode, decision: dict[str, Any]) -> list[dict[str, Any]]:
+    if not _is_external_asset_source_node(node):
+        return []
+    prompt_text = " ".join(str(decision.get(key) or "") for key in ("prompt", "original_prompt", "request", "goal", "literal_request")).lower()
+    candidates: list[dict[str, Any]] = []
+    try:
+        from tech_connector.services.capability_acquisition_service import KNOWN_CAPABILITY_SOURCES
+    except Exception:
+        KNOWN_CAPABILITY_SOURCES = {}
+    animation_node = _is_animation_source_node(node)
+    if animation_node:
+        wanted_keys = ("mixamo", "actorcore", "rokoko", "fab_marketplace")
+        preview_plan = "Open the provider link, preview candidate animation clips, inspect motion style, skeleton/FBX options, and license terms."
+        use_plan = "After approval, download/export a compatible animation file, record provenance/license, import into Unreal, retarget if needed, and validate playback."
+    elif any(term in prompt_text for term in ("texture", "material", "hdri")):
+        wanted_keys = ("poly_haven", "quixel", "fab_marketplace")
+        preview_plan = "Open the provider link, preview candidate assets, inspect texture/material quality, resolution, formats, and license terms."
+        use_plan = "After approval, download/export compatible texture/material files, record provenance/license, import into the target host, and validate material assignments."
+    else:
+        wanted_keys = ("poly_haven", "quixel", "fab_marketplace")
+        preview_plan = "Open the provider link, preview candidate assets, inspect mesh/material/texture quality, formats, scale, and license terms."
+        use_plan = "After approval, download/export compatible asset files, record provenance/license, import into the target host, and validate scale/materials."
+    for key in wanted_keys:
+        source = dict(KNOWN_CAPABILITY_SOURCES.get(key) or {})
+        if not source:
+            continue
+        candidates.append(
+            {
+                "provider_key": key,
+                "name": source.get("name") or key,
+                "source_type": source.get("source_type") or "asset_source",
+                "url": source.get("url") or "",
+                "cost": source.get("cost") or "",
+                "license": source.get("license") or "",
+                "automation": source.get("automation") or "",
+                "success_probability": source.get("success_probability") or 0.0,
+                "compatibility": source.get("compatibility") or {},
+                "description": source.get("description") or "",
+                "requires_user_selection": True,
+                "preview_plan": preview_plan,
+                "use_plan": use_plan,
+            }
+        )
+    _add_asset_generation_providers(candidates, node, decision)
     candidates.append(
         {
             "provider_key": "github_tool_search",
@@ -1769,6 +1773,61 @@ def _action_type_by_key(key: str) -> OperationActionType:
     return ACTION_TYPES[0]
 
 
+_DOMAIN_ACTIONS = {
+    "abp_target_scan": ["blueprint.scan"],
+    "crawl_variable_contract": ["blueprint.add_event"],
+    "crawl_state_creation": ["anim_graph.add_state"],
+    "crawl_transition_rules": ["anim_graph.add_transition_rule"],
+    "crawl_output_pose_wiring": ["anim_graph.wire_state_machine_to_output_pose"],
+    "abp_compile_save_validation": ["blueprint.compile_and_save", "unreal.create_validation_map"],
+    "niagara_target_scan": ["blueprint.scan"],
+    "niagara_emitter_authoring": ["niagara.create_emitter"],
+    "fx_socket_attachment": ["blueprint.attach_to_socket"],
+    "fx_blueprint_events": ["blueprint.add_event"],
+    "fx_compile_save_validation": ["blueprint.compile_and_save", "unreal.create_validation_map"],
+    "blender_animation_source_scan": ["blender.scan_animation"],
+    "blender_animation_cleanup": ["blender.clean_animation"],
+    "blender_fbx_export": ["blender.export_fbx"],
+    "blender_mesh_source_scan": ["blender.scan_scene_selection"],
+    "blender_mesh_cleanup": ["blender.clean_meshes"],
+    "blender_prop_fbx_export": ["blender.export_fbx"],
+    "unreal_static_mesh_import": ["unreal.import_static_mesh_fbx"],
+    "unreal_material_collision_setup": ["unreal.configure_static_mesh"],
+    "unreal_animation_import": ["import_unreal_asset"],
+    "unreal_retarget_to_manny": ["unreal.retarget_animation"],
+    "crawl_blendspace_update": ["unreal.create_blendspace"],
+    "abp_crawl_integration": ["blueprint.scan", "anim_graph.add_state", "anim_graph.add_transition_rule", "anim_graph.wire_state_machine_to_output_pose", "blueprint.compile_and_save", "unreal.create_validation_map"],
+    "maya_facial_rig_scan": ["maya.scan_facial_rig"],
+    "maya_facial_adjustment": ["maya.adjust_facial_control_rig"],
+    "metahuman_dna_propagation": ["metahuman.propagate_dna"],
+    "unreal_facial_animation_import": ["import_unreal_asset"],
+    "facial_animbp_slot_wiring": ["blueprint.scan", "unreal.hook_facial_animbp_slot", "blueprint.compile_and_save"],
+    "sequencer_playback_validation": ["sequencer.validate_playback"],
+    "code_target_scan": ["code.search_project"],
+    "code_symbol_inspection": ["code.inspect_symbols"],
+    "code_change_design": ["code.plan_patch"],
+    "code_expected_artifact": ["code.plan_expected_code"],
+    "code_expected_artifact_validation": ["code.validate_expected_code"],
+    "code_temp_workspace_validation": ["code.validate_patch_in_temp_workspace"],
+    "qt_ui_pattern_scan": ["code.search_project"],
+    "operation_catalog_scan": ["code.inspect_symbols"],
+    "qt_operation_ui_design": ["code.plan_patch"],
+    "qt_expected_code_artifact": ["code.plan_expected_code"],
+    "qt_expected_code_validation": ["code.validate_expected_code"],
+    "qt_temp_workspace_validation": ["code.validate_patch_in_temp_workspace"],
+    "qt_operation_ui_patch": ["code.apply_patch"],
+    "qt_operation_ui_tests": ["code.update_tests"],
+    "qt_operation_ui_validation": ["code.run_tests"],
+    "discover_blender_tool_patterns": ["code.search_project"],
+    "design_blender_cleanup_operator": ["code.plan_patch"],
+    "generate_blender_cleanup_tool_code": ["code.plan_expected_code"],
+    "validate_blender_cleanup_tool": ["code.validate_expected_code", "code.validate_patch_in_temp_workspace", "code.update_tests", "code.run_tests"],
+    "code_patch_application": ["code.apply_patch"],
+    "code_test_update": ["code.update_tests"],
+    "code_validation_report": ["code.run_tests"],
+}
+
+
 def _action_keys_for_sequence_item(item: dict[str, Any], decision: dict[str, Any]) -> list[str]:
     strategy = str(item.get("strategy") or "")
     label = str(item.get("label") or "").lower()
@@ -1799,62 +1858,9 @@ def _action_keys_for_sequence_item(item: dict[str, Any], decision: dict[str, Any
     else:
         keys.append("execute_internal_function")
 
-    domain_action_map = {
-        "abp_target_scan": ["blueprint.scan"],
-        "crawl_variable_contract": ["blueprint.add_event"],
-        "crawl_state_creation": ["anim_graph.add_state"],
-        "crawl_transition_rules": ["anim_graph.add_transition_rule"],
-        "crawl_output_pose_wiring": ["anim_graph.wire_state_machine_to_output_pose"],
-        "abp_compile_save_validation": ["blueprint.compile_and_save", "unreal.create_validation_map"],
-        "niagara_target_scan": ["blueprint.scan"],
-        "niagara_emitter_authoring": ["niagara.create_emitter"],
-        "fx_socket_attachment": ["blueprint.attach_to_socket"],
-        "fx_blueprint_events": ["blueprint.add_event"],
-        "fx_compile_save_validation": ["blueprint.compile_and_save", "unreal.create_validation_map"],
-        "blender_animation_source_scan": ["blender.scan_animation"],
-        "blender_animation_cleanup": ["blender.clean_animation"],
-        "blender_fbx_export": ["blender.export_fbx"],
-        "blender_mesh_source_scan": ["blender.scan_scene_selection"],
-        "blender_mesh_cleanup": ["blender.clean_meshes"],
-        "blender_prop_fbx_export": ["blender.export_fbx"],
-        "unreal_static_mesh_import": ["unreal.import_static_mesh_fbx"],
-        "unreal_material_collision_setup": ["unreal.configure_static_mesh"],
-        "unreal_animation_import": ["import_unreal_asset"],
-        "unreal_retarget_to_manny": ["unreal.retarget_animation"],
-        "crawl_blendspace_update": ["unreal.create_blendspace"],
-        "abp_crawl_integration": ["blueprint.scan", "anim_graph.add_state", "anim_graph.add_transition_rule", "anim_graph.wire_state_machine_to_output_pose", "blueprint.compile_and_save", "unreal.create_validation_map"],
-        "maya_facial_rig_scan": ["maya.scan_facial_rig"],
-        "maya_facial_adjustment": ["maya.adjust_facial_control_rig"],
-        "metahuman_dna_propagation": ["metahuman.propagate_dna"],
-        "unreal_facial_animation_import": ["import_unreal_asset"],
-        "facial_animbp_slot_wiring": ["blueprint.scan", "unreal.hook_facial_animbp_slot", "blueprint.compile_and_save"],
-        "sequencer_playback_validation": ["sequencer.validate_playback"],
-        "code_target_scan": ["code.search_project"],
-        "code_symbol_inspection": ["code.inspect_symbols"],
-        "code_change_design": ["code.plan_patch"],
-        "code_expected_artifact": ["code.plan_expected_code"],
-        "code_expected_artifact_validation": ["code.validate_expected_code"],
-        "code_temp_workspace_validation": ["code.validate_patch_in_temp_workspace"],
-        "qt_ui_pattern_scan": ["code.search_project"],
-        "operation_catalog_scan": ["code.inspect_symbols"],
-        "qt_operation_ui_design": ["code.plan_patch"],
-        "qt_expected_code_artifact": ["code.plan_expected_code"],
-        "qt_expected_code_validation": ["code.validate_expected_code"],
-        "qt_temp_workspace_validation": ["code.validate_patch_in_temp_workspace"],
-        "qt_operation_ui_patch": ["code.apply_patch"],
-        "qt_operation_ui_tests": ["code.update_tests"],
-        "qt_operation_ui_validation": ["code.run_tests"],
-        "discover_blender_tool_patterns": ["code.search_project"],
-        "design_blender_cleanup_operator": ["code.plan_patch"],
-        "generate_blender_cleanup_tool_code": ["code.plan_expected_code"],
-        "validate_blender_cleanup_tool": ["code.validate_expected_code", "code.validate_patch_in_temp_workspace", "code.update_tests", "code.run_tests"],
-        "code_patch_application": ["code.apply_patch"],
-        "code_test_update": ["code.update_tests"],
-        "code_validation_report": ["code.run_tests"],
-    }
-    is_domain_mapped = capability in domain_action_map
+    is_domain_mapped = capability in _DOMAIN_ACTIONS
     if is_domain_mapped:
-        keys = list(domain_action_map[capability])
+        keys = list(_DOMAIN_ACTIONS[capability])
 
     host_text = f"{label} {capability} {decision.get('host') or ''}".lower()
     direct_dcc_route = str(decision.get("route") or "") in {

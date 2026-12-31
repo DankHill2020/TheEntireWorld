@@ -93,7 +93,6 @@ _UNIT_TO_CM = {
     "metric": 100.0,
     "none": 100.0,
     "imperial": 30.48,
-    "centimeters": 1.0,
 }
 
 
@@ -101,8 +100,6 @@ def provider_default_unit(provider_id: str) -> str:
     provider = str(provider_id or "").lower()
     if provider in {"blender", "houdini", "unity"}:
         return "meters"
-    if provider == "unreal":
-        return "centimeters"
     return "centimeters"
 
 

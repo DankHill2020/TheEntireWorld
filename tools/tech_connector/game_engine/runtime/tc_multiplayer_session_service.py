@@ -54,10 +54,11 @@ class MultiplayerSession:
         self.players: dict[str, SessionPlayer] = {}
         self.entity_owners: dict[str, str] = {}
         self.temporal_recorder = temporal_recorder
+        self.timeline_id = TemporalDebugRecorder.new_timeline()
         self.correlation_id = str(correlation_id or session)
         self._debug_frame = 0
         if self.temporal_recorder is not None:
-            self.temporal_recorder.checkpoint(0, self.snapshot())
+            self.temporal_recorder.checkpoint(0, self.snapshot(), timeline_id=self.timeline_id)
 
     def join(
         self,
@@ -262,6 +263,7 @@ class MultiplayerSession:
             return
         self._debug_frame += 1
         self.temporal_recorder.record(
+            timeline_id=self.timeline_id,
             frame=self._debug_frame,
             subsystem="network",
             event_type=event_type,
@@ -271,7 +273,7 @@ class MultiplayerSession:
             payload=payload,
             changes=changes,
         )
-        self.temporal_recorder.checkpoint(self._debug_frame, self.snapshot())
+        self.temporal_recorder.checkpoint(self._debug_frame, self.snapshot(), timeline_id=self.timeline_id)
 
     def _verify_reconnect_ticket(self, player_id: str, ticket: str) -> None:
         try:

@@ -123,7 +123,11 @@ class CognitivePromptRouter:
             r"\b(where should|where would|which file|what file|where do i|where can i|where to|where do)\b",
             lower
         ))
-        wants_mutation = bool(re.search(
+        leading_host_change = False
+        if host or hosts:
+            from tech_connector.game_engine.integration.dcc_operation_service import dcc_request_requires_change
+            leading_host_change = dcc_request_requires_change(prompt)
+        wants_mutation = bool(leading_host_change or re.search(
             r"\b(create|cretae|creete|make|mak|add|edit|editt|modify|modfy|update|fix|repair|repir|reapir|repiar|patch|delete|move|connect|conect|set|export|exprot|import|improt|refactor|clean up|cleanup|implement|put|write|test|rename|renmae|chagne|change)\b",
             lower
         )) and not is_read_only and not is_placement_query and not is_explanation
@@ -162,6 +166,15 @@ class CognitivePromptRouter:
             for potential_host, pattern in host_patterns.items():
                 if re.search(pattern, lower):
                     resolved_hosts.append(potential_host)
+
+        if resolved_hosts and not (referenced_files or referenced_symbols or is_placement_query):
+            # UMG, Geometry Nodes and host panels are native development
+            # subjects too. UI/logic/builder nouns alone do not establish a
+            # request to edit the assistant application's repository.
+            is_codebase_task = bool(re.search(
+                r'\b(?:pyqt|pyside|codebase|repository|source\s+(?:code|files?)|'
+                r'python\s+(?:code|scripts?|files?)|implementation\s+files?|tech\s+connector\s+(?:ui|code))\b|\bc\+\+(?=\W|$)', lower
+            ))
 
         # 4. Agentic Routing Decision
         # Decides the primary route based on semantic intent and workspace complexity.
@@ -492,13 +505,51 @@ def _upgrade_route_decision_impl(prompt: str, baseline: PromptRouteDecision, **k
 
     # If the cognitive router has higher confidence or detects a more specific route,
     # we can augment the baseline decision.
-    if analysis.confidence > baseline.confidence:
+    # A confidence score cannot erase a concrete mutation's review boundary.
+    # Reporting one postcondition does not turn a requested import/repair into
+    # a read-only query. The explicit no-action contract remains authoritative.
+    unsafe_read_only_downgrade = (
+        baseline.requires_confirmation
+        and baseline.mutation_scope not in {'', 'read_only'}
+        and analysis.route in {'chat', 'dcc_query', 'project_search', 'connection_status'}
+        and not has_explicit_no_project_edit_guard(prompt)
+    )
+    if analysis.confidence > baseline.confidence and not unsafe_read_only_downgrade:
+        changed_route = baseline.route != analysis.route
+        previous_provider = baseline.provider
         baseline.route = analysis.route
         baseline.confidence = analysis.confidence
         baseline.intent_category = analysis.intent_category
         baseline.reasons.extend(analysis.reasons)
         baseline.requires_plan = analysis.requires_plan
         baseline.requires_confirmation = analysis.requires_confirmation
+        if changed_route:
+            # Dispatch metadata is one contract. Changing only route left, for
+            # example, an action_graph pointing at TargetDiscoveryEditProvider.
+            from tech_connector.services.prompt.prompt_route_rules import _finalize_decision
+            baseline.provider = {
+                'chat': 'llm', 'connection_status': 'connection_status',
+                'dcc_query': 'dcc', 'dcc_execute': 'dcc',
+                'action_graph': 'action_graph', 'pipeline_graph': 'action_graph',
+                'target_discovery': 'target_discovery', 'project_search': 'project_search',
+            }.get(analysis.route, baseline.provider)
+            for field_name in ('execution_route', 'handler_id', 'operation_mode', 'target_type',
+                               'execution_environment', 'model_capability', 'analysis_depth'):
+                setattr(baseline, field_name, '')
+            baseline.context_resolvers = []
+            baseline.deterministic_steps = []
+            baseline.can_execute_directly = False
+            baseline.requires_fresh_index = False
+            if (previous_provider in {'target_discovery', 'project_search', 'project_health'}
+                    and baseline.provider in {'dcc', 'action_graph'} and baseline.host):
+                baseline.required_context = [
+                    'active_host_context', 'typed_operation_catalog', 'official_api_index',
+                    'readback_and_undo_contract',
+                ]
+                baseline.requires_project_search = False
+            if baseline.provider == 'action_graph' and baseline.host and baseline.mutation_scope == 'file_modification':
+                baseline.mutation_scope = 'dcc_scene_mutation'
+            baseline = _finalize_decision(baseline, lower)
 
     # Attach cognitive reasoning metadata
     baseline.reasoning_pipeline["cognitive_understanding"] = {

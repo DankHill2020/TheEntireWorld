@@ -20,6 +20,11 @@ from tech_connector.game_engine.authoring.rig_topology_contract import normalize
 FEDERATED_SCENE_SCHEMA = "tech_connector.federated_scene.v1"
 DCC_SESSION_STATE_SCHEMA = "tech_connector.dcc_session_state.v1"
 RIG_GRAPH_SCHEMA = "tech_connector.editable_rig_graph.v1"
+_RIG_COLLECTIONS = ("nodes", "connections", "joints", "skins", "constraints", "deformers", "animation")
+_SCENE_FIELDS = frozenset({
+    "schema", "scene_id", "name", "sources", "rig_graph", "cross_dcc_constraints",
+    "viewport", "timeline", "restoration", "metadata",
+})
 SUPPORTED_CONSTRAINTS = {
     "parent", "point", "orient", "rotate", "scale", "aim", "ik", "ik_chain", "spine_stretch", "pole_vector",
     "geometry", "normal", "tangent", "motion_path", "ribbon", "opaque",
@@ -114,15 +119,20 @@ def normalize_federated_scene_source(source: dict[str, Any]) -> dict[str, Any]:
     result = copy.deepcopy(source)
     provider = str(result.get("provider") or "").strip().lower().split(":", 1)[0]
     if isinstance(result.get("session_state"), dict):
-        result["session_state"] = normalize_dcc_session_state(result["session_state"], provider=provider)
+        state = result["session_state"]
+        normalized = normalize_dcc_session_state(state, provider=provider)
+        for section in ("camera", "timeline"):
+            if isinstance(state.get(section), dict):
+                normalized[section] = {**state[section], **normalized[section]}
+        state.update(normalized)
     if isinstance(result.get("lookdev_state"), dict):
         from tech_connector.game_engine.rendering.material_contract import normalize_portable_lookdev_state
 
-        result["lookdev_state"] = normalize_portable_lookdev_state(
+        result["lookdev_state"].update(normalize_portable_lookdev_state(
             result["lookdev_state"],
             source_provider=provider,
             source_path=str(result.get("source_path") or ""),
-        ).to_dict()
+        ).to_dict())
     return result
 
 
@@ -200,6 +210,59 @@ def _parent_forest_errors(
     return errors
 
 
+def _record_id(row: dict[str, Any], field_name: str, collection: str) -> str:
+    value = row.get(field_name) if isinstance(row, dict) else None
+    if type(value) not in (str, int) or not str(value).strip():
+        raise ValueError(f"Missing or invalid {field_name} in {collection}.")
+    return str(value)
+
+
+def _validate_scene_links(sources: Iterable[dict[str, Any]], metadata: dict[str, Any]) -> None:
+    """Validate explicit local identities. Legacy entities can lack an authored ID."""
+    if not isinstance(metadata, dict):
+        raise ValueError("Scene metadata must be a record.")
+    source_ids = set()
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ValueError("Scene sources must be records.")
+        if source.get("source_id") is not None:
+            key = _record_id(source, "source_id", "sources")
+            if key in source_ids:
+                raise ValueError(f"Duplicate scene source_id: {key}")
+            source_ids.add(key)
+        schemas = {"session_state": DCC_SESSION_STATE_SCHEMA}
+        if isinstance(source.get("lookdev_state"), dict):
+            from tech_connector.game_engine.rendering.material_contract import PORTABLE_LOOKDEV_SCHEMA
+            schemas["lookdev_state"] = PORTABLE_LOOKDEV_SCHEMA
+        for field_name, schema in schemas.items():
+            value = source.get(field_name)
+            if isinstance(value, dict):
+                version = str(value.get("schema") or "")
+                if version.startswith(schema.rsplit(".", 1)[0] + ".") and version != schema:
+                    raise ValueError(f"Unsupported {field_name} schema: {version}")
+    world = metadata.get("runtime_world")
+    if world is None:
+        return
+    if not isinstance(world, dict):
+        raise ValueError("The runtime world must be a record.")
+    actors = {}
+    for actor in world.get("entities") or ():
+        if not isinstance(actor, dict):
+            raise ValueError("Scene entities must be records.")
+        if "entity_id" not in actor and not actor.get("parent_entity_id"):
+            continue
+        key = _record_id(actor, "entity_id", "entities")
+        if key in actors:
+            raise ValueError(f"Duplicate entity_id: {key}")
+        actors[key] = actor
+    errors = _parent_forest_errors(
+        actors, parent_key="parent_entity_id", missing_label="missing actor parent",
+        cycle_label="cyclic actor hierarchy",
+    )
+    if errors:
+        raise ValueError("Invalid actor links: " + "; ".join(errors[:8]))
+
+
 @dataclass
 class EditableRigGraph:
     """Authoritative editable DAG, dependency graph, deformation, and animation data."""
@@ -212,6 +275,7 @@ class EditableRigGraph:
     deformers: dict[str, dict[str, Any]] = field(default_factory=dict)
     animation: dict[str, dict[str, Any]] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    _extension_fields: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
     _evaluation_schedule: Any = field(default=None, init=False, repr=False, compare=False)
     _dirty_node_ids: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
     _evaluation_output_dirty_node_ids: set[str] = field(
@@ -744,6 +808,37 @@ class EditableRigGraph:
         }
         return native_id
 
+    def _require_ik_joints(self, joint_ids: list[str]) -> None:
+        missing_joints = [joint_id for joint_id in joint_ids if joint_id not in self.joints]
+        if missing_joints:
+            raise KeyError("Unknown IK joints: " + ", ".join(missing_joints))
+
+    def _require_ik_controls(self, target_node_id: str, pole_node_id: str) -> None:
+        for node_id in [str(target_node_id), str(pole_node_id or "")]:
+            if node_id and node_id not in self.nodes:
+                raise KeyError(f"Unknown IK control node: {node_id}")
+
+    def _register_ik_constraint(
+        self,
+        native_id: str,
+        kind: str,
+        target_node_id: str,
+        pole_node_id: str,
+        end_joint_id: str,
+        solver_settings: dict[str, Any],
+    ) -> str:
+        self.constraints[native_id] = {
+            "id": native_id,
+            "type": kind,
+            "source_ids": [str(target_node_id)] + ([str(pole_node_id)] if pole_node_id else []),
+            "target_id": str(end_joint_id),
+            "settings": solver_settings,
+            "enabled": True,
+            "ownership": "native",
+            "edit_policy": "full",
+        }
+        return native_id
+
     def add_ik_solver(
         self,
         start_joint_id: str,
@@ -757,16 +852,12 @@ class EditableRigGraph:
     ) -> str:
         """Author a native two-bone rotate-plane IK solver in the neutral rig graph."""
         joint_ids = [str(start_joint_id), str(mid_joint_id), str(end_joint_id)]
-        missing_joints = [joint_id for joint_id in joint_ids if joint_id not in self.joints]
-        if missing_joints:
-            raise KeyError("Unknown IK joints: " + ", ".join(missing_joints))
+        self._require_ik_joints(joint_ids)
         if str(self.joints[mid_joint_id].get("parent_id") or "") != str(start_joint_id):
             raise ValueError("The IK mid joint must be parented directly beneath the start joint.")
         if str(self.joints[end_joint_id].get("parent_id") or "") != str(mid_joint_id):
             raise ValueError("The IK end joint must be parented directly beneath the mid joint.")
-        for node_id in [str(target_node_id), str(pole_node_id or "")]:
-            if node_id and node_id not in self.nodes:
-                raise KeyError(f"Unknown IK control node: {node_id}")
+        self._require_ik_controls(target_node_id, pole_node_id)
         native_id = str(solver_id or uuid.uuid4())
         solver_settings = {
             "start_joint_id": str(start_joint_id),
@@ -783,17 +874,9 @@ class EditableRigGraph:
             attributes=solver_settings,
             source_type="ikRotatePlane",
         )
-        self.constraints[native_id] = {
-            "id": native_id,
-            "type": "ik",
-            "source_ids": [str(target_node_id)] + ([str(pole_node_id)] if pole_node_id else []),
-            "target_id": str(end_joint_id),
-            "settings": solver_settings,
-            "enabled": True,
-            "ownership": "native",
-            "edit_policy": "full",
-        }
-        return native_id
+        return self._register_ik_constraint(
+            native_id, "ik", target_node_id, pole_node_id, end_joint_id, solver_settings,
+        )
 
     def add_ik_chain_solver(
         self,
@@ -808,15 +891,11 @@ class EditableRigGraph:
         chain = [str(value) for value in joint_ids]
         if len(chain) < 3:
             raise ValueError("A rotate-plane IK chain requires at least three joints.")
-        missing_joints = [joint_id for joint_id in chain if joint_id not in self.joints]
-        if missing_joints:
-            raise KeyError("Unknown IK joints: " + ", ".join(missing_joints))
+        self._require_ik_joints(chain)
         for parent_id, child_id in zip(chain[:-1], chain[1:]):
             if str(self.joints[child_id].get("parent_id") or "") != parent_id:
                 raise ValueError("Every IK-chain joint must be parented directly beneath its predecessor.")
-        for node_id in [str(target_node_id), str(pole_node_id or "")]:
-            if node_id and node_id not in self.nodes:
-                raise KeyError(f"Unknown IK control node: {node_id}")
+        self._require_ik_controls(target_node_id, pole_node_id)
         native_id = str(solver_id or uuid.uuid4())
         solver_settings = {
             "joint_ids": chain,
@@ -831,17 +910,9 @@ class EditableRigGraph:
             attributes=solver_settings,
             source_type="ikRotatePlaneChain",
         )
-        self.constraints[native_id] = {
-            "id": native_id,
-            "type": "ik_chain",
-            "source_ids": [str(target_node_id)] + ([str(pole_node_id)] if pole_node_id else []),
-            "target_id": chain[-1],
-            "settings": solver_settings,
-            "enabled": True,
-            "ownership": "native",
-            "edit_policy": "full",
-        }
-        return native_id
+        return self._register_ik_constraint(
+            native_id, "ik_chain", target_node_id, pole_node_id, chain[-1], solver_settings,
+        )
 
     def add_motion_path(
         self,
@@ -1120,36 +1191,29 @@ class EditableRigGraph:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **self._extension_fields,
             "schema": RIG_GRAPH_SCHEMA,
-            "nodes": list(self.nodes.values()),
-            "connections": list(self.connections.values()),
-            "joints": list(self.joints.values()),
-            "skins": list(self.skins.values()),
-            "constraints": list(self.constraints.values()),
-            "deformers": list(self.deformers.values()),
-            "animation": list(self.animation.values()),
+            **{name: list(getattr(self, name).values()) for name in _RIG_COLLECTIONS},
             "metadata": self.metadata,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "EditableRigGraph":
-        source = data if isinstance(data, dict) else {}
+        source = {} if data is None else data
+        if not isinstance(source, dict) or source.get("schema", RIG_GRAPH_SCHEMA) != RIG_GRAPH_SCHEMA:
+            raise ValueError("Unsupported editable rig graph schema.")
         graph = cls()
-        graph.nodes = {str(item.get("id")): dict(item) for item in source.get("nodes") or [] if item.get("id")}
-        graph.connections = {
-            str(item.get("id")): dict(item) for item in source.get("connections") or [] if item.get("id")
+        graph._extension_fields = {
+            key: copy.deepcopy(value) for key, value in source.items()
+            if key not in _RIG_COLLECTIONS and key not in {"schema", "metadata"}
         }
-        graph.joints = {str(item.get("id")): dict(item) for item in source.get("joints") or [] if item.get("id")}
-        graph.skins = {str(item.get("id")): dict(item) for item in source.get("skins") or [] if item.get("id")}
-        graph.constraints = {
-            str(item.get("id")): dict(item) for item in source.get("constraints") or [] if item.get("id")
-        }
-        graph.deformers = {
-            str(item.get("id")): dict(item) for item in source.get("deformers") or [] if item.get("id")
-        }
-        graph.animation = {
-            str(item.get("id")): dict(item) for item in source.get("animation") or [] if item.get("id")
-        }
+        for name in _RIG_COLLECTIONS:
+            records = getattr(graph, name)
+            for item in source.get(name) or ():
+                key = _record_id(item, "id", name)
+                if key in records:
+                    raise ValueError(f"Duplicate {name} id: {key}")
+                records[key] = dict(item)
         graph.metadata = copy.deepcopy(source.get("metadata") or {})
         graph._rebuild_sibling_order_cache()
         errors = graph.validate()
@@ -1199,9 +1263,11 @@ class FederatedSceneDocument:
     timeline: dict[str, Any] = field(default_factory=dict)
     restoration: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    _extension_fields: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **self._extension_fields,
             "schema": FEDERATED_SCENE_SCHEMA,
             "scene_id": self.scene_id,
             "name": self.name,
@@ -1216,12 +1282,19 @@ class FederatedSceneDocument:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "FederatedSceneDocument":
-        if str(data.get("schema") or "") != FEDERATED_SCENE_SCHEMA:
+        if not isinstance(data, dict) or data.get("schema") != FEDERATED_SCENE_SCHEMA:
             raise ValueError("Unsupported Tech Connector scene schema.")
-        return cls(
+        _validate_scene_links(data.get("sources") or (), data.get("metadata") or {})
+        if "scene_id" in data:
+            scene_id = _record_id(data, "scene_id", "scene")
+        else:
+            # Reopening one legacy manifest must not produce a fresh identity on every read.
+            canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
+            scene_id = str(uuid.uuid5(uuid.NAMESPACE_OID, canonical))
+        document = cls(
             name=str(data.get("name") or "Untitled Federated Scene"),
-            scene_id=str(data.get("scene_id") or uuid.uuid4()),
-            sources=[normalize_federated_scene_source(item) for item in data.get("sources") or [] if isinstance(item, dict)],
+            scene_id=scene_id,
+            sources=[normalize_federated_scene_source(item) for item in data.get("sources") or []],
             rig_graph=EditableRigGraph.from_dict(data.get("rig_graph")),
             cross_dcc_constraints=[
                 dict(item) for item in data.get("cross_dcc_constraints") or [] if isinstance(item, dict)
@@ -1231,6 +1304,10 @@ class FederatedSceneDocument:
             restoration=dict(data.get("restoration") or {}),
             metadata=dict(data.get("metadata") or {}),
         )
+        document._extension_fields = {
+            key: copy.deepcopy(value) for key, value in data.items() if key not in _SCENE_FIELDS
+        }
+        return document
 
 
 def stable_scene_source_id(provider: str, source_path: str = "", session_key: str = "") -> str:
@@ -1256,6 +1333,26 @@ def save_federated_scene(
     blobs: dict[str, bytes | bytearray | memoryview] | None = None,
 ) -> Path:
     """Atomically save a versioned `.tcscene` archive."""
+    _record_id({"scene_id": document.scene_id}, "scene_id", "scene")
+    _validate_scene_links(document.sources, document.metadata)
+    for collection in _RIG_COLLECTIONS:
+        for key, item in getattr(document.rig_graph, collection).items():
+            if key != _record_id(item, "id", collection):
+                raise ValueError(f"{collection} key does not match its record id: {key}")
+    errors = document.rig_graph.validate()
+    if errors:
+        raise ValueError("Invalid editable rig graph: " + "; ".join(errors[:8]))
+    entries = {}
+    for name, payload in (blobs or {}).items():
+        entry = _safe_blob_name(name)
+        if entry in entries:
+            raise ValueError(f"Duplicate scene blob: {entry}")
+        entries[entry] = payload
+    for source in document.sources:
+        snapshot = source.get("snapshot_blob")
+        if source.get("reload_policy") in ("embedded", "cached_only") and snapshot:
+            if not isinstance(snapshot, str) or snapshot not in entries:
+                raise ValueError(f"Missing embedded scene snapshot: {snapshot}")
     destination = Path(path).expanduser().resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Avoid tempfile's unbounded random-name retry loop here.  Sandboxed or
@@ -1266,19 +1363,19 @@ def save_federated_scene(
     temporary_name = destination.with_name(
         f".{destination.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     )
+    created = False
     try:
         with zipfile.ZipFile(temporary_name, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+            created = True
             archive.writestr("manifest.json", json.dumps(document.to_dict(), indent=2, sort_keys=True))
-            for name, payload in (blobs or {}).items():
-                entry = _safe_blob_name(name)
+            for entry, payload in entries.items():
                 compress_type = zipfile.ZIP_DEFLATED if entry.lower().endswith((".json", ".txt", ".xml")) else zipfile.ZIP_STORED
                 archive.writestr("blobs/" + entry, bytes(payload), compress_type=compress_type)
         os.replace(temporary_name, destination)
+        created = False
     finally:
-        try:
-            os.unlink(temporary_name)
-        except FileNotFoundError:
-            pass
+        if created:
+            temporary_name.unlink(missing_ok=True)
     return destination
 
 
@@ -1287,26 +1384,38 @@ def load_federated_scene(
     *,
     max_manifest_bytes: int = 32 * 1024 * 1024,
     max_blob_bytes: int = 8 * 1024 * 1024 * 1024,
+    expected_sha256: str | None = None,
 ) -> tuple[FederatedSceneDocument, dict[str, bytes]]:
     """Load and validate a `.tcscene` archive with bounded allocations."""
     source = Path(path).expanduser().resolve()
-    with zipfile.ZipFile(source, "r") as archive:
+    with source.open("rb") as stream, zipfile.ZipFile(stream, "r") as archive:
+        if expected_sha256 is not None:
+            # Check the actual open file, even if the path is swapped as it loads.
+            digest = hashlib.sha256()
+            stream.seek(0)
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(block)
+            if digest.hexdigest() != expected_sha256:
+                raise ValueError("The saved scene changed since its last registration.")
         infos = {item.filename: item for item in archive.infolist()}
+        if len(infos) != len(archive.infolist()):
+            raise ValueError("Duplicate scene archive entry.")
         manifest_info = infos.get("manifest.json")
         if manifest_info is None or manifest_info.file_size > int(max_manifest_bytes):
             raise ValueError("The Tech Connector scene manifest is missing or too large.")
-        manifest = json.loads(archive.read(manifest_info).decode("utf-8"))
+        document = FederatedSceneDocument.from_dict(json.loads(archive.read(manifest_info).decode("utf-8")))
         blobs: dict[str, bytes] = {}
         total = 0
         for name, info in infos.items():
             if not name.startswith("blobs/") or name.endswith("/"):
                 continue
             key = _safe_blob_name(name[6:])
+            if key in blobs:
+                raise ValueError(f"Duplicate scene blob: {key}")
             total += int(info.file_size)
             if total > int(max_blob_bytes):
                 raise ValueError("The Tech Connector scene binary cache exceeds the safety limit.")
             blobs[key] = archive.read(info)
-    document = FederatedSceneDocument.from_dict(manifest)
     # Template upgrades are additive and in-memory: older projects immediately
     # gain safe starter-runtime fixes without replacing their authored level.
     from tech_connector.game_engine.authoring.game_template_upgrade_service import (

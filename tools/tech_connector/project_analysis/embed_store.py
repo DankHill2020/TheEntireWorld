@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List
 
 DB_PATH = Path(__file__).with_name("project_analysis.db")
-OLLAMA_URL = "http://localhost:11434/api/embeddings"
+
 
 def _get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH))
@@ -27,7 +27,9 @@ def _get_conn() -> sqlite3.Connection:
 
 def _call_ollama(model: str, input_text: str) -> List[float]:
     payload = {"model": model, "prompt": input_text}
-    resp = requests.post(OLLAMA_URL, json=payload)
+    from tech_connector.services.ollama_service import OLLAMA_BASE_URL, track_desktop_model
+    track_desktop_model(model)
+    resp = requests.post(f"{OLLAMA_BASE_URL}/api/embeddings", json=payload)
     resp.raise_for_status()
     data = resp.json()
     # Ollama returns a list of floats under "embedding"

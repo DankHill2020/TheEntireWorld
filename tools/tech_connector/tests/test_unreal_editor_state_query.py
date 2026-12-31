@@ -83,12 +83,9 @@ def test_contextual_blueprint_scan_uses_relationship_assessment(monkeypatch):
     class Bridge:
         def call(self, function, **kwargs):
             calls.append((function, kwargs))
-            if function.endswith("scan_blueprint_by_query"):
-                return True, '{"asset_path":"/Game/BP_Hero"}'
             return True, (
-                '{"details":[{"asset_path":"/Game/BP_Hero","parent_class":"/Script/Engine.Character",'
-                '"graphs":[{"name":"EventGraph","nodes":[{"title":"Get BP_AbilityPersonalRewind",'
-                '"pins":[{"name":"BP_AbilityPersonalRewind","value":""}]}]}]}]}'
+                '{"ok":true,"asset_path":"/Game/BP_Hero","abilities":[{"name":"BP_AbilityPersonalRewind",'
+                '"evidence":[{"blueprint":"/Game/Skills/Rewind","graph":"CanActivate","node":"activation contract"}]}]}'
             )
 
     monkeypatch.setattr(adapter, "_unreal_bridge", lambda: Bridge())
@@ -110,8 +107,22 @@ def test_contextual_blueprint_scan_uses_relationship_assessment(monkeypatch):
     )
 
     assert result.status == "completed"
-    assert calls[0][0].endswith("scan_blueprint_by_query")
-    assert calls[1][0].endswith("collect_semantic_project_batch")
+    assert len(calls) == 1
+    assert calls[0][0].endswith("assess_blueprint_features")
     assert result.structured_data["operation"] == "blueprint.assess_features"
     assert "Unreal Blueprint feature assessment" in result.user_message
     assert "`BP_AbilityPersonalRewind`" in result.user_message
+
+def test_unreal_inventory_and_editor_identity_have_distinct_read_paths():
+    from tech_connector.services.unreal.unreal_request_details import unreal_navigation_operation_from_text
+
+    full = classify_prompt_route("Inspect our Unreal project for weather systems and report what exists.")
+    assert full.target_identifier == "project.snapshot"
+    assert full.callable_name == "unreal_tools.project.project_snapshot"
+    assert full.mutation_scope == "read_only"
+    for prompt in ("Which Unreal project is loaded?", "What project is currently open in Unreal?"):
+        state = classify_prompt_route(prompt)
+        assert state.target_identifier == "editor_state"
+        assert state.mutation_scope == "read_only"
+        assert unreal_navigation_operation_from_text(prompt) == ("", {})
+    assert unreal_navigation_operation_from_text("Open the level /Game/Maps/Studio")[0] == "navigation.load_level"

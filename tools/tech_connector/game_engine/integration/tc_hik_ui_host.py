@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
+from uuid import uuid4
 
 from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph, IDENTITY_MATRIX
 from tech_connector.game_engine.authoring.rigging_workspace_service import (
@@ -14,10 +16,11 @@ from tech_connector.game_engine.authoring.rigging_workspace_service import (
     CharacterDefinition,
     FACE_SLOTS,
     auto_map_character,
+    validate_character_definition,
 )
-from tech_connector.game_engine.integration.tc_rigging_host_adapter import TCRiggingHostAdapter
+from tech_connector.game_engine.authoring.tc_rigging_host_adapter import TCRiggingHostAdapter, _checked_joint_slots
 from tech_connector.game_engine.authoring.tc_rig_template_service import (
-    DEFAULT_TC_BIPED_TEMPLATE,
+    default_character_template,
     instantiate_tc_rig_template,
 )
 from tech_connector.game_engine.authoring.quadruped_leg_rig_service import (
@@ -102,6 +105,13 @@ class TCHikHostContext:
     def checkpoint(self, label: str) -> None:
         if not self.undo_chunk and self.undo_callback:
             self.undo_callback(str(label or "Rigging change"))
+
+    def release(self) -> None:
+        """Drop this editor's graph and viewer callbacks without unbinding a newer one."""
+        global _context
+        if _context is self:
+            _context = None
+        self.selection_provider = self.undo_callback = self.refresh_callback = None
 
 
 _context: TCHikHostContext | None = None
@@ -280,6 +290,7 @@ class TCCmdsFacade:
             if node in context.graph.joints:
                 context.graph.joints[node]["local_matrix"] = list(incoming)
             context.graph.nodes[node].setdefault("attributes", {})["matrix"] = list(incoming)
+            context.graph.mark_node_dirty(node)
             context.changed()
         return None
 
@@ -287,6 +298,7 @@ class TCCmdsFacade:
         node, _, attribute = str(plug).partition(".")
         if node in _ctx().graph.nodes:
             _ctx().graph.nodes[node].setdefault("attributes", {})[attribute] = values[0] if len(values) == 1 else list(values)
+            _ctx().graph.mark_node_dirty(node)
 
     def attributeQuery(self, attribute, **kwargs):
         node = str(kwargs.get("node") or "")
@@ -327,6 +339,8 @@ class TCSetupHikFacade:
         return copy.deepcopy(value or self.DEFAULT_FACE_JOINT_MAP)
 
     def guess_joint_map_from_root(self, root_joint, base_joint_map=None):
+        if root_joint and root_joint not in _ctx().graph.joints:
+            raise ValueError(f"Unknown Reference joint: {root_joint}")
         definition = auto_map_character(_ctx().adapter.scene_joints(), source_root=str(root_joint or ""))
         result = copy.deepcopy(base_joint_map or self.DEFAULT_JOINT_MAP)
         for slot in result:
@@ -335,11 +349,45 @@ class TCSetupHikFacade:
 
     def create_rig_mapping(self, root_joint=None):
         """Return the same body/face mapping contract used by Maya."""
-        roots = _ctx().adapter.scene_joints()
+        roots = [node for node, row in _ctx().graph.joints.items() if not row.get("parent_id")]
+        if not root_joint and len(roots) > 1:
+            raise ValueError("Assign the Reference joint to choose one skeleton.")
         source_root = str(root_joint or (roots[0] if roots else ""))
         if not source_root:
             return None, None
         return self.guess_joint_map_from_root(source_root), self.populate_default_face_map_from_scene()
+
+    def place_joints(self, joint_map, *, preview=False):
+        """Refine mapped body pivots against one selected, closed native mesh."""
+        context = _ctx()
+        graph = context.graph
+        definition = _definition_from_maps(
+            {key: row for key, row in joint_map.items() if key not in FACE_SLOTS}, {}
+        )
+        by_node = _checked_joint_slots(definition, graph)
+
+        meshes, selected = [], []
+        for node in dict.fromkeys(context.selection()):
+            if node in by_node:
+                selected.append(by_node[node])
+            elif graph.nodes.get(node, {}).get("node_type") in {"dag.mesh", "mesh"}:
+                meshes.append(node)
+            else:
+                raise ValueError(f"Select only the body mesh and mapped body joints. Check {node}.")
+        if len(meshes) != 1:
+            raise ValueError("Select one closed mesh from the editable rig graph.")
+        options = {"definition": definition, "mesh": meshes[0], "solver": "surface",
+                   "preview": bool(preview), "selected_slots": selected or None}
+        result = context.adapter._op_rig_place_joints(
+            options, before_apply=lambda: context.checkpoint("Fit mapped skeleton")
+        )
+        if not result.ok:
+            raise RuntimeError(result.message)
+        if not preview:
+            if not result.data["verified"] or not result.data["applied"]:
+                raise RuntimeError("The native placement could not be verified.")
+            context.changed()
+        return dict(result.data, mesh=meshes[0])
 
     def set_t_pose(self, joint_map=None):
         definition = _definition_from_maps(joint_map or {}, {})
@@ -390,16 +438,34 @@ class TCSetupHikFacade:
         definition = _definition_from_maps(joint_map, {})
         definition.name = str(character_name or "Character")
         definition.metadata.update({"export_path": str(fbx_export_path or ""), "namespace": str(namespace or "")})
-        _ctx().current_definition = definition
-        _ctx().graph.metadata.setdefault("hik_ui", {})["character_definition"] = definition.to_dict()
+        context = _ctx()
+        _checked_joint_slots(definition, context.graph)
+        validation = validate_character_definition(definition, context.adapter.scene_joints())
+        if not validation.ok:
+            raise ValueError(f"Review character assignments: {validation.to_dict()}")
+        worlds = context.graph.evaluate_local().world_matrices
+        definition.reference_pose = {node: list(worlds[node]) for node in definition.slots.values()}
+        definition.source_root = definition.slots["Reference"]
+        context.checkpoint("Create HIK character")
+        context.current_definition = definition
+        context.graph.metadata.setdefault("hik_ui", {})["character_definition"] = definition.to_dict()
+        context.changed()
         return definition.to_dict()
 
 
 def _definition_from_maps(body_map: dict[str, Any], face_map: dict[str, Any]) -> CharacterDefinition:
     slots = {}
     for slot, row in (body_map or {}).items():
-        if isinstance(row, dict) and row.get("joint"):
-            slots[str(slot)] = str(row["joint"])
+        if isinstance(row, dict):
+            joint = row.get("joint")
+        elif isinstance(row, (list, tuple)):
+            joint = row[0] if row else None
+        else:
+            joint = row
+        if joint:
+            if not isinstance(joint, str):
+                raise ValueError(f"Invalid assignment for {slot}")
+            slots[str(slot)] = joint
     for slot, row in (face_map or {}).items():
         if not isinstance(row, dict):
             continue
@@ -433,24 +499,27 @@ class TCCreateRigFacade:
         )
 
     def build_quadruped_module(self, module, *, replace_existing=True):
-        """Build one role-planned quadruped module on the portable TC graph."""
+        """Build a single module with the same validation as a full build."""
+        result = self._build_quadruped_modules([module], replace_existing)
+        return {"ok": True, "module": result["built_modules"][0], "created_ids": result["created_ids"]}
+
+    @staticmethod
+    def _stage_quadruped_module(adapter, module):
         spec = copy.deepcopy(module or {})
         module_id = str(spec.get("id") or "").strip()
         if not module_id:
             raise ValueError("Quadruped module id is required.")
         joints = [str(value) for value in spec.get("joints") or [] if value]
-        missing = [joint for joint in joints if joint not in _ctx().graph.joints]
+        missing = [joint for joint in joints if joint not in adapter.graph.joints]
         if missing:
             raise ValueError(f"Unknown quadruped joints for {module_id}: {', '.join(missing)}")
-        if replace_existing:
-            _ctx().adapter._remove_module(module_id)
         created = []
         kind = str(spec.get("kind") or "controls")
         if kind == "ik_fk_limb":
             if len(joints) < 4:
                 raise ValueError(f"{module_id} requires shoulder/hip, knee, hock/carpus, and paw joints.")
             result = create_quadruped_leg_rig(
-                _ctx().graph,
+                adapter.graph,
                 joint_chain=joints[:4],
                 module=module_id,
                 pole_distance=float(spec.get("pole_distance", 5.0) or 5.0),
@@ -462,7 +531,7 @@ class TCCreateRigFacade:
                 parent = result.foot_control
                 for joint in chain:
                     control_id = f"{module_id}_{str(joint).rsplit('|', 1)[-1]}_ctrl"
-                    control = _ctx().adapter._op_rig_create_control({
+                    control = adapter._op_rig_create_control({
                         "target": str(joint), "control_id": control_id,
                         "name": control_id, "parent": parent,
                         "shape": "circle", "module": module_id,
@@ -475,7 +544,7 @@ class TCCreateRigFacade:
             parent = ""
             for joint in joints:
                 control_id = f"{module_id}_{joint.rsplit('|', 1)[-1]}_ctrl"
-                result = _ctx().adapter._op_rig_create_control({
+                result = adapter._op_rig_create_control({
                     "target": joint, "control_id": control_id, "name": control_id,
                     "parent": parent, "shape": "circle", "module": module_id,
                 })
@@ -483,13 +552,13 @@ class TCCreateRigFacade:
                     raise RuntimeError(result.message)
                 created.extend(result.created_ids)
                 parent = control_id
-        _ctx().metadata[module_id] = {
+        return {
             "built": True, "kind": kind, "joints": joints,
             "rfl_joints": list(spec.get("rfl_joints") or []),
             "toe_chains": copy.deepcopy(spec.get("toe_chains") or []),
+            "pole_distance": float(spec.get("pole_distance", 5.0) or 5.0),
+            "created_ids": created,
         }
-        _ctx().changed()
-        return {"ok": True, "module": module_id, "created_ids": created}
 
     def build_quadruped_rig(self, plan=None, module_ids=None):
         plan = copy.deepcopy(plan or setup_hik.quadruped_module_plan())
@@ -501,53 +570,274 @@ class TCCreateRigFacade:
             row for row in plan.get("modules") or []
             if not requested or str(row.get("id") or "") in requested
         ]
-        built = []
-        created = []
-        for module in modules:
-            result = self.build_quadruped_module(module)
-            built.append(str(module.get("id") or ""))
-            created.extend(result.get("created_ids") or [])
+        if requested - {row["id"] for row in modules}:
+            raise ValueError("Unknown quadruped module selection.")
+        return self._build_quadruped_modules(modules, True)
+
+    def _build_quadruped_modules(self, modules, replace_existing):
+        context = _ctx()
+        graph = context.graph
         mapping = setup_hik.quadruped_mapping()
-        hik = _ctx().graph.metadata.setdefault("hik_ui", {})
-        hik["quadruped_mapping"] = copy.deepcopy(mapping)
-        hik["character_type"] = "quadruped"
+        adapter = self._stage_skeleton(context)
+        records, reused = {}, {}
+        for spec in modules:
+            key = str((spec or {}).get("id") or "").strip()
+            if not key or key in records or key in reused:
+                raise ValueError("Quadruped module IDs must be present and unique.")
+            old = context.metadata.get(key) or {}
+            if self.quadruped_module_is_built(key):
+                if not replace_existing:
+                    raise ValueError(f"Module already exists: {key}")
+                if (not old.get("owner") or old.get("joints") != list(spec.get("joints") or [])
+                        or old.get("kind") != (spec.get("kind") or "controls")
+                        or old.get("toe_chains") != (spec.get("toe_chains") or [])
+                        or old.get("pole_distance") != float(spec.get("pole_distance", 5.0) or 5.0)
+                        or not self._build_intact(graph, old)):
+                    raise ValueError(f"Review or remove the existing module before rebuilding {key}.")
+                reused[key] = old
+                continue
+            records[key] = self._stage_quadruped_module(adapter, spec)
+        if not records and not reused:
+            raise ValueError("No quadruped modules available for this selection.")
+        if records:
+            generated, owner, _ = self._verify_build(context, adapter.graph)
+            for key, record in records.items():
+                record["owner"] = owner
+                record["generated"] = {
+                    group: [item for item in keys if self._module_tag(getattr(adapter.graph, group)[item]) == key]
+                    for group, keys in generated.items()
+                }
+            self._commit_build(context, adapter.graph, generated, "Build Quadruped Rig")
+            context.metadata.update(records)
+            hik = graph.metadata["hik_ui"]
+            hik["quadruped_mapping"] = copy.deepcopy(mapping)
+            hik["character_type"] = "quadruped"
+            self._refresh_build_graph(context)
+        all_modules = {**reused, **records}
         return {
-            "ok": True, "skeleton_type": "quadruped", "built_modules": built,
-            "created_ids": created,
+            "ok": True, "skeleton_type": "quadruped", "built_modules": list(all_modules),
+            "created_ids": [item for record in records.values() for item in record["created_ids"]],
+            "reused_modules": list(reused),
             "control_count": sum(
-                1 for node_id in created
-                if str((_ctx().graph.nodes.get(node_id) or {}).get("contract_node_type") or "") == "dag.control"
+                graph.nodes[key].get("node_type") == "dag.control"
+                for record in all_modules.values() for key in record["generated"]["nodes"]
             ),
         }
 
+    @staticmethod
+    def _module_tag(item):
+        return (item.get("attributes") or item.get("settings") or {}).get("rig_module")
+
     def remove_quadruped_modules(self, module_ids):
-        removed = []
+        context = _ctx()
+        graph = context.graph
+        module_ids = tuple(str(key) for key in module_ids or ())
+        owned = {name: set() for name in ("nodes", "constraints", "connections")}
+        legacy = []
         for module_id in module_ids or []:
-            removed.extend(_ctx().adapter._remove_module(str(module_id)))
-            _ctx().metadata.pop(str(module_id), None)
-        _ctx().changed()
-        return {"ok": True, "deleted_count": len(removed), "removed_ids": removed}
+            record = context.metadata.get(str(module_id)) or {}
+            if not record.get("owner"):
+                if record.get("built") and record.get("kind"):
+                    legacy.append(str(module_id))
+                continue
+            for group, keys in self._owned_records(graph, record).items():
+                owned[group].update(keys)
+        self._check_removal(graph, owned)
+        removed = set().union(*owned.values())
+        if removed or legacy:
+            context.checkpoint("Remove Quadruped Modules")
+            for group, keys in owned.items():
+                for key in keys:
+                    del getattr(graph, group)[key]
+            for key in legacy:
+                removed.update(context.adapter._remove_module(key))
+            for key in module_ids:
+                if key in legacy or (context.metadata.get(key) or {}).get("owner"):
+                    context.metadata.pop(key, None)
+            self._refresh_build_graph(context)
+        return {"ok": True, "deleted_count": len(removed), "removed_ids": sorted(removed)}
+
+    @staticmethod
+    def _stage_skeleton(context):
+        graph = context.graph
+        # Stage against the skeleton. Module builders reuse named controls and
+        # can change their parents and visibility. Keep live controls and large
+        # mesh buffers out of this transaction.
+        staged = EditableRigGraph(
+            nodes={key: copy.deepcopy(graph.nodes[key]) for key in graph.joints},
+            joints=copy.deepcopy(graph.joints),
+        )
+        staged._rebuild_sibling_order_cache()
+        adapter = copy.copy(context.adapter)
+        adapter.graph = staged
+        return adapter
+
+    @staticmethod
+    def _verify_build(context, staged, assignments=None):
+        graph = context.graph
+        hik = graph.metadata["hik_ui"]
+        errors = staged.validate()
+        if errors:
+            raise ValueError(f"Invalid generated hierarchy: {errors[:3]}")
+        generated = {
+            # Evaluation consumes constraints in authored dependency order.
+            "nodes": [node for node in staged.nodes if node not in staged.joints],
+            "constraints": list(staged.constraints),
+            "connections": list(staged.connections),
+        }
+        owner = str(uuid4())
+        shapes = hik.get("removed_control_shapes") or {}
+        for group, keys in generated.items():
+            collisions = set(keys).intersection(getattr(graph, group))
+            if collisions:
+                raise ValueError(f"Existing {group} would be replaced: {sorted(collisions)[:3]}")
+            for key in keys:
+                item = getattr(staged, group)[key]
+                item["hik_owner"] = owner
+                if assignments and group == "nodes" and shapes.get("assignments") == assignments:
+                    item["attributes"].update(copy.deepcopy(shapes["controls"].get(key, {})))
+        # Structural validation alone cannot detect double transforms. Check
+        # the evaluated, fully connected candidate before taking an undo step.
+        candidate = EditableRigGraph(
+            nodes=dict(graph.nodes), joints=graph.joints, connections=dict(graph.connections),
+            constraints=dict(graph.constraints), deformers=graph.deformers, skins=graph.skins,
+            animation=graph.animation, metadata=graph.metadata,
+        )
+        for group, keys in generated.items():
+            getattr(candidate, group).update({key: getattr(staged, group)[key] for key in keys})
+        current = graph.evaluate_local()
+        evaluated = candidate.evaluate_local()
+        errors = candidate.validate() + current.errors + evaluated.errors
+        if errors:
+            raise ValueError(f"Cannot verify the generated rig: {errors[:3]}")
+        worst = 0.0
+        for node in graph.joints:
+            before = current.world_matrices.get(node)
+            after = evaluated.world_matrices.get(node)
+            if before is None or after is None:
+                raise ValueError(f"Cannot verify the bind matrix of {node}.")
+            error = math.dist(before, after)
+            if not math.isfinite(error) or error > 1e-6:
+                raise ValueError(f"Rig would change the bind pose of {node} (matrix error {error:.6g}).")
+            worst = max(worst, error)
+        return generated, owner, worst
+
+    @staticmethod
+    def _commit_build(context, staged, generated, label):
+        context.checkpoint(label)
+        for group, keys in generated.items():
+            getattr(context.graph, group).update({key: getattr(staged, group)[key] for key in keys})
+
+    @staticmethod
+    def _build_intact(graph, build):
+        return all((getattr(graph, group).get(key) or {}).get("hik_owner") == build["owner"]
+                   for group, keys in build["generated"].items() for key in keys)
+
+    @staticmethod
+    def _owned_records(graph, build):
+        return {
+            group: {key for key in build["generated"][group]
+                    if (getattr(graph, group).get(key) or {}).get("hik_owner") == build["owner"]}
+            for group in ("nodes", "constraints", "connections")
+        }
+
+    @staticmethod
+    def _check_removal(graph, owned):
+        nodes = owned["nodes"]
+        if nodes.intersection(graph.joints):
+            raise ValueError("A build record points to a skeleton joint. Review the scene.")
+        for key, node in graph.nodes.items():
+            if key not in nodes and node.get("dag_parent_id") in nodes:
+                raise ValueError(f"Reparent {key} before removing this rig.")
+        for key, row in graph.constraints.items():
+            if key not in owned["constraints"] and (
+                row.get("target_id") in nodes or nodes.intersection(row.get("source_ids") or ())
+            ):
+                raise ValueError(f"Disconnect constraint {key} before removing this rig.")
+        for key, row in graph.connections.items():
+            if key not in owned["connections"] and (
+                row.get("source_node") in nodes or row.get("target_node") in nodes
+            ):
+                raise ValueError(f"Disconnect {key} before removing this rig.")
+        for take in graph.animation.values():
+            for layer in (take.get("layers") or {}).values():
+                if any(curve.get("node_id") in nodes for curve in (layer.get("curves") or {}).values()):
+                    raise ValueError("Rig controls have animation. Preserve the take before removal.")
 
     def create_rig_from_mapping(self, body_joint_map, face_joint_map):
         """Build a native TC rig from the Maya-compatible mapping contract."""
         definition = _definition_from_maps(body_joint_map or {}, face_joint_map or {})
-        _ctx().checkpoint("Build Full Rig From Mapping")
-        result = _ctx().adapter._op_rig_build_full({
+        # CharacterDefinition validates scalar slots. Ordered facial chains
+        # belong to the facial module and must survive the scene round trip.
+        details = {slot: joint for slot, joint in definition.slots.items()
+                   if slot not in ALL_CHARACTER_SLOTS}
+        definition.slots = {slot: joint for slot, joint in definition.slots.items()
+                            if slot in ALL_CHARACTER_SLOTS}
+        context = _ctx()
+        graph = context.graph
+        hik = graph.metadata["hik_ui"]
+        previous = _ctx().current_definition
+        if previous and previous.slots.get("Reference") == definition.slots.get("Reference"):
+            definition.name = previous.name
+            definition.metadata = copy.deepcopy(previous.metadata)
+            definition.reference_pose = {node: matrix for node, matrix in previous.reference_pose.items()
+                                         if node in definition.slots.values()}
+        definition.source_root = definition.slots.get("Reference", "")
+        definition.metadata["face_mapping"] = copy.deepcopy(face_joint_map or {})
+        definition.metadata["face_chain_slots"] = {
+            slot: node for slot, node in details.items()
+            if any(token in slot for token in ("Brow", "Eyelid", "Lip", "Tongue"))
+        }
+        definition.metadata["extension_slots"] = {
+            slot: node for slot, node in details.items()
+            if slot not in definition.metadata["face_chain_slots"]
+        }
+        assignments = {**definition.slots, **details}
+        build = hik.get("mapping_build") or {}
+        if build.get("owner"):
+            if assignments != build["assignments"]:
+                raise ValueError("Remove the existing rig before building a different mapping.")
+            _checked_joint_slots(definition, graph)
+            if not self._build_intact(graph, build):
+                raise ValueError("The existing build is incomplete. Remove it before rebuilding.")
+            if graph.validate():
+                raise ValueError("Repair the scene hierarchy before reusing the rig.")
+            return context.adapter._ok(
+                "rig.build_full", "Verified existing rig. No controls were replaced.",
+                data={"modules": list(build["modules"]), "reused": True},
+            ).to_dict()
+
+        adapter = self._stage_skeleton(context)
+        staged = adapter.graph
+        result = adapter._op_rig_build_full({
             "definition": definition.to_dict(),
             "options": {"set_t_pose": False, "ground": False},
         })
         if not result.ok:
             raise RuntimeError(result.message)
-        _ctx().current_definition = definition
-        hik = _ctx().graph.metadata.setdefault("hik_ui", {})
+        generated, owner, worst = self._verify_build(context, staged, assignments)
+        result.data["max_bind_matrix_error"] = worst
+        self._commit_build(context, staged, generated, "Build Full Rig From Mapping")
+        context.current_definition = definition
         hik["character_definition"] = definition.to_dict()
         hik["mapping_build"] = {
+            "owner": owner, "generated": generated, "assignments": assignments,
+            "previous_identity": graph.metadata.get("rig_mapping_identity"),
             "body_mapping_count": len(body_joint_map or {}),
             "face_mapping_count": len(face_joint_map or {}),
             "modules": list(result.data.get("modules") or []),
         }
-        _ctx().changed()
+        if "rig_mapping_identity" in staged.metadata:
+            graph.metadata["rig_mapping_identity"] = staged.metadata["rig_mapping_identity"]
+        self._refresh_build_graph(context)
         return result.to_dict()
+
+    @staticmethod
+    def _refresh_build_graph(context):
+        context.graph._rebuild_sibling_order_cache()
+        context.graph.invalidate_evaluation_schedule()
+        context.graph.invalidate_evaluated_outputs()
+        context.changed()
 
     def hik_map_to_rig_args(self, body_map, face_map):
         definition = _definition_from_maps(body_map, face_map)
@@ -821,6 +1111,7 @@ class TCCreateRigFacade:
         for node_id, values in positions.items():
             if node_id in _ctx().graph.nodes:
                 _ctx().graph.nodes[node_id].setdefault("attributes", {})["control_cv_positions"] = copy.deepcopy(values)
+                _ctx().graph.mark_node_dirty(node_id)
                 restored += 1
         if restored:
             _ctx().changed()
@@ -872,10 +1163,49 @@ class TCCreateRigFacade:
     def remove_other_face_module(self, _face): return self._remove("face")
 
     def remove_full_rig(self, _body, _face=None):
+        context = _ctx()
+        graph = context.graph
+        hik = graph.metadata["hik_ui"]
+        build = hik.get("mapping_build") or {}
+        owner = build.get("owner")
+        if owner:
+            reference = _definition_from_maps(_body, {}).slots.get("Reference")
+            if not reference or build["assignments"].get("Reference") != reference:
+                raise ValueError("Select the Reference of the rig you want to remove.")
+            owned = self._owned_records(graph, build)
+            self._check_removal(graph, owned)
+            nodes = owned["nodes"]
+            context.checkpoint("Remove Full Rig")
+            hik["removed_control_shapes"] = {
+                "assignments": build["assignments"],
+                "controls": {
+                    key: {name: copy.deepcopy(value) for name, value in graph.nodes[key]["attributes"].items()
+                          if name in ("control_cv_positions", "control_shape", "control_size")}
+                    for key in nodes if graph.nodes[key].get("node_type") == "dag.control"
+                },
+            }
+            for group, keys in owned.items():
+                for key in keys:
+                    del getattr(graph, group)[key]
+            if build["previous_identity"] is None:
+                graph.metadata.pop("rig_mapping_identity", None)
+            else:
+                graph.metadata["rig_mapping_identity"] = build["previous_identity"]
+            del hik["mapping_build"]
+            self._refresh_build_graph(context)
+            return sum(map(len, owned.values()))
+
+        # A second Remove must never fall through to tag-based legacy cleanup
+        # after a tracked rig was removed.
+        if "removed_control_shapes" in hik and not build:
+            return 0
+        # Older single-character scenes stored module tags without ownership.
+        if sum(not row.get("parent_id") for row in graph.joints.values()) > 1:
+            raise ValueError("This legacy scene has multiple skeletons. Remove modules individually.")
         removed = 0
         modules = set(_MODULE_KEYS.values()) | {
             "l_brows", "r_brows", "eyes", "l_eyelids", "r_eyelids",
-            "mouth", "tongue", "teeth", "face",
+            "mouth", "tongue", "teeth", "face", "fingers", "nose",
         }
         for module in sorted(modules):
             removed += self._remove(module)
@@ -883,7 +1213,26 @@ class TCCreateRigFacade:
 
 
 class TCRigTemplateFacade:
-    DEFAULT_BIPED_RIG_TEMPLATE = DEFAULT_TC_BIPED_TEMPLATE
+    DEFAULT_BIPED_RIG_TEMPLATE = default_character_template()
+    DEFAULT_QUADRUPED_RIG_TEMPLATE = default_character_template(quadruped=True)
+
+    def load_quadruped_rig_template(self, template_path=None, namespace="", reference=False, **_kwargs):
+        if reference:
+            raise ValueError("TC skeleton templates are instantiated locally and cannot be referenced.")
+        context = _ctx()
+        context.checkpoint("Load TC quadruped skeleton template")
+        result = instantiate_tc_rig_template(
+            context.graph,
+            template_path=template_path or self.DEFAULT_QUADRUPED_RIG_TEMPLATE,
+            namespace=namespace,
+            require_quadruped=True,
+        )
+        slots = result["joint_map"]
+        result.update(ok=True, schema="tech_connector.quadruped_rig.v1", reference=False,
+                      joint_count=len(slots), quadruped_roots=[slots["root"]], leg_count=4,
+                      sample_joints=result["joint_ids"][:40])
+        context.changed()
+        return result
 
     def load_biped_rig_template(self, template_path=None, namespace="", reference=False, **_kwargs):
         if reference:
@@ -891,8 +1240,9 @@ class TCRigTemplateFacade:
         _ctx().checkpoint("Load TC biped skeleton template")
         result = instantiate_tc_rig_template(
             _ctx().graph,
-            template_path=template_path or self.DEFAULT_BIPED_RIG_TEMPLATE,
+            template_path=template_path or default_character_template(),
             namespace=namespace,
+            require_quadruped=False,
         )
         body_map = _body_map()
         for slot, joint in result["joint_map"].items():
@@ -907,7 +1257,6 @@ class TCRigTemplateFacade:
                 face_map[slot]["joints"] = list(joint_ids)
         result["joint_map"] = body_map
         result["face_map"] = face_map
-        result["rfl_joint_count"] = int(result.get("roll_joint_count", 0) or 0)
         _ctx().changed()
         return result
 
@@ -917,43 +1266,144 @@ class TCSkinningUtilsFacade:
     def _safe_name(value):
         return "".join(char if char.isalnum() or char in "-_." else "_" for char in str(value))
 
+    @staticmethod
+    def _mesh_identity(node):
+        from tech_connector.game_engine.deformation.skinning_tool_service import skin_topology_identity
+
+        attrs = node.get("attributes") or {}
+        if attrs.get("vertices") is not None:
+            return skin_topology_identity(attrs["vertices"], attrs.get("faces", ()))
+        return {"vertex_count": attrs["vertex_count"]} if "vertex_count" in attrs else {}
+
     def export_skin_weights(self, meshes, export_dir="C:/temp/weights"):
         directory = Path(export_dir)
         directory.mkdir(parents=True, exist_ok=True)
         requested = {str(mesh) for mesh in (meshes or [])}
+        graph = _ctx().graph
         exported = []
-        for skin_id, skin in _ctx().graph.skins.items():
+        for skin_id, skin in graph.skins.items():
             mesh_id = str(skin.get("mesh_id") or "")
             if requested and mesh_id not in requested and skin_id not in requested:
                 continue
             path = directory / f"{self._safe_name(mesh_id or skin_id)}_weights.tcskin.json"
             payload = {"schema": "tech-connector-skin-weights/v1", "skin": copy.deepcopy(skin)}
+            # Keep the original v1 skin record intact. Older files may have
+            # only sparse overrides and no mesh identity.
+            identity = self._mesh_identity(graph.nodes.get(mesh_id, {}))
+            if identity:
+                payload["topology"] = identity
             path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
             exported.append(str(path))
         return exported
 
+    @staticmethod
+    def _validate_weights(skin, existing, graph, vertex_count):
+        """Check sparse overrides before any coercion, pruning or normalization."""
+        joints = skin.get("joint_ids")
+        if (not isinstance(joints, list) or not joints
+                or not all(isinstance(j, str) and j.strip() for j in joints)
+                or len(set(joints)) != len(joints)):
+            raise ValueError("Expected distinct skin influence IDs.")
+        allowed = set(joints)
+        missing = allowed.difference(graph.joints)
+        if missing:
+            raise KeyError("Missing skin influences: " + ", ".join(sorted(missing)[:8]))
+        rows = skin.get("weight_overrides")
+        if not isinstance(rows, dict) or not rows:
+            raise ValueError("No editable weights found. Materialize binary weights before import.")
+        limits = [item.get("max_influences_per_vertex", len(joints)) for item in (skin, existing)]
+        if any(type(limit) is not int or limit < 1 for limit in limits):
+            raise ValueError("Invalid skin influence limit.")
+        maximum = min(limits)
+        for key, weights in rows.items():
+            if (not key.isascii() or not key.isdecimal() or key != str(int(key))
+                    or (vertex_count is not None and int(key) >= vertex_count)):
+                raise ValueError(f"Invalid skin vertex index {key}.")
+            if (not isinstance(weights, dict) or not weights or len(weights) > maximum
+                    or not allowed.issuperset(weights)
+                    or any(type(w) not in (int, float) or not 0 <= w <= 1 for w in weights.values())
+                    or abs(sum(weights.values()) - 1) > 1.e-5):
+                raise ValueError(f"Invalid skin weights at vertex {key}.")
+
+    def _prepare_skin(self, graph, skin, topology):
+        mesh_id = skin["mesh_id"]
+        node = graph.nodes.get(mesh_id)
+        if not node or node.get("node_type") not in {"mesh", "dag.mesh", "geometry.mesh"}:
+            raise ValueError(f"Missing editable mesh {mesh_id}.")
+        skin_id = skin.get("id", f"{mesh_id}_skin")
+        if not isinstance(skin_id, str) or not skin_id.strip():
+            raise ValueError("Invalid skin ID.")
+        existing = graph.skins.get(skin_id, {})
+        if existing and existing.get("mesh_id") != mesh_id:
+            raise ValueError(f"Skin ID {skin_id} belongs to another mesh.")
+        if any(key != skin_id and item.get("mesh_id") == mesh_id for key, item in graph.skins.items()):
+            raise ValueError(f"Mesh {mesh_id} has a different binding.")
+        if any(item.get("locked") or item.get("edit_policy", "full") != "full"
+               for item in (node, existing, skin)):
+            raise ValueError(f"Mesh or binding for {mesh_id} is locked or source driven.")
+        if not isinstance(topology, dict):
+            raise ValueError("Invalid skin topology.")
+        target = self._mesh_identity(node)
+        counts = [item["vertex_count"] for item in (skin, topology, existing, target) if "vertex_count" in item]
+        if (any(type(count) is not int or count <= 0 for count in counts)
+                or len(set(counts)) > 1
+                or ("fingerprint" in topology and topology["fingerprint"] != target.get("fingerprint"))):
+            raise ValueError(f"Skin topology mismatch for {mesh_id}.")
+        self._validate_weights(skin, existing, graph, counts[0] if counts else None)
+        # V1 stores blob references, not the referenced binary buffers.
+        if any(value and existing.get(key) != value for key, value in skin.items() if key.endswith("_blob")):
+            raise ValueError(f"Unresolved binary binding for {mesh_id}.")
+        if existing and skin["joint_ids"] != existing.get("joint_ids"):
+            raise ValueError(f"Influences differ from the current binding on {mesh_id}.")
+        for joint in skin["joint_ids"]:
+            if graph.joints[joint].get("locked"):
+                before = existing.get("weight_overrides", {})
+                after = skin["weight_overrides"]
+                if any(before.get(i, {}).get(joint, 0) != after.get(i, {}).get(joint, 0)
+                       for i in before.keys() | after.keys()):
+                    raise ValueError(f"Cannot change locked influence {joint}.")
+        # Keep existing bind data, source links and secondary deformers intact.
+        return {**(existing or skin), "id": skin_id, "weight_overrides": skin["weight_overrides"]}
+
     def import_skin_weights(self, meshes=None, export_dir="C:/temp/weights"):
+        def unique_fields(pairs):
+            # JSON otherwise silently replaces duplicate vertex or influence keys.
+            fields = dict(pairs)
+            if len(fields) != len(pairs):
+                raise ValueError("Duplicate skin weight fields.")
+            return fields
+
         directory = Path(export_dir)
         requested = {str(mesh) for mesh in (meshes or [])}
-        imported = []
-        _ctx().checkpoint("Import skin weights")
+        context = _ctx()
+        pending = {}
+        seen_meshes = set()
         for path in sorted(directory.glob("*_weights.tcskin.json")):
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            if payload.get("schema") != "tech-connector-skin-weights/v1":
-                continue
-            skin = dict(payload.get("skin") or {})
-            mesh_id = str(skin.get("mesh_id") or "")
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+            except ValueError as exc:
+                raise ValueError(f"Cannot read {path.name}: {exc}") from exc
+            if not isinstance(payload, dict) or payload.get("schema") != "tech-connector-skin-weights/v1":
+                raise ValueError(f"Unsupported skin format in {path.name}.")
+            skin = payload.get("skin")
+            mesh_id = skin.get("mesh_id") if isinstance(skin, dict) else None
+            if not isinstance(mesh_id, str) or not mesh_id.strip():
+                raise ValueError(f"Missing mesh ID in {path.name}.")
             if requested and mesh_id not in requested:
                 continue
-            missing = set(skin.get("joint_ids") or []) - set(_ctx().graph.joints)
-            if missing:
-                raise KeyError("Missing skin influences: " + ", ".join(sorted(missing)[:8]))
-            skin_id = str(skin.get("id") or f"{mesh_id}_skin")
-            _ctx().graph.skins[skin_id] = skin
-            imported.append(skin_id)
-        if imported:
-            _ctx().changed()
-        return imported
+            prepared = self._prepare_skin(context.graph, skin, payload.get("topology", {}))
+            if mesh_id in seen_meshes or prepared["id"] in pending:
+                raise ValueError(f"Duplicate mesh or skin ID in {path.name}.")
+            pending[prepared["id"]] = prepared
+            seen_meshes.add(mesh_id)
+        if not pending:
+            return []
+        if requested - seen_meshes:
+            raise ValueError("Missing saved skins for " + ", ".join(sorted(requested - seen_meshes)))
+        context.checkpoint("Import skin weights")
+        context.graph.skins.update(pending)
+        context.changed()
+        return list(pending)
 
     def transfer_skin_weights_from_selection(self):
         selection = _ctx().selection()

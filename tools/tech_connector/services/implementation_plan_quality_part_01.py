@@ -46,6 +46,15 @@ from tech_connector.services.implementation_plan_quality_contract import (
     APPROVED_PLAN_SCHEMA,
     APPROVED_PLAN_VALIDATOR_VERSION,
 )
+from tech_connector.services.project_edit.planning.approvals import (
+    _stable_hash,
+    _prompt_hash,
+    implementation_plan_approval_id,
+    _state_root,
+    _plan_store,
+    persist_approved_plan_candidate,
+    load_approved_plan_candidate,
+)
 
 
 def _explicit_callable_declaration(name: str, text: str) -> bool:
@@ -96,222 +105,6 @@ def _property_names(text: str) -> list[str]:
             for match in re.finditer(pattern, text, flags=re.IGNORECASE)
         )
     return list(dict.fromkeys(names))
-
-
-def _stable_hash(value: Any) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=True,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _prompt_hash(prompt: str) -> str:
-    return _stable_hash(" ".join(str(prompt or "").split()))
-
-
-def implementation_plan_approval_id(
-    implementation_plan: Mapping[str, Any],
-) -> str:
-    """Hash the approved contract while excluding volatile evidence ranking."""
-
-    def stable_contract(value: Any) -> Any:
-        if isinstance(value, Mapping):
-            return {
-                str(key): stable_contract(item)
-                for key, item in value.items()
-                if str(key) not in {
-                    "evidence",
-                    "evidence_queries",
-                    "unresolved_host_api_queries",
-                    "resolution",
-                }
-            }
-        if isinstance(value, list):
-            return [stable_contract(item) for item in value]
-        return value
-
-    return _stable_hash(stable_contract(implementation_plan))
-
-
-def _state_root(project_root: str | Path) -> Path:
-    configured = str(os.environ.get("TECH_CONNECTOR_STATE_DIR") or "").strip()
-    if configured:
-        return Path(configured).expanduser().resolve()
-    if os.name == "nt":
-        local_app_data = str(os.environ.get("LOCALAPPDATA") or "").strip()
-        if local_app_data:
-            return Path(local_app_data) / "tech_connector"
-    xdg_state = str(os.environ.get("XDG_STATE_HOME") or "").strip()
-    if xdg_state:
-        return Path(xdg_state).expanduser() / "tech_connector"
-    home = Path.home()
-    if str(home):
-        return home / ".local" / "state" / "tech_connector"
-    return Path(project_root).resolve() / ".tech_connector_state"
-
-
-def _plan_store(project_root: str | Path) -> Path:
-    configured = str(
-        os.environ.get("TECH_CONNECTOR_STATE_DIR") or ""
-    ).strip()
-    preferred = (
-        Path(configured).expanduser().resolve() / "implementation_plans"
-        if configured
-        else (
-            Path(tempfile.gettempdir())
-            / "tech_connector"
-            / "implementation_plans"
-        )
-    )
-    try:
-        preferred.mkdir(parents=True, exist_ok=True)
-        return preferred
-    except OSError:
-        fallback = Path(project_root).resolve() / ".tech_connector_state" / (
-            "implementation_plans"
-        )
-        fallback.mkdir(parents=True, exist_ok=True)
-        return fallback
-
-
-def persist_approved_plan_candidate(
-    approval_id: str,
-    *,
-    prompt: str,
-    project_root: str | Path,
-    implementation_plan: Mapping[str, Any],
-    manifest: Iterable[Mapping[str, Any]],
-    requirement_ledger: Iterable[Mapping[str, Any]],
-    assignments: Iterable[Mapping[str, Any]],
-) -> str:
-    """Persist the exact displayed artifact and its generation ownership state."""
-
-    store = _plan_store(project_root)
-    destination = store / f"{approval_id}.json"
-    manifest_rows = [dict(item) for item in manifest]
-    requirement_rows = [dict(item) for item in requirement_ledger]
-    assignment_rows = [dict(item) for item in assignments]
-    payload = {
-        "schema": APPROVED_PLAN_SCHEMA,
-        "validator_version": APPROVED_PLAN_VALIDATOR_VERSION,
-        "approval_id": approval_id,
-        "prompt_hash": _prompt_hash(prompt),
-        "project_root": str(Path(project_root).resolve()),
-        "implementation_plan": dict(implementation_plan),
-        "manifest": manifest_rows,
-        "manifest_hash": hashlib.sha256(
-            json.dumps(
-                manifest_rows,
-                ensure_ascii=True,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-            ).encode("utf-8")
-        ).hexdigest(),
-        "requirement_ledger": requirement_rows,
-        "requirement_ledger_hash": hashlib.sha256(
-            json.dumps(
-                requirement_rows,
-                ensure_ascii=True,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-            ).encode("utf-8")
-        ).hexdigest(),
-        "assignments": assignment_rows,
-    }
-    serialized = json.dumps(
-        payload,
-        ensure_ascii=True,
-        indent=2,
-        default=str,
-    )
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=store,
-            prefix=f".{approval_id}.",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            stream.write(serialized)
-            temporary = Path(stream.name)
-        temporary.replace(destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-    return str(destination)
-
-
-def load_approved_plan_candidate(
-    approval_id: str,
-    *,
-    prompt: str,
-    project_root: str | Path,
-) -> dict[str, Any] | None:
-    """Load an exact approved artifact only when prompt and root still match."""
-
-    if not re.fullmatch(r"[a-f0-9]{64}", str(approval_id or "")):
-        return None
-    source = _plan_store(project_root) / f"{approval_id}.json"
-    try:
-        payload = json.loads(source.read_text(encoding="utf-8"))
-    except (OSError, TypeError, ValueError):
-        return None
-    if payload.get("approval_id") != approval_id:
-        return None
-    if payload.get("schema") != APPROVED_PLAN_SCHEMA:
-        return None
-    if payload.get("validator_version") != APPROVED_PLAN_VALIDATOR_VERSION:
-        return None
-    if payload.get("prompt_hash") != _prompt_hash(prompt):
-        return None
-    if str(Path(payload.get("project_root") or "").resolve()) != str(
-        Path(project_root).resolve()
-    ):
-        return None
-    plan = payload.get("implementation_plan")
-    manifest = payload.get("manifest")
-    requirement_ledger = payload.get("requirement_ledger")
-    if not isinstance(manifest, list) or not isinstance(
-        requirement_ledger,
-        list,
-    ):
-        return None
-    manifest_hash = hashlib.sha256(
-        json.dumps(
-            manifest,
-            ensure_ascii=True,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
-    requirement_ledger_hash = hashlib.sha256(
-        json.dumps(
-            requirement_ledger,
-            ensure_ascii=True,
-            sort_keys=True,
-            separators=(",", ":"),
-            default=str,
-        ).encode("utf-8")
-    ).hexdigest()
-    if payload.get("manifest_hash") != manifest_hash:
-        return None
-    if payload.get("requirement_ledger_hash") != requirement_ledger_hash:
-        return None
-    if (
-        not isinstance(plan, dict)
-        or implementation_plan_approval_id(plan) != approval_id
-    ):
-        return None
-    return payload
 
 
 def _requirement_texts(chunk: Mapping[str, Any]) -> list[dict[str, str]]:
@@ -486,6 +279,51 @@ def _required_method_names(owner: str, kind: str, text: str) -> list[str]:
     ))
 
 
+def _split_parameter_list(value: str) -> list[str]:
+    """Split parameters without breaking nested generic annotations."""
+
+    parameters: list[str] = []
+    current: list[str] = []
+    depths = {"(": 0, "[": 0, "{": 0}
+    closing = {")": "(", "]": "[", "}": "{"}
+    quote = ""
+    escaped = False
+    for character in value:
+        if quote:
+            current.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = ""
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            current.append(character)
+            continue
+        if character in depths:
+            depths[character] += 1
+            current.append(character)
+            continue
+        if character in closing:
+            opener = closing[character]
+            depths[opener] = max(0, depths[opener] - 1)
+            current.append(character)
+            continue
+        if character == "," and not any(depths.values()):
+            rendered = "".join(current).strip()
+            if rendered:
+                parameters.append(rendered)
+            current = []
+            continue
+        current.append(character)
+    rendered = "".join(current).strip()
+    if rendered:
+        parameters.append(rendered)
+    return parameters
+
+
 def _callable_signatures(owner: str, kind: str, text: str) -> list[str]:
     if kind == "module":
         return []
@@ -505,50 +343,6 @@ def _callable_signatures(owner: str, kind: str, text: str) -> list[str]:
         text,
     )
     generic_type = generic_match.group(1) if generic_match else ""
-
-    def split_top_level_parameters(value: str) -> list[str]:
-        """Split parameters without breaking nested generic annotations."""
-
-        parameters: list[str] = []
-        current: list[str] = []
-        depths = {"(": 0, "[": 0, "{": 0}
-        closing = {")": "(", "]": "[", "}": "{"}
-        quote = ""
-        escaped = False
-        for character in value:
-            if quote:
-                current.append(character)
-                if escaped:
-                    escaped = False
-                elif character == "\\":
-                    escaped = True
-                elif character == quote:
-                    quote = ""
-                continue
-            if character in {"'", '"'}:
-                quote = character
-                current.append(character)
-                continue
-            if character in depths:
-                depths[character] += 1
-                current.append(character)
-                continue
-            if character in closing:
-                opener = closing[character]
-                depths[opener] = max(0, depths[opener] - 1)
-                current.append(character)
-                continue
-            if character == "," and not any(depths.values()):
-                rendered = "".join(current).strip()
-                if rendered:
-                    parameters.append(rendered)
-                current = []
-                continue
-            current.append(character)
-        rendered = "".join(current).strip()
-        if rendered:
-            parameters.append(rendered)
-        return parameters
 
     def typed_parameter(value: str) -> str:
         if value.strip() in {"self", "cls"} or not typed or ":" in value:
@@ -711,7 +505,7 @@ def _callable_signatures(owner: str, kind: str, text: str) -> list[str]:
             continue
         parameters = [
             value.strip()
-            for value in split_top_level_parameters(match.group(2))
+            for value in _split_parameter_list(match.group(2))
             if value.strip()
             and re.fullmatch(
                 r"[A-Za-z_][A-Za-z0-9_]*"
@@ -1103,6 +897,26 @@ def _callable_signatures(owner: str, kind: str, text: str) -> list[str]:
     return list(dict.fromkeys(filtered_signatures))
 
 
+def _control_type_for_role(role: str) -> str:
+    """Choose a concrete Qt control from the role's interaction semantics."""
+
+    normalized = role.casefold()
+    if re.search(r"\b(?:choice|choose|mode|category|dropdown|combo)\b", normalized):
+        return "QComboBox"
+    if re.search(
+        r"\b(?:select|selection|filter|search|name|path|text|query)\b",
+        normalized,
+    ):
+        return "QLineEdit"
+    if re.search(r"\b(?:enable|enabled|toggle|check|boolean)\b", normalized):
+        return "QCheckBox"
+    if re.search(r"\b(?:count|amount|number|index|quantity)\b", normalized):
+        return "QSpinBox"
+    if re.search(r"\b(?:run|apply|submit|generate|create|execute)\b", normalized):
+        return "QPushButton"
+    return "QWidget"
+
+
 def _attribute_contracts(text: str) -> list[dict[str, str]]:
     suffix_types = {
         "_btn": "QPushButton",
@@ -1223,25 +1037,6 @@ def _attribute_contracts(text: str) -> list[dict[str, str]]:
         widget_type for _identifier, widget_type in inferred_identifiers
     }
 
-    def semantic_control_type(role: str) -> str:
-        """Choose a concrete Qt control from the role's interaction semantics."""
-
-        normalized = role.casefold()
-        if re.search(r"\b(?:choice|choose|mode|category|dropdown|combo)\b", normalized):
-            return "QComboBox"
-        if re.search(
-            r"\b(?:select|selection|filter|search|name|path|text|query)\b",
-            normalized,
-        ):
-            return "QLineEdit"
-        if re.search(r"\b(?:enable|enabled|toggle|check|boolean)\b", normalized):
-            return "QCheckBox"
-        if re.search(r"\b(?:count|amount|number|index|quantity)\b", normalized):
-            return "QSpinBox"
-        if re.search(r"\b(?:run|apply|submit|generate|create|execute)\b", normalized):
-            return "QPushButton"
-        return "QWidget"
-
     for control_clause in re.findall(
         r"\bcontrols?\s+for\s+([^.!?;\n]+)",
         text,
@@ -1261,7 +1056,7 @@ def _attribute_contracts(text: str) -> list[dict[str, str]]:
                 flags=re.IGNORECASE,
             ).strip()
             if normalized_role:
-                widget_type = semantic_control_type(normalized_role)
+                widget_type = _control_type_for_role(normalized_role)
                 inferred_identifiers.append(
                     (
                         role_identifier(normalized_role, widget_type),

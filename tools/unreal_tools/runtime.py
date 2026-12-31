@@ -3,11 +3,42 @@
 from __future__ import annotations
 
 import json
+import re
+import sys
 
 from unreal_tools.assets import load_asset, load_blueprint_class
 
 
+def _is_commandlet(unreal):
+    """Read the engine launch mode before calling anything in LevelEditor."""
+    command_line = getattr(getattr(unreal, "SystemLibrary", None), "get_command_line", None)
+    # Embedded Python's sys.argv may contain just the script path. Prefer the
+    # original Unreal command line, keeping quoted switch values together.
+    if callable(command_line):
+        arguments = re.findall(r'(?:[^"\s]|"[^"]*")+', command_line())
+    else:
+        arguments = sys.argv
+    for raw in arguments:
+        token = raw.strip('"').casefold()
+        if token.startswith(("-run=", "/run=")):
+            return True
+        if token.endswith("commandlet") and token.isidentifier():
+            return True
+    return False
+
+
+def _require_play_support(unreal):
+    # A commandlet can expose LevelEditorSubsystem without an editor instance.
+    # Even is_in_play_in_editor() then dereferences a null native editor.
+    if _is_commandlet(unreal):
+        raise RuntimeError(
+            "Play in Editor (PIE) is unavailable in an Unreal commandlet. "
+            "Connect to a running Unreal Editor session for play and level-state operations."
+        )
+
+
 def _level_editor(unreal):
+    _require_play_support(unreal)
     subsystem = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     if not subsystem:
         raise RuntimeError("LevelEditorSubsystem is unavailable")
@@ -15,6 +46,7 @@ def _level_editor(unreal):
 
 
 def _bridge_library(unreal):
+    _require_play_support(unreal)
     library = getattr(unreal, "AIStudioBridgeLibrary", None)
     if not library:
         raise RuntimeError("AIStudioBridgeLibrary is unavailable; install and compile AIStudioBridge")
@@ -69,6 +101,66 @@ def _find_pie_actor(unreal, actor_class):
     return None
 
 
+def _controlled_pawn(controller):
+    """Read actual possession through the binding exposed by the running editor."""
+    if controller is None:
+        return None
+    for name in ("get_controlled_pawn", "get_pawn"):
+        getter = getattr(controller, name, None)
+        if callable(getter):
+            return getter()
+    raise RuntimeError("The editor's player controller does not expose a pawn query.")
+
+
+def inspect_actor_state(actor_name, property_names=None, component_name=""):
+    """Read an exact live PIE actor or component, without writing state."""
+    import unreal
+
+    actor_name = str(actor_name).strip()
+    names = list(property_names or ())
+    if (not actor_name or len(names) > 24 or
+            any(not isinstance(name, str) or not name.isidentifier() for name in names)):
+        raise ValueError("Use an exact actor name and at most 24 declared property names.")
+    if not _level_editor(unreal).is_in_play_in_editor():
+        raise RuntimeError("Start the target level in Play in Editor before inspecting gameplay.")
+    editor = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+    world = editor.get_game_world() if editor else None
+    if world is None or "/UEDPIE_" not in world.get_path_name():
+        raise RuntimeError("Could not resolve the live PIE world.")
+    matches = []
+    for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        if actor_name in (actor.get_name(), actor.get_actor_label()):
+            matches.append(actor)
+    if len(matches) != 1:
+        raise ValueError(f"PIE actor {actor_name!r} resolved {len(matches)} matches. Use a unique exact name.")
+    actor = matches[0]
+    target = actor
+    if component_name:
+        components = [component for component in actor.get_components_by_class(unreal.ActorComponent)
+                      if component.get_name() == component_name]
+        if len(components) != 1:
+            raise ValueError(f"PIE component {component_name!r} resolved {len(components)} matches.")
+        target = components[0]
+    observed = {}
+    for name in names:
+        try:
+            value = target.get_editor_property(name)
+        except (AttributeError, TypeError) as exc:
+            raise ValueError(f"PIE property {name!r} is not readable on the requested object.") from exc
+        if type(value) not in (str, bool, int, float) and value is not None:
+            raise ValueError(f"PIE property {name!r} is not scalar; request a declared gameplay value.")
+        observed[name] = value
+    point = actor.get_actor_location()
+    controller = unreal.GameplayStatics.get_player_controller(world, 0)
+    pawn = _controlled_pawn(controller)
+    view_target = controller.get_view_target() if controller else None
+    return json.dumps({"ok": True, "world": world.get_path_name(), "actor": actor.get_path_name(),
+                       "target": target.get_path_name(), "position": [point.x, point.y, point.z],
+                       "possessed_by_local_player_zero": pawn == actor,
+                       "is_local_player_zero_view_target": view_target == actor,
+                       "properties": observed}, allow_nan=False)
+
+
 def begin_pie(simulate=False):
     import unreal
 
@@ -92,21 +184,36 @@ def begin_pie(simulate=False):
     )
 
 
+def _play_state(unreal):
+    """An unavailable subsystem or world inventory cannot prove that play stopped."""
+    subsystem = _level_editor(unreal)
+    active = subsystem.is_in_play_in_editor()
+    if type(active) is not bool:
+        raise RuntimeError("The editor did not report a play state.")
+
+    def paths(include_dedicated):
+        worlds = unreal.EditorLevelLibrary.get_pie_worlds(include_dedicated)
+        if not isinstance(worlds, (list, tuple, getattr(unreal, "Array", list))):
+            raise RuntimeError("Unreal did not return a PIE world inventory.")
+        return [str(world.get_path_name()) for world in worlds]
+
+    worlds = paths(False)
+    inclusive = paths(True)
+    if subsystem.is_in_play_in_editor() is not active:
+        raise RuntimeError("Play state changed during inspection.")
+    return active, worlds, inclusive
+
+
 def pie_status():
     import unreal
 
-    subsystem = _level_editor(unreal)
-    active = bool(subsystem.is_in_play_in_editor())
-    worlds = []
-    try:
-        worlds = [str(world.get_path_name()) for world in unreal.EditorLevelLibrary.get_pie_worlds(False) or []]
-    except Exception:
-        pass
+    active, worlds, inclusive = _play_state(unreal)
     return json.dumps(
         {
             "ok": True,
             "active": active,
             "pie_worlds": worlds,
+            "all_pie_worlds": inclusive,
             "postconditions": {"pie_state_observed": True},
         },
         indent=2,
@@ -117,7 +224,9 @@ def end_pie():
     import unreal
 
     subsystem = _level_editor(unreal)
-    before = bool(subsystem.is_in_play_in_editor())
+    before = subsystem.is_in_play_in_editor()
+    if type(before) is not bool:
+        raise RuntimeError("Cannot request shutdown with unknown play state.")
     if before:
         subsystem.editor_request_end_play()
     return json.dumps(
@@ -264,6 +373,7 @@ def multiplayer_pie_validate(
 
     expected = dict(expected or {})
     requested_clients = max(2, int(client_count or 2))
+    subsystem = _level_editor(unreal)
     settings_class = getattr(unreal, "LevelEditorPlaySettings", None)
     settings = unreal.get_default_object(settings_class) if settings_class else None
     configured = False
@@ -276,7 +386,6 @@ def multiplayer_pie_validate(
         except Exception as exc:
             settings_error = str(exc)
 
-    subsystem = _level_editor(unreal)
     was_active = bool(subsystem.is_in_play_in_editor())
     if start_pie and not was_active:
         subsystem.editor_request_begin_play()

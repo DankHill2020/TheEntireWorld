@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -231,101 +232,71 @@ def hardware_aware_local_models(settings: dict | None = None) -> dict[str, str]:
         return {}
 
 
+def short_task_models(role):
+    """Reuse the automatic model pair. Do not wake another specialist for binding."""
+    from tech_connector.services.local_model_optimizer_service import VISUAL_MODELS, recommend_local_models
+
+    installed = installed_ollama_models()
+    if not installed:
+        return []
+    policy = recommend_local_models(installed)
+    if policy["missing_recommended"]:
+        return []
+    return [name for name in (policy["primary"], policy["secondary"])
+            if name and (role != "visual" or name.casefold() in VISUAL_MODELS)]
+
+
+
+_ROLE_SETTINGS = {
+    "intent": ("semantic_intent_model", "intent semantic_router request_understanding task_splitter route_disambiguation"),
+    "general": ("fast_general_model", "general plan docs"),
+    "visual": ("visual_media_model", "visual visual_media image video camera"),
+    "code": ("fast_code_model", "code debug dcc maya unreal blender substance_painter motionbuilder"),
+    "embed": ("embedding_model", "embed"),
+}
+_LOCAL_ROLES = {name: (role, key) for role, (key, names) in _ROLE_SETTINGS.items() for name in names.split()}
+
+
+def _role_choice(role, key, group, fallback):
+    """A shipped 4B setting is a default, not a reason to wake a third generator."""
+    try:
+        from tech_connector.services.settings_service import load_settings
+        settings = load_settings()
+    except Exception:
+        return fallback
+    custom = settings.get("custom_model_mappings")
+    if isinstance(custom, dict) and custom.get(role):
+        return custom[role]
+    selected = settings.get(key)
+    if (not group or group == "embed" or (selected and selected != "qwen3.5:4b")
+            or str(settings.get("local_model_policy") or "").lower() != "hardware_aware"):
+        return selected or fallback
+    # Never probe a second backend in the middle of a provider-locked request.
+    from reasoning_runtime.models import current_model_provider_route
+    route = current_model_provider_route()
+    if route:
+        return route.model if route.provider == "ollama" else (selected or fallback)
+    active = hardware_aware_local_models(settings)
+    return active.get(group) or selected or fallback
+
 
 def model_for_role(role, default=None):
-    """Return the canonical Ollama model for an application role.
-
-    Semantic roles use the small configured model. Planning, code, debugging,
-    and DCC generation use their respective larger models.
-    """
-    normalized_role = str(role or "").strip().lower()
-
-    # 1. Check custom_model_mappings in settings first
-    try:
-        from tech_connector.services.settings_service import load_settings
-        settings = load_settings()
-        mappings = settings.get("custom_model_mappings")
-        if isinstance(mappings, dict) and normalized_role in mappings:
-            return mappings[normalized_role]
-    except Exception:
-        pass
-
-    # 2. Check for role-specific overrides in settings
-    try:
-        from tech_connector.services.settings_service import load_settings
-        settings = load_settings()
-
-        # Check specific model classes
-        if normalized_role in ("intent", "semantic_router", "request_understanding", "task_splitter", "route_disambiguation"):
-            model_key = "semantic_intent_model"
-        elif normalized_role in ("general", "plan", "docs"):
-            model_key = "fast_general_model"
-        elif normalized_role in ("visual", "visual_media", "image", "video", "camera"):
-            model_key = "visual_media_model"
-        elif normalized_role in ("code", "debug", "dcc", "maya", "unreal", "blender", "substance_painter", "motionbuilder"):
-            model_key = "fast_code_model"
-        elif normalized_role == "embed":
-            model_key = "embedding_model"
-        else:
-            model_key = None
-
-        if model_key and settings.get(model_key):
-            return settings.get(model_key)
-    except Exception:
-        pass
-
-    role_groups = {
-        "intent": "intent", "semantic_router": "intent",
-        "request_understanding": "intent", "task_splitter": "intent",
-        "route_disambiguation": "intent", "general": "general",
-        "plan": "general", "docs": "general", "visual": "visual",
-        "visual_media": "visual", "image": "visual", "video": "visual",
-        "camera": "visual", "code": "code", "debug": "code",
-        "dcc": "code", "maya": "code", "unreal": "code",
-        "blender": "code", "substance_painter": "code",
-        "motionbuilder": "code",
-    }
-    active = hardware_aware_local_models(settings)
-    if active.get(role_groups.get(normalized_role, "")):
-        return active[role_groups[normalized_role]]
-
-    return AI_MODELS.get(normalized_role, default or FAST_GENERAL_MODEL)
+    """Share automatic models across roles while respecting custom mappings."""
+    name = str(role or "").strip().lower()
+    group, key = _LOCAL_ROLES.get(name, ("", ""))
+    return _role_choice(name, key, group, AI_MODELS.get(name, default or FAST_GENERAL_MODEL))
 
 
 def semantic_intent_model():
-    """Return the small model used for the first semantic hypothesis."""
-    try:
-        from tech_connector.services.settings_service import load_settings
-        settings = load_settings()
-        if settings.get("semantic_intent_model"):
-            return settings.get("semantic_intent_model")
-    except Exception:
-        pass
-    return SEMANTIC_INTENT_MODEL
+    return _role_choice("intent", "semantic_intent_model", "intent", SEMANTIC_INTENT_MODEL)
 
 
 def semantic_verifier_model():
-    """Return the small general model used to verify prompt-plan alignment."""
-    try:
-        from tech_connector.services.settings_service import load_settings
-        settings = load_settings()
-        if settings.get("semantic_verifier_model"):
-            return settings.get("semantic_verifier_model")
-    except Exception:
-        pass
-    return FALLBACK_SEMANTIC_INTENT_MODEL
+    return _role_choice("verifier", "semantic_verifier_model", "intent", FALLBACK_SEMANTIC_INTENT_MODEL)
 
 
 def semantic_alignment_model():
-    """Return the general model trusted for atomic prompt-plan comparisons."""
-    try:
-        from tech_connector.services.settings_service import load_settings
-        settings = load_settings()
-        if settings.get("semantic_alignment_model"):
-            return settings.get("semantic_alignment_model")
-    except Exception:
-        pass
-    return SEMANTIC_ALIGNMENT_MODEL
+    return _role_choice("alignment", "semantic_alignment_model", "intent", SEMANTIC_ALIGNMENT_MODEL)
 
 
 def code_model_for_profile(
@@ -404,33 +375,117 @@ def is_ollama_running(timeout=2):
         return False
 
 
-def ensure_ollama_server(wait_seconds=8):
-    """Start Ollama server only if the API is not already reachable."""
-    if is_ollama_running():
-        return True, "Ollama already running."
+_runtime_lock = threading.Lock()
+_owned_server = None
+_desktop_tracking = False
+_runtime_closing = False
+_seen_models = set()
+_desktop_loaded_models = set()
 
+
+def start_desktop_model_tracking():
+    global _desktop_tracking
+    with _runtime_lock:
+        _desktop_tracking = True
+
+
+def _model_tag(name):
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def track_desktop_model(model):
+    """Remember models first loaded by this desktop on a shared Ollama server."""
+    name = normalize_ollama_model_name(model)
+    key = _model_tag(name)
+    with _runtime_lock:
+        if _runtime_closing:
+            raise RuntimeError("Tech Connector is closing.")
+        if not _desktop_tracking or _owned_server is not None or key in _seen_models:
+            return
+    # Do this once per distinct model, outside the lock used for window close.
     try:
-        env = os.environ.copy()
-        env.setdefault("OLLAMA_HOST", OLLAMA_HOST)
+        resident = loaded_ollama_models(raise_on_error=True)
+    except Exception:
+        # Discovery can fail on older shared servers. Keep their residency policy.
+        return
+    with _runtime_lock:
+        if _runtime_closing:
+            raise RuntimeError("Tech Connector is closing.")
+        _seen_models.add(key)
+        if key not in {_model_tag(item) for item in resident}:
+            _desktop_loaded_models.add(name)
 
-        subprocess.Popen(
-            ["ollama", "serve"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            creationflags=_creationflags(),
-        )
-    except Exception as exc:
-        return False, f"Could not start Ollama: {exc}"
 
-    deadline = time.time() + wait_seconds
-    while time.time() < deadline:
+def ensure_ollama_server(wait_seconds=8):
+    """Connect to a shared server, or start a process tree owned by this client."""
+    global _owned_server
+    if _runtime_closing:
+        return False, "Tech Connector is closing."
+    if is_ollama_running():
+        return not _runtime_closing, "Ollama already running."
+
+    from tech_connector.services.owned_model_process import OwnedModelProcess
+
+    with _runtime_lock:
+        if _runtime_closing:
+            return False, "Tech Connector is closing."
+        if _owned_server is None or not _owned_server.running():
+            if _owned_server is not None:
+                _owned_server.close()
+                _owned_server = None
+            env = os.environ.copy()
+            env.setdefault("OLLAMA_HOST", OLLAMA_HOST)
+            # Our local queue runs one generation at a time. Do not allocate
+            # parallel context slots or override an external server's settings.
+            env.setdefault("OLLAMA_NUM_PARALLEL", "1")
+            try:
+                _owned_server = OwnedModelProcess(["ollama", "serve"], env)
+            except Exception as exc:
+                return False, f"Could not start Ollama: {exc}"
+
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline and not _runtime_closing:
         if is_ollama_running(timeout=1):
             return True, "Ollama started."
-        time.sleep(0.5)
-
+        time.sleep(0.25)
     return False, "Ollama did not become ready in time."
+
+
+def _close_owned_server():
+    global _owned_server
+    with _runtime_lock:
+        if _owned_server is None:
+            return None
+        pid = _owned_server.pid
+        _owned_server.close()
+        _owned_server = None
+        return pid
+
+
+atexit.register(_close_owned_server)
+
+
+def shutdown_desktop_models(*, unload_shared=True):
+    """Release the owned process tree and unload desktop models from a shared server."""
+    global _runtime_closing
+    with _runtime_lock:
+        if _runtime_closing:
+            return
+        _runtime_closing = True
+        names = tuple(_desktop_loaded_models)
+    _close_owned_server()
+    if unload_shared and names:
+        # Qt can exit immediately. This bounded HTTP cleanup can finish afterwards.
+        threading.Thread(
+            target=unload_ollama_models, args=(names,), daemon=False, name="release-desktop-models"
+        ).start()
+
+
+def unload_desktop_models_on_idle():
+    with _runtime_lock:
+        owns_server = _owned_server is not None and _owned_server.running()
+        names = tuple(_desktop_loaded_models)
+    return unload_all_ollama_models() if owns_server else unload_ollama_models(names)
 
 
 def installed_ollama_models(*, refresh: bool = False, timeout_seconds: float = 1.5):
@@ -484,16 +539,25 @@ def warm_ollama_model(
     keep_alive: str | int = "2h",
     *,
     timeout_seconds: float = 120.0,
+    options: dict | None = None,
 ) -> bool:
     """Warm or unload one model through the shared local-provider queue.
 
     :param model: Ollama model name.
     :param keep_alive: Ollama residency duration, or zero to unload.
     :param timeout_seconds: Maximum time to wait for model activation.
+    :param options: Optional residency settings (num_ctx, num_gpu, num_thread).
     :return: True when Ollama accepts and completes the request.
     """
 
     model = normalize_ollama_model_name(model)
+    warm_options = {'num_predict':1}
+    for key,value in dict(options or {}).items():
+        if key not in {'num_ctx','num_gpu','num_thread'}:
+            raise ValueError('Warm-up accepts only context, GPU-layer and CPU-thread residency settings')
+        if type(value) is not int or value < (1 if key=='num_ctx' else 0):
+            raise ValueError('Warm-up residency settings must be nonnegative integers (positive context)')
+        warm_options[key] = value
 
     def execute_warm_request() -> bool:
         """Perform the serialized Ollama resource request.
@@ -504,6 +568,12 @@ def warm_ollama_model(
         ok, _msg = ensure_ollama_server()
         if not ok:
             return False
+        track_desktop_model(model)
+        placement = warm_options
+        if keep_alive not in (0, "0", "0s"):
+            from tech_connector.services.ollama_resource_service import apply_runtime_placement
+
+            placement = apply_runtime_placement(model, warm_options, settings=settings)
         payload = json.dumps(
             {
                 "model": model,
@@ -514,7 +584,7 @@ def warm_ollama_model(
                 "stream": False,
                 "think": False,
                 "keep_alive": keep_alive,
-                "options": {"num_predict": 1},
+                "options": placement,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -557,8 +627,7 @@ def warm_ollama_model(
         return False
 
 
-def loaded_ollama_models(*, timeout_seconds: float = 0.5):
-    """Return resident models without launching a blocking CLI subprocess."""
+def _resident_ollama_rows(*, timeout_seconds: float, raise_on_error: bool = False):
     try:
         request = urllib.request.Request(
             f"{OLLAMA_BASE_URL}/api/ps",
@@ -571,10 +640,35 @@ def loaded_ollama_models(*, timeout_seconds: float = 0.5):
         ) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except Exception:
+        if raise_on_error:
+            raise
         return []
+    rows = payload.get("models") if isinstance(payload, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
+def resident_planning_window(model: str, requested: int, maximum: int) -> int:
+    """Reuse an already allocated context across planning and review within the user's cap."""
+    if not model or requested >= maximum:
+        return requested
+    target = _model_tag(model)
+    for row in _resident_ollama_rows(timeout_seconds=0.15):
+        if not isinstance(row, dict):
+            continue
+        name = row.get("name") or row.get("model")
+        if not isinstance(name, str) or _model_tag(name) != target:
+            continue
+        size = row.get("context_length")
+        if type(size) is int and requested <= size <= maximum:
+            return size
+    return requested
+
+
+def loaded_ollama_models(*, timeout_seconds: float = 0.5, raise_on_error: bool = False):
+    """Return resident models without launching a blocking CLI subprocess."""
     return list(dict.fromkeys(
         str(item.get("name") or item.get("model") or "").strip()
-        for item in payload.get("models") or []
+        for item in _resident_ollama_rows(timeout_seconds=timeout_seconds, raise_on_error=raise_on_error)
         if isinstance(item, dict)
         and str(item.get("name") or item.get("model") or "").strip()
     ))
@@ -628,7 +722,7 @@ def unload_ollama_models(models):
             normalized_models.append(normalized)
 
     results = {
-        model: bool(warm_ollama_model(model, keep_alive=0))
+        model: _unload_ollama_model_fast(model)
         for model in normalized_models
     }
     return {
@@ -692,66 +786,9 @@ def warm_required_models_async(keep_alive="30m"):
 
 
 def terminate_orphan_model_runtime_processes(include_ollama_server: bool = False) -> dict:
-    """Stop known local model helper processes after owned sessions are idle."""
-    targets = {"llama-server", "llama_cpp_server", "mcphost"}
-    if include_ollama_server:
-        targets.update({"ollama", "ollama app"})
-    target_keys = {name.casefold() for name in targets}
-    stopped = []
-    errors = []
-    try:
-        if os.name == "nt":
-            rows = subprocess.run(
-                ["tasklist", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                text=True,
-                check=False,
-                creationflags=_creationflags(),
-            )
-            for raw in rows.stdout.splitlines():
-                parts = [part.strip('"') for part in raw.split('","')]
-                if len(parts) < 2:
-                    continue
-                image, pid = parts[0], parts[1]
-                stem = os.path.splitext(image)[0].casefold()
-                if stem not in target_keys:
-                    continue
-                result = subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", pid],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    creationflags=_creationflags(),
-                )
-                if result.returncode == 0:
-                    stopped.append({"pid": pid, "process": image})
-                else:
-                    errors.append({"pid": pid, "process": image, "error": result.stderr.strip()})
-        else:
-            import signal
-
-            rows = subprocess.run(
-                ["ps", "-A", "-o", "pid=,comm="],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            for line in rows.stdout.splitlines():
-                fields = line.strip().split(None, 1)
-                if len(fields) != 2:
-                    continue
-                pid, command = fields
-                stem = os.path.basename(command).casefold()
-                if stem not in target_keys:
-                    continue
-                try:
-                    os.kill(int(pid), signal.SIGTERM)
-                    stopped.append({"pid": pid, "process": command})
-                except Exception as exc:
-                    errors.append({"pid": pid, "process": command, "error": str(exc)})
-    except Exception as exc:
-        errors.append({"error": str(exc)})
-    return {"ok": not errors, "stopped": stopped, "errors": errors}
+    """Only release a server tree started by this process."""
+    pid = _close_owned_server() if include_ollama_server else None
+    return {"ok": True, "stopped": [{"pid": pid, "process": "ollama"}] if pid else [], "errors": []}
 
 
 class ModelInstallWorker(QThread):

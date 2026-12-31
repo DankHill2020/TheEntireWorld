@@ -32,9 +32,6 @@ RIG_BEHAVIOR_REVISION = 8
 
 def reload_dependencies() -> int:
     """Refresh the shared portable contract used by this live Blender host."""
-    global CharacterDefinition, FINGER_SLOTS, RiggingOperationResult
-    global auto_map_character, create_rig_mapping_marker, mirror_character_slots, thumb_rig_contract, twist_driver_contract
-    global validate_character_definition
     contract = importlib.reload(importlib.import_module(
         "tech_connector.services.dcc.rigging_workspace_service"
     ))
@@ -80,13 +77,18 @@ def _resolve_bone(value: str) -> tuple[Any, Any, Any]:
             pose_bone = armature.pose.bones.get(bone_name)
             if bone is not None and pose_bone is not None:
                 return armature, bone, pose_bone
+    resolved = None
     for armature in bpy.data.objects:
         if getattr(armature, "type", "") != "ARMATURE":
             continue
         bone = armature.data.bones.get(requested)
         pose_bone = armature.pose.bones.get(requested)
         if bone is not None and pose_bone is not None:
-            return armature, bone, pose_bone
+            if resolved is not None:
+                raise ValueError(f"Ambiguous Blender bone {requested}. Use Armature:Bone.")
+            resolved = armature, bone, pose_bone
+    if resolved is not None:
+        return resolved
     raise ValueError(f"Blender armature bone does not exist: {requested}")
 
 
@@ -112,6 +114,8 @@ def _control(
 
     armature, bone, pose_bone = _resolve_bone(target)
     existing = bpy.data.objects.get(name)
+    if existing is not None and existing.get("tc_target_bone") != _bone_id(armature, bone):
+        raise ValueError(f"Blender control name already belongs to another object: {name}")
     control = existing or bpy.data.objects.new(name, None)
     if existing is None:
         bpy.context.scene.collection.objects.link(control)
@@ -123,11 +127,16 @@ def _control(
     # matrix_local here silently snapped a T-posed character back toward its
     # authored rest pose as soon as an FK constraint became active.
     target_matrix = armature.matrix_world @ pose_bone.matrix
-    control.matrix_world = (
+    desired = (
         Matrix.Translation(target_matrix.translation)
         if world_oriented
         else target_matrix
     )
+    # Avoid tiny parent/target shifts on rebuild. Float round-off in world
+    # transforms becomes a visible bend when an IK chain is fully extended.
+    if not existing or any(abs(x - y) > 1.0e-6 for row, other in zip(control.matrix_world, desired)
+                           for x, y in zip(row, other)):
+        control.matrix_world = desired
     control["tc_rig_module"] = module
     control["tc_target_bone"] = _bone_id(armature, bone)
     return control
@@ -341,25 +350,29 @@ def selection() -> dict[str, Any]:
     return _result(True, "host.query", data={"selection": selected})
 
 
+def _push_undo_marker(message: str) -> bool:
+    """Blender may omit editor undo in background mode or an invalid UI context."""
+    try:
+        bpy.ops.ed.undo_push(message=message)
+    except Exception:
+        return False
+    return True
+
+
 def execute(capability: str, payload: dict[str, Any]) -> dict[str, Any]:
     handler = globals().get("_op_" + str(capability).replace(".", "_"))
     if handler is None:
         return _result(False, capability, f"Blender translation is not implemented: {capability}")
-    mutating = str(capability).startswith(("rig.", "skin.", "retarget."))
+    mutating = str(capability).startswith(("rig.", "skin.", "retarget.")) and not (
+        capability == "rig.place_joints" and payload.get("preview")
+    )
     undo_started = False
     try:
         if mutating:
-            try:
-                bpy.ops.ed.undo_push(message="Before Tech Connector: {}".format(capability))
-                undo_started = True
-            except Exception:
-                pass
+            undo_started = _push_undo_marker(f"Before Tech Connector: {capability}")
         result = handler(dict(payload))
         if mutating:
-            try:
-                bpy.ops.ed.undo_push(message="Tech Connector: {}".format(capability))
-            except Exception:
-                pass
+            _push_undo_marker(f"Tech Connector: {capability}")
         return result
     except Exception as exc:
         if undo_started:
@@ -372,9 +385,22 @@ def execute(capability: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 def _op_definition_auto_map(payload: dict[str, Any]) -> dict[str, Any]:
     rows = scene_joints()["data"]["joints"]
+    root = str(payload.get("root_joint") or "").strip()
+    if root:
+        armature = bpy.data.objects.get(root)
+        if armature is not None and armature.type == "ARMATURE":
+            subtree = armature.data.bones
+        else:
+            armature, bone, _pose = _resolve_bone(root)
+            subtree = [bone, *bone.children_recursive]
+            root = _bone_id(armature, bone)
+        identifiers = {_bone_id(armature, bone) for bone in subtree}
+        rows = [row for row in rows if row["id"] in identifiers]
+    elif sum(obj.type == "ARMATURE" and bool(obj.data.bones) for obj in bpy.data.objects) > 1:
+        raise ValueError("Specify a root joint or armature when mapping a multi-rig scene.")
     definition = auto_map_character(
         rows, name=str(payload.get("name") or "Character"), source_provider="blender",
-        source_root=str(payload.get("root_joint") or ""),
+        source_root=root,
     )
     validation = validate_character_definition(definition, rows)
     return _result(True, "definition.auto_map", f"Mapped {len(definition.slots)} Blender bones.",
@@ -746,11 +772,11 @@ def _op_rig_build_module(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _delete_auto_joint_guides() -> list[str]:
-    """Remove the temporary placement guide object/collection hierarchy."""
+def _delete_auto_joint_guides(armature: Any) -> list[str]:
+    """Only remove temporary guides owned by this rig, never a name collision."""
     removed = []
     group = bpy.data.objects.get("auto_joint_guides_grp")
-    if group is not None:
+    if group is not None and group.get("tc_guide_armature") == armature.name:
         descendants = []
         pending = list(group.children)
         while pending:
@@ -764,7 +790,7 @@ def _delete_auto_joint_guides() -> list[str]:
         removed.append(group.name)
         bpy.data.objects.remove(group, do_unlink=True)
     collection = bpy.data.collections.get("auto_joint_guides_grp")
-    if collection is not None:
+    if collection is not None and collection.get("tc_guide_armature") == armature.name:
         for obj in list(collection.objects):
             if obj.name in bpy.data.objects:
                 removed.append(obj.name)
@@ -774,32 +800,120 @@ def _delete_auto_joint_guides() -> list[str]:
     return list(dict.fromkeys(removed))
 
 
+def _placement_targets(payload, definition, mesh):
+    """Resolve scope and validate the same targets for preview and application."""
+    from mathutils import Vector
+    from tech_connector.game_engine.authoring.joint_placement import (
+        _validated_points, fit_joint_positions, slots_to_fit,
+    )
+
+    slots = dict(definition.slots)
+    positions = dict(payload.get("positions") or {})
+    selected = payload.get("selected_slots")
+    locked = payload.get("locked_slots") or ()
+    if selected is None and not locked:
+        for key in positions:
+            slots.setdefault(key, key)
+    active = slots_to_fit(slots, selected, locked)
+    report = {}
+    solver = str(payload.get("solver") or "auto")
+    if positions:
+        if positions.keys() - active or (selected is not None and active - positions.keys()):
+            raise ValueError("Positions must match the selected, unlocked Blender slots.")
+        active = positions.keys()
+        solver = "manual"
+    elif solver == "surface" or (solver == "auto" and mesh is not None and mesh.data.polygons):
+        if mesh is None:
+            raise ValueError("Surface fitting requires a mesh.")
+        source, by_id, parent_ids = {}, {}, {}
+        for slot, target in slots.items():
+            armature, bone, _pose = _resolve_bone(target)
+            by_id[_bone_id(armature, bone)] = slot
+            source[slot] = list(armature.matrix_world @ bone.head_local)
+            if bone.parent:
+                parent_ids[slot] = _bone_id(armature, bone.parent)
+        if len(by_id) != len(slots):
+            raise ValueError("Multiple Blender slots map to the same bone.")
+        # The rest skeleton must be fit to the input mesh, before a live
+        # armature modifier can feed its own pose back into the solver.
+        mesh.data.calc_loop_triangles()
+        report = fit_joint_positions(
+            source, [list(mesh.matrix_world @ v.co) for v in mesh.data.vertices],
+            [tuple(tri.vertices) for tri in mesh.data.loop_triangles],
+            parents={key: by_id.get(parent) for key, parent in parent_ids.items()},
+            selected_slots=selected, locked_slots=locked,
+            landmark_points=payload.get("landmark_points"),
+        )
+        positions = report.pop("positions")
+        solver = "surface"
+    elif solver in {"auto", "bounds"}:
+        if payload.get("landmark_points"):
+            raise ValueError("Landmarks require surface fitting.")
+        positions = _mapped_mesh_fit_positions(definition, mesh)
+        solver = "bounds"
+    else:
+        raise ValueError(f"Unsupported Blender joint placement solver: {solver}")
+    positions = {key: point.tolist() for key, point in _validated_points(positions).items()}
+    grouped = {}
+    for key in sorted(active):
+        armature, bone, _pose = _resolve_bone(slots[key])
+        if armature.data.users > 1:
+            raise ValueError("Make the armature data single-user before changing its rest bones.")
+        rows = grouped.setdefault(armature, {})
+        if bone.name in rows:
+            raise ValueError("Multiple target slots map to the same Blender bone.")
+        rows[bone.name] = armature.matrix_world.inverted() @ Vector(positions[key])
+    report.update(positions=positions, solver=solver, applied=False, behavior_revision=RIG_BEHAVIOR_REVISION)
+    return grouped, report
+
+
+def _placement_tails(armature, heads, protect, orient):
+    """Preserve connected boundaries without changing a protected rest pose."""
+    tails = {}
+    for name, head in heads.items():
+        bone = armature.data.bones[name]
+        if bone.use_connect and bone.parent.name not in heads:
+            if (head - bone.head_local).length > 1.0e-6:
+                if protect or any(c.use_connect and c.name not in heads for c in bone.parent.children):
+                    raise ValueError(f"Include connected parent {bone.parent.name} to move {name}.")
+                tails[bone.parent.name] = head
+        connected = [c for c in bone.children if c.use_connect]
+        aligned = connected or [c for c in bone.children if c.name in heads or orient]
+        tail = head + (bone.tail_local - bone.head_local)
+        if connected or len(aligned) == 1:
+            tail = heads.get(aligned[0].name, aligned[0].head_local)
+        if any((heads.get(c.name, c.head_local) - tail).length > 1.0e-6 for c in connected):
+            raise ValueError(f"Connected children of {name} require a shared endpoint.")
+        tails[name] = tail
+    for name, tail in tails.items():
+        if (tail - heads.get(name, armature.data.bones[name].head_local)).length <= 1.0e-6:
+            raise ValueError(f"Placement would collapse Blender bone {name}.")
+    return tails
+
+
 def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
     """Place mapped edit bones from explicit points or a selected mesh fit."""
     from mathutils import Vector
 
     definition = _definition(payload["definition"])
-    positions = dict(payload.get("positions") or {})
     mesh = bpy.data.objects.get(str(payload.get("mesh") or ""))
-    if not positions:
-        if mesh is None:
-            mesh = next(
-                (obj for obj in bpy.context.selected_objects if getattr(obj, "type", "") == "MESH"),
-                None,
-            )
-        positions = _mapped_mesh_fit_positions(definition, mesh)
+    if payload.get("mesh") and (mesh is None or mesh.type != "MESH"):
+        raise ValueError("Supply an existing Blender mesh.")
+    if mesh is None and not payload.get("positions"):
+        mesh = next((obj for obj in bpy.context.selected_objects if obj.type == "MESH"), None)
+    grouped, report = _placement_targets(payload, definition, mesh)
+    selective = payload.get("selected_slots") is not None or bool(payload.get("locked_slots"))
+    tails = {
+        armature: _placement_tails(armature, heads, selective, payload.get("orient_to_child"))
+        for armature, heads in grouped.items()
+    }
     if bool(payload.get("preview", False)):
         return _result(
             True,
             "rig.place_joints",
             "Previewed Blender character joint placement.",
-            data={"positions": positions, "applied": False, "behavior_revision": RIG_BEHAVIOR_REVISION},
+            data=report,
         )
-    grouped = {}
-    for key, value in positions.items():
-        joint_id = definition.slots.get(str(key), str(key))
-        armature, bone, _pose_bone = _resolve_bone(joint_id)
-        grouped.setdefault(armature, []).append((bone.name, Vector(tuple(value))))
     changed = []
     face_report = {
         "brows": {},
@@ -808,32 +922,37 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
         "nose_base_translate_x": None,
     }
     previous_active = bpy.context.view_layer.objects.active
-    previous_mode = str(getattr(bpy.context, "mode", "OBJECT"))
+    previous_mode = previous_active.mode if previous_active is not None else "OBJECT"
+    previous_selection = list(bpy.context.selected_objects)
     try:
         if previous_mode != "OBJECT" and bpy.context.object is not None:
             bpy.ops.object.mode_set(mode="OBJECT")
-        for armature, rows in grouped.items():
+        for obj in previous_selection:
+            obj.select_set(False)
+        for armature, heads in grouped.items():
             bpy.context.view_layer.objects.active = armature
             armature.select_set(True)
             bpy.ops.object.mode_set(mode="EDIT")
-            inverse = armature.matrix_world.inverted()
-            for bone_name, world_position in rows:
-                edit_bone = armature.data.edit_bones.get(bone_name)
-                if edit_bone is None:
-                    continue
-                target = inverse @ world_position
-                delta = target - edit_bone.head
-                edit_bone.head = target
-                edit_bone.tail += delta
+            for name, head in heads.items():
+                armature.data.edit_bones[name].head = head
+            for name, tail in tails[armature].items():
+                edit_bone = armature.data.edit_bones[name]
+                edit_bone.tail = tail
                 changed.append(_bone_id(armature, edit_bone))
-            # Reconnect display tails to their placed primary child without
-            # changing any solved head/contact position.
-            placed_names = {name for name, _position in rows}
-            for bone_name, _world_position in rows:
-                edit_bone = armature.data.edit_bones.get(bone_name)
-                children = [child for child in edit_bone.children if child.name in placed_names]
-                if children:
-                    edit_bone.tail = children[0].head
+
+            # Transform normals by inverse transpose of mesh -> armature.
+            # Directions and normals differ under non-uniform scale or shear.
+            arm_to_mesh = mesh.matrix_world.inverted() @ armature.matrix_world if mesh else None
+            normal_matrix = arm_to_mesh.to_3x3().transposed() if mesh else None
+
+            def surface_normal_for(edit_bone):
+                if mesh is not None:
+                    hit, _location, normal, _face = mesh.closest_point_on_mesh(arm_to_mesh @ edit_bone.head)
+                    if hit:
+                        local_normal = normal_matrix @ normal
+                        if local_normal.length > 1.0e-8:
+                            return local_normal.normalized()
+                return edit_bone.z_axis.copy().normalized()
 
             # Blender bones use local Y as their native head-to-tail axis.
             # Aim that native axis at the next brow landmark while recording
@@ -849,7 +968,7 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
                 brow_rows.sort(key=lambda row: row[0])
                 brow_bones = [bone for _index, bone in brow_rows]
                 for index, edit_bone in enumerate(brow_bones):
-                    if len(brow_bones) < 2:
+                    if edit_bone.name not in heads or len(brow_bones) < 2:
                         continue
                     direction = (
                         brow_bones[index + 1].head - edit_bone.head
@@ -858,46 +977,20 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
                     )
                     if direction.length <= 1.0e-8:
                         continue
-                    edit_bone.tail = edit_bone.head + direction
-                    surface_normal = None
-                    if mesh is not None and getattr(mesh, "type", "") == "MESH":
-                        world_origin = armature.matrix_world @ edit_bone.head
-                        hit, _location, normal, _face = mesh.closest_point_on_mesh(
-                            mesh.matrix_world.inverted() @ world_origin
-                        )
-                        if hit:
-                            world_normal = mesh.matrix_world.to_3x3() @ normal
-                            surface_normal = armature.matrix_world.inverted().to_3x3() @ world_normal
-                    if surface_normal is None or surface_normal.length <= 1.0e-8:
-                        surface_normal = edit_bone.z_axis.copy()
+                    surface_normal = surface_normal_for(edit_bone)
+                    if not any(c.use_connect for c in edit_bone.children):
+                        edit_bone.tail = edit_bone.head + direction
                     edit_bone.align_roll(surface_normal)
                     edit_bone["tc_semantic_aim_axis"] = "X"
                     edit_bone["tc_native_aim_axis"] = "Y"
                     edit_bone["tc_surface_tangent_axis"] = "X"
                     face_report["brows"][edit_bone.name] = {
-                        "x_next_brow_alignment": 1.0,
+                        "x_next_brow_alignment": float(edit_bone.y_axis.dot(direction.normalized())),
                         "native_aim_axis": "Y",
                         "surface_roll_aligned": True,
                     }
-                    changed.append(_bone_id(armature, edit_bone))
 
-            def surface_normal_for(edit_bone):
-                surface_normal = None
-                if mesh is not None and getattr(mesh, "type", "") == "MESH":
-                    world_origin = armature.matrix_world @ edit_bone.head
-                    hit, _location, normal, _face = mesh.closest_point_on_mesh(
-                        mesh.matrix_world.inverted() @ world_origin
-                    )
-                    if hit:
-                        world_normal = mesh.matrix_world.to_3x3() @ normal
-                        surface_normal = (
-                            armature.matrix_world.inverted().to_3x3() @ world_normal
-                        )
-                if surface_normal is None or surface_normal.length <= 1.0e-8:
-                    surface_normal = edit_bone.z_axis.copy()
-                return surface_normal.normalized()
-
-            def orient_surface_bone(edit_bone, _tangent_reference):
+            def orient_surface_bone(edit_bone):
                 normal = surface_normal_for(edit_bone)
                 tangent_up = (
                     armature.matrix_world.inverted().to_3x3()
@@ -912,7 +1005,8 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
                 tangent_up.normalize()
                 direction = tangent_up.cross(normal)
                 length = max(float(edit_bone.length), 1.0e-5)
-                edit_bone.tail = edit_bone.head + direction.normalized() * length
+                if not any(c.use_connect for c in edit_bone.children):
+                    edit_bone.tail = edit_bone.head + direction.normalized() * length
                 # Blender's native bone Y is the shared semantic X. With its
                 # native X used as semantic Y, -normal produces the same
                 # outward-view-up frame as the row-axis DCC backends.
@@ -923,92 +1017,70 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
                 edit_bone["tc_native_aim_axis"] = "Y"
                 edit_bone["tc_semantic_up_axis"] = "Y"
                 face_report["surface_face"][edit_bone.name] = {
-                    "x_surface_tangent_alignment": 1.0,
+                    "x_surface_tangent_alignment": float(edit_bone.y_axis.dot(direction.normalized())),
                     "y_outward_view_up_alignment": float(
                         edit_bone.x_axis.dot(tangent_up)
                     ),
                     "native_aim_axis": "Y",
                     "surface_roll_aligned": True,
                 }
-                changed.append(_bone_id(armature, edit_bone))
 
-            for side in ("l", "r"):
-                under_rows = []
-                for edit_bone in armature.data.edit_bones:
-                    match = re.match(
-                        rf"^{side}_under_?eye_?(\d+)$",
-                        edit_bone.name.rsplit(":", 1)[-1],
-                        re.IGNORECASE,
-                    )
-                    if match:
-                        under_rows.append((int(match.group(1)), edit_bone))
-                under_rows.sort(key=lambda row: row[0])
-                under_bones = [bone for _index, bone in under_rows]
-                for index, edit_bone in enumerate(under_bones):
-                    neighbor = (
-                        under_bones[index + 1]
-                        if index < len(under_bones) - 1
-                        else under_bones[index - 1] if index else None
-                    )
-                    if neighbor is not None:
-                        direction = (
-                            neighbor.head - edit_bone.head
-                            if index < len(under_bones) - 1
-                            else edit_bone.head - neighbor.head
-                        )
-                        orient_surface_bone(edit_bone, direction)
-                for edit_bone in armature.data.edit_bones:
-                    if re.match(
-                        rf"^{side}_.+cheek.*$",
-                        edit_bone.name.rsplit(":", 1)[-1],
-                        re.IGNORECASE,
-                    ):
-                        orient_surface_bone(
-                            edit_bone, edit_bone.tail - edit_bone.head
-                        )
-
-            nose_base = next((
-                edit_bone for edit_bone in armature.data.edit_bones
-                if edit_bone.name.rsplit(":", 1)[-1].lower() == "nose_base"
-            ), None)
-            if nose_base is not None:
-                delta = nose_base.tail - nose_base.head
-                if nose_base.parent is not None:
-                    local_head = nose_base.parent.matrix.inverted() @ nose_base.head
-                    local_head.x = 0.0
-                    nose_base.head = nose_base.parent.matrix @ local_head
-                else:
-                    nose_base.head.x = 0.0
-                nose_base.tail = nose_base.head + delta
-                nose_base["tc_translate_x"] = 0.0
-                face_report["nose_base_translate_x"] = 0.0
-                changed.append(_bone_id(armature, nose_base))
+            for name in heads:
+                bone = armature.data.edit_bones[name]
+                short = name.rsplit(":", 1)[-1].lower()
+                if re.fullmatch(r"[lr]_(?:under_?eye_?\d+|.*cheek.*)", short):
+                    orient_surface_bone(bone)
+                elif short == "nose_base" and not bone.use_connect and report["solver"] == "bounds":
+                    delta = bone.tail - bone.head
+                    if bone.parent is not None:
+                        local_head = bone.parent.matrix.inverted() @ bone.head
+                        local_head.x = 0.0
+                        bone.head = bone.parent.matrix @ local_head
+                    else:
+                        bone.head.x = 0.0
+                    if not any(c.use_connect for c in bone.children):
+                        bone.tail = bone.head + delta
+                    bone["tc_translate_x"] = 0.0
+                    face_report["nose_base_translate_x"] = 0.0
             bpy.ops.object.mode_set(mode="OBJECT")
+            armature.select_set(False)
 
             tip_pattern = re.compile(
                 r"^(?:l|r)_(?:inner|outer|upper|lower)_eyelidTip\d*$",
                 re.IGNORECASE,
             )
-            for pose_bone in armature.pose.bones:
-                if not tip_pattern.match(pose_bone.name.rsplit(":", 1)[-1]):
+            for name in heads:
+                if not tip_pattern.match(name.rsplit(":", 1)[-1]):
                     continue
-                pose_bone.matrix_basis.identity()
+                pose_bone = armature.pose.bones[name]
+                if pose_bone.rotation_mode == "QUATERNION":
+                    pose_bone.rotation_quaternion.identity()
+                elif pose_bone.rotation_mode == "AXIS_ANGLE":
+                    pose_bone.rotation_axis_angle[0] = 0.0
+                else:
+                    pose_bone.rotation_euler.zero()
                 pose_bone["tc_rotate_channels"] = (0.0, 0.0, 0.0)
                 face_report["eyelid_tip_zero_rotates"].append(_bone_id(armature, pose_bone.bone))
-                changed.append(_bone_id(armature, pose_bone.bone))
     finally:
+        if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        for obj in list(bpy.context.selected_objects):
+            obj.select_set(False)
+        for obj in previous_selection:
+            obj.select_set(True)
         bpy.context.view_layer.objects.active = previous_active
-        if previous_active is not None:
-            previous_active.select_set(True)
-    removed_guides = _delete_auto_joint_guides()
+        if previous_active is not None and previous_mode != "OBJECT":
+            bpy.ops.object.mode_set(mode=previous_mode)
+    removed_guides = []
+    if not selective and report["solver"] == "bounds" and len(grouped) == 1:
+        removed_guides = _delete_auto_joint_guides(next(iter(grouped)))
+    report.update(applied=True, face_orientation=face_report, removed_auto_joint_guides=removed_guides)
     return _result(
         True,
         "rig.place_joints",
         "Placed Blender character joints.",
         changed_ids=changed,
-        data={"positions": positions, "applied": True, "face_orientation": face_report,
-              "removed_auto_joint_guides": removed_guides,
-              "behavior_revision": RIG_BEHAVIOR_REVISION},
+        data=report,
     )
 
 
@@ -1056,10 +1128,16 @@ def _op_rig_set_t_pose(payload: dict[str, Any]) -> dict[str, Any]:
             return
         delta = current.normalized().rotation_difference(target.normalized())
         pivot = pose_bone.head.copy()
+        location = pose_bone.location.copy()
+        scale = pose_bone.scale.copy()
         pose_bone.matrix = (
             Matrix.Translation(pivot) @ delta.to_matrix().to_4x4()
             @ Matrix.Translation(-pivot) @ pose_bone.matrix
         )
+        # A pure aim must not import round-off from matrix decomposition
+        # into location/scale. Full extension magnifies it in the IK solve.
+        pose_bone.location = location
+        pose_bone.scale = scale
         changed.append(joint_id)
 
     def aim(slot, child_slot, world_direction):
@@ -1145,6 +1223,26 @@ def _op_rig_set_t_pose(payload: dict[str, Any]) -> dict[str, Any]:
 def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
     definition = _definition(payload["definition"])
     options = dict(payload.get("options") or {})
+    # Do not feed the last evaluated IK pose into a fresh T-pose build.
+    # Keep existing drivers and artist constraints intact during the solve.
+    muted = []
+    try:
+        if options.get("set_t_pose", True):
+            for target in dict.fromkeys(definition.slots.values()):
+                _, _, pose = _resolve_bone(target)
+                for constraint in pose.constraints:
+                    if not constraint.mute and _constraint_module(constraint):
+                        constraint.mute = True
+                        muted.append(constraint)
+        return _build_full_modules(payload, definition, options)
+    finally:
+        for constraint in muted:
+            constraint.mute = False
+        if muted:
+            bpy.context.view_layer.update()
+
+
+def _build_full_modules(payload, definition, options):
     t_pose_result = None
     if bool(options.get("set_t_pose", True)):
         t_pose_result = _op_rig_set_t_pose({
@@ -1204,6 +1302,101 @@ def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
                        "behavior_revision": RIG_BEHAVIOR_REVISION,
                        "rig_mapping_identity": marker,
                    })
+
+
+def _control_switch_matches(rig, constraint, switch, blend, *, invert):
+    """Inspect the live driver wiring as well as its evaluated value."""
+    from math import isclose
+
+    path = constraint.path_from_id("influence")
+    drivers = [curve for curve in getattr(rig.animation_data, "drivers", ()) if curve.data_path == path]
+    if len(drivers) != 1 or drivers[0].mute or not drivers[0].is_valid:
+        return False
+    driver = drivers[0].driver
+    if (driver.type != "SCRIPTED" or driver.expression != ("1-blend" if invert else "blend")
+            or len(driver.variables) != 1 or not driver.is_valid):
+        return False
+    variable = driver.variables[0]
+    return (variable.type == "SINGLE_PROP" and variable.name == "blend" and variable.targets[0].id == switch
+            and variable.targets[0].data_path == '["ik_fk_blend"]'
+            and isclose(constraint.influence, 1.0 - blend if invert else blend, abs_tol=1e-5))
+
+
+def inspect_imported_controls(armatures=None, set_t_pose=False, ik_fk_blend=0.0) -> dict:
+    """Read the mapped armature's actual controls, IK chains, FK hierarchy and pose."""
+    from math import isclose
+
+    scene = bpy.context.scene
+    requested = armatures or [obj.name for obj in scene.objects if obj.type == "ARMATURE"]
+    if len(requested) != 1:
+        raise ValueError("Specify the exact armature built by the import")
+    rig = scene.objects.get(requested[0])
+    if not rig or rig.type != "ARMATURE":
+        raise ValueError("Missing imported armature")
+    marker = json.loads(rig.get("tc_rig_mapping_marker", "{}"))
+    definition = _definition(marker["definition"])
+    if marker.get("mapping_fingerprint") != create_rig_mapping_marker(
+            definition, builder_host=HOST)["mapping_fingerprint"]:
+        raise ValueError("The stored rig mapping has changed")
+    problems = []
+    pose_errors = []
+
+    def active(bone, module, kind):
+        matches = [c for c in bone.constraints if _constraint_module(c) == module and c.type == kind]
+        if len(matches) != 1 or matches[0].mute or not matches[0].is_valid:
+            raise ValueError(f"Missing, disabled or ambiguous {kind} on {bone.name}")
+        return matches[0]
+
+    def owned(control, module, joint):
+        return (control is not None and scene.objects.get(control.name) == control
+                and control.get("tc_target_bone") == joint and control.get("tc_rig_module") == module)
+
+    limbs = ("left_arm", "right_arm", "left_leg", "right_leg")
+    for module in ("root", "pelvis", "spine", "neck", "head", *limbs):
+        targets = _module_targets(module, definition)
+        if not targets or module in limbs and len(targets) < 3:
+            raise ValueError("Incomplete imported mapping for " + module)
+        if module in limbs:
+            targets = targets[:3]
+        bones = []
+        fk = []
+        for slot, joint in targets:
+            owner, _, pose = _resolve_bone(joint)
+            if owner != rig:
+                raise ValueError("Mapping references a different armature: " + joint)
+            bones.append(pose)
+            control = active(pose, module, "COPY_TRANSFORMS")
+            if not owned(control.target, module, joint) or (module not in limbs and control.influence < .99999):
+                problems.append(slot)
+            fk.append(control)
+        if module not in limbs:
+            continue
+        ik = active(bones[1], module, "IK")
+        switch = ik.target
+        rotation = active(bones[2], module, "COPY_ROTATION")
+        if (not owned(switch, module, targets[2][1]) or not owned(ik.pole_target, module, targets[1][1])
+                or ik.chain_count != 2 or not rotation.target or rotation.target.parent != switch
+                or not isclose(float(switch.get("ik_fk_blend", -1)), ik_fk_blend, abs_tol=1e-5)
+                or any(fk[i].target.parent != fk[i - 1].target for i in (1, 2))):
+            problems.append(module)
+        for constraint in [*fk, ik, rotation]:
+            if not _control_switch_matches(rig, constraint, switch, ik_fk_blend, invert=constraint in fk):
+                problems.append(constraint.name)
+        if set_t_pose:
+            for parent, child in zip(bones, bones[1:]):
+                direction = (rig.matrix_world.to_3x3() @ (child.head - parent.head)).normalized()
+                alignment = (-direction.z if module.endswith("_leg") else
+                             direction.x if module == "left_arm" else -direction.x)
+                if not alignment >= .999:
+                    pose_errors.append(parent.name)
+    groups = {group.name for obj in scene.objects if obj.type == "MESH"
+              and any(mod.type == "ARMATURE" and mod.object == rig for mod in obj.modifiers)
+              for group in obj.vertex_groups}
+    for bone in rig.pose.bones:
+        if bone.name in groups and not any(c.is_valid and not c.mute and _constraint_module(c)
+                                           for c in bone.constraints):
+            problems.append(bone.name)
+    return {"control_errors": problems, "pose_errors": pose_errors}
 
 
 def build_control_rig_from_import(
@@ -1483,7 +1676,8 @@ def _drive_constraint_blend(constraint: Any, control: Any, *, invert: bool) -> N
 
 
 def _op_rig_create_ik_fk_limb(payload: dict[str, Any]) -> dict[str, Any]:
-    from mathutils import Vector
+    from math import radians
+    from mathutils import Matrix, Vector
 
     start_armature, start_bone, start_pose = _resolve_bone(str(payload["start"]))
     mid_armature, _mid_bone, mid_pose = _resolve_bone(str(payload["mid"]))
@@ -1533,6 +1727,7 @@ def _op_rig_create_ik_fk_limb(payload: dict[str, Any]) -> dict[str, Any]:
     mid_world = mid_armature.matrix_world @ mid_pose.head
     end_world = end_armature.matrix_world @ end_pose.head
     limb_line = end_world - start_world
+    reach = (mid_world - start_world).length + (end_world - mid_world).length
     if limb_line.length > 1.0e-8:
         projection = start_world + limb_line * (
             (mid_world - start_world).dot(limb_line) / limb_line.length_squared
@@ -1540,10 +1735,22 @@ def _op_rig_create_ik_fk_limb(payload: dict[str, Any]) -> dict[str, Any]:
         pole_direction = mid_world - projection
     else:
         pole_direction = Vector((0.0, -1.0, 0.0))
-    if pole_direction.length <= 1.0e-8:
-        pole_direction = Vector((0.0, -1.0, 0.0))
+    straight = limb_line.length > 1.0e-8 and pole_direction.length <= reach * 1.0e-5
+    if straight:
+        # Prefer the skeleton's authored bend plane when T-pose erased it.
+        rest_axis = end_bone.head_local - start_bone.head_local
+        from_start = _mid_bone.head_local - start_bone.head_local
+        if rest_axis.length_squared > 1.0e-12:
+            from_start -= from_start.project(rest_axis)
+        pole_direction = start_armature.matrix_world.to_3x3() @ from_start
+        pole_direction -= pole_direction.project(limb_line)
+        if pole_direction.length <= reach * 1.0e-5:
+            fallback = Vector((0.0, 1.0 if module.endswith("_arm") else -1.0, 0.0))
+            pole_direction = fallback - fallback.project(limb_line)
+            if pole_direction.length <= 1.0e-5:
+                pole_direction = limb_line.orthogonal()
     pole_direction.normalize()
-    pole_distance = max((mid_world - start_world).length + (end_world - mid_world).length, 0.1)
+    pole_distance = max(reach, 0.1)
     pole_control.matrix_world.translation = mid_world + pole_direction * pole_distance
     # Blender's IK owner is the final deforming segment (forearm/shin), while
     # the target is placed at the terminal hand/foot bone.
@@ -1619,6 +1826,22 @@ def _op_rig_create_ik_fk_limb(payload: dict[str, Any]) -> dict[str, Any]:
                 _drive_constraint_blend(constraint, ik_control, invert=True)
             elif constraint == ik or constraint == end_rotation:
                 _drive_constraint_blend(constraint, ik_control, invert=False)
+    if straight and pole_normal.length > 1.0e-8:
+        # A fully extended chain is singular in Blender's non-stretch IK.
+        # Seed the unconstrained mid pose by half a degree into the bend
+        # plane, after capturing exact FK/IK controls and the wrist offset.
+        # The FK constraint overrides this input. Rest bones stay untouched.
+        pivot = mid_pose.head.copy()
+        location = mid_pose.location.copy()
+        scale = mid_pose.scale.copy()
+        mid_pose.matrix = (
+            Matrix.Translation(pivot)
+            @ Matrix.Rotation(radians(-0.5), 4, pole_normal)
+            @ Matrix.Translation(-pivot)
+            @ mid_pose.matrix
+        )
+        mid_pose.location = location
+        mid_pose.scale = scale
     start_armature["tc_control_rig"] = True
     return _result(True, "rig.create_ik_fk_limb", "Created Blender IK/FK limb controls.",
                    created_ids=[control.name for control in fk_controls] + [

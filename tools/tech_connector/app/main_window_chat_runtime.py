@@ -1,4 +1,4 @@
-"""Extracted MainWindow methods. Generated from the uploaded monolithic file."""
+"""Handle chat messages, progress and reviewed file changes."""
 
 from __future__ import annotations
 
@@ -76,6 +76,15 @@ from tech_connector.services.ollama_service import (
 )
 
 
+def _unsaved_review_targets(window, paths):
+    editors = getattr(window, "open_editors", {}) or {}
+    if not editors:
+        return []
+    targets = {Path(path).absolute() for path in paths}
+    return [str(path) for path, editor in editors.items()
+            if path and Path(path).absolute() in targets and editor.document().isModified()]
+
+
 class ReviewedDiffApplyWorker(QThread):
     """Validate and apply one reviewed code change set off the UI thread."""
 
@@ -115,7 +124,15 @@ from .main_window_chat_capability_mixin import (
 )
 
 
-class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
+from .chat_stream import ChatStream
+from .chat_follow_ups import ChatFollowUps
+
+
+class MainWindowChatRuntimeMixin(
+    ChatStream,
+    ChatFollowUps,
+    MainWindowChatCapabilityMixin,
+):
     def _start_prompt_progress_observer(self, role: str = "main", *, label: str = "request") -> None:
         """Watch background prompt work and publish liveness without blocking UI."""
         role = role or "main"
@@ -209,6 +226,11 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             )
             if hasattr(self, "live_process_label"):
                 self.live_process_label.setText(f"Working: {status}")
+            # Keep the compact status label current. With details hidden, only
+            # publish new concrete evidence (pass counts, failures, verified
+            # findings); suppress stage chatter and heartbeats.
+            if not self.show_activity_details_enabled() and not finding_signature:
+                continue
             stage_key = self._background_status_stage_key(last_message)
             from tech_connector.services.prompt.work_progress_context_service import (
                 render_work_context,
@@ -442,6 +464,9 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
     def clear_visible_chat_state(self):
         """Reset rendered chat and pending stream buffers without touching saved history."""
         self.chat_history_raw = ""
+        self._pending_submission_id = self._pending_capability_id = self._pending_part_id = None
+        self._pending_action_graph = self._pending_capability_preview = None
+        self._pending_source_verification = None
         self._chat_history_omitted_chars = 0
         self.chat_copy_blocks = []
         self._stream_buffer_by_role = {}
@@ -468,386 +493,6 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         if hasattr(self, "log"):
             self.log.clear()
 
-    def _queue_stream_output(self, role: str, text: str):
-        role = role or "main"
-        if not text:
-            return
-        self._stream_buffer_by_role[role] = (
-                self._stream_buffer_by_role.get(role, "") + text
-        )
-        if role not in self._stream_flush_pending:
-            self._stream_flush_pending.add(role)
-            QTimer.singleShot(120, lambda r=role: self._flush_stream_output(r))
-        self._schedule_stream_finalize(role)
-
-    def _flush_stream_output(self, role: str):
-        role = role or "main"
-        self._stream_flush_pending.discard(role)
-        chunk = self._stream_buffer_by_role.get(role, "")
-        if not chunk:
-            return
-        self._stream_buffer_by_role[role] = ""
-
-        if role not in self._stream_header_written:
-            elapsed_label = self._consume_response_elapsed_label(role)
-            header = (
-                f"ASSISTANT [{elapsed_label}]"
-                if elapsed_label
-                else ("ASSISTANT" if role == "main" else f"ASSISTANT [{role}]")
-            )
-            metadata = self.consume_request_metadata(role)
-            route_summary = self.render_model_route_summary(metadata)
-            self._stream_header_written.add(role)
-            self._queue_stream_preview(role, header, route_summary + chunk)
-            return
-
-        header = "ASSISTANT" if role == "main" else f"ASSISTANT [{role}]"
-        self._queue_stream_preview(role, header, chunk)
-
-    def _finish_stream_output(self, role: str, cleaned: str = ""):
-        role = role or "main"
-        if cleaned:
-            self._queue_stream_output(role, cleaned)
-        self._flush_stream_output(role)
-        preview_payload = self._stream_preview_content_by_role.get(role) or {}
-        preview_header = preview_payload.get("header")
-        preview_content = preview_payload.get("content") or ""
-        if preview_content:
-            header = preview_header or (
-                "ASSISTANT" if role == "main" else f"ASSISTANT [{role}]"
-            )
-            final_text = f"\n{header}:\n{preview_content}\n"
-            self.extract_code_blocks(final_text)
-            self.chat_history_raw += final_text
-            self._trim_visible_chat_history()
-
-            project_edit_preview = None
-            if ("<modify_file" in preview_content or "<create_file" in preview_content) and hasattr(self, "editor_diff_widget"):
-                project_edit_preview = self._handle_chat_stream_file_edits(preview_content)
-
-            # The Goal Graph now drives runtime continuation. A completed model
-            # response is committed to the active goal, then the next dependency-
-            # ready goal is sent without rebuilding the entire request prompt.
-            self._commit_adaptive_goal_response(
-                role,
-                preview_content,
-                project_edit_preview=project_edit_preview,
-            )
-
-        self._clear_stream_preview(role, render_base=False)
-        self._stream_header_written.discard(role)
-        self._stop_prompt_progress_observer(role)
-        self._stream_buffer_by_role.pop(role, None)
-        self._stream_flush_pending.discard(role)
-        self._stream_finalize_pending.discard(role)
-        self._clear_active_response_addendum_state(role)
-        self.render_chat_history()
-
-    def _handle_chat_stream_file_edits(self, content: str):
-        try:
-            from tech_connector.services.project_edit_agent_service import preview_project_edit_agent_response
-            
-            project_root = self.active_project_root_path()
-            execution_context = dict(getattr(self, "_last_prompt_execution_context", {}) or {})
-            request_prompt = str(
-                execution_context.get("normalized_prompt")
-                or execution_context.get("prompt")
-                or getattr(self, "last_user_prompt", "")
-                or ""
-            )
-            preview = preview_project_edit_agent_response(
-                content,
-                project_root=project_root,
-                request_prompt=request_prompt,
-            )
-            
-            if preview.changes:
-                changes_list = []
-                for change in preview.changes:
-                    changes_list.append({
-                        "path": change["path"],
-                        "action": change["action"],
-                        "original_content": change.get("before", ""),
-                        "new_content": change.get("after", ""),
-                    })
-
-                if changes_list:
-                    self.workspace_tabs.setCurrentIndex(1)
-                    if hasattr(self, "normal_editor_widget"):
-                        self.normal_editor_widget.setVisible(False)
-                    self.editor_diff_widget.set_changes(changes_list)
-                    self.editor_diff_widget.set_validation_evidence(
-                        {
-                            "summary": "Disposable project-edit preview",
-                            "validation": list(
-                                getattr(preview, "validation", []) or []
-                            ),
-                            "errors": list(preview.errors or []),
-                        }
-                    )
-                    self.editor_diff_widget.setVisible(True)
-                    self.append(
-                        "\n[Project Edit Agent] Proposed code changes loaded into the Editor Diff comparison view. Review and approve to apply.\n"
-                    )
-            elif preview.errors:
-                self.append(
-                    "\n[Project Edit Agent] Could not prepare a safe diff preview:\n"
-                    + "\n".join(f"- {error}" for error in preview.errors)
-                    + "\n"
-                )
-            return preview
-        except Exception as e:
-            print(f"Error handling chat stream file edits: {e}")
-            return None
-
-    def render_chat_history(self):
-        if not hasattr(self, "log"):
-            return
-        started = time.perf_counter()
-        visible_transcript = self._visible_chat_transcript()
-        if visible_transcript == getattr(self, "_last_rendered_visible_transcript", None):
-            if self._chat_render_pending_bottom:
-                self.log.moveCursor(QTextCursor.End)
-            return
-        html = self.raw_text_to_html(visible_transcript)
-        self._stream_preview_base_html = html
-
-        previous_scroll = int(getattr(self, "_chat_render_previous_scroll", 0) or 0)
-        self.log.setHtml(html)
-        self._last_rendered_visible_transcript = visible_transcript
-        self._last_rendered_chat_html = html
-        if self._chat_render_pending_bottom:
-            self.log.moveCursor(QTextCursor.End)
-        else:
-            try:
-                scroll = self.log.verticalScrollBar()
-                scroll.setValue(min(previous_scroll, scroll.maximum()))
-            except Exception:
-                pass
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        if duration_ms >= 250 or self._ui_diagnostic_enabled():
-            self._log_ui_diagnostic(
-                "chat_render",
-                duration_ms=duration_ms,
-                raw_chars=len(self.chat_history_raw or ""),
-                omitted_chars=int(getattr(self, "_chat_history_omitted_chars", 0) or 0),
-                html_chars=len(html or ""),
-            )
-
-    def _render_stream_preview(self, role: str):
-        role = role or "main"
-        self._stream_preview_render_pending.discard(role)
-        if not hasattr(self, "log"):
-            return
-        if not self._stream_preview_content_by_role:
-            return
-        for preview_role, payload in self._stream_preview_content_by_role.items():
-            content = payload.get("content") or ""
-            rendered = int(payload.get("rendered", 0) or 0)
-            delta = content[rendered:]
-            if not delta:
-                continue
-            header = payload.get("header") or (
-                "ASSISTANT" if preview_role == "main" else f"ASSISTANT [{preview_role}]"
-            )
-            self._append_stream_plain_text(preview_role, header, delta)
-            payload["rendered"] = len(content)
-            self._stream_preview_content_by_role[preview_role] = payload
-
-    def _append_stream_plain_text(self, role: str, header: str, text: str):
-        """Append streaming text without reparsing the full rich-text transcript."""
-        if not hasattr(self, "log") or not text:
-            return
-        previous_scroll = 0
-        try:
-            scroll = self.log.verticalScrollBar()
-            previous_scroll = scroll.value()
-        except Exception:
-            scroll = None
-        try:
-            try:
-                cursor = QTextCursor(self.log.document())
-            except Exception:
-                cursor = self.log.textCursor()
-            cursor.movePosition(QTextCursor.End)
-            if role not in self._stream_plain_started_roles:
-                if self.log.document().characterCount() > 1:
-                    cursor.insertBlock()
-                cursor.insertText(f"{header}:\n")
-                self._stream_plain_started_roles.add(role)
-            cursor.insertText(text)
-            if self._chat_render_pending_bottom:
-                self.log.setTextCursor(cursor)
-                self.log.moveCursor(QTextCursor.End)
-            elif scroll is not None:
-                scroll.setValue(previous_scroll)
-        except Exception:
-            # If QTextBrowser insertion fails, the final rich render still happens.
-            pass
-
-    def _queue_stream_preview(self, role: str, header: str, text: str):
-        role = role or "main"
-        if not text:
-            return
-        payload = self._stream_preview_content_by_role.get(role) or {
-            "header": header,
-            "content": "",
-        }
-        payload["header"] = header
-        payload["content"] = (payload.get("content") or "") + text
-        payload.setdefault("rendered", 0)
-        self._stream_preview_content_by_role[role] = payload
-        if role in self._stream_preview_render_pending:
-            return
-        self._stream_preview_render_pending.add(role)
-        QTimer.singleShot(75, lambda r=role: self._render_stream_preview(r))
-
-    def _schedule_stream_finalize(self, role: str):
-        role = role or "main"
-        if role in self._stream_finalize_pending:
-            return
-        self._stream_finalize_pending.add(role)
-
-        def _finalize_if_quiet(r=role):
-            self._stream_finalize_pending.discard(r)
-            if self._stream_buffer_by_role.get(r):
-                self._schedule_stream_finalize(r)
-                return
-            if self._stream_preview_content_by_role.get(r):
-                self._finish_stream_output(r)
-
-        QTimer.singleShot(1500, _finalize_if_quiet)
-
-    def _clear_stream_preview(self, role: str, *, render_base: bool = True):
-        role = role or "main"
-        self._stream_preview_content_by_role.pop(role, None)
-        self._stream_preview_render_pending.discard(role)
-        self._stream_plain_started_roles.discard(role)
-        if render_base and hasattr(self, "log"):
-            self.log.setHtml(
-                self._stream_preview_base_html
-                or self.raw_text_to_html(self._visible_chat_transcript())
-            )
-            if self._chat_render_pending_bottom:
-                self.log.moveCursor(QTextCursor.End)
-
-    def _active_response_roles(self) -> list[str]:
-        """Return genuinely active responses, expiring abandoned response markers."""
-        now = time.time()
-        started = getattr(self, "_response_started_at_by_role", {}) or {}
-        previews = getattr(self, "_stream_preview_content_by_role", {}) or {}
-        buffers = getattr(self, "_stream_buffer_by_role", {}) or {}
-        metadata = getattr(self, "_pending_response_metadata_by_role", {}) or {}
-        try:
-            stale_after = max(30.0, float(self.settings.get("active_response_stale_seconds", 180) or 180))
-        except Exception:
-            stale_after = 180.0
-
-        roles = set(previews.keys())
-        roles.update(role for role, text in buffers.items() if text)
-        for role, started_at in list(started.items()):
-            age = max(0.0, now - float(started_at or now))
-            has_output = bool(previews.get(role) or buffers.get(role))
-            has_request = role in metadata
-            if age <= stale_after and (has_request or has_output):
-                roles.add(role)
-                continue
-            started.pop(role, None)
-            metadata.pop(role, None)
-            self._stop_prompt_progress_observer(role)
-            self._clear_active_response_addendum_state(role)
-        return sorted(role for role in roles if role)
-
-    def _role_for_active_response_addendum(self) -> str:
-        roles = self._active_response_roles()
-        if not roles:
-            return ""
-        try:
-            metadata = getattr(self, "_pending_response_metadata_by_role", {}) or {}
-            for role in roles:
-                if role in metadata:
-                    return role
-        except Exception:
-            pass
-        return "main" if "main" in roles else roles[0]
-
-    def _clear_active_response_addendum_state(self, role: str) -> None:
-        role = role or "main"
-        try:
-            keys = getattr(self, "_active_response_addendum_keys", set())
-            self._active_response_addendum_keys = {key for key in keys if not str(key).startswith(f"{role}:")}
-            counts = getattr(self, "_active_response_addendum_counts", {})
-            counts.pop(role, None)
-        except Exception:
-            pass
-
-    def _format_active_response_addendum(self, text: str, role: str) -> str:
-        count = int(getattr(self, "_active_response_addendum_counts", {}).get(role, 1))
-        return (
-            f"Additional context update #{count} for the answer currently in progress.\n"
-            "Incorporate this into your current answer if possible. If you already committed to a direction, revise before finalizing.\n\n"
-            f"{text}"
-        )
-
-    def _send_active_response_addendum(self, text: str) -> bool:
-        role = self._role_for_active_response_addendum()
-        if not role or not text.strip():
-            return False
-        key = f"{role}:{hash(text.strip())}"
-        keys = getattr(self, "_active_response_addendum_keys", set())
-        if key in keys:
-            self.set_live_process("Already added that context")
-            return True
-        keys.add(key)
-        self._active_response_addendum_keys = keys
-        counts = getattr(self, "_active_response_addendum_counts", {})
-        counts[role] = int(counts.get(role, 0)) + 1
-        self._active_response_addendum_counts = counts
-        payload = self._format_active_response_addendum(text.strip(), role)
-        self.append(f"\nYOU [Addendum -> {role}]:\n{self._visible_prompt_text(text.strip())}\n")
-        self.current_session.append(
-            {
-                "role": "user_addendum",
-                "content": text.strip(),
-                "session": role,
-                "metadata": {"kind": "active_response_addendum", "role": role, "addendum_index": counts[role]},
-            }
-        )
-        self.set_live_process(f"Sending context update to {role}")
-        self._log_ui_diagnostic(
-            "active_response_addendum_queued",
-            role=role,
-            prompt_chars=len(text.strip()),
-            payload_chars=len(payload),
-        )
-
-        def send_addendum():
-            started = time.perf_counter()
-            try:
-                if role == "main":
-                    ok = bool(getattr(self.bridge, "running", False) and self.bridge.write(payload))
-                    msg = "Added context to active main response." if ok else "Could not add context; main session is not accepting input."
-                else:
-                    ok, msg = self.mcphost_manager.send(role, payload)
-                elapsed = time.perf_counter() - started
-                self.live_process_update.emit(msg)
-                self.thread_log_message.emit(f"[{msg} Context update send took {elapsed:.1f}s.]\n")
-                self._log_ui_diagnostic(
-                    "active_response_addendum_sent",
-                    role=role,
-                    ok=ok,
-                    duration_ms=int(elapsed * 1000),
-                    payload_chars=len(payload),
-                )
-            except Exception as exc:
-                self.thread_log_message.emit(f"\n[Addendum Send Error] {exc}\n")
-                self.live_process_update.emit("Context update failed")
-
-        import threading
-
-        threading.Thread(target=send_addendum, daemon=True).start()
-        return True
-
     def raw_text_to_html(self, raw_text: str) -> str:
         """Render saved plain-text chat into polished QTextBrowser HTML.
 
@@ -870,7 +515,11 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             )
 
     def handle_log_anchor_clicked(self, url: QUrl):
+        from .review_chat_changes import handle_review_link
+
         href = url.toString()
+        if handle_review_link(self, href):
+            return
         if href.startswith("action://copy_snippet_"):
             try:
                 idx = int(href.split("_")[-1])
@@ -973,14 +622,6 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 print(f"Error copying message block: {e}")
         elif href == "action://undo_last_applied":
             self.undo_last_applied_changes()
-        elif href == "action://capability_apply":
-            apply_preview = getattr(self, "_apply_pending_capability_preview", None)
-            if callable(apply_preview):
-                apply_preview()
-        elif href == "action://capability_cancel":
-            cancel_preview = getattr(self, "_cancel_pending_capability_preview", None)
-            if callable(cancel_preview):
-                cancel_preview()
         elif href.startswith("action://open_file"):
             try:
                 parsed = urlparse(href)
@@ -1017,60 +658,54 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             QMessageBox.information(self, "Undo", "No changes available to undo.")
             return
 
-        restored = []
-        deleted = []
-        failed = []
+        from tech_connector.services.change_history_service import ChangeSession, FileSnapshot, undo_change_session
 
-        from pathlib import Path
-
-        for path, data in list(self.last_applied_backup.items()):
-            action = data["action"]
-            if action == "create":
-                try:
-                    if Path(path).exists():
-                        Path(path).unlink()
-                        deleted.append(path)
-                except Exception as e:
-                    failed.append(f"Could not delete {path}: {e}")
-            elif action == "modify":
-                try:
-                    Path(path).write_text(data["content"], encoding="utf-8")
-                    restored.append(path)
-                except Exception as e:
-                    failed.append(f"Could not restore {path}: {e}")
-
+        if _unsaved_review_targets(self, self.last_applied_backup):
+            QMessageBox.warning(self, "Undo blocked", "Save or resolve unsaved edits to the affected files first.")
+            return
+        if any("after" not in row or row.get("action") not in {"create", "modify"}
+               for row in self.last_applied_backup.values()):
+            QMessageBox.warning(self, "Undo blocked", "This edit has no reviewed file snapshot. Review it manually.")
+            return
+        session = ChangeSession("editor", "", "Last applied changes", [
+            FileSnapshot(str(path), row["action"], row.get("content", ""), row["after"])
+            for path, row in self.last_applied_backup.items()
+        ])
+        ok, message, changed = undo_change_session(session)
+        if not ok:
+            self.append(f"\n[Undo blocked] {message}\n")
+            QMessageBox.warning(self, "Undo blocked", message)
+            return
+        refresh = [path for path in changed if path in (getattr(self, "open_editors", None) or {})
+                   and Path(path).exists()]
         self.last_applied_backup = {}
+        self._pending_source_verification = None
+        if refresh:
+            self.refresh_open_editors_after_diff(refresh)
         self.refresh_project_tree_fast()
         self.build_index()
-
-        summary = ""
-        if restored:
-            summary += f"[Undo] Restored modified files: {', '.join(restored)}\n"
-        if deleted:
-            summary += f"[Undo] Deleted created files: {', '.join(deleted)}\n"
-        if failed:
-            summary += f"[Undo Error] Failures:\n" + "\n".join(failed) + "\n"
-
-        self.append(f"\n[Status] Undid last applied changes.\n{summary}\n")
-        QMessageBox.information(
-            self,
-            "Undo Complete",
-            "Last applied changes have been rolled back successfully.",
-        )
+        self.append(f"\n[Status] {message}\n" + "\n".join(changed) + "\n")
+        QMessageBox.information(self, "Undo Complete", message)
 
     def handle_diff_accepted(self, pending_changes):
         worker = getattr(self, "_reviewed_diff_apply_worker", None)
         if worker is not None and worker.isRunning():
             return
+        review = getattr(self.editor_diff_widget, "review_request", None) or {}
+        project_root = str(self.active_project_root_path() or "")
+        expected = review.get("project_root")
+        if expected and (not project_root or Path(project_root).resolve() != Path(expected)):
+            self.append("\n[Diff] Return to the project where you reviewed these changes before applying.\n")
+            return
+        if review and any(Path(path).resolve() not in review["targets"] for path in pending_changes):
+            self.append("\n[Diff] The selected files changed. Preview the changes again.\n")
+            return
+        if _unsaved_review_targets(self, pending_changes):
+            self.append("\n[Diff] Save or resolve unsaved edits to the affected files before applying.\n")
+            return
         if hasattr(self, "set_live_process"):
             self.set_live_process("Applying selected code changes")
-        execution_context = dict(getattr(self, "_last_prompt_execution_context", {}) or {})
-        request_prompt = str(
-            execution_context.get("normalized_prompt")
-            or execution_context.get("prompt")
-            or getattr(self, "last_user_prompt", "")
-            or ""
-        )
+        request_prompt = review.get("prompt", "")
         self.editor_diff_widget.accept_btn.setEnabled(False)
         self.editor_diff_widget.cancel_btn.setEnabled(False)
         self.editor_diff_widget.validation_summary.setText(
@@ -1078,10 +713,11 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         )
         worker = ReviewedDiffApplyWorker(
             {path: dict(data) for path, data in pending_changes.items()},
-            str(self.active_project_root_path() or ""),
+            project_root,
             request_prompt,
             self,
         )
+        worker.review_request = review
         self._reviewed_diff_apply_worker = worker
         worker.completed.connect(self._finish_reviewed_diff_apply)
         worker.finished.connect(worker.deleteLater)
@@ -1089,34 +725,37 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
 
     def _finish_reviewed_diff_apply(self, result):
         self.editor_diff_widget.cancel_btn.setEnabled(True)
+        worker = getattr(self, "_reviewed_diff_apply_worker", None)
+        review = getattr(worker, "review_request", None) or {}
         self._reviewed_diff_apply_worker = None
-        if isinstance(result, Exception) or not bool(getattr(result, "ok", False)):
+        if isinstance(result, Exception) or getattr(result, "ok", False) is not True:
             errors = [str(result)] if isinstance(result, Exception) else list(result.errors or [])
-            self.editor_diff_widget.set_validation_evidence({"errors": errors})
+            uncertain = isinstance(result, Exception) or str(getattr(result, "status", "")).endswith("_rollback_incomplete")
+            if not review or getattr(self.editor_diff_widget, "review_request", None) is review:
+                self.editor_diff_widget.set_validation_evidence({"errors": errors})
+                self.editor_diff_widget.accept_btn.setEnabled(not uncertain)
             message = "\n".join(f"- {error}" for error in errors) or "- The reviewed changes were not applied."
             self.append(f"\n[Diff Apply Blocked]\n{message}\n")
             QMessageBox.warning(
                 self,
-                "Changes Not Applied",
-                "Tech Connector did not change the project.\n\n" + "\n".join(errors[:6]),
+                "Review Files Before Retrying" if uncertain else "Changes Not Applied",
+                ("Check the affected files and saved history before retrying.\n\n" if uncertain else "")
+                + "\n".join(errors[:6]),
             )
             if hasattr(self, "set_live_process"):
-                self.set_live_process("Code changes were not applied")
+                self.set_live_process("Review file state before retrying" if uncertain else "Code changes were not applied")
             return
 
         changed_paths = [str(item.get("path") or "") for item in result.changes]
         report_changes = []
+        self._pending_source_verification = None
         self.last_applied_backup = {}
         for item in result.changes:
             path = str(item.get("path") or "")
             action = str(item.get("action") or "modify")
             before = str(item.get("before") or "")
             after = str(item.get("after") or "")
-            self.last_applied_backup[path] = (
-                {"action": "create"}
-                if action == "create"
-                else {"action": "modify", "content": before}
-            )
+            self.last_applied_backup[path] = {"action": action, "content": before, "after": after}
             report_changes.append({
                 "path": path,
                 "action": action,
@@ -1128,10 +767,12 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         self.refresh_project_tree_fast()
         self.build_index()
         self.refresh_open_editors_after_diff(changed_paths)
-        self.editor_diff_widget.setVisible(False)
-        self.normal_editor_widget.setVisible(True)
+        if not review or getattr(self.editor_diff_widget, "review_request", None) is review:
+            self.editor_diff_widget.setVisible(False)
+            self.normal_editor_widget.setVisible(True)
+        checks = review.get("host_checks") or []
         if hasattr(self, "set_live_process"):
-            self.set_live_process("Code changes applied")
+            self.set_live_process("Code applied. Host checks pending" if checks else "Code changes applied")
         try:
             from tech_connector.services.chat_report_service import format_code_change_report
 
@@ -1155,6 +796,16 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             self.append(
                 "\n[Status] Code changes applied successfully. Click 'Undo Last Change' at the top of the Chat if you need to rollback.\n"
             )
+
+        if checks:
+            from tech_connector.services.execution_journal import fingerprint
+            self._pending_source_verification = {
+                "prompt": review["prompt"], "project_root": review["project_root"],
+                "revisions": {row["path"]: fingerprint(row["after"]) for row in report_changes},
+                "remaining": checks,
+            }
+            steps = "\n".join(f"- {step.get('host') or 'Host'} — {step['text']}" for step in checks)
+            self.append(f"\n[Host checks pending] Source validation alone cannot verify the running application.\n{steps}\n")
 
     def open_file_at_line(self, path: str, line: int = 1):
         self.workspace_tabs.setCurrentIndex(1)
@@ -1212,10 +863,16 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
 
             editor = self.open_editors.get(resolved)
             if editor:
-                editor.blockSignals(True)
-                editor.setPlainText(content)
-                editor.blockSignals(False)
-                editor.document().setModified(False)
+                if editor.document().isModified():
+                    self.append(f"\n[Editor] Kept unsaved edits to {resolved}. Compare them with the updated file before saving.\n")
+                    continue
+                previous = editor.blockSignals(True)
+                try:
+                    editor.setPlainText(content)
+                    editor.document().setModified(False)
+                    editor._loaded_disk_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                finally:
+                    editor.blockSignals(previous)
                 focused_path = focused_path or resolved
                 continue
 
@@ -1795,6 +1452,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             from tech_connector.services.diagnostic_service import diagnostic_path, read_ui_diagnostics
             from tech_connector.services.local_model_performance_service import (
                 local_model_performance_health,
+                planning_diagnostic_lines,
             )
             from tech_connector.services.ui_performance_service import ui_performance_health
 
@@ -1816,7 +1474,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             performance_lines.extend(
                 [
                     "",
-                    "Current local-model performance",
+                    "Current local-model performance for edit stages",
                     f"Status: {model_health['status']}",
                     f"Model calls: {model_health['model_calls']}",
                     f"Rejected: {model_health['rejected_calls']}",
@@ -1824,13 +1482,50 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                     f"Wasted-call rate: {model_health['wasted_call_rate']:.1%}",
                 ]
             )
+            plans = model_health.get("planning") or {}
+            if plans.get("requests"):
+                bands = plans["under_seconds"]
+                performance_lines.extend([
+                    "", "Local planning and review",
+                    f"{plans['requests']} requests including failures · {plans['calls']} model calls",
+                    f"Median {plans['p50_ms']/1000:.1f}s · p95 {plans['p95_ms']/1000:.1f}s "
+                    f"· queue p95 {plans['queue_p95_ms']/1000:.1f}s",
+                    " · ".join(f"{bands[t]} under {t}s" for t in ("1","5","15","30")),
+                    f"{plans['failed_call_requests']} requests with failed calls · "
+                    f"{plans['timed_out_requests']} with timeouts",
+                    "These times include retries. Speed targets never stop a request.",
+                ])
+                if plans["fully_measured"]:
+                    performance_lines.append(
+                        f"Mean input {plans['input_mean_ms']/1000:.1f}s · "
+                        f"generation {plans['generation_mean_ms']/1000:.1f}s "
+                        f"across {plans['fully_measured']} fully timed requests"
+                    )
+                latest = plans.get("latest") or {}
+                if latest.get("projection_hits") or latest.get("cached_tokens"):
+                    performance_lines.append(
+                        f"Latest request · {latest.get('projection_hits', 0)} context snapshots reused · "
+                        f"{latest.get('cached_tokens', 0)} input tokens reused by the model"
+                    )
+                performance_lines.extend(planning_diagnostic_lines(latest))
+                breakdown = latest.get("breakdown")
+                if breakdown:
+                    if latest['elapsed_ms'] >= breakdown['target_ms']:
+                        rate = breakdown["required_tokens_per_second"]
+                        target = breakdown["target_ms"]/1000
+                        performance_lines.append(
+                            f"At the same output length and overhead, {target:g}s would require about {rate:.1f} tokens/s."
+                            if rate is not None else
+                            f"Time outside generation already reached {target:g}s. Check input size, calls and queue time."
+                        )
             for row in model_health["slowest_stages"]:
+                first = (f"{row['first_token_p95_ms']:.0f} ms" if row.get("first_token_samples") else "unavailable")
+                rate = (f"{row['tokens_per_second_p50']:.1f} tok/s" if row.get("rate_samples") else "unavailable")
                 performance_lines.append(
                     f"- {row['model']} / {row['stage']}: "
                     f"p50 {row['elapsed_p50_ms']:.0f} ms, "
                     f"p95 {row['elapsed_p95_ms']:.0f} ms, "
-                    f"first token p95 {row['first_token_p95_ms']:.0f} ms, "
-                    f"{row['tokens_per_second_p50']:.1f} tok/s, "
+                    f"first token p95 {first}, generation {rate}, "
                     f"rejected {row['rejected_calls']}, timed out {row['timed_out_calls']}"
                 )
             report = "\n".join(performance_lines) + "\n\nRecorded diagnostic events\n" + report
@@ -2157,15 +1852,16 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         project_roots = self.project_roots() if hasattr(self, "project_roots") else ()
         if bool((getattr(self, "settings", {}) or {}).get("adaptive_resume_enabled", True)):
             try:
-                resumable = self._adaptive_checkpoint_store().find_resumable(text, project_roots)
+                resumable = self._adaptive_checkpoint_store().find_resumable(
+                    text, project_roots, decision=decision_data,
+                    active_file=str(getattr(self, "current_file_path", "") or ""))
             except Exception:
                 resumable = None
             if resumable is not None:
                 state, checkpoint = resumable
                 state.route = str(decision_data.get("route") or state.route)
                 state.provider = str(decision_data.get("provider") or state.provider)
-                state.host = str(decision_data.get("host") or state.host)
-                state.active_file = str(getattr(self, "current_file_path", "") or state.active_file)
+                # The store already matched the saved target and reconciled its goal graph.
                 state.project_roots = [str(item) for item in project_roots if item]
                 state.operation_memory = dict(
                     getattr(self, "_active_operation_memory", None)
@@ -2173,6 +1869,8 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                     or {}
                 )
                 state.artifacts["route_decision"] = decision_data
+                state.artifacts["prompt_execution_context"] = dict(
+                    decision_data.get("execution_context") or decision_data.get("prompt_execution_context") or {})
                 state.artifacts["resumed_from_checkpoint"] = {
                     "request_id": state.request_id,
                     "updated_at": str(checkpoint.get("updated_at") or ""),
@@ -2224,7 +1922,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             if action not in precomputed_actions and capability not in {"understanding", "problem_formulation", "semantic_contract"}:
                 state.current_goal_id = ""
                 break
-            state.commit_goal_result(
+            record = state.commit_goal_result(
                 {
                     "status": "already_available",
                     "source": "prompt_execution_context",
@@ -2236,6 +1934,10 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 validated=True,
                 validation={"kind": "canonical_context_available", "valid": True},
             )
+            if not record["validated"]:
+                # Hand the unresolved goal to the normal evidence collector.
+                # Polling an unchanged context here would never advance it.
+                break
         state.artifacts["route_decision"] = decision_data
         state.artifacts["prompt_execution_context"] = execution_context
         self._adaptive_execution_states_by_role[role or "main"] = state
@@ -2714,6 +2416,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             if hasattr(self, "code_prompt_profile")
             else normalize_code_prompt_profile(settings=self.settings)
         )
+        self._last_staged_prompt_contract = None
         try:
             from tech_connector.services.prompt.prompt_task_splitter_service import staged_prompt_for_llm
 
@@ -2722,7 +2425,6 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 threshold=int(self.settings.get("long_prompt_stage_threshold", 2600) or 2600),
             )
             if staged_contract is not None:
-                text = staged_text
                 self._last_staged_prompt_contract = staged_contract
                 self.set_live_process(f"Staged long prompt: {staged_contract.active_stage.title}")
                 self._log_ui_diagnostic(
@@ -2754,6 +2456,11 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
 
         # One compact request-level policy is authoritative. Domain packets add
         # evidence and techniques, but must not restate or expand permissions.
+        # Source policy and retrieval see only the original user text. Append
+        # the stage policy separately without reintroducing unfiltered text.
+        if self._last_staged_prompt_contract is not None:
+            stage_header = staged_text.removesuffix(original_text)
+            prepared = stage_header + prepared
         prepared = render_code_prompt_contract(code_profile) + "\n\n" + prepared
 
         if self._ms_tutorial_mode():

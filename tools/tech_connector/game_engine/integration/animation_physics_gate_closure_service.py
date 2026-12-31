@@ -527,6 +527,121 @@ def qualify_packaged_network_scale(
     return result
 
 
+def _fracture_reconnect_evidence(server_log: str, first_log: str, restart_log: str) -> dict[str, Any]:
+    """Compare actual receipt ticks, never the terminal positions of two moving simulations."""
+    pattern = re.compile(r"^TC_FRACTURE_STATE frame=(-?\d+) released=(\d+) moving=(\d+) hash=(\d+)$", re.M)
+    def snapshots(log):
+        return [tuple(map(int, row)) for row in pattern.findall(log)]
+
+    server, first, restarted = map(snapshots, (server_log, first_log, restart_log))
+    authority = {row[0]: row for row in server}
+    releases = [row for row in server if row[1]]
+    joined = restarted[1:]
+    clients = first[1:] + joined
+    first_break = releases[0][0] if releases else None
+    events = re.findall(r"^TC_EVENT (FractureBreak:[^\r\n]+)", server_log, re.M)
+    checks = {
+        "all_started_intact": all(rows and rows[0][0:3] == (-1, 0, 0) and rows[0][3]
+                                   and rows[0] == server[0] for rows in (server, first, restarted)),
+        "monotonic_snapshots": all(all(a[0] < b[0] for a, b in zip(rows, rows[1:]))
+                                   for rows in (server, first, restarted)),
+        "initial_client_intact": len(first) > 1 and all(row[1] == 0 for row in first),
+        "break_during_disconnect": bool(first and joined and releases and first[-1][0] < first_break < joined[0][0]),
+        "authority_breaks_observed": bool(releases and len(events) == len(set(events)) == releases[-1][1]),
+        "first_rejoined_snapshot_broken": bool(joined and joined[0][1] > 0),
+        "moving_debris_restored": any(row[2] > 0 for row in joined),
+        "every_received_state_matches": bool(clients and all(row[3] and row == authority.get(row[0]) for row in clients)),
+        "no_historical_break_events": "TC_EVENT FractureBreak:" not in first_log + restart_log,
+    }
+    return {"checks": checks, "server_first_break_frame": first_break, "server_break_events": events,
+            "initial_client_last_snapshot": first[-1] if first else None,
+            "restart_before_network": restarted[0] if restarted else None,
+            "restart_first_snapshot": joined[0] if joined else None,
+            "snapshot_fields": ["server_frame", "released", "moving", "state_hash"],
+            "initial_received": max(0, len(first) - 1), "rejoined_received": len(joined),
+            "received_in_motion": sum(row[2] > 0 for row in joined)}
+
+
+def qualify_packaged_fracture_reconnect(
+    package_directory: str | Path, *, network_session_token_file: str | Path,
+    output_directory: str | Path, pacing_ms: int = 8,
+) -> dict[str, Any]:
+    """Test a packaged scene with one delayed fracture between ticks 150 and 300.
+
+    Uses an authenticated local server, an initial client and a clean restart
+    on its previous endpoint. Every snapshot is matched against its server tick.
+    """
+    import hashlib
+    from tempfile import TemporaryDirectory
+
+    package = Path(package_directory).expanduser().resolve()
+    executable = package / "TCPlayer.exe"
+    scene = package / "Content" / "main.tcruntime"
+    token = Path(network_session_token_file).expanduser().resolve()
+    if not executable.is_file() or not scene.is_file() or not token.is_file():
+        raise FileNotFoundError("Supply a packaged Windows player, Content/main.tcruntime and a session token file.")
+    if not 16 <= len(token.read_bytes().rstrip()) <= 256:
+        raise ValueError("Use the existing network session token format.")
+    if not 1 <= sum(line.startswith("FRACTUREPIECE\t") for line in scene.read_text(encoding="utf-8").splitlines()) <= 8:
+        raise ValueError("Use a packaged level with 1 to 8 fracture pieces.")
+    if not 3 <= int(pacing_ms) <= 50:
+        raise ValueError("Choose a frame pacing interval between 3 and 50 ms.")
+    output = Path(output_directory).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = str(reservation.getsockname()[1])
+    common = [str(executable), "--headless", "--scene", str(scene), "--trace-graph",
+              "--network-frame-pacing-ms", str(int(pacing_ms)), "--network-session-token-file", str(token)]
+    client = [*common, "--root-motion-bind-address", "127.0.0.1", "--root-motion-client-port", port,
+              "--frames", "108"]
+    server_command = [*common, "--root-motion-server-client-endpoint", "127.0.0.1", port, "Player",
+                      "--frames", "510"]
+    started = time.monotonic()
+    timeout = 30 + int(pacing_ms) * .510
+    # Drain server output directly to a file while disconnected. A pipe can
+    # fill with trace data and stall the authority before the expected impact.
+    with TemporaryDirectory(dir=output, prefix="fracture_trace_") as directory:
+        path = Path(directory) / "authority.log"
+        with path.open("wb") as stream:
+            server = subprocess.Popen(server_command, cwd=package, stdout=stream, stderr=subprocess.STDOUT)
+            try:
+                time.sleep(.08)
+                first = subprocess.run(client, cwd=package, capture_output=True, timeout=timeout)
+                deadline = started + timeout
+                while server.poll() is None and time.monotonic() < deadline:
+                    if b"TC_EVENT FractureBreak:" in path.read_bytes():
+                        break
+                    time.sleep(.01)
+                restarted = subprocess.run(client, cwd=package, capture_output=True, timeout=timeout)
+                server.wait(timeout=timeout)
+            finally:
+                if server.poll() is None:
+                    server.kill()
+                    server.wait()
+        logs = [raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                for raw in (path.read_bytes(), first.stdout, restarted.stdout)]
+    evidence = _fracture_reconnect_evidence(*logs)
+    checks = evidence["checks"]
+    checks["completed"] = (server.returncode == first.returncode == restarted.returncode == 0 and
+                           "TC_ROOT_MOTION_SERVER_OK" in logs[0] and
+                           all("TC_ROOT_MOTION_CLIENT_OK" in log for log in logs[1:]))
+    checks["authenticated"] = all("authenticated=1" in log and "auth_rejected=0" in log for log in logs)
+    for name, log in zip(("authority", "initial_client", "restarted_client"), logs):
+        (output / (name + ".log")).write_text(log, encoding="utf-8")
+    report = output / "fracture_reconnect.json"
+    result = {**evidence, "schema": "tech_connector.packaged_fracture_reconnect.v1",
+              "status": "passed" if all(checks.values()) else "failed",
+              "scope": "authenticated_localhost_fixed_fracture_collection",
+              "elapsed_seconds": time.monotonic() - started, "report": str(report),
+              "exit_codes": [server.returncode, first.returncode, restarted.returncode],
+              "client_errors": [v.stderr[-1000:].decode(errors="replace") for v in (first, restarted)],
+              "manifest_sha256": hashlib.sha256(scene.read_bytes()).hexdigest(),
+              "player_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
+    report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
 def qualify_packaged_client_reconnect(
     package_directory: str | Path, *, network_session_token_file: str | Path,
     client_owned_entity: str = "Player",
@@ -1179,6 +1294,7 @@ __all__ = [
     "qualify_packaged_multi_client_transport",
     "qualify_packaged_network_scale",
     "qualify_packaged_client_reconnect",
+    "qualify_packaged_fracture_reconnect",
     "qualify_packaged_impaired_transport",
     "qualify_packaged_session_travel",
     "qualify_packaged_root_motion_transport",

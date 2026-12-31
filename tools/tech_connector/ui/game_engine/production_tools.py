@@ -386,26 +386,121 @@ class EngineConsolePanel(QWidget):
     def reset(self) -> None: self.session.reset(); self.session.history.clear(); self.output.clear()
 
 
+def _effect_profile(frames: list[dict[str, Any]]) -> tuple[str, list[str]]:
+    """Counters accumulate within a run. Show the last sample without summing repeated totals."""
+    latest = None
+    problem = recent = None
+    peak = 0
+    for frame in frames:
+        fx = frame.get("effects")
+        if not isinstance(fx, dict) or not fx:
+            continue
+        latest = frame
+        if isinstance(fx.get("live"), int):
+            peak = max(peak, fx["live"])
+        for trace in fx.get("traces") or ():
+            if not isinstance(trace, dict):
+                continue
+            recent = frame.get("frame", "—"), trace
+            if trace.get("result") not in (None, "accepted") or trace.get("dropped"):
+                problem = recent
+    if latest is None:
+        return ("No FX samples recorded." if frames else "Waiting for frame data…"), []
+
+    fx = latest["effects"]
+    counts = []
+    for name, label in (("active", "active effects"), ("live", "live particles"),
+                        ("rejected", "rejected triggers"), ("dropped", "dropped particles"),
+                        ("render_overflow", "render entries over budget")):
+        if name in fx:
+            if fx[name] == 1:
+                label = label.replace("entries", "entry").removesuffix("s")
+            counts.append(f"{fx[name]} {label}")
+    details = []
+    if "live" in fx:
+        details.append(f"Peak live particles   {peak:,}")
+    if isinstance(fx.get("buffer_bytes"), int):
+        details.append("Simulation buffers   " + BuildDeployPanel._format_bytes(fx["buffer_bytes"]))
+    for block, name, label in ((fx, "accepted", "Accepted triggers"), (fx, "spawned", "Particles spawned"),
+                               (fx, "render_entries", "Render entries"), (latest, "fx_particles", "World entries submitted"),
+                               (latest, "fx_draws", "Particle draws")):
+        if name in block:
+            details.append(f"{label}   {block[name]}")
+    lines = ["   ·   ".join(details[i:i+4]) for i in range(0, len(details), 4)]
+    if problem or recent:
+        frame_id, trace = problem or recent
+        result = str(trace.get("result", "unknown")).replace("_", " ")
+        at = trace.get("target") or trace.get("source")
+        event = str(trace.get("event", "Effect"))
+        lines.append(f"Frame {frame_id}   {event}" + (f" at {at}" if at else "") + f"   ·   {result}")
+        info = [f"{name.title()}   {trace[name]}" for name in ("system", "point", "seed") if name in trace]
+        if info:
+            lines.append("   ·   ".join(info))
+    if fx.get("rejected"):
+        lines.append("Check trigger targets and simultaneous effects. Shorten overlapping lifetimes if the instance limit was reached.")
+    if fx.get("dropped") or fx.get("render_overflow"):
+        lines.append("Reduce burst counts, spawn rates or the number of renderers per particle.")
+    return "FX   ·   " + ("   ·   ".join(counts) or "Simulation timing"), lines
+
+
 class RuntimeProfilerPanel(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent); self.profile_path = Path(); root = QVBoxLayout(self); controls = QHBoxLayout(); self.path_label = QLabel("No capture loaded", self); controls.addWidget(self.path_label, 1); load = QPushButton("Load Capture…", self); load.clicked.connect(self.choose_capture); controls.addWidget(load); root.addLayout(controls)
-        self.metrics = QTableWidget(4, 4, self); self.metrics.setHorizontalHeaderLabels(["Metric", "Average ms", "P95 ms", "Maximum ms"])
-        for row, name in enumerate(("Frame", "Graph", "Physics", "GPU")): self.metrics.setItem(row, 0, QTableWidgetItem(name))
+        self.fx_status = QLabel("Load a profile to inspect particle effects.", self)
+        self.fx_status.setTextFormat(Qt.PlainText)
+        self.fx_status.setWordWrap(True)
+        self.fx_status.setAccessibleName("FX activity and limits")
+        root.addWidget(self.fx_status)
+        self._last_read = None
+        self.metrics = QTableWidget(6, 4, self); self.metrics.setHorizontalHeaderLabels(["Metric", "Average ms", "P95 ms", "Maximum ms"])
+        self.metrics.verticalHeader().hide()
+        self.metrics.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        for row, name in enumerate(("Update", "Graph", "Physics", "GPU", "FX simulation", "Frame interval")): self.metrics.setItem(row, 0, QTableWidgetItem(name))
+        self.metrics.item(4, 0).setToolTip("CPU time to simulate particles. GPU timing covers the entire scene.")
+        self.metrics.setRowHidden(4, True)
         root.addWidget(self.metrics); self.details = QPlainTextEdit(self); self.details.setReadOnly(True); root.addWidget(self.details, 1)
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh)
 
     def choose_capture(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Runtime Profile", "", "Runtime Profile (*.jsonl *.log);;All Files (*)")
-        if path: self.watch(path)
+        if path:
+            self.watch(path, live=False)
 
-    def watch(self, path: str | Path) -> None: self.profile_path = Path(path); self.path_label.setText(str(self.profile_path)); self.refresh(); self.timer.start(500)
+    def watch(self, path: str | Path, *, live: bool = True) -> None:
+        self.timer.stop()
+        self.profile_path = Path(path)
+        self._last_read = None
+        self._tail_bytes = 2 * 1024 * 1024 if live else 0
+        self.path_label.setText(str(self.profile_path))
+        self.refresh()
+        if live:
+            self.timer.start(500)
+
     def refresh(self) -> None:
-        if not self.profile_path.is_file(): return
-        summary = summarize_player_profile(self.profile_path)
-        for row, key in enumerate(("frame", "graph", "physics", "gpu")):
-            values = summary[key]
-            for column, field in enumerate(("average_ms", "p95_ms", "maximum_ms"), 1): self.metrics.setItem(row, column, QTableWidgetItem(f"{values[field]:.3f}"))
-        lines = [*summary.get("diagnostics", ()), *summary.get("graph_trace", ())]; self.details.setPlainText("\n".join(lines[-500:]))
+        try:
+            stat = self.profile_path.stat()
+            revision = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            if self._last_read == revision:
+                return
+            window = getattr(self, "_tail_bytes", 0)
+            summary = summarize_player_profile(self.profile_path, tail_bytes=window)
+            suffix = "  ·  Latest 2 MiB. Load Capture for full history." if window and stat.st_size > window else ""
+            self.path_label.setText(str(self.profile_path) + suffix)
+        except (OSError, UnicodeError):
+            self._last_read = None
+            summary = {"frames": 0, "frame_profiles": []}
+        else:
+            self._last_read = revision
+        self.metrics.setRowHidden(4, "fx_simulation" not in summary)
+        for row, key in enumerate(("frame", "graph", "physics", "gpu", "fx_simulation", "frame_interval")):
+            metric = "simulation_ms" if key == "fx_simulation" else key + "_ms"
+            values = summary.get(key) if summary.get("sample_counts", {}).get(metric) else None
+            for column, field in enumerate(("average_ms", "p95_ms", "maximum_ms"), 1):
+                self.metrics.setItem(row, column, QTableWidgetItem(f"{values[field]:.3f}" if values else "—"))
+        status, fx_lines = _effect_profile(summary["frame_profiles"])
+        self.fx_status.setText(status if self._last_read else "Waiting for a readable profile…")
+        lines = [*summary.get("diagnostics", ()), *summary.get("graph_trace", ())]
+        self.details.setPlainText("\n".join([*fx_lines, *lines[-500:]]))
 
 
 class LaunchReadinessAuditWorker(QThread):

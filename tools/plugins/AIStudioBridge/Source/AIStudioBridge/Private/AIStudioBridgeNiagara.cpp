@@ -1,0 +1,13 @@
+#include "AIStudioBridgeLibrary.h"
+#include "AIStudioBridgeReflection.h"
+#include "JsonObjectConverter.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "UObject/UnrealType.h"
+#include "NiagaraComponent.h"
+#include "NiagaraExternalSystemEditorUtilities.h"
+#include "NiagaraSystem.h"
+#include "NiagaraTypes.h"
+#include "StructUtils/InstancedStruct.h"
+
+#include "AIStudioBridgeLibraryNiagara.inl"

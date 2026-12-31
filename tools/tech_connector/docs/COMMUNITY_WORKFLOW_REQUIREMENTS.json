@@ -1,0 +1,1501 @@
+{
+  "schema": "tech_connector.community_workflow_requirements.v1",
+  "researched_at": "2026-12-08",
+  "method": "Purposive sample of firsthand production problems. Not a prevalence study or a capability score. Prompts are original paraphrases; native-engine and cross-host variants are explicitly adapted requirements.",
+  "source_policy": "Forum posts supply user needs, not trusted code or authoritative API fixes. Use installed-version official API documentation and isolated native validation before executing a proposed solution.",
+  "qualification_policy": "Discovery, schema availability, plan generation, native execution, visual/runtime behavior and production qualification are separate evidence levels. No workflow is qualified by a matching keyword or operation count.",
+  "sources": {
+    "rig_pipeline": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/best-practices-for-setting-up-a-scalable-rigging-pipeline-for-a-small-studio/18075"
+    },
+    "mesh_prep": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/mesh-preparation-for-rigging-skinning/15265"
+    },
+    "correctives": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/maya-python-corrective-blendshape-pipeline/3785"
+    },
+    "namespaces": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/maya-python-use-selected-namespace-as-parent-and-add-new-namespace-file-name/15964"
+    },
+    "layers": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/bug-animation-layer-nodes-self-connect-cycle-after-save-reopen-on-referenced-rigs-maya-2024-2/18445"
+    },
+    "skin_io": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/new-maya-skin-weight-import-export-tool-available/14393"
+    },
+    "skin_display": {
+      "publisher": "Tech-Artists.Org",
+      "url": "https://www.tech-artists.org/t/weird-maya-skinning-behavior-maya/1773"
+    },
+    "constraint_export": {
+      "publisher": "Blender Artists",
+      "url": "https://blenderartists.org/t/export-constraints-to-fbx/1202230"
+    },
+    "constraint_bake": {
+      "publisher": "Blender Artists",
+      "url": "https://blenderartists.org/t/rigs-that-constrain-to-other-rigs-are-not-keeping-their-correct-form-when-baking/658342"
+    },
+    "batch_export": {
+      "publisher": "Blender Artists",
+      "url": "https://blenderartists.org/t/blender-to-unreal-fbx-batch-export-static-mesh/622205"
+    },
+    "usd_instances": {
+      "publisher": "Blender Artists",
+      "url": "https://blenderartists.org/t/how-can-i-export-geometry-nodes-to-point-instancer-usd/1617405"
+    },
+    "usd_bug": {
+      "publisher": "Blender issue tracker",
+      "url": "https://projects.blender.org/blender/blender/issues/155439"
+    },
+    "procedural_maps": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/blenderhelp/comments/1y96gnv/need_help_exporting_materials/"
+    },
+    "node_bake": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/blenderhelp/comments/1jws6f7/"
+    },
+    "uv_channels": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/UnrealEngine5/comments/1qgx03h/blender_unreal_uvs_look_wrong_after_export_fbx/"
+    },
+    "lightmap": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/unrealengine/comments/1vpmff4/ue5_built_light_looks_horrible/"
+    },
+    "attributes": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/blender/comments/1xv6s9l/setting_vertex_colors_with_geometry_nodes_for/"
+    },
+    "atlas": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/geometrynodes/comments/1q8uj4t/auto_uv_tilesetter_in_geometry_nodes/"
+    },
+    "inventory_ui": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/inventory-changes-not-updating-on-clients/1441110"
+    },
+    "ownership": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/actorcomponent-getowner-returns-wrong-character-on-clients-owners-appear-swapped/2702929"
+    },
+    "chest": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/replicate-storing-inventory-in-other-actors/2446896"
+    },
+    "late_join": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/inventory-replication-optimization-question-regarding-rpcs/150635"
+    },
+    "foot_ik": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/retargeted-metahuman-player-characters-feet-stick-to-slide-on-ground/520428"
+    },
+    "root_motion": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/retargeting-ue5-issues-ik-rig/510173"
+    },
+    "stair_feet": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/title-ue-5-5-4-accurig-character-retargeted-from-manny-raised-heels-sinking-toes-foot-sliding-and-stair-issues/2842949/4"
+    },
+    "door_pivot": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/door-goes-through-a-wall/2136409"
+    },
+    "door_collision": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/player-collides-with-moving-door-how-to-fix-this/494124"
+    },
+    "spline_wall": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/spline-system-wall-creation-in-runtime-using-blueprints/656414"
+    },
+    "spline_collision": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/spline-collision/632137"
+    },
+    "forest_hlod": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/how-to-correctly-setup-hlods-of-pcg-forests-in-a-partitioned-open-world/2150397"
+    },
+    "hlod_tris": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/problems-with-hlods-in-world-partition/2539109"
+    },
+    "pcg_perf": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/pcg-very-low-fps-optimization-tutorial-advice/1826480"
+    },
+    "sequencer": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/sequencer-actor-binding-inconsistent-in-package/451184"
+    },
+    "alembic": {
+      "publisher": "Epic forums",
+      "url": "https://forums.unrealengine.com/t/issue-with-importing-alembic-files-the-skeletal-mesh-asset-doesnt-contain-lod-description/2840657"
+    },
+    "ribbon_start": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/unrealengine/comments/1dqnybb/"
+    },
+    "ribbon_life": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/unrealengine/comments/1fg5xzb/"
+    },
+    "fx_collision": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/unrealengine/comments/12j4ewl/"
+    },
+    "fx_channels": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/unrealengine/comments/1dgwiwz/"
+    },
+    "pipeline_tools": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/TechnicalArtist/comments/1wbvnkc/pipeline_tools_challengesquestions/"
+    },
+    "flip_memory": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/Houdini/comments/1t7kwbh/64gb_of_ram_full_while_file_caching_a_flip/"
+    },
+    "flip_cache": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/Houdini/comments/1wsp2n8/broken_saved_flip_surface/"
+    },
+    "flip_range": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/Houdini/comments/1pyyrxd/flip_simulation_only_caches_a_small_frame_range/"
+    },
+    "painter_maps": {
+      "publisher": "Reddit",
+      "url": "https://www.reddit.com/r/Substance3D/comments/1kdvuk4/"
+    }
+  },
+  "workflows": [
+    {
+      "id": "COMM-001",
+      "host": "blender",
+      "family": "animation_handoff",
+      "prompt": "Bake my selected constrained rig to a separate export action without changing the source motion.",
+      "acceptance": [
+        "Compare every sampled bone world transform",
+        "Keep original action, constraints, selection and time"
+      ],
+      "sources": [
+        "constraint_export",
+        "constraint_bake"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P0",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-002",
+      "host": "blender",
+      "family": "material_baking",
+      "prompt": "Bake the procedural material on this prop into base color, roughness and normal maps for Unreal.",
+      "acceptance": [
+        "Validate image channels and tangent convention",
+        "Compare a roundtrip render under matching lighting"
+      ],
+      "sources": [
+        "procedural_maps",
+        "node_bake"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [
+        "animation.bake"
+      ],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-003",
+      "host": "blender",
+      "family": "material_baking",
+      "prompt": "Bake the high-poly normal detail onto the low-poly selected mesh with an explicit cage.",
+      "acceptance": [
+        "Reject missing UVs or intersecting cage",
+        "Report bake misses and inspect normal orientation"
+      ],
+      "sources": [
+        "node_bake"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [
+        "animation.bake"
+      ],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-004",
+      "host": "blender",
+      "family": "geometry_export",
+      "prompt": "Export this Geometry Nodes scatter as USD instances and verify that another scene can see them.",
+      "acceptance": [
+        "Reopen USD in a clean scene",
+        "Compare prototype geometry, instance count and transforms"
+      ],
+      "sources": [
+        "usd_instances",
+        "usd_bug"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-005",
+      "host": "blender",
+      "family": "geometry_export",
+      "prompt": "Diagnose why my Geometry Nodes objects disappear after USD export.",
+      "acceptance": [
+        "Inspect evaluated geometry and supported instance settings",
+        "Report exact affected prototypes without editing"
+      ],
+      "sources": [
+        "usd_bug"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-006",
+      "host": "blender",
+      "family": "batch_publishing",
+      "prompt": "Batch export selected props with individual origins, collision meshes and LOD groups.",
+      "acceptance": [
+        "Read back names, bounds, collision and LOD associations",
+        "Never include unrelated selected collections"
+      ],
+      "sources": [
+        "batch_export"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-007",
+      "host": "blender",
+      "family": "uv_materials",
+      "prompt": "Preserve UV0 and lightmap UV1 when exporting these environment meshes.",
+      "acceptance": [
+        "Compare UV coordinates and channel ordering after import",
+        "Check overlap and padding separately per channel"
+      ],
+      "sources": [
+        "uv_channels",
+        "lightmap"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-008",
+      "host": "blender",
+      "family": "uv_materials",
+      "prompt": "Explain why the texture scale changed after exporting my mesh to Unreal.",
+      "acceptance": [
+        "Compare unit scale, UV density and material tiling",
+        "Diagnose before changing artist-authored UVs"
+      ],
+      "sources": [
+        "uv_channels"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-009",
+      "host": "blender",
+      "family": "procedural_attributes",
+      "prompt": "Pack metallic, roughness and AO into named vertex-color channels on this procedural mesh.",
+      "acceptance": [
+        "Read back channel values and attribute domain",
+        "Verify the export keeps the named attribute"
+      ],
+      "sources": [
+        "attributes"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-010",
+      "host": "blender",
+      "family": "procedural_attributes",
+      "prompt": "Make the tile-atlas selector editable in Geometry Nodes without destroying my UV layout.",
+      "acceptance": [
+        "Inspect exposed sockets and atlas tile bounds",
+        "Regenerate with two tile choices and compare UVs"
+      ],
+      "sources": [
+        "atlas"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-011",
+      "host": "blender",
+      "family": "animation_handoff",
+      "prompt": "Export the constrained character to FBX and compare the imported motion with the original.",
+      "acceptance": [
+        "Sample object and bone transforms across the clip",
+        "Detect missing frames, scale drift and double transforms"
+      ],
+      "sources": [
+        "constraint_export"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-012",
+      "host": "blender",
+      "family": "animation_handoff",
+      "prompt": "Bake the arm IK and a child-of constraint without losing the hand placement.",
+      "acceptance": [
+        "Compare evaluated wrist and finger transforms",
+        "Preserve source constraints and active action"
+      ],
+      "sources": [
+        "constraint_bake"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-013",
+      "host": "blender",
+      "family": "batch_publishing",
+      "prompt": "Only re-export props whose geometry or materials changed since the last publish.",
+      "acceptance": [
+        "Fingerprint geometry, materials and export settings",
+        "Reuse only verified unchanged outputs"
+      ],
+      "sources": [
+        "batch_export",
+        "pipeline_tools"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-014",
+      "host": "blender",
+      "family": "batch_publishing",
+      "prompt": "Validate these props for the game before export: names, transforms, UVs, materials and collisions.",
+      "acceptance": [
+        "Produce per-object findings and bounded repair proposals",
+        "Do not mutate during validation"
+      ],
+      "sources": [
+        "batch_export",
+        "mesh_prep"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-015",
+      "host": "blender",
+      "family": "geometry_export",
+      "prompt": "Realize unsupported scatter instances on an export copy while keeping the procedural source editable.",
+      "acceptance": [
+        "Compare rendered bounds and instance transforms",
+        "Leave source node graph and datablocks untouched"
+      ],
+      "sources": [
+        "usd_instances"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-016",
+      "host": "blender",
+      "family": "material_baking",
+      "prompt": "Find which procedural shader nodes cannot survive the engine handoff.",
+      "acceptance": [
+        "Trace linked material dependencies",
+        "List bake requirements without replacing materials"
+      ],
+      "sources": [
+        "procedural_maps"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-017",
+      "host": "blender",
+      "family": "uv_materials",
+      "prompt": "Give this selected mesh a separate padded lightmap UV channel while preserving texture UVs.",
+      "acceptance": [
+        "Check channel count, overlap and padding",
+        "Prove UV0 is unchanged"
+      ],
+      "sources": [
+        "lightmap"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-018",
+      "host": "blender",
+      "family": "batch_publishing",
+      "prompt": "Cancel a batch publish cleanly if one mesh fails and show what was completed.",
+      "acceptance": [
+        "Stop scheduling additional exports",
+        "Retain source scene and accurately list partial outputs"
+      ],
+      "sources": [
+        "pipeline_tools"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-019",
+      "host": "maya",
+      "family": "rig_updates",
+      "prompt": "Update the body mesh from the approved model revision while retaining skin weights and controls.",
+      "acceptance": [
+        "Compare topology and stable influence identities",
+        "Run deformation poses and restore on failure"
+      ],
+      "sources": [
+        "rig_pipeline",
+        "skin_io"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P0",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-020",
+      "host": "maya",
+      "family": "skin_weights",
+      "prompt": "Transfer weights from the body onto this differently tessellated jacket and inspect the shoulder bends.",
+      "acceptance": [
+        "Compare influence associations and weight normalization",
+        "Measure deformation and inspect shoulder clearance"
+      ],
+      "sources": [
+        "skin_io"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-021",
+      "host": "maya",
+      "family": "skin_weights",
+      "prompt": "Save and reload skin weights for a revised mesh with a topology-change report.",
+      "acceptance": [
+        "Distinguish exact vertex mapping from spatial transfer",
+        "Prove restoration does not overwrite wrong influences"
+      ],
+      "sources": [
+        "skin_io"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-022",
+      "host": "maya",
+      "family": "correctives",
+      "prompt": "Create a shoulder corrective from this posed sculpt and drive it from the joint pose.",
+      "acceptance": [
+        "Extract deformation delta in the correct space",
+        "Test neutral pose and pose interpolation"
+      ],
+      "sources": [
+        "correctives"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-023",
+      "host": "maya",
+      "family": "correctives",
+      "prompt": "Remove one corrective pose without breaking the other pose drivers.",
+      "acceptance": [
+        "Inspect driver dependencies and blend targets",
+        "Compare unaffected poses and support undo"
+      ],
+      "sources": [
+        "correctives"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-024",
+      "host": "maya",
+      "family": "reference_animation",
+      "prompt": "Merge this FBX animation into the selected referenced character namespace.",
+      "acceptance": [
+        "Resolve one exact referenced rig",
+        "Preserve sibling characters and compare clip timing"
+      ],
+      "sources": [
+        "namespaces"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-025",
+      "host": "maya",
+      "family": "reference_animation",
+      "prompt": "Diagnose why animation layers stop evaluating after reopening this referenced rig.",
+      "acceptance": [
+        "Inspect layer connections and reference edits",
+        "Reopen a copy and compare evaluation without blind rewiring"
+      ],
+      "sources": [
+        "layers"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-026",
+      "host": "maya",
+      "family": "reference_animation",
+      "prompt": "Repair a proven animation-layer self-cycle on a copy of this scene.",
+      "acceptance": [
+        "Compare connections with a known-good revision",
+        "Reopen and verify all affected layers"
+      ],
+      "sources": [
+        "layers"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-027",
+      "host": "maya",
+      "family": "skin_weights",
+      "prompt": "The weight display looks correct but the elbow deforms badly; inspect what actually drives it.",
+      "acceptance": [
+        "Inspect skin, constraints and competing deformers",
+        "Use evaluated poses rather than paint colors alone"
+      ],
+      "sources": [
+        "skin_display"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [
+        "rigging.auto_skinner"
+      ],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-028",
+      "host": "maya",
+      "family": "rig_updates",
+      "prompt": "Rebuild only the left-arm module while preserving animation and skin weights.",
+      "acceptance": [
+        "Record ownership and preserve external connections",
+        "Compare controls and skin deformation after rebuild"
+      ],
+      "sources": [
+        "rig_pipeline"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-029",
+      "host": "maya",
+      "family": "rig_updates",
+      "prompt": "Mirror these rig controls and their orientation while retaining consistent side naming.",
+      "acceptance": [
+        "Validate orientation and role mapping",
+        "Test symmetric poses without overwriting existing controls"
+      ],
+      "sources": [
+        "rig_pipeline"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-030",
+      "host": "maya",
+      "family": "batch_publishing",
+      "prompt": "Validate this model before rigging: manifold geometry, topology, scale and expected naming.",
+      "acceptance": [
+        "Report each failed handoff contract",
+        "Preserve mesh data and scene selection"
+      ],
+      "sources": [
+        "mesh_prep"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-031",
+      "host": "maya",
+      "family": "batch_publishing",
+      "prompt": "Publish the rig with separate skin data, controls and model-version metadata.",
+      "acceptance": [
+        "Resolve all dependency versions",
+        "Reopen a published copy and verify required data"
+      ],
+      "sources": [
+        "rig_pipeline"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-032",
+      "host": "maya",
+      "family": "skin_weights",
+      "prompt": "Compare deformations across bend, twist and extreme poses before accepting the new skin.",
+      "acceptance": [
+        "Record evaluated vertex displacement and bad regions",
+        "Restore timeline, pose and selection"
+      ],
+      "sources": [
+        "skin_display",
+        "skin_io"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-033",
+      "host": "maya",
+      "family": "rig_updates",
+      "prompt": "Identify missing references and ambiguous joint names before updating this character.",
+      "acceptance": [
+        "Report full paths and UUID identities",
+        "Do not silently use the first short-name match"
+      ],
+      "sources": [
+        "namespaces",
+        "rig_pipeline"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-034",
+      "host": "maya",
+      "family": "correctives",
+      "prompt": "Add a corrective that preserves the neck volume during combined head turns.",
+      "acceptance": [
+        "Evaluate combined rotations and interpolation",
+        "Keep neutral shape and unrelated facial targets"
+      ],
+      "sources": [
+        "correctives"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-035",
+      "host": "unreal",
+      "family": "network_gameplay",
+      "prompt": "Fix the inventory drag-and-drop flow so clients see the authoritative item order.",
+      "acceptance": [
+        "Inspect authority, ownership and notification chain",
+        "Run server plus two clients and compare UI state"
+      ],
+      "sources": [
+        "inventory_ui"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P0",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-036",
+      "host": "unreal",
+      "family": "network_gameplay",
+      "prompt": "Diagnose why this replicated inventory component returns another player as its owner.",
+      "acceptance": [
+        "Trace actor ownership and per-client references",
+        "Observe both clients without applying speculative edits"
+      ],
+      "sources": [
+        "ownership"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [
+        "blueprint.connect_node_pins"
+      ],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-037",
+      "host": "unreal",
+      "family": "network_gameplay",
+      "prompt": "Make this shared chest inventory work for two clients opening it at once.",
+      "acceptance": [
+        "Test authority, race conditions and close/reopen",
+        "Compare item conservation on server and clients"
+      ],
+      "sources": [
+        "chest"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-038",
+      "host": "unreal",
+      "family": "network_gameplay",
+      "prompt": "Ensure a late-joining player receives the current inventory without resending everything each frame.",
+      "acceptance": [
+        "Test late join and reconnect snapshots",
+        "Measure bandwidth and compare authoritative state"
+      ],
+      "sources": [
+        "late_join"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-039",
+      "host": "unreal",
+      "family": "animation_retarget",
+      "prompt": "Fix the retargeted character feet sticking while the body walks forward.",
+      "acceptance": [
+        "Inspect IK, retarget poses and animation graph",
+        "Observe actual motion and foot contacts"
+      ],
+      "sources": [
+        "foot_ik"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-040",
+      "host": "unreal",
+      "family": "animation_retarget",
+      "prompt": "Preserve root motion when retargeting the locomotion clips to this skeleton.",
+      "acceptance": [
+        "Compare root trajectory and duration",
+        "Verify animation graph and runtime capsule movement"
+      ],
+      "sources": [
+        "root_motion"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-041",
+      "host": "unreal",
+      "family": "animation_retarget",
+      "prompt": "Fix raised heels and sinking toes while this character walks up stairs.",
+      "acceptance": [
+        "Measure foot contact across stair heights",
+        "Preserve leg lengths and inspect runtime IK"
+      ],
+      "sources": [
+        "stair_feet"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-042",
+      "host": "unreal",
+      "family": "physics_interaction",
+      "prompt": "Make this door swing away from the player without intersecting its wall.",
+      "acceptance": [
+        "Validate hinge pivot and opening limits",
+        "Test approach from both sides"
+      ],
+      "sources": [
+        "door_pivot"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-043",
+      "host": "unreal",
+      "family": "physics_interaction",
+      "prompt": "Stop this moving door pushing the player through geometry.",
+      "acceptance": [
+        "Inspect collision and movement response",
+        "Test blocked opening and closing in runtime"
+      ],
+      "sources": [
+        "door_collision"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-044",
+      "host": "unreal",
+      "family": "procedural_worlds",
+      "prompt": "Build an editable spline wall with height, style and corner controls.",
+      "acceptance": [
+        "Regenerate two paths and styles",
+        "Verify generated geometry and exposed controls"
+      ],
+      "sources": [
+        "spline_wall"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-045",
+      "host": "unreal",
+      "family": "procedural_worlds",
+      "prompt": "Fix collision on the curved spline sections without making invisible blockers.",
+      "acceptance": [
+        "Compare rendered surface and collision",
+        "Sweep the player capsule around curved and straight segments"
+      ],
+      "sources": [
+        "spline_collision"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-046",
+      "host": "unreal",
+      "family": "world_performance",
+      "prompt": "Diagnose the frame-rate drop in this PCG forest before changing quality settings.",
+      "acceptance": [
+        "Capture CPU/GPU and draw-call evidence",
+        "Identify actual bottlenecks and retain baseline"
+      ],
+      "sources": [
+        "pcg_perf"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-047",
+      "host": "unreal",
+      "family": "world_performance",
+      "prompt": "Generate suitable HLODs for this partitioned forest and measure whether they help.",
+      "acceptance": [
+        "Verify cell transitions and generated triangle counts",
+        "Compare representative camera paths and memory"
+      ],
+      "sources": [
+        "forest_hlod",
+        "hlod_tris"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-048",
+      "host": "unreal",
+      "family": "world_performance",
+      "prompt": "Explain why my HLOD proxy has more triangles than its source meshes.",
+      "acceptance": [
+        "Compare generated LOD data and build settings",
+        "Report causes without replacing assets"
+      ],
+      "sources": [
+        "hlod_tris"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-049",
+      "host": "unreal",
+      "family": "cinematics",
+      "prompt": "Fix this sequence actor binding so packaged playback matches the editor.",
+      "acceptance": [
+        "Inspect spawnable and possessable references",
+        "Verify a packaged build rather than editor inspection alone"
+      ],
+      "sources": [
+        "sequencer"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-050",
+      "host": "unreal",
+      "family": "cinematics",
+      "prompt": "Retarget this sequence to another character without losing camera cuts or animation timing.",
+      "acceptance": [
+        "Read back bindings, tracks and ranges",
+        "Compare playback on the replacement character"
+      ],
+      "sources": [
+        "sequencer"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-051",
+      "host": "unreal",
+      "family": "geometry_export",
+      "prompt": "Diagnose the missing LOD description when importing this skeletal Alembic cache.",
+      "acceptance": [
+        "Inspect importer settings and source frames",
+        "Record memory use and reject invalid output"
+      ],
+      "sources": [
+        "alembic"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-052",
+      "host": "unreal",
+      "family": "fx_authoring",
+      "prompt": "Make the weapon ribbon start at the muzzle and follow sharp turns without gaps.",
+      "acceptance": [
+        "Observe fast movement at multiple frame rates",
+        "Compare spawn timing and ribbon endpoints"
+      ],
+      "sources": [
+        "ribbon_start"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-053",
+      "host": "unreal",
+      "family": "fx_authoring",
+      "prompt": "Fix ribbon trails disappearing halfway through their expected lifetime.",
+      "acceptance": [
+        "Inspect particle lifetime, bounds and renderer state",
+        "Observe the full effect under camera motion"
+      ],
+      "sources": [
+        "ribbon_life"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-054",
+      "host": "unreal",
+      "family": "fx_authoring",
+      "prompt": "Make bullet-hell hit detection reliable even when visual Niagara particles miss collisions.",
+      "acceptance": [
+        "Separate authoritative damage from decorative FX",
+        "Test fast projectiles and adverse frame rates"
+      ],
+      "sources": [
+        "fx_collision"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-055",
+      "host": "unreal",
+      "family": "fx_authoring",
+      "prompt": "Restrict collision-triggered effects to the requested channels without expensive event spam.",
+      "acceptance": [
+        "Validate channel behavior and event counts",
+        "Profile representative effect density"
+      ],
+      "sources": [
+        "fx_channels"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-056",
+      "host": "unreal",
+      "family": "uv_materials",
+      "prompt": "Diagnose blotchy baked lighting on these imported props.",
+      "acceptance": [
+        "Inspect lightmap channel, overlap, padding and build settings",
+        "Compare lighting after a controlled rebuild"
+      ],
+      "sources": [
+        "lightmap"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-057",
+      "host": "unreal",
+      "family": "uv_materials",
+      "prompt": "Repair imported texture scale without disturbing correctly mapped material slots.",
+      "acceptance": [
+        "Compare UVs, tiling and unit scale",
+        "Verify only affected slots changed"
+      ],
+      "sources": [
+        "uv_channels"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-058",
+      "host": "unreal",
+      "family": "batch_publishing",
+      "prompt": "Import the exported texture set with correct normal convention, color spaces and channel packing.",
+      "acceptance": [
+        "Read back compression, sRGB and material wiring",
+        "Compare under matching lighting and preserve existing assets"
+      ],
+      "sources": [
+        "painter_maps",
+        "procedural_maps"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-059",
+      "host": "tech_connector",
+      "family": "network_gameplay",
+      "prompt": "Add an inventory with equip, drop and quick-swap that keeps the HUD synchronized.",
+      "acceptance": [
+        "Verify gameplay transitions and displayed state",
+        "Reject invalid swaps without losing items"
+      ],
+      "sources": [
+        "inventory_ui"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-060",
+      "host": "tech_connector",
+      "family": "physics_interaction",
+      "prompt": "Build a door with a clear hinge, interaction prompt and safe collision.",
+      "acceptance": [
+        "Test opening from both sides and blocked closure",
+        "Verify player collision during motion"
+      ],
+      "sources": [
+        "door_pivot",
+        "door_collision"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-061",
+      "host": "tech_connector",
+      "family": "animation_retarget",
+      "prompt": "Fix foot sliding after landing while the player continues to run.",
+      "acceptance": [
+        "Observe airborne, landing and locomotion transitions",
+        "Compare velocity, animation phase and foot contact"
+      ],
+      "sources": [
+        "foot_ik"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-062",
+      "host": "tech_connector",
+      "family": "world_performance",
+      "prompt": "Profile this large forest and propose the smallest changes that recover frame time.",
+      "acceptance": [
+        "Measure CPU/GPU, culling and streaming",
+        "Keep quality baseline for comparison"
+      ],
+      "sources": [
+        "pcg_perf"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-063",
+      "host": "tech_connector",
+      "family": "batch_publishing",
+      "prompt": "Apply a reviewed material update to many assets as one undoable change.",
+      "acceptance": [
+        "Independently inspect all targets",
+        "Rollback the whole group if any target fails"
+      ],
+      "sources": [
+        "pipeline_tools"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-064",
+      "host": "tech_connector",
+      "family": "fx_authoring",
+      "prompt": "Create a weapon trail that starts and stops with the attack window.",
+      "acceptance": [
+        "Observe animation-event timing and pooling",
+        "Test repeated attacks without leaked effects"
+      ],
+      "sources": [
+        "ribbon_start",
+        "ribbon_life"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-065",
+      "host": "tech_connector",
+      "family": "batch_publishing",
+      "prompt": "Use the full Jira task, linked references and acceptance criteria to plan the asset changes.",
+      "acceptance": [
+        "Preserve task revision and complete requirements",
+        "Block stale plans and report missing context"
+      ],
+      "sources": [
+        "pipeline_tools"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-066",
+      "host": "tech_connector",
+      "family": "context_safety",
+      "prompt": "Diagnose a failed publish and propose a repair without modifying the wrong scene or files.",
+      "acceptance": [
+        "Bind exact host, project and target identities",
+        "Preview repair and verify rollback before retry"
+      ],
+      "sources": [
+        "pipeline_tools"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-067",
+      "host": "houdini",
+      "family": "simulation_caching",
+      "prompt": "Cache this FLIP simulation within a memory budget and recover from an interrupted frame.",
+      "acceptance": [
+        "Measure actual resident memory and written frame coverage",
+        "Resume only verified complete cache frames"
+      ],
+      "sources": [
+        "flip_memory",
+        "flip_range"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-068",
+      "host": "houdini",
+      "family": "simulation_caching",
+      "prompt": "Diagnose why the cached FLIP surface differs from live playback.",
+      "acceptance": [
+        "Compare matching frames, upstream state and cache paths",
+        "Do not silently recook or overwrite the cache"
+      ],
+      "sources": [
+        "flip_cache"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-069",
+      "host": "houdini",
+      "family": "simulation_caching",
+      "prompt": "Publish the full simulation frame range and validate it on a clean scene.",
+      "acceptance": [
+        "Verify every expected frame and dependencies",
+        "Report holes instead of declaring cache success"
+      ],
+      "sources": [
+        "flip_range"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-070",
+      "host": "substance_painter",
+      "family": "material_baking",
+      "prompt": "Export all enabled texture sets for Unreal with explicit packed-map and normal conventions.",
+      "acceptance": [
+        "Compare intended and exported channels per set",
+        "Verify filenames, bit depth and missing outputs"
+      ],
+      "sources": [
+        "painter_maps"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-071",
+      "host": "substance_painter",
+      "family": "material_baking",
+      "prompt": "Diagnose why painted detail disappears in the exported maps.",
+      "acceptance": [
+        "Inspect enabled sets, channels, output preset and lighting",
+        "Compare actual files without changing the project"
+      ],
+      "sources": [
+        "painter_maps"
+      ],
+      "read_only": true,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    },
+    {
+      "id": "COMM-072",
+      "host": "motionbuilder",
+      "family": "animation_handoff",
+      "prompt": "Publish the constrained animation take for the engine and compare baked motion on reimport.",
+      "acceptance": [
+        "Verify take, timing, axes and root trajectory",
+        "Retain source control rig and motion"
+      ],
+      "sources": [
+        "constraint_export"
+      ],
+      "read_only": false,
+      "forbidden_single_operation_shortcuts": [],
+      "priority": "P1",
+      "qualification": "not_live_qualified",
+      "evidence_required": "Plan coverage, isolated native execution, independent result readback, recovery; visual/runtime/network observations when specified."
+    }
+  ]
+}

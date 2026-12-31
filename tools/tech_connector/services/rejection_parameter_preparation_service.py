@@ -6,7 +6,7 @@ import json
 import os
 import re
 from typing import Any, Callable
-from tech_connector.services.project_edit_agent_part_01 import ProjectEditPromptStage
+from tech_connector.services.project_edit.models import ProjectEditPromptStage
 
 from tech_connector.services.prompt_clause_semantics_service import explicit_none_rejection_exceptions
 
