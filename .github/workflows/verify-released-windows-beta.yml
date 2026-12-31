@@ -1,0 +1,38 @@
+name: Verify published Windows beta
+on:
+  push:
+    branches: [checks/windows-evaluation-22]
+permissions:
+  contents: read
+jobs:
+  verify-installer:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/tech_connector/packaging/windows
+      - name: Download beta and verify the GitHub and website checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = '6.7-beta.22'
+          $sha = '687da10ae00562f3f728cdbff53a9937b48743fab508b8da66b3eab7639d31a7'
+          $name = "TechConnectorCombined-$version-win64-beta-setup.exe"
+          $url = "https://github.com/DankHill2020/TheEntireWorld/releases/download/v$version/$name"
+          $webName = "TechConnectorCombined-$version-win64-beta-setup-6f543b79.exe"
+          $sums = @("$url.sha256","https://theentireworld.net/wp-content/dist/downloads/$webName.sha256")
+          foreach ($side in $sums) {
+            $checksumFile = Join-Path $env:RUNNER_TEMP 'test.sha256'
+            Invoke-WebRequest -Uri $side -TimeoutSec 45 -OutFile $checksumFile
+            $text = (Get-Content -Raw -LiteralPath $checksumFile).Trim()
+            if (($text -split '\s+')[0] -ne $sha) { throw 'Incorrect public checksum.' }
+          }
+          $file = Join-Path $env:RUNNER_TEMP $name
+          curl.exe --fail --location --retry 3 -o $file $url
+          if ($LASTEXITCODE -or (Get-Item $file).Length -ne 478430756 -or (Get-FileHash $file).Hash -ne $sha) { throw 'Incorrect installer.' }
+          Write-Host 'Published binary matched both website and GitHub.'
+          ./tools/tech_connector/packaging/windows/test_signed_installer.ps1 -Installer $file -BetaVersion $version -BetaSha256 $sha
+
