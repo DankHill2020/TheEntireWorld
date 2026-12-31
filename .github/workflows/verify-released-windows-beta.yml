@@ -26,7 +26,9 @@ jobs:
           $sums = @("$url.sha256","https://theentireworld.net/wp-content/dist/downloads/$webName.sha256")
           foreach ($side in $sums) {
             $checksumFile = Join-Path $env:RUNNER_TEMP 'test.sha256'
-            Invoke-WebRequest -Uri $side -TimeoutSec 45 -OutFile $checksumFile
+            Write-Host "Retrieving $side"
+            curl.exe -4 --fail --silent --show-error --location --connect-timeout 12 --max-time 55 --retry-all-errors --retry 3 -o $checksumFile $side
+            if ($LASTEXITCODE) { throw "Checksum retrieval failed for $side" }
             $text = (Get-Content -Raw -LiteralPath $checksumFile).Trim()
             if (($text -split '\s+')[0] -ne $sha) { throw 'Incorrect public checksum.' }
           }
