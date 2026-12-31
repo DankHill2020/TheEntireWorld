@@ -85,6 +85,33 @@ Invoke-SetupStep $setup $install
 if ((Get-FileHash -LiteralPath $sample).Hash -ne $original) { throw 'Repair did not restore the missing file.' }
 Confirm-InstalledFiles
 Write-Host 'Reinstallation restored the missing licensing configuration.'
+# Modal Qt windows can be owned/hidden and therefore absent from Process.MainWindowTitle.
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TestWindows {
+    delegate bool Visit(IntPtr h, IntPtr p);
+    [DllImport("user32")] static extern bool EnumWindows(Visit v, IntPtr p);
+    [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h, out int p);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int n);
+    [DllImport("user32")] static extern bool IsHungAppWindow(IntPtr h);
+    public static string[] ResponsiveTitles(int pid) {
+        var titles = new List<string>();
+        EnumWindows((h,p)=> {
+            int owner;
+            GetWindowThreadProcessId(h,out owner);
+            if(owner==pid && !IsHungAppWindow(h)){
+                var title = new StringBuilder(256);
+                if(GetWindowText(h,title,256)>0) titles.Add(title.ToString());
+            }
+            return true;
+        }, IntPtr.Zero);
+        return titles.ToArray();
+    }
+}
+'@
 $ui = Start-Process -FilePath $exe -WorkingDirectory $app -PassThru -WindowStyle Hidden
 try {
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -92,10 +119,11 @@ try {
         Start-Sleep -Milliseconds 300
         $ui.Refresh()
         if ($ui.HasExited) { throw "Exited before account activation. Code $($ui.ExitCode)." }
-        if ($ui.MainWindowTitle -eq 'Activate Tech Connector') { break }
+        $titles = @(Get-Process TechConnector | Where-Object Path -EQ $exe | ForEach-Object { [TestWindows]::ResponsiveTitles($_.Id) })
+        if ($titles -contains 'Activate Tech Connector') { break }
     } while ($timer.Elapsed.TotalSeconds -lt 75)
-    if ($ui.MainWindowTitle -ne 'Activate Tech Connector' -or !$ui.Responding) {
-        throw "Expected a responsive activation window, got '$($ui.MainWindowTitle)'."
+    if ($titles -notcontains 'Activate Tech Connector') {
+        throw "Expected a responsive activation window, got '$($titles -join ', ')'."
     }
     Write-Host "Reached the actual activation dialog in $($timer.ElapsedMilliseconds) ms. No login attempted."
 } finally {
