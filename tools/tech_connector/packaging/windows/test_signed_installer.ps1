@@ -12,7 +12,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'Use a disposable GitHub-hosted Windows runner. Setup changes per-user registration.'
 }
 $setup = (Get-Item -LiteralPath $Installer).FullName
-$version = (Get-Item -LiteralPath $setup).VersionInfo.ProductVersion
+$version = (Get-Item -LiteralPath $setup).VersionInfo.ProductVersion.TrimEnd(' ')
 if ($PSCmdlet.ParameterSetName -eq 'Evaluation') {
     if ($version -ne $BetaVersion -or (Get-FileHash -LiteralPath $setup).Hash -ne $BetaSha256) {
         throw 'Wrong beta version or digest.'
